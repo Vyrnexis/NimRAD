@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.3.3 - 2026-12-01
+
+Requires nimvcl 0.5.0 (`>= 0.5.0`).
+
+- Component palette, icons, unit imports and symbol index updated for nimvcl 0.5.0 (`ToggleSwitch`, `SegmentedControl`, `RichView`, `TrayIcon`, `Notifier`, `scaledImage`, `focusVisible`, `stayAliveWhenHidden`).
+- Global `Application.onException` handler so unhandled `CatchableError`s report and keep the IDE running instead of exiting and losing unsaved work.
+- Designer nil-guards (`hasDesigner`) when a form's `.nfm` fails to load, `NonVisualTile` child unwrapping in `deleteSelection`, open-descendant protection during empty-handler pruning, and popup dismissal on tab switch/close/view toggle.
+- Project, parser, codegen and build hardening: style-insensitive (`styleKey`) unit collision checks and case-only rename support, `beforeMainEdit` failure abort, bracketed `renameImport` handling, `parseInt` overflow guards in `todoscan` and `messages`, single-line section handling in `codeoutline`, Windows Job Object and POSIX process-group `SIGKILL` escalation fixes, and build exception recovery.
+
 ## 0.3.2 - 2026-11-21
 
 - `nimble install` failed with "cannot open file: sdl3" when nimvcl or the SDL3 binding was already installed: nimvcl is now required by version range (`>= 0.4.1`, which requires SDL3 the same way) instead of a pinned tag.
