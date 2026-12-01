@@ -295,6 +295,14 @@ proc pImageList(u, v: float): bool =
     disc(u, v, 0.66, 0.66, 0.08)
 proc pActionList(u, v: float): bool =
   poly(u, v, [(0.62, 0.04), (0.2, 0.56), (0.46, 0.56), (0.36, 0.96), (0.8, 0.4), (0.54, 0.4)])
+proc pToggleSwitch(u, v: float): bool =
+  (rc(u, v, 0.26, 0.28, 0.74, 0.72) or disc(u, v, 0.26, 0.5, 0.22) or
+    disc(u, v, 0.74, 0.5, 0.22)) and not disc(u, v, 0.72, 0.5, 0.13)
+proc pSegmented(u, v: float): bool =
+  frame(u, v, 0.06, 0.26, 0.94, 0.74, 0.08) or rc(u, v, 0.36, 0.26, 0.64, 0.74)
+proc pRichView(u, v: float): bool =
+  frame(u, v, 0.14, 0.08, 0.86, 0.92, 0.08) or rc(u, v, 0.26, 0.22, 0.64, 0.32) or
+    rc(u, v, 0.26, 0.44, 0.74, 0.52) or rc(u, v, 0.26, 0.62, 0.74, 0.78)
 proc pForm(u, v: float): bool = sWindow(u, v)
 
 proc makePaletteIcons*(size = 16): tuple[images: ImageList, index: Table[string, int]] =
@@ -304,6 +312,7 @@ proc makePaletteIcons*(size = 16): tuple[images: ImageList, index: Table[string,
   let defs: seq[(string, Shape, Color)] = @[
     ("Label", pLabel, blue), ("Edit", pEdit, blue), ("Memo", pMemo, blue),
     ("Button", pButton, blue), ("CheckBox", pCheck, green), ("RadioButton", pRadio, green),
+    ("ToggleSwitch", pToggleSwitch, green), ("SegmentedControl", pSegmented, blue),
     ("ListBox", pListBox, blue), ("ComboBox", pCombo, blue), ("ScrollBar", pScrollBar, slate),
     ("GroupBox", pGroupBox, amber), ("Panel", pPanel, amber), ("MainMenu", pMainMenu, violet),
     ("PopupMenu", pPopup, violet), ("Bevel", pBevel, slate), ("Image", pImage, green),
@@ -311,7 +320,7 @@ proc makePaletteIcons*(size = 16): tuple[images: ImageList, index: Table[string,
     ("ProgressBar", pProgress, green), ("ScrollBox", pScrollBox, amber), ("Splitter", pSplitter, slate),
     ("StatusBar", pStatus, blue), ("ToolBar", pToolBar, blue), ("PageControl", pPages, amber),
     ("StringGrid", pGrid, blue), ("DrawGrid", pDrawGrid, blue), ("TreeView", sTree, violet),
-    ("ListView", pListView, violet), ("CodeEdit", pCode, violet), ("Timer", pTimer, amber),
+    ("ListView", pListView, violet), ("CodeEdit", pCode, violet), ("RichView", pRichView, violet), ("Timer", pTimer, amber),
     ("ImageList", pImageList, green), ("ActionList", pActionList, amber), ("Form", pForm, blue)]
   for (name, s, c) in defs:
     result.index[name] = result.images.count

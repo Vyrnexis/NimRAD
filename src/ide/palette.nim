@@ -36,12 +36,13 @@ type
     resBar: ToolBar
 
 const paletteTabs*: array[4, PaletteTab] = [
-  ("Standard", @["Label", "Edit", "Memo", "Button", "CheckBox", "RadioButton", "ListBox",
+  ("Standard", @["Label", "Edit", "Memo", "Button", "CheckBox", "RadioButton",
+                 "ToggleSwitch", "SegmentedControl", "ListBox",
                  "ComboBox", "ScrollBar", "GroupBox", "Panel", "MainMenu", "PopupMenu"]),
   ("Additional", @["Bevel", "Image", "PaintBox", "SpinEdit", "TrackBar", "ProgressBar",
                    "ScrollBox", "Splitter", "StatusBar", "ToolBar", "PageControl",
                    "StringGrid", "DrawGrid"]),
-  ("Views", @["TreeView", "ListView", "CodeEdit"]),
+  ("Views", @["TreeView", "ListView", "CodeEdit", "RichView"]),
   ("System", @["Timer", "ImageList", "ActionList"])]
 
 # Words that find a class in the filter besides its name (the hint is the name).
@@ -49,6 +50,8 @@ const classKeywords* = [
   ("Label", "text caption static"), ("Edit", "text box input field single line"),
   ("Memo", "multiline text box multi line"), ("Button", "push click command"),
   ("CheckBox", "check tick toggle option"), ("RadioButton", "radio option choice"),
+  ("ToggleSwitch", "toggle switch pill on off bool"),
+  ("SegmentedControl", "segmented selector choice bar"),
   ("ListBox", "list items choices"), ("ComboBox", "combo dropdown drop down list choice"),
   ("ScrollBar", "scroll slider"), ("GroupBox", "group frame container caption"),
   ("Panel", "container group box"), ("MainMenu", "menu bar"),
@@ -67,6 +70,7 @@ proc keywordsOf*(className: string): string =
     if n == className: return k
   case className
   of "CodeEdit": "code editor source syntax"
+  of "RichView": "rich document markdown text links viewer"
   of "Timer": "interval tick"
   of "ImageList": "images icons pictures"
   of "ActionList": "actions commands"
