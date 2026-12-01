@@ -371,12 +371,15 @@ proc renameImport*(src, oldUnit, newUnit: string, dir = ""): string =
   ## Updates `import oldUnit`, `import a, oldUnit`, `import dir/[oldUnit, b]`
   ## (as the last path part) and `from oldUnit import x` to the new name.
   ## Longer paths such as `oldUnit/sub` and other identifiers are not touched.
+  ## Inside brackets the path before them counts too.
   ## `dir` is the folder the unit is imported from when it is not the folder of
   ## the file (`sub`, `../x`): `import sub/oldUnit` is then the import of the unit.
   var s = split(src)
   var edits: seq[Edit]
   var inImport = false
   var depth = 0
+  var path = ""                  # the module path written since the last `,` or bracket
+  var prefixes: seq[string]      # the folders of the open brackets, outermost first
   var afterFrom = false          # in `from <module>`, before its `import`
   var fromNames = false          # after that `import`: the names are not modules
   var lastText = ""
@@ -393,6 +396,8 @@ proc renameImport*(src, oldUnit, newUnit: string, dir = ""): string =
        txt in ["import", "export", "from", "include"]:
       inImport = true
       depth = 0
+      path = ""
+      prefixes.setLen 0
       afterFrom = txt == "from"
       fromNames = false
       lastText = txt
@@ -403,8 +408,20 @@ proc renameImport*(src, oldUnit, newUnit: string, dir = ""): string =
     lastText = txt
     if t.kind == tkPunct or t.kind == tkOperator:
       for c in txt:
-        if c == '[': inc depth
-        elif c == ']': dec depth
+        case c
+        of '[':
+          inc depth
+          var folder = path
+          folder.removeSuffix('/')
+          if prefixes.len > 0: folder = prefixes[^1] & "/" & folder
+          prefixes.add folder
+          path = ""
+        of ']':
+          dec depth
+          if prefixes.len > 0: discard prefixes.pop()
+          path = ""
+        of ',': path = ""
+        else: path.add c
     if t.kind == tkIdent and txt == oldUnit and not fromNames:
       let l = s.lines[t.line]
       let after = t.start + t.len
@@ -413,7 +430,14 @@ proc renameImport*(src, oldUnit, newUnit: string, dir = ""): string =
       let prev2 = if t.start > 1: l[t.start - 2] else: ' '
       let before = l[0 ..< t.start]
       let startsPath =
-        if dir.len > 0:
+        if prefixes.len > 0:
+          # `sub/[old]`: the folder is the one of the brackets plus what precedes the name
+          var folder = prefixes[^1] & "/" & path
+          folder.removeSuffix('/')
+          folder.removePrefix("./")
+          if folder == ".": folder = ""
+          folder == dir
+        elif dir.len > 0:
           before.endsWith(dir & "/") and
             (before.len == dir.len + 1 or before[before.len - dir.len - 2] in {' ', ',', '[', '\t'})
         else: prevCh in {' ', ',', '[', '\t'} or (prevCh == '/' and prev2 == '.')
@@ -422,6 +446,9 @@ proc renameImport*(src, oldUnit, newUnit: string, dir = ""): string =
     if afterFrom and txt == "import":
       afterFrom = false
       fromNames = true
+    if t.kind notin {tkPunct, tkOperator}:
+      if t.kind == tkKeyword: path = ""      # `as`, `except`, `import`
+      else: path.add txt.strip
   s.applyEdits edits
   s.join
 

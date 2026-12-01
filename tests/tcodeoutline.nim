@@ -18,6 +18,14 @@ suite "outline":
     check r.names(okType) == @["Foo", "Bar", "Baz"]
     check r[0].detail == "ref object of Panel" and r[0].exported and r[0].line == 2
     check r[1].detail == "enum" and r[2].detail == "int" and r[2].line == 7
+  test "a one-line declaration opens no section":
+    let r = outlineOf("type Foo = object\n  x: int\n  y*: int\nconst A = [\n  b]\nvar c = f(\n  d = 1)\n")
+    check r.names(okType) == @["Foo"]
+    check r.names(okConst) == @["A"]
+    check r.names(okVar) == @["c"]
+  test "a comment after the keyword still opens a section":
+    let r = outlineOf("type # the types\n  Foo = int\nconst ## doc\n  A = 1\n")
+    check r.names(okType) == @["Foo"] and r.names(okConst) == @["A"]
   test "const, var and let: sections, lines, several names":
     let r = outlineOf("const\n  A* = 1\n  B = \"x\"\nlet c, d = 2\nvar\n  e: int\n    # f: int\nvar g* = 3\n")
     check r.names(okConst) == @["A", "B"]

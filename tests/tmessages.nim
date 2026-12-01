@@ -130,6 +130,23 @@ suite "runtime output":
                       "/a.nim(3) c", "oops", "/a.nim(4) d"])
     check ms.len == 4          # header, a, b, c; the line after "oops" is plain output
 
+suite "odd lines":
+  test "numbers too large for an int are no location":
+    let big = "99999999999999999999"
+    for l in ["/a/b.nim(" & big & ", 1) Error: x", "/a/b.nim(1, " & big & ") Error: x",
+              "/a/b.nim(" & big & ") proc"]:
+      let m = parseLine(l)
+      check not m.hasLocation
+      check m.text.len > 0
+    # a later location on the line still counts
+    check parseLine("/a(" & big & ")/b.nim(2, 3) Error: x").line == 2
+  test "a traceback entry without a line number, in a path with spaces":
+    for f in ["/home/me/my projects/unit1.nim", "C:\\My Apps\\unit1.nim", "unit1.nim"]:
+      let m = parseLine(f & " clickHandler")
+      check m.isTrace and m.file == f and m.text == "clickHandler" and m.line == 0
+    check not parseLine("compiling the file unit1.nim now").isTrace
+    check not parseLine("see also unit1.nim here").isTrace
+
 suite "parser":
   test "a location-less error keeps the lines after it":
     let ms = parseMessages("Error: execution of an external compiler program 'gcc -c x.c' failed with exit code: 1\n\nx.c:3:1: error: boom\n/usr/bin/ld: cannot find -lfoo\nHint: next\n")

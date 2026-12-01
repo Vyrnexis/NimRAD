@@ -163,4 +163,18 @@ suite "up to date":
     let r = runCapture(p.exePath)
     check r.exitCode == 0 and r.lines == @["12"]
 
+  test "nimcacheDir normalizes relative, dot, and trailing-slash paths":
+    let expected = (p.dir / "build" / "nimcache").normalizedPath
+    check nimcacheDir(p, @["--nimcache:build/./nimcache/"]) == expected
+    check nimcacheDir(p, @["--nimcache:sub/../build/nimcache"]) == expected
+    check nimcacheDir(p, @["--nimcache=" & (p.dir / "a" / ".." / "cache") & "/"]) ==
+          (p.dir / "cache").normalizedPath
+    let keepOut = p.outputDir
+    p.outputDir = "build/"
+    defer: p.outputDir = keepOut
+    check build()
+    writeFile dir / "build" / "junk2.txt", "y"
+    check current()
+    removeFile dir / "build" / "junk2.txt"
+
 removeDir root

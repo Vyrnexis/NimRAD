@@ -99,9 +99,10 @@ proc outlineOf*(src: string): seq[OutlineItem] =
         continue
       for w in ["type", "const", "var", "let"]:
         if l.wordAt(w):
-          section = w
           let rest = l[w.len .. ^1].strip
-          if rest.len > 0:
+          if rest.len == 0 or rest.startsWith("#"):
+            section = w        # the entries follow, indented
+          else:
             # `const X = 1`: the entries share the line with the keyword
             let k = if w == "type": okType elif w == "const": okConst else: okVar
             for it in declNames(rest, k, (if k == okVar: w else: ""), i + 1): result.add it

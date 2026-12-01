@@ -99,12 +99,24 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
       ide.refreshActions()
     else: ide.compileDone(ok)
   # the options read the phase and the force flag
-  let before = (ide.buildPhase, ide.buildForce)
+  let beforeForce = ide.buildForce
   ide.buildPhase = phase
   ide.buildForce = force
-  if not compileProject(ide.project, onLines, onDone, ide.buildOptions):
-    (ide.buildPhase, ide.buildForce) = before
+  var started = false
+  try:
+    started = compileProject(ide.project, onLines, onDone, ide.buildOptions)
+  except CatchableError as e:
+    ide.buildPhase = bpIdle
+    ide.buildForce = beforeForce
     ide.setPart(spState, "Ready")
+    ide.fail "Cannot start build: " & e.msg
+    ide.refreshActions()
+    return false
+  if not started:
+    ide.buildPhase = bpIdle
+    ide.buildForce = beforeForce
+    ide.setPart(spState, "Ready")
+    ide.refreshActions()
     return false
   ide.refreshActions()
   true
@@ -153,6 +165,7 @@ proc checkDone(ide: IdeForm, ok: bool) =
                          $ide.messages.warningCount & " warnings, " & secs(dt) & ")", icSuccess)
     ide.say "Syntax check passed"
   else:
+    ide.failedPhase = bpChecking
     ide.messages.addNote("Syntax check found " & $ide.messages.errorCount & " errors, " &
                          $ide.messages.warningCount & " warnings (" & secs(dt) & ")", icError)
     ide.say "Syntax check failed"
@@ -187,8 +200,7 @@ proc compileDone(ide: IdeForm, ok: bool) =
     if phase in {bpCompiling, bpCompilingForRun}:
       let added = ide.autoAddImports()
       if added.len > 0:
-        ide.saveAll()
-        # building again, with the imports it added
+        # building again, with the imports it added (`startBuild` saves first)
         if ide.startBuild(if phase.forRun: bpRetryingForRun else: bpRetrying, added, ide.buildForce): return
     ide.failedPhase = if phase.forRun: bpCompilingForRun else: bpCompiling
     ide.messages.addNote("Build failed: " & $ide.messages.errorCount & " errors, " &
@@ -220,7 +232,9 @@ proc applyQuickFix*(ide: IdeForm, msgIndex: int, fixIndex = 0): bool =
   ## import the build that failed runs again.
   let outcome = ide.applyFix(msgIndex, fixIndex)
   if outcome == foAddedImport:
-    if ide.failedPhase == bpCompilingForRun: discard ide.run()
+    case ide.failedPhase
+    of bpCompilingForRun: discard ide.run()
+    of bpChecking: discard ide.syntaxCheck()
     else: discard ide.compile()
   outcome != foNone
 

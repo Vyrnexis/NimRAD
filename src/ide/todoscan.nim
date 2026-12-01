@@ -39,8 +39,11 @@ func parseComment(c: string): (bool, TodoItem) =
   if item.marker.len == 0: return
   # a priority number
   var n = 0
-  let digits = parseInt(s, n)
-  if digits > 0 and (digits == s.len or s[digits] notin IdentChars):
+  var digits = 0
+  if s.len > 0 and s[0] in Digits:
+    try: digits = parseInt(s, n)
+    except ValueError: digits = 0          # too large: part of the text
+  if digits > 0 and n > 0 and (digits == s.len or s[digits] notin IdentChars):
     item.priority = n
     s = s[digits .. ^1].strip(trailing = false)
   # (owner)
@@ -52,7 +55,7 @@ func parseComment(c: string): (bool, TodoItem) =
   # Delphi's -oOwner -cCategory
   while s.len > 2 and s[0] == '-' and s[1] in {'o', 'c'}:
     var e = 2
-    while e < s.len and s[e] notin Whitespace: inc e
+    while e < s.len and s[e] notin Whitespace + {':'}: inc e
     if s[1] == 'o': item.owner = s[2 ..< e] else: item.category = s[2 ..< e]
     s = s[e .. ^1].strip(trailing = false)
   if s.len > 0 and s[0] in {':', '-'}: s = s[1 .. ^1]
@@ -73,7 +76,10 @@ proc scanTodos*(src: string): seq[TodoItem] =
     for t in toks:
       if t.kind notin {tkComment, tkDocComment}: continue
       var c = line[t.start ..< min(t.start + t.len, line.len)]
-      c = c.strip(trailing = false, chars = {'#', '[', ' ', '\t'})
+      c = c.strip(trailing = false)
+      while c.startsWith("#"):             # `#`, `##` and the openers `#[`, `##[`
+        let opener = if c.startsWith("##["): 3 elif c.startsWith("#["): 2 else: 1
+        c = c[opener .. ^1].strip(trailing = false)
       if c.endsWith("]#"): c.setLen c.len - 2
       let (ok, item) = parseComment(c)
       if ok:

@@ -334,4 +334,94 @@ suite "units and forms: names and invariants":
     check p.findUnit(u.name) < 0
 
 
+suite "names Nim takes for the same":
+  test "no unit differs from another only in style, so the project reopens":
+    let p = newApplicationProject(root / "style", "style")
+    expect ProjectError: discard p.addUnit("unit_1", "unit_1.nim")
+    expect ProjectError: discard p.addUnit("uNit1", "x.nim")
+    expect ProjectError: discard p.newFormUnit("unit_1")
+    expect ProjectError: p.renameProject("unit_1")
+    discard p.newFormUnit("other")
+    expect ProjectError: p.renameUnit("other", "uni_t1")
+    expect ProjectError: p.renameUnit("other", "other")
+    check fileExists(root / "style" / "other.nim")
+    p.save()
+    check loadProject(p.filePath).units.len == 2
+    expect ProjectError: discard newApplicationProject(root / "style2", "unit_1")
+
+  test "New Form skips a number taken in another style":
+    let p = newApplicationProject(root / "skip", "skip")
+    writeFile(root / "skip" / "unit_2.nim", "")
+    discard p.addUnit("unit_2", "unit_2.nim")
+    check p.newFormUnit().name == "unit3"
+
+  test "a unit can be renamed in case or underscores only":
+    let p = newApplicationProject(root / "casing", "casing")
+    discard p.newFormUnit("myUnit")
+    for (a, b) in [("myUnit", "myunit"), ("myunit", "my_unit")]:
+      p.renameUnit(a, b)
+      check p.findUnit(b) >= 0
+      check fileExists(root / "casing" / b & ".nim") and fileExists(root / "casing" / b & ".nfm")
+      check not fileExists(root / "casing" / a & ".nim")
+      check ("import " & b) in readFile(p.mainPath) or b in readFile(p.mainPath)
+    p.save()
+    check loadProject(p.filePath).findUnit("my_unit") >= 0
+
+  test "a second file under the new case is not overwritten":
+    when defined(posix):
+      let p = newApplicationProject(root / "linked", "linked")
+      discard p.newFormUnit("myUnit")
+      let old = root / "linked" / "myUnit.nim"
+      let other = root / "linked" / "myunit.nim"
+      createHardlink(old, other)       # `sameFile`, yet two names
+      let before = readFile(old)
+      expect ProjectError: p.renameUnit("myUnit", "myunit")
+      check readFile(old) == before and fileExists(other)
+      check not fileExists(old & ".renaming")
+      check p.findUnit("myUnit") >= 0
+    else:
+      skip()
+
+suite "font files":
+  test "an unreadable font file is skipped":
+    # root reads any file, so the failure can't be forced (CI containers)
+    if (when defined(posix): geteuid() == 0 else: true):
+      skip()
+    else:
+      createDir root / "unread" / "fonts"
+      let file = root / "unread" / "fonts" / "a.ttf"
+      writeFile(file, "x")
+      setFilePermissions(file, {})
+      let p = Project(filePath: root / "unread" / "u.nimproj", name: "u",
+                      fonts: @[ProjectFont(file: "fonts/a.ttf", family: "Nope", style: "regular")])
+      try:
+        p.registerFonts()
+      finally:
+        setFilePermissions(file, {fpUserRead, fpUserWrite})
+
+  test "a font already in the fonts folder, named through a link, is recorded as it is":
+    when defined(posix):
+      var found = ""
+      for f in walkDirRec("/usr/share/fonts"):
+        if f.toLowerAscii.endsWith(".ttf"):
+          found = f
+          break
+      if found.len == 0:
+        skip()
+      else:
+        let d = root / "linkfont"
+        createDir d / "fonts"
+        let dest = d / "fonts" / found.extractFilename
+        copyFile(found, dest)
+        createDir d / "elsewhere"
+        let link = d / "elsewhere" / found.extractFilename
+        createSymlink(dest, link)
+        let p = Project(filePath: d / "l.nimproj", name: "l")
+        let f = p.addFontFile(link)
+        check f.file == "fonts/" & found.extractFilename and p.fonts.len == 1
+        check readFile(dest) == readFile(found)
+        check p.addFontFile(link).file == f.file and p.fonts.len == 1
+    else:
+      skip()
+
 removeDir root

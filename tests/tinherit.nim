@@ -552,6 +552,105 @@ suite "an ancestor that is saved while its descendants are open":
     check errors.len == 0
     ide.showWindow()
 
+suite "empty handlers and an open, unsaved descendant":
+  let ide = newIdeForm(settingsFile = root / "settings-emp2.json")
+  ide.showWindow(1360, 860)
+  var errors: seq[string]
+  ide.showError = proc(text: string) = errors.add text
+  ide.askOverwrite = proc(text: string): bool = true
+
+  test "a binding the descendant has only in memory keeps the ancestor's stub":
+    check ide.newApplication(root / "emp2", "emp2")
+    let a = ide.openUnit("unit1")
+    ide.dropComponent("Button")
+    check ide.saveAll()
+    let d = ide.newInheritedForm("unit1")
+    check d != nil
+    # the ancestor gets a bare Button1Click stub (no content of the user's)
+    discard ide.openUnit("unit1")
+    let b1 = a.find("Button1")
+    a.selectComponent(b1)
+    check ide.inspector.onCreateHandler(ide.inspector, Obj(b1), "onClick") == "Button1Click"
+    setProp(Obj(b1), "onClick", pvEvent("Button1Click"))
+    check "proc Button1Click(self: Form1" in a.code.text and a.designModified
+    # the open descendant binds a button of its own to it, without saving
+    discard ide.openUnit(d.unitName)
+    ide.dropComponent("Button")
+    let b2 = d.find("Button2")
+    check b2 != nil
+    setProp(Obj(b2), "onClick", pvEvent("Button1Click"))
+    check d.designModified
+    check not ("Button1Click" in readFile(root / "emp2" / d.unitName & ".nfm"))
+    # saving the ancestor keeps the stub and its binding
+    check ide.trySave(a)
+    check "proc Button1Click" in a.code.text
+    check "proc Button1Click" in readFile(root / "emp2" / "unit1.nim")
+    check "onClick = Button1Click" in readFile(root / "emp2" / "unit1.nfm")
+    check "onClick = Button1Click" in d.designNfmText   # the descendant kept its unsaved binding
+    check d.designModified
+    check errors.len == 0
+
+suite "a form whose .nfm cannot be loaded, in the IDE":
+  let ide = newIdeForm(settingsFile = root / "settings-brk.json")
+  ide.showWindow(1360, 860)
+  var errors: seq[string]
+  ide.showError = proc(text: string) = errors.add text
+  ide.askSave = proc(unitName: string): SaveChoice = scDiscard
+
+  test "switching to it, editing commands, the palette and closing it do not crash":
+    check ide.newApplication(root / "brk", "brk")
+    check ide.newForm() != nil
+    check ide.saveAll()
+    check ide.closeAllEditors()
+    writeFile(root / "brk" / "unit1.nfm", "object Form1: Form\n  object\n")
+    let ed = ide.openUnit("unit1")
+    check ed != nil and ed.isForm and not ed.hasDesigner
+    ide.sync()
+    check not ide.routeToDesigner
+    ide.toggleView()
+    check ed.code.visible
+    ide.selectionChanged()
+    ide.editSelectAll()
+    ide.editUndo()
+    check not ide.dropComponent("Button")
+    ide.palette.onPick("Button")
+    ide.palette.onCancel()
+    for id in [aBringToFront, aSendToBack, aAlignLefts, aCenterH]:
+      ide.acts[id].onExecute(ide.acts[id])
+    ide.sync()
+    # to another tab and back, then close it
+    check ide.openUnit("unit2") != nil
+    ide.sync()
+    check ide.openUnit("unit1") == ed
+    ide.sync()
+    check ide.closeEditor(ed)
+    ide.sync()
+    check ide.editorOf("unit1") == nil
+
+  test "beforeMainEdit: (true, nil) without an editor of the main file, else the saved editor":
+    let r = ide.beforeMainEdit()
+    check r.ok and r.ed == nil
+    let m = ide.openMain()
+    check m != nil
+    let r2 = ide.beforeMainEdit()
+    check r2.ok and r2.ed == m and not m.modified
+    ide.afterMainEdit(r2.ed)
+
+  test "an unhandled error is reported once, and a failing report does not loop":
+    errors.setLen 0
+    ide.reportUnhandled(newException(ValueError, "boom"))
+    check errors.len == 1 and "boom" in errors[0]
+    var calls = 0
+    ide.showError = proc(text: string) =
+      inc calls
+      raise newException(IOError, "no dialog")
+    ide.reportUnhandled(newException(ValueError, "again"))   # must not raise
+    check calls == 1
+    ide.showError = proc(text: string) = errors.add text
+    ide.installErrorHandler()
+    check Application.onException != nil
+    Application.onException = nil
+
 suite "an open descendant after its ancestor was renamed":
   test "the editor follows the project's unit (the hint names the ancestor's form)":
     let p = newApplicationProject(root / "rn", "rn")

@@ -20,3 +20,18 @@ suite "todo comments":
   test "multi-line block comments":
     let r = scanTodos("#[\nTODO: one\nplain\n]#\nproc f() = discard\n")
     check r.len == 1 and r[0].line == 2 and r[0].text == "one"
+  test "priorities are positive numbers that fit":
+    let r = scanTodos("# TODO 99999999999999999999 huge\n# TODO -1 a\n# TODO 0 b\n# TODO +2 c\n# TODO 3 d\n")
+    check r.len == 5
+    for i in 0 .. 3: check r[i].priority == 0
+    check r[0].text == "99999999999999999999 huge"
+    check r[3].text == "+2 c"
+    check r[4].priority == 3 and r[4].text == "d"
+  test "owner and category stop at a colon":
+    let r = scanTodos("# TODO -oBob: a\n# TODO -oAnn -cUI:b\n")
+    check r[0].owner == "Bob" and r[0].text == "a"
+    check r[1].owner == "Ann" and r[1].category == "UI" and r[1].text == "b"
+  test "only the block comment openers are stripped":
+    check scanTodos("# [TODO] no\n#[ [NOTE] no ]#\n#[\n[HACK] no\n]#\n").len == 0
+    let r = scanTodos("#[TODO: a]#\n##[ FIXME: b ]#\n")
+    check r.len == 2 and r[0].text == "a" and r[1].marker == "FIXME"

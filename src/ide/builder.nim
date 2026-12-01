@@ -291,13 +291,19 @@ proc worker(a: JobArgs) {.thread.} =
 proc startJob(kind: JobKind, a: JobArgs, onLines: LinesProc) =
   if threadUsed[kind]:
     joinThread threads[kind]      # the previous worker has delivered its end
+    threadUsed[kind] = false
   ctls[kind].stop.store false
   addr(ctls[kind]).begin()
   backlog.store 0
   gCancelled = false
   gOnLines[kind] = onLines
-  threadUsed[kind] = true
-  createThread(threads[kind], worker, a)
+  try:
+    createThread(threads[kind], worker, a)
+    threadUsed[kind] = true
+  except CatchableError:
+    addr(ctls[kind]).release()
+    gOnLines[kind] = nil
+    raise
 
 proc eachLine(onLine: LineProc): LinesProc =
   if onLine == nil: return nil
@@ -310,16 +316,22 @@ proc compileProject*(p: Project, onLines: LinesProc, onDone: DoneProc,
   ## when a build or program is already running. `onLines` and `onDone` run on
   ## the UI thread; `onDone(ok, exe)` gets `exe = ""` when the build failed.
   if gState != bsIdle: return false
-  createDir p.outputPath
   gState = bsCompiling
   gOnCompileDone = onDone
   gProject = nil                        # `nim check` leaves no stamp
-  if not opts.check:
-    gProject = p
-    gSnapshot = takeSnapshot(p, p.compileArgs(opts), opts.nimExe)
-  startJob(jkCompile, JobArgs(kind: jkCompile, exe: opts.nimExe, args: p.commandArgs(opts),
-                              dir: p.dir, outExe: p.exePath), onLines)
-  true
+  try:
+    createDir p.outputPath
+    if not opts.check:
+      gProject = p
+      gSnapshot = takeSnapshot(p, p.compileArgs(opts), opts.nimExe)
+    startJob(jkCompile, JobArgs(kind: jkCompile, exe: opts.nimExe, args: p.commandArgs(opts),
+                                dir: p.dir, outExe: p.exePath), onLines)
+    true
+  except CatchableError:
+    gState = bsIdle
+    gProject = nil
+    gOnCompileDone = nil
+    raise
 
 proc compileProject*(p: Project, onLine: LineProc, onDone: DoneProc,
                      opts = defaultBuildOptions()): bool =
@@ -332,9 +344,14 @@ proc runProject*(p: Project, onLines: LinesProc, onExit: ExitProc): bool =
   if gState != bsIdle or not fileExists(p.exePath): return false
   gState = bsRunning
   gOnExit = onExit
-  startJob(jkRun, JobArgs(kind: jkRun, exe: p.exePath, args: p.runArgs, dir: p.dir,
-                          outExe: p.exePath), onLines)
-  true
+  try:
+    startJob(jkRun, JobArgs(kind: jkRun, exe: p.exePath, args: p.runArgs, dir: p.dir,
+                            outExe: p.exePath), onLines)
+    true
+  except CatchableError:
+    gState = bsIdle
+    gOnExit = nil
+    raise
 
 proc runProject*(p: Project, onLine: LineProc, onExit: ExitProc): bool =
   runProject(p, eachLine(onLine), onExit)

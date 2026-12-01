@@ -31,7 +31,7 @@ import std/[os, json, times, strutils, sequtils, algorithm, tables]
 {.push warning[Deprecated]: off.}
 import std/sha1   # file content stamps; std/sha1 is deprecated in favour of the checksums package, kept to avoid a dependency
 {.pop.}
-import ./project
+import ./[project, fileio]
 
 const
   StampName* = "nimrad-build.json"
@@ -85,7 +85,9 @@ proc nimcacheDir*(p: Project, args: seq[string]): string =
   for a in args:
     for pre in ["--nimcache:", "--nimcache="]:
       if a.startsWith(pre): result = a[pre.len .. ^1]
-  if result.len > 0 and not result.isAbsolute: result = p.dir / result
+  if result.len > 0:
+    if not result.isAbsolute: result = p.dir / result
+    result = result.normalizedPath
 
 proc stampPath*(p: Project, args: seq[string]): string =
   let d = nimcacheDir(p, args)
@@ -98,41 +100,54 @@ proc compilerJson(p: Project, args: seq[string]): string =
 proc compilerFile(nimExe: string): string =
   ## The compiler executable as found now ("" when there is none).
   if nimExe.len == 0: return ""
-  if nimExe.isAbsolute or DirSep in nimExe: (if fileExists(nimExe): nimExe else: "")
-  else: findExe(nimExe)
+  if nimExe.isAbsolute or '/' in nimExe or '\\' in nimExe:
+    if fileExists(nimExe): return nimExe
+    when defined(windows):
+      if nimExe.splitFile.ext.len == 0:
+        let withExt = nimExe.addFileExt(ExeExt)
+        if fileExists(withExt): return withExt
+    return ""
+  else:
+    findExe(nimExe)
 
 # ------------------------------------------------------------ project files
 
 proc projectFiles(p: Project, args: seq[string], tooMany: var bool): seq[string] =
   ## Every file of the project folder except what the build writes (the output
   ## and nimcache folders, the program) and hidden folders.
-  var skip = @[p.outputPath, nimcacheDir(p, args)]
-  skip.keepItIf it.len > 0
+  let pDir = p.dir.normalizedPath
+  var skip: seq[string]
+  if p.outputPath.len > 0: skip.add p.outputPath.normalizedPath
+  let cache = nimcacheDir(p, args)
+  if cache.len > 0: skip.add cache
   for d in skip:
     # the project lives inside the output (or nimcache) folder: every project
     # file would be left out, so nothing could be told about them
-    if p.dir == d or p.dir.startsWith(d & DirSep):
+    let prefix = if d.endsWith(DirSep): d else: d & DirSep
+    if pDir == d or pDir.startsWith(prefix):
       tooMany = true
       return
-  let exe = p.exePath
+  let exe = p.exePath.normalizedPath
+  let projFile = p.filePath.normalizedPath
   # the walk does not enter hidden folders (.git), nimcache or the output folder
   proc walk(dir: string, tooMany: var bool): seq[string] =
     for kind, f in walkDir(dir, skipSpecial = true):
       case kind
       of pcDir:
         let name = f.extractFilename
-        if (name.len > 1 and name[0] == '.') or f in skip: continue
+        if (name.len > 1 and name[0] == '.') or f.normalizedPath in skip: continue
         result.add walk(f, tooMany)
       of pcFile, pcLinkToFile:
         # the `.nimproj` is not an input: what in it matters is in the arguments
         # (and the files it makes the IDE write), and Run > Parameters change it
-        if f == exe or f == p.filePath or f.extractFilename.endsWith(".tmp"): continue
+        let nf = f.normalizedPath
+        if nf == exe or nf == projFile or f.extractFilename.endsWith(".tmp"): continue
         result.add f
       else: discard
       if tooMany or result.len > MaxProjectFiles:
         tooMany = true
         return
-  result = walk(p.dir, tooMany)
+  result = walk(pDir, tooMany)
 
 func toJson(f: FileStamp): JsonNode =
   %*{"path": f.path, "size": f.size, "mtime": f.mtime, "hash": f.hash}
@@ -208,10 +223,10 @@ proc recordBuild*(p: Project, snap: Snapshot): bool {.discardable.} =
     for f in snap.files: files.add toJson(f)
     let comp = compilerFile(snap.nimExe)
     if comp.len == 0: return false
-    writeFile(sp, $(%*{"version": StampVersion, "args": snap.args, "nimExe": snap.nimExe,
-                       "compiler": toJson(stampOf(comp)),
-                       "exe": toJson(stampOf(p.exePath)),
-                       "deps": deps, "files": files}))
+    writeFileAtomic(sp, $(%*{"version": StampVersion, "args": snap.args, "nimExe": snap.nimExe,
+                             "compiler": toJson(stampOf(comp)),
+                             "exe": toJson(stampOf(p.exePath)),
+                             "deps": deps, "files": files}))
     result = true
   except CatchableError:
     try: removeFile sp

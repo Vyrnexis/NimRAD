@@ -285,6 +285,45 @@ suite "async":
       check promptAt in 0.0 .. 1.2
       check r.lines.join("") == "prompt done"
 
+    test "startChild handles relative executable and workDir starting with a dash":
+      let dashDir = root / "-dashdir"
+      createDir dashDir
+      let script = root / "relscript.sh"
+      writeFile(script, "#!/bin/sh\npwd\n")
+      setFilePermissions(script, {fpUserRead, fpUserWrite, fpUserExec})
+      let oldCwd = getCurrentDir()
+      setCurrentDir(root)
+      defer: setCurrentDir(oldCwd)
+      let r = runCapture("./relscript.sh", @[], "-dashdir")
+      check r.exitCode == 0
+      check r.lines.len == 1 and expandFilename(r.lines[0]) == expandFilename(dashDir)
+
+    test "repeated stopProject calls do not block the UI thread":
+      reset()
+      let p = mkProject("stubborn2", stubbornSrc)
+      check p.compileProjectSync().ok
+      check runProject(p, addLine, onExit)
+      check pumpUntil(proc(): bool = lines.len >= 1, 20)
+      let t0 = epochTime()
+      stopProject()
+      stopProject()
+      check epochTime() - t0 < 0.15
+      check pumpUntil(proc(): bool = exitCalls > 0, 20)
+      check buildState() == bsIdle
+
+  test "compileProject error does not wedge busy state":
+    reset()
+    let p = mkProject("badout", okSrc)
+    writeFile(p.dir / "blocked", "not a dir")
+    p.outputDir = "blocked"
+    expect CatchableError:
+      discard compileProject(p, addLine, onDone)
+    check buildState() == bsIdle
+    p.outputDir = "build"
+    check compileProject(p, addLine, onDone)
+    check pumpUntil(proc(): bool = doneCalls > 0)
+    check doneOk and buildState() == bsIdle
+
   test "cancel a compile":
     reset()
     let p = mkProject("cancel", okSrc)

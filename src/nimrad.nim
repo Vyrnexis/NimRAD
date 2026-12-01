@@ -35,6 +35,7 @@ proc main() =
     discard migrateLegacySettings()
     Application.init()
     let ide = newIdeForm()
+    ide.installErrorHandler()        # an unhandled error is reported, the work stays
     ide.startup(project = projectArg(args))
     Application.run(ide)
 

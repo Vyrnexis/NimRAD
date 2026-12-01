@@ -440,6 +440,60 @@ suite "unit editor":
     let e2 = newUnitEditor(r.proj, "unit1", r.host)
     check e2.code.text.contains("import nimvcl/controls/button")
 
+  test "a broken form has no designer, and nothing that needs one crashes":
+    let p = newApplicationProject(root / "broken2", "broken2")
+    writeFile(p.dir / "unit1.nfm", "object Form1: Form\n  nonsense = 1\nend\n")
+    let h = newHost()
+    let e = newUnitEditor(p, "unit1", h)
+    check e.isForm and not e.hasDesigner
+    check not e.modified                       # opening it changed nothing
+    e.showDesigner()                           # nothing to show: the code stays
+    e.toggleView()
+    check e.code.visible and not e.designerVisible
+    check not e.deleteSelection()
+    check not e.copySelection()
+    check not e.paste()
+    check e.selection.len == 0
+    check e.pendingDesign() == "" and e.designNfmText() == ""
+    e.removeEmptyHandlers()
+    e.beginCreate "Button"
+    check e.changedOnDisk().len == 0
+    # a rebuild that cannot load it either keeps the code view, no design surface
+    writeFile(p.dir / "unit1.nfm", "object Form1: Form\n  object\n")
+    check not e.rebaseOnAncestor()
+    check not e.hasDesigner and not e.designerVisible and e.code.visible
+    e.dispose()
+
+  test "a menu whose items a descendant form uses cannot be deleted":
+    let p = newApplicationProject(root / "menudel", "menudel")
+    let nfm = p.dir / "unit1.nfm"
+    var text = readFile(nfm)
+    text = text.replace("\nend", "\n  object PopupMenu1: PopupMenu\n    object MenuItem1: MenuItem\n" &
+                                  "      caption = 'Open'\n    end\n  end\nend")
+    writeFile(nfm, text)
+    let u2 = p.newInheritedFormUnit("unit1")
+    p.save()
+    # the descendant's code uses the item (not the menu itself)
+    let nim2 = p.dir / u2.name & ".nim"
+    writeFile(nim2, readFile(nim2) & "\nproc useItem(self: " & u2.formType & ") =\n" &
+                    "  self.MenuItem1.caption = \"Close\"\n")
+    let h = newHost()
+    let e = newUnitEditor(p, "unit1", h)
+    check e.hasDesigner and e.designer.nonVisuals.len == 1
+    var said: seq[string]
+    e.onMessage = proc(x: UnitEditor, msg: string) = said.add msg
+    e.designer.select(Control(e.designer.nonVisuals[0]))
+    check not e.deleteSelection()
+    check said.anyIt("MenuItem1" in it)
+    check e.designer.nonVisuals.len == 1
+    check e.componentTree.anyIt(it[0].name == "MenuItem1")
+    # once the descendant no longer uses it, the menu can go
+    writeFile(nim2, readFile(nim2).replace("self.MenuItem1.caption", "discard self #"))
+    e.designer.select(Control(e.designer.nonVisuals[0]))
+    check e.deleteSelection()
+    check e.designer.nonVisuals.len == 0
+    e.dispose()
+
 suite "renaming a handler in the Object Inspector":
   test "the proc follows the new name; a handler another event uses is not renamed":
     let r = rig("apphrename")

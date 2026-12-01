@@ -690,7 +690,8 @@ suite "main program file":
     removeFile path
     createDir path                       # a directory in the way: the save fails
     let n = errors.len
-    check ide.beforeMainEdit() == nil
+    let (ok, mainEd) = ide.beforeMainEdit()
+    check not ok and mainEd == nil
     check errors.len == n + 1 and ed.modified and "# unsaved" in ed.code.text
     removeDir path
     writeFile(path, good)

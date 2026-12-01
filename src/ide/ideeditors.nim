@@ -79,7 +79,13 @@ proc refreshTree*(ide: IdeForm) =
 
 proc routeToDesigner*(ide: IdeForm): bool =
   let ed = ide.activeEditor
-  ed != nil and ed.isForm and ed.designerVisible
+  ed != nil and ed.isForm and ed.hasDesigner and ed.designerVisible
+
+proc dismissPopups*() =
+  ## Closes the parameter hint and the completion list: they belong to the code
+  ## view that is being left (another tab, the designer, a closed editor).
+  hideTip()
+  closePicker()
 
 proc editUndo*(ide: IdeForm) =
   let ed = ide.activeEditor
@@ -118,7 +124,7 @@ proc editDelete*(ide: IdeForm) =
 proc editSelectAll*(ide: IdeForm) =
   let ed = ide.activeEditor
   if ed == nil: return
-  if ide.routeToDesigner:
+  if ide.routeToDesigner and ed.designedForm != nil:
     var all: seq[Control]
     for c in ed.designedForm.children: all.add c
     if all.len > 0: ed.designer.select(all)
@@ -126,7 +132,9 @@ proc editSelectAll*(ide: IdeForm) =
 
 proc toggleView*(ide: IdeForm) =
   let ed = ide.activeEditor
-  if ed != nil and ed.isForm: ed.toggleView()
+  if ed != nil and ed.isForm:
+    dismissPopups()
+    ed.toggleView()
 
 # inherited forms -------------------------------------------------------
 
@@ -256,7 +264,7 @@ proc selectionChanged*(ide: IdeForm) =
   ide.actionsDirty = true
   ide.refreshTree()
   let ed = ide.activeEditor
-  if ed != nil and ed.isForm and ide.palette.picked.len > 0 and ed.designer.creating.len == 0:
+  if ed != nil and ed.hasDesigner and ide.palette.picked.len > 0 and ed.designer.creating.len == 0:
     ide.palette.reset()      # the component was placed (or the placement was cancelled)
   if ed != nil and ed.isForm:
     let sel = ed.selection
@@ -266,8 +274,9 @@ proc selectionChanged*(ide: IdeForm) =
 proc bindActive*(ide: IdeForm) =
   ## Makes the active editor the one the Object Inspector and TreeView show.
   let ed = ide.activeEditor
+  if ide.bound != ed: dismissPopups()   # they belong to the editor left
   if ide.bound != nil and ide.bound != ed:
-    if ide.bound.isForm: ide.bound.designer.cancelCreate()
+    if ide.bound.hasDesigner: ide.bound.designer.cancelCreate()
     ide.bound.unbindInspector()
   ide.palette.reset()
   if ed != nil and ide.bound != ed:
@@ -352,7 +361,7 @@ proc sync*(ide: IdeForm) =
   ide.treeDirty = false
   ide.actionsDirty = false
   let ed = ide.activeEditor
-  if ed != nil and ed.isForm and ide.palette.picked.len > 0 and ed.designer.creating.len == 0:
+  if ed != nil and ed.hasDesigner and ide.palette.picked.len > 0 and ed.designer.creating.len == 0:
     ide.palette.reset()
 
 proc watchedState(ide: IdeForm): WatchedState =
@@ -387,6 +396,10 @@ proc dropComponent*(ide: IdeForm, className: string): bool {.discardable.} =
     return false
   let ci = classByName(className)
   if ci == nil: return false
+  if not ed.hasDesigner:
+    ide.say "The form of " & ed.unitName & " could not be loaded"
+    return false
+  dismissPopups()
   ed.showDesigner()
   let d = ed.designer
   if d.createControl == nil: return false
@@ -420,6 +433,11 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
     ide.updateTabs()
   ed.onStructureChanged = proc(e: UnitEditor) = ide.treeDirty = true   # components added, removed, renamed, moved
   ed.onMessage = proc(e: UnitEditor, msg: string) = ide.say msg
+  ed.openDescendant = proc(unitName: string): tuple[open: bool, nfm, code: string] =
+    let o = ide.editorOf(unitName)
+    if o == nil: return (false, "", "")
+    let nfm = if o.hasDesigner: o.designNfmText else: ""
+    (true, nfm, o.code.text)
   ed.code.onCaretMove = proc(s: Control, line, col: int) =
     ide.updateStatus()
     if tipOpen() and (line >= ed.code.lineCount or callAt(ed.code.lineAt(line), col).name != tipKey()):
@@ -476,6 +494,9 @@ proc saveEditor*(ide: IdeForm, ed: UnitEditor) =
   ## inherit from it are rebuilt on top of the new file afterwards (see
   ## `UnitEditor.rebaseOnAncestor`); their own unsaved form changes are taken
   ## before the file is written, so they are kept.
+  # pruning first: it can change the form, and the descendants' snapshots
+  # below must be taken against what is written
+  ed.removeEmptyHandlers()
   var kids: seq[UnitEditor]
   var pending: seq[string]
   if ed.isForm and ed.designModified and ide.project != nil:
@@ -493,6 +514,12 @@ proc trySave*(ide: IdeForm, ed: UnitEditor): bool =
   ## gives false instead of raising. A file that someone else changed since it was
   ## read is only overwritten when `askOverwrite` agrees; if not, nothing is
   ## written and the answer is false (a failed save).
+  # the empty handlers go first, so the check below sees every file the save
+  # writes (pruning can make the code or the form modified)
+  try: ed.removeEmptyHandlers()
+  except CatchableError as e:
+    ide.fail "Cannot save " & ed.unitName & ": " & e.msg
+    return false
   let changed = ed.changedOnDisk
   if changed.len > 0 and ide.askOverwrite != nil and
      not ide.askOverwrite(changed.join(" and ") & " changed on disk. Overwrite?"):
@@ -504,13 +531,16 @@ proc trySave*(ide: IdeForm, ed: UnitEditor): bool =
   except CatchableError as e:
     ide.fail "Cannot save " & ed.unitName & ": " & e.msg
 
-proc beforeMainEdit*(ide: IdeForm): UnitEditor =
+proc beforeMainEdit*(ide: IdeForm): tuple[ok: bool, ed: UnitEditor] =
   ## Call before the project edits the main file on disk: an open editor of it
-  ## is saved first, so no change of the user is lost, and returned for `afterMainEdit`.
-  ## When the save fails (reported) nil comes back: the editor keeps its unsaved
-  ## text and is not reloaded from the changed file.
+  ## is saved first, so no change of the user is lost, and returned for
+  ## `afterMainEdit`. `(true, nil)` when the main file is not open; `(false, nil)`
+  ## when its save failed (reported): the caller must not edit the file then,
+  ## or the editor's unsaved text and the file would disagree.
   let ed = ide.mainEditor
-  if ed != nil and ide.trySave(ed): result = ed
+  if ed == nil: (true, nil)
+  elif ide.trySave(ed): (true, ed)
+  else: (false, nil)
 
 proc closeEditor*(ide: IdeForm, ed: UnitEditor): bool =
   ## Closes a unit's tab; asks what to do with unsaved changes (false = the
@@ -525,7 +555,8 @@ proc closeEditor*(ide: IdeForm, ed: UnitEditor): bool =
       if not ide.trySave(ed): return false     # a failed save counts as Cancel
     of scDiscard: ide.todoDirty = true         # the unsaved text no longer counts
   if ide.bound == ed:
-    if ed.isForm: ed.designer.cancelCreate()
+    dismissPopups()
+    if ed.hasDesigner: ed.designer.cancelCreate()
     ed.unbindInspector()
     ide.bound = nil
   let keep = if ide.activeIndex == i: nil else: ide.activeEditor  # a background tab stays active

@@ -147,7 +147,7 @@ suite "imports":
     check renameImport("import unit1\n", "unit1", "main_form") == "import main_form\n"
     check renameImport("import std/os, unit1, nimvcl\n", "unit1", "u") == "import std/os, u, nimvcl\n"
     check renameImport("import ./unit1\n", "unit1", "u") == "import ./u\n"
-    check renameImport("import foo/[unit1, bar]\n", "unit1", "u") == "import foo/[u, bar]\n"
+    check renameImport("import foo/[unit1, bar]\n", "unit1", "u", "foo") == "import foo/[u, bar]\n"
     check renameImport("import std/os,\n  unit1,\n  nimvcl\n", "unit1", "u") == "import std/os,\n  u,\n  nimvcl\n"
     check renameImport("from unit1 import newForm1\n", "unit1", "u") == "from u import newForm1\n"
     check renameImport("import unit1 as uu\n", "unit1", "u") == "import u as uu\n"
@@ -155,6 +155,23 @@ suite "imports":
   test "renameImport leaves other things alone":
     let src = "import unit10, unit1/sub, other/unit1\nlet unit1 = 3\necho \"import unit1\"\n# import unit1\n"
     check renameImport(src, "unit1", "u") == src
+
+  test "renameImport in brackets goes by the folder before them":
+    proc ren(src: string, dir = ""): string = renameImport(src, "unit1", "u", dir)
+    check ren("import sub/[unit1, b]\n", "sub") == "import sub/[u, b]\n"
+    check ren("import sub / [b, unit1]\n", "sub") == "import sub / [b, u]\n"
+    check ren("import sub/[\n  b,\n  unit1]\n", "sub") == "import sub/[\n  b,\n  u]\n"
+    check ren("import a/[sub/unit1]\n", "a/sub") == "import a/[sub/u]\n"
+    check ren("import ../x/[unit1]\n", "../x") == "import ../x/[u]\n"
+    check ren("import ./[unit1]\n") == "import ./[u]\n"
+    check ren("import ./sub/[unit1]\n", "sub") == "import ./sub/[u]\n"
+    for src in ["import otherdir/[unit1, b]\n", "import std/os, other/[b, unit1]\n"]:
+      check ren(src) == src
+      check ren(src, "sub") == src
+    check ren("import ./[unit1]\n", "sub") == "import ./[unit1]\n"
+    # after the brackets the plain rules count again
+    check ren("import other/[unit1], unit1\n") == "import other/[unit1], u\n"
+    check ren("import other/[b]\nimport unit1\n") == "import other/[b]\nimport u\n"
 
   test "renameLoadFormPath":
     check renameLoadFormPath("loadForm Form1, \"unit1.nfm\"\n", "unit1.nfm", "main.nfm") ==

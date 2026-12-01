@@ -70,7 +70,7 @@ proc showProjectOptions*(ide: IdeForm) =
 template withDesigner(ide: IdeForm, d, body: untyped) =
   ## Runs `body` with `d` the designer of the active editor, when that is a form.
   let ed = ide.activeEditor
-  if ed != nil and ed.isForm:
+  if ed != nil and ed.isForm and ed.hasDesigner:
     let d = ed.designer
     body
 

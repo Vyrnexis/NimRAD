@@ -47,6 +47,32 @@ proc onSomeDisplay(x, y, w, h: int): bool =
   let iy = min(y + 40, int(u.y + u.h)) - max(y, int(u.y))
   ix >= 100 and iy >= 20
 
+var reporting = false     ## an error is being reported (see `reportUnhandled`)
+
+proc reportUnhandled*(ide: IdeForm, e: ref Exception) =
+  ## What `Application.onException` does in the IDE: an error that escaped an
+  ## event handler is written to stderr and shown (`ide.fail`), and the event
+  ## loop goes on, so the unsaved work stays. A Defect (a bug) is only logged,
+  ## as nimvcl does by default. An error while the report is shown (the dialog
+  ## itself fails) goes to stderr only: no endless loop of reports.
+  let what = $e.name & ": " & e.msg
+  try: stderr.writeLine "nimrad: unhandled " & what & "\n" & e.getStackTrace()
+  except CatchableError: discard
+  if reporting or not (e of CatchableError) or ide == nil: return
+  reporting = true
+  try:
+    ide.fail "Unexpected error: " & what &
+             "\n\nThe IDE keeps running; save your work (Save All) to be safe."
+  except CatchableError as e2:
+    try: stderr.writeLine "nimrad: cannot report the error: " & e2.msg
+    except CatchableError: discard
+  finally:
+    reporting = false
+
+proc installErrorHandler*(ide: IdeForm) =
+  ## Unhandled errors of event handlers are reported instead of ending the program.
+  Application.onException = proc(e: ref Exception) = ide.reportUnhandled(e)
+
 proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860): IdeForm =
   ## Builds the window (no project yet; see `startup`). `Application.init()`
   ## must have run. The settings are read from (and saved to) `settingsFile`.
@@ -107,7 +133,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860): Ide
   ide.palette.onLeave = proc() = ide.activeControl = nil
   ide.palette.onCancel = proc() =
     let ed = ide.activeEditor
-    if ed != nil and ed.isForm: ed.designer.cancelCreate()
+    if ed != nil and ed.hasDesigner: ed.designer.cancelCreate()
 
   ide.status = newStatusBar(ide)
   discard ide.status.addPanel("Ready", 130)

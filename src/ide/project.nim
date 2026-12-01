@@ -189,6 +189,18 @@ proc findUnit*(p: Project, name: string): int =
     if u.name == name: return i
   -1
 
+proc styleClash(p: Project, name: string, ignore = -1): int =
+  ## The unit (other than number `ignore`) whose name is the same identifier to Nim as
+  ## `name` (`unit1`, `unit_1`), or -1. `loadProject` refuses such a pair.
+  for i, u in p.units:
+    if i != ignore and u.name.styleKey == name.styleKey: return i
+  -1
+
+proc taken(p: Project, i: int, name: string): ref ProjectError =
+  let o = p.units[i].name
+  newException(ProjectError, "unit " & name & " already exists" &
+               (if o == name: "" else: " as " & o & ", the same name to Nim"))
+
 proc unitOfFile*(p: Project, file: string): string =
   ## The unit whose `.nim` is `file` ("" when none is); the program file gives
   ## the project's name (what the IDE opens it by). Paths are compared as text;
@@ -317,8 +329,8 @@ proc loadProject*(path: string): Project =
 proc addUnit*(p: Project, name, nimPath: string, nfmPath = "", isForm = false,
               formType = "", ancestor = ""): ProjectUnit =
   ## Registers a unit (paths absolute or relative to the project folder).
-  if p.findUnit(name) >= 0:
-    raise newException(ProjectError, "unit " & name & " already exists")
+  let clash = p.styleClash(name)
+  if clash >= 0: raise p.taken(clash, name)
   result = ProjectUnit(name: name, nimPath: p.relativeTo(nimPath),
                        nfmPath: (if nfmPath.len > 0: p.relativeTo(nfmPath) else: ""),
                        isForm: isForm or nfmPath.len > 0, formType: formType,
@@ -403,7 +415,8 @@ proc registerFonts*(p: Project) =
         of "italic": 2
         of "bolditalic": 3
         else: 0
-      data[i] = readFile(p.resolve(g.file))
+      try: data[i] = readFile(p.resolve(g.file))
+      except CatchableError: continue       # unreadable: like a missing one
     if data[0].len == 0:
       for d in data:
         if d.len > 0:
@@ -465,11 +478,11 @@ proc addFontFile*(p: Project, path: string): ProjectFont =
     raise newException(ProjectError, path & " is not a usable font file")
   let dest = p.dir / "fonts" / path.extractFilename
   let rel = p.relativeTo(dest)
+  let inPlace = fileExists(dest) and sameFile(path, dest)   # however it is spelled
   for f in p.fonts:
-    if f.file == rel and fileExists(dest) and
-       (normalizedPath(path) == normalizedPath(dest) or readFile(path) == readFile(dest)):
+    if f.file == rel and fileExists(dest) and (inPlace or readFile(path) == readFile(dest)):
       return f
-  if fileExists(dest) and normalizedPath(path) != normalizedPath(dest):
+  if fileExists(dest) and not inPlace:
     raise newException(ProjectError, rel & " already exists in the project")
   let style = styleName(info.style)
   for f in p.fonts:
@@ -477,7 +490,7 @@ proc addFontFile*(p: Project, path: string): ProjectFont =
       raise newException(ProjectError, "the project already has " & info.family & " (" & style &
                          ") in " & f.file & "; remove it first to use " & path.extractFilename)
   createDir p.dir / "fonts"
-  if normalizedPath(path) != normalizedPath(dest): copyFile(path, dest)
+  if not inPlace: copyFile(path, dest)
   result = ProjectFont(file: rel, family: info.family, style: style)
   p.fonts = p.fonts.filterIt(it.file != rel)
   p.fonts.add result
@@ -629,6 +642,16 @@ proc moveTracked*(undo: var Undo, src, dst: string) =
   moveFile(src, dst)
   undo.add proc() = moveFile(dst, src)
 
+proc renameAlias(undo: var Undo, src, dst: string) =
+  ## `moveTracked` for `dst` naming the same file as `src`: through a temporary
+  ## name, as moving a file onto itself keeps the old spelling.
+  let tmp = src & ".renaming"
+  if fileExists(tmp): raise newException(ProjectError, tmp & " already exists")
+  undo.moveTracked(src, tmp)
+  # still there: another file (a hard link), not the same name in another case
+  if fileExists(dst): raise newException(ProjectError, dst & " already exists")
+  undo.moveTracked(tmp, dst)
+
 proc removeTracked*(undo: var Undo, path: string) =
   ## Registers the removal of a file this operation made (without having tracked its write).
   undo.add proc() = removeFile path
@@ -649,14 +672,21 @@ proc renameUnit*(p: Project, oldName, newName: string) =
   if not validName(newName): raise newException(ProjectError, "bad unit name " & newName)
   let i = p.findUnit(oldName)
   if i < 0: raise newException(ProjectError, "no unit " & oldName)
-  if p.findUnit(newName) >= 0: raise newException(ProjectError, "unit " & newName & " already exists")
+  if newName == oldName: raise p.taken(i, newName)
+  let clash = p.styleClash(newName, ignore = i)
+  if clash >= 0: raise p.taken(clash, newName)
   var u = p.units[i]
   let oldNim = p.nimPathOf(u)
   let oldNfm = p.nfmPathOf(u)
   let newNim = oldNim.parentDir / newName & ".nim"
   let newNfm = if oldNfm.len > 0: oldNfm.parentDir / newName & ".nfm" else: ""
-  for f in [newNim, newNfm]:
-    if f.len > 0 and fileExists(f): raise newException(ProjectError, f & " already exists")
+  # a change of case only: where file names ignore case the new name is the old file
+  let caseOnly = cmpIgnoreCase(oldName, newName) == 0
+  proc isAlias(old, new: string): bool =
+    caseOnly and old.len > 0 and fileExists(old) and fileExists(new) and sameFile(old, new)
+  for (old, f) in [(oldNim, newNim), (oldNfm, newNfm)]:
+    if f.len > 0 and fileExists(f) and not isAlias(old, f):
+      raise newException(ProjectError, f & " already exists")
   # the new contents first, in memory: a file that cannot be read stops us before any change
   var rewrites: seq[(string, string)]            # (file to write, content)
   for f in p.sourceFiles:
@@ -683,8 +713,10 @@ proc renameUnit*(p: Project, oldName, newName: string) =
           rewrites.add((kidNfm, writeNfm(root)))
   var undo: Undo
   try:
-    if fileExists(oldNim): undo.moveTracked(oldNim, newNim)
-    if oldNfm.len > 0 and fileExists(oldNfm): undo.moveTracked(oldNfm, newNfm)
+    for (old, new) in [(oldNim, newNim), (oldNfm, newNfm)]:
+      if old.len == 0 or not fileExists(old): continue
+      if isAlias(old, new): undo.renameAlias(old, new)
+      else: undo.moveTracked(old, new)
     for (f, content) in rewrites:
       undo.writeTracked(f, content)
   except CatchableError:
@@ -702,8 +734,8 @@ proc renameProject*(p: Project, newName: string) =
   ## touched; the program is built under the new name. All or nothing.
   if not validName(newName): raise newException(ProjectError, "bad project name " & newName)
   if newName == p.name: return
-  if p.findUnit(newName) >= 0:
-    raise newException(ProjectError, "unit " & newName & " already exists")
+  let clash = p.styleClash(newName)
+  if clash >= 0: raise p.taken(clash, newName)
   let newProj = p.dir / newName & ProjectExt
   let renameMain = p.mainFile == p.name & ".nim"
   let newMain = p.dir / newName & ".nim"
@@ -727,14 +759,17 @@ proc renameProject*(p: Project, newName: string) =
     try: removeFile newProj
     except OSError: discard
     raise
-  if fileExists(oldProj): removeFile oldProj
+  if fileExists(oldProj):
+    try: removeFile oldProj
+    except OSError: discard      # renamed already: a leftover file is no failure
 
 proc nextFormNumber(p: Project): int =
   result = 1
   while true:
     var used = false
     for u in p.units:
-      if u.name == "unit" & $result or u.formType == "Form" & $result: used = true
+      if u.name.styleKey == styleKey("unit" & $result) or
+         u.formType.styleKey == styleKey("Form" & $result): used = true
     if not used and not fileExists(p.dir / ("unit" & $result & ".nim")) and
        not fileExists(p.dir / ("unit" & $result & ".nfm")): return
     inc result
@@ -765,8 +800,9 @@ proc unitAndForm(p: Project, name: string): tuple[unit, form: string] =
     if form.moduleOf.len > 0 or classByName(form) != nil:
       raise newException(ProjectError, "the form type " & form & " would hide the nimvcl class " &
                          form & "; choose another unit name")
-  if p.findUnit(unit) >= 0 or fileExists(p.dir / unit & ".nim") or
-     fileExists(p.dir / unit & ".nfm"):
+  let clash = p.styleClash(unit)
+  if clash >= 0: raise p.taken(clash, unit)
+  if fileExists(p.dir / unit & ".nim") or fileExists(p.dir / unit & ".nfm"):
     raise newException(ProjectError, "unit " & unit & " already exists")
   for u in p.units:
     if u.formType == form:
@@ -829,7 +865,7 @@ proc newApplicationProject*(dir, name: string, nimvclPath = ""): Project =
   ## All or nothing: after a failure the files (and the folder, when it was
   ## created here) are gone again, so the same call can be repeated.
   if not validName(name): raise newException(ProjectError, "bad project name " & name)
-  if name == "unit1": raise newException(ProjectError, "project name clashes with unit1")
+  if name.styleKey == "unit1".styleKey: raise newException(ProjectError, "project name clashes with unit1")
   for f in [name & ProjectExt, name & ".nim", "nim.cfg", "unit1.nim", "unit1.nfm"]:
     if fileExists(canonical(dir) / f):
       raise newException(ProjectError, canonical(dir) / f & " already exists; choose an empty folder")

@@ -31,6 +31,11 @@ type
       ## The set or the names of the components changed (the Object TreeView follows).
     onMessage*: proc(e: UnitEditor, msg: string)
       ## A problem or hint for the status line (a refused rename, ...).
+    openDescendant*: proc(unitName: string): tuple[open: bool, nfm, code: string]
+      ## The in-memory form text and code of an open editor of the unit
+      ## `unitName` (`open` false when there is none). Empty-handler pruning
+      ## asks it so that an unsaved binding in an open descendant form keeps
+      ## the ancestor's handler.
     bookmarks*: Bookmarks
       ## the numbered bookmarks of the code view
     loadError*: string
@@ -119,11 +124,14 @@ proc view*(e: UnitEditor): Control = e.fView
 proc isForm*(e: UnitEditor): bool = e.fUnit.isForm
 proc code*(e: UnitEditor): CodeEdit = e.fCode
 proc designer*(e: UnitEditor): FormDesigner = e.fDesigner
+proc hasDesigner*(e: UnitEditor): bool = e.fDesigner != nil
+  ## The form was loaded and has a design surface (false for a plain unit and
+  ## for a form whose `.nfm` could not be loaded: guard `designer` with it).
 proc designedForm*(e: UnitEditor): Container =
   ## The design root: the panel that holds the controls of the form.
   if e.fBody == nil: nil else: Container(e.fBody)
 proc designerVisible*(e: UnitEditor): bool =
-  e.fScroll != nil and e.fScroll.visible
+  e.fDesigner != nil and e.fScroll != nil and e.fScroll.visible
 
 proc isInherited*(e: UnitEditor): bool =
   ## The unit's form inherits from another form of the project.
@@ -952,17 +960,24 @@ proc deleteSelection*(e: UnitEditor): bool {.discardable.} =
     ## `c` and every component below it.
     result.add c
     collect(Obj(c), result)
+  proc target(c: Control): Component =
+    ## what a selected design control stands for: a tile's component (a menu,
+    ## an action list...), whose items are its children, else the control
+    if c of NonVisualTile: e.componentOf(c) else: Component(c)
   for c in e.fDesigner.selection:
-    if c.inherited or (c of NonVisualTile and NonVisualTile(c).component != nil and
-                       NonVisualTile(c).component.inherited):
-      e.say "`" & c.name & "` comes from the ancestor form and cannot be deleted"
+    let t = target(c)
+    if t == nil: continue
+    if c.inherited or t.inherited:
+      e.say "`" & t.name & "` comes from the ancestor form and cannot be deleted"
       return false
-    for k in subtree(c):
-      if k != c and k.inherited:
+    for k in subtree(t):
+      if k != t and k.inherited:
         e.say "`" & k.name & "` comes from the ancestor form and cannot be deleted"
         return false
   for c in e.fDesigner.selection:
-    for k in subtree(c):
+    let t = target(c)
+    if t == nil: continue
+    for k in subtree(t):
       let problem = e.descendantProblem(k.name)
       if problem.len > 0:
         e.say problem
@@ -1045,12 +1060,18 @@ proc designNfm(e: UnitEditor): string =
   ## The references between the form's objects (`images`, `popupMenu`...) are
   ## written only when the target is in the saved tree, so every child is saved
   ## through one call that sees the whole tree.
+  if e.fForm == nil or e.fBody == nil: return ""
   var kids: seq[Obj]
   for c in e.fBody.children: kids.add Obj(c)
   for t in e.tiles: kids.add Obj(t.component)
   let root = formToNfmNode(e.fForm, kids)
   result = writeNfm(root)
   if e.fNfmEol == "\r\n": result = result.replace("\n", "\r\n")
+
+proc designNfmText*(e: UnitEditor): string =
+  ## The `.nfm` text of the designed form as it is in memory, saved or not
+  ## ("" when the form is not loaded).
+  e.designNfm
 
 proc changedOnDisk*(e: UnitEditor): seq[string] =
   ## The names of the files `save` is about to write that were changed (or made)
@@ -1082,6 +1103,12 @@ proc handlerKept(e: UnitEditor, handler: string, bound: seq[(Component, string)]
   if renameHandler(without, handler, handler & "_") != without: return true
   for d in e.project.descendantsOf(e.unitName):
     let u = e.project.units[e.project.findUnit(d)]
+    if e.openDescendant != nil:
+      # an open descendant: what its editor holds, saved or not
+      let o = e.openDescendant(d)
+      if o.open:
+        if o.nfm.len > 0 and bindsHandler(o.nfm, handler): return true
+        if renameHandler(o.code, handler, handler & "_") != o.code: return true
     try:
       if u.nfmPath.len > 0 and fileExists(e.project.nfmPathOf(u)) and
          bindsHandler(readFile(e.project.nfmPathOf(u)), handler): return true
@@ -1090,12 +1117,14 @@ proc handlerKept(e: UnitEditor, handler: string, bound: seq[(Component, string)]
         if renameHandler(src, handler, handler & "_") != src: return true
     except CatchableError: return true      # cannot tell: keep it
 
-proc removeEmptyHandlers(e: UnitEditor) =
+proc removeEmptyHandlers*(e: UnitEditor) =
   ## Like Delphi, a handler that was only generated (its body is the stub's
   ## `discard`) is removed when the unit is saved, and the events bound to it
   ## are cleared first, so the form still compiles. A handler with any
   ## content of the user, one still used by an inherited component, by other
-  ## code or by a descendant form is kept.
+  ## code or by a descendant form (open ones as they are in memory) is kept.
+  ## `save` does it first; the IDE calls it before it compares the files with
+  ## the disk, so the text that is checked is the text that is written.
   if e.fDesigner == nil or not e.fUnit.isForm: return
   var removed = false
   for handler in emptyHandlers(e.codeOf, e.fUnit.formType):
@@ -1164,6 +1193,10 @@ proc dropScroll(e: UnitEditor) =
   if e.fScroll != nil: e.fScroll.free()
   e.fScroll = nil
 
+proc syncImportsFrom(e: UnitEditor, nfm: string) =
+  e.setCodeText(syncFromNfm(e.codeOf, nfm, e.nfmDir,
+                            e.project.importAll, e.project.userClassImports(e.unitName)))
+
 proc syncLoadedImports(e: UnitEditor) =
   ## The imports of the unit follow the classes of the `.nfm` as it is on disk
   ## (it may have been edited outside the designer).
@@ -1174,8 +1207,7 @@ proc syncLoadedImports(e: UnitEditor) =
     var nfm: string
     try: nfm = readFile(e.project.nfmPathOf(e.fUnit))
     except IOError: return
-    e.setCodeText(syncFromNfm(e.codeOf, nfm, e.nfmDir,
-                              e.project.importAll, e.project.userClassImports(e.unitName)))
+    e.syncImportsFrom(nfm)
 
 proc refreshUnit(e: UnitEditor) =
   ## `fUnit` is a copy: take what the project says now (a renamed ancestor).
@@ -1220,6 +1252,7 @@ proc rebuildDesign(e: UnitEditor, text: string, fromFile, tolerant: bool,
     e.fScroll.visible = wasDesigner
     e.fCode.visible = not wasDesigner
   else:
+    if e.fScroll != nil: e.fScroll.visible = false   # nothing to show there
     e.fCode.visible = true
 
 proc reloadFromDisk*(e: UnitEditor) =
@@ -1261,7 +1294,11 @@ proc rebaseOnAncestor*(e: UnitEditor, pending = ""): bool {.discardable.} =
   let dirty = pending.len > 0 or dropped
   e.fDesignDirty = dirty and built
   e.fExtra = nil
-  e.syncLoadedImports()
+  if built and e.fDesignDirty:
+    # the unsaved form, not the stale file, says which classes are used
+    let nfm = e.designNfm
+    if nfm.len > 0: e.syncImportsFrom(nfm)
+  else: e.syncLoadedImports()
   e.refreshInspector()
   e.checkModified()
   if e.onSelectionChanged != nil: e.onSelectionChanged(e)
@@ -1305,4 +1342,4 @@ proc newUnitEditor*(project: Project, unitName: string, parent: Container): Unit
       ed.visible = false
       e.fDesigner.select(Control(e.fBody))
     e.syncLoadedImports()
-  e.fLastModified = false
+  e.fLastModified = e.modified       # the import sync may have changed the code

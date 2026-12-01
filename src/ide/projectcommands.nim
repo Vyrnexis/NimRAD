@@ -115,8 +115,9 @@ proc newApplication*(ide: IdeForm, dir = "", name = ""): bool =
   if d.len == 0:
     n = nextProjectName(defaultProjectsDir())
     d = defaultProjectsDir() / n
-  elif n.len == 0:
-    n = d.extractFilename
+  else:
+    d = normalizedPath(d)             # a trailing separator would leave no name
+    if n.len == 0: n = d.extractFilename
   try:
     ide.project = newApplicationProject(d, n)   # removes what it made when it fails
   except CatchableError as e:
@@ -134,7 +135,8 @@ proc newApplication*(ide: IdeForm, dir = "", name = ""): bool =
 proc newForm*(ide: IdeForm): UnitEditor =
   ## File > New Form: adds a form unit to the project and opens it.
   if ide.project == nil: return nil
-  let mainEd = ide.beforeMainEdit()
+  let (ok, mainEd) = ide.beforeMainEdit()
+  if not ok: return nil
   try:
     let u = ide.project.newFormUnit()       # also imports and creates it in the main file
     ide.project.save()
@@ -151,7 +153,8 @@ proc addToProject*(ide: IdeForm, path: string): bool =
   let file = if path.isAbsolute: path else: ide.project.dir / path
   let name = file.splitFile.name
   let nfm = file.changeFileExt(".nfm")
-  let mainEd = ide.beforeMainEdit()
+  let (ok, mainEd) = ide.beforeMainEdit()
+  if not ok: return false
   try:
     if file.splitFile.ext != ".nim": raise newException(ProjectError, file & " is not a .nim file")
     if not fileExists(file): raise newException(ProjectError, "no such file: " & file)
@@ -180,7 +183,8 @@ proc addFontFile*(ide: IdeForm, path: string): bool =
   ## Project > Add Font File: copies the font into `<project>/fonts/`, records it
   ## in the project and makes the main file register it at startup.
   if ide.project == nil: return false
-  let mainEd = ide.beforeMainEdit()
+  let (ok, mainEd) = ide.beforeMainEdit()
+  if not ok: return false
   try:
     let f = ide.project.addFontFile(path)
     ide.project.save()
@@ -212,7 +216,8 @@ proc removeFont*(ide: IdeForm, file = ""): bool =
     let i = ide.pickItem("Remove Font: deletes the file from the project", labels, 0)
     if i < 0 or i >= ide.project.fonts.len: return false
     target = ide.project.fonts[i].file
-  let mainEd = ide.beforeMainEdit()
+  let (ok, mainEd) = ide.beforeMainEdit()
+  if not ok: return false
   let fontsBefore = ide.project.fonts
   try:
     let f = ide.project.removeFont(target, deleteFile = false)
@@ -248,9 +253,10 @@ proc removeFromProject*(ide: IdeForm, unitName: string): bool =
     ide.fail "Cannot remove " & unitName & ": it is the ancestor of " & kids.join(", ") &
              "; remove those forms first."
     return false
+  let (ok, mainEd) = ide.beforeMainEdit()
+  if not ok: return false
   let ed = ide.editorOf(unitName)
   if ed != nil and not ide.closeEditor(ed): return false
-  let mainEd = ide.beforeMainEdit()
   try:
     ide.project.removeUnit(unitName)       # also drops its import and create line from the main file
     ide.project.save()
@@ -372,7 +378,8 @@ proc newInheritedForm*(ide: IdeForm, ancestor = ""): UnitEditor =
       ide.pickItem("New Inherited Form", labels, cur)
     if i < 0 or i >= names.len: return nil
     anc = names[i]
-  let mainEd = ide.beforeMainEdit()
+  let (ok, mainEd) = ide.beforeMainEdit()
+  if not ok: return nil
   try:
     let u = ide.project.newInheritedFormUnit(anc)
     ide.project.save()

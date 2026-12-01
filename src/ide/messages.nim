@@ -70,6 +70,11 @@ proc splitKind(s: string, kind: var MessageKind, text: var string): bool =
   text = s[c + 2 .. ^1]
   true
 
+proc parseNumber(s: string, n: var int, start: int): int =
+  ## `parseInt` that treats a number too large for an int as no number.
+  try: parseInt(s, n, start)
+  except ValueError: 0
+
 proc parseLocation(line: string, file: var string, ln, col: var int,
                    rest: var string): bool =
   ## `file(l, c) rest` or `file(l) rest`, where `rest` is a known message start
@@ -78,14 +83,14 @@ proc parseLocation(line: string, file: var string, ln, col: var int,
   while i > 0:
     var p = i + 1
     var l, c = 0
-    let n1 = parseInt(line, l, p)
+    let n1 = parseNumber(line, l, p)
     if n1 > 0:
       p += n1
       var hasCol = false
       if p < line.len and line[p] == ',':
         inc p
         while p < line.len and line[p] == ' ': inc p
-        let n2 = parseInt(line, c, p)
+        let n2 = parseNumber(line, c, p)
         if n2 > 0:
           p += n2
           hasCol = true
@@ -101,6 +106,12 @@ proc parseLocation(line: string, file: var string, ln, col: var int,
           return true
     i = line.find('(', i + 1)
   false
+
+func isTraceFile(s: string): bool =
+  ## The file of a traceback entry without a line number. With spaces in it, it
+  ## must be an absolute path: other text may mention a `.nim` file too.
+  s.endsWith(".nim") and
+    (' ' notin s or s[0] in {'/', '\\'} or (s.len > 2 and s[1] == ':' and s[2] in {'/', '\\'}))
 
 proc parseLine*(line: string): Message =
   ## Parses one line on its own (no continuation or note handling).
@@ -124,8 +135,8 @@ proc parseLine*(line: string): Message =
       result.text = rest
   elif splitKind(line, k, text):
     result = Message(kind: k, text: text)
-  elif (let sp = line.find(' '); sp > 4 and line.find(' ', sp + 1) < 0 and
-        line[0 ..< sp].endsWith(".nim")):
+  elif (let sp = line.rfind(' '); sp > 4 and sp < line.high and
+        line[0 ..< sp].isTraceFile):
     # "file.nim proc": a traceback entry without a line number
     result = Message(kind: mkInfo, file: line[0 ..< sp], text: line[sp + 1 .. ^1], isTrace: true)
   else:

@@ -7,7 +7,7 @@
 ## because nobody keeps the write end open any more.
 
 import std/os
-when defined(posix): import std/[posix, locks]
+when defined(posix): import std/[posix, locks, monotimes, times]
 else: import std/[osproc, streams]
 when defined(windows): import std/winlean
 
@@ -56,8 +56,9 @@ when defined(posix):
 
   proc startChild*(exe: string, args: seq[string], workDir: string): Child =
     ## Raises `OSError` when the program cannot be started.
-    let cmd = resolveExe(exe)
+    var cmd = resolveExe(exe)
     if not fileExists(cmd): raise newException(OSError, "no such program")
+    if workDir.len > 0: cmd = absolutePath(cmd)
     var fds: array[2, cint]
     # close-on-exec from the start, so a program spawned by another thread meanwhile
     # does not inherit the write end (the read would then never see the end)
@@ -90,7 +91,7 @@ when defined(posix):
     var argv: seq[string]
     if workDir.len > 0:
       # posix_spawn cannot change directory: let the shell do it, then replace itself
-      argv = @["sh", "-c", "cd \"$1\" || exit 127; shift; exec \"$@\"", "sh", workDir, cmd]
+      argv = @["sh", "-c", "cd -- \"$1\" || exit 127; shift; exec \"$@\"", "sh", workDir, cmd]
     else:
       argv = @[cmd]
     argv.add args
@@ -137,20 +138,65 @@ when defined(posix):
 
   const KillGraceMs = 300
 
+  type PendingKill = object
+    pid: int
+    at: MonoTime
+
   var
     escalatorLock: Lock
-    escalator: ptr Thread[int]      ## the watchdog of the last `killTree`, joined by the next one
+    escalatorCond: Cond
+    escalatorThread: Thread[void]
+    escalatorStarted: bool
+    pendingKills: array[64, PendingKill]
+    pendingLen: int
   initLock escalatorLock
+  initCond escalatorCond
 
-  proc escalate(pid: int) {.thread.} =
-    ## After the grace period: SIGKILL for what ignored the SIGTERM. A child that
-    ## is not reaped yet (`waitChild`) still owns its pid and its group, so the
-    ## signal cannot reach another process.
-    sleep KillGraceMs
+  proc escalateOne(pid: int) =
+    ## After the grace period: SIGKILL for what ignored the SIGTERM. A child
+    ## that is not reaped yet (`waitChild`) still owns its pid and its group;
+    ## if the leader was already reaped, any surviving member still keeps the
+    ## process group `-pid` alive (preventing pgid reuse), so kill `-pid` only
+    ## while that group still exists.
     var info: SigInfo
-    if waitid(cPPID, Id(pid), info, cWEXITED or WNOHANG or cWNOWAIT) == 0:
+    var rc: cint
+    while true:
+      rc = waitid(cPPID, Id(pid), info, cWEXITED or WNOHANG or cWNOWAIT)
+      if rc < 0 and errno == EINTR: continue
+      break
+    if rc == 0:
       discard kill(Pid(-pid), SIGKILL)
       discard kill(Pid(pid), SIGKILL)
+    elif errno == ECHILD and kill(Pid(-pid), 0) == 0:
+      discard kill(Pid(-pid), SIGKILL)
+
+  proc escalatorLoop() {.thread.} =
+    while true:
+      var due: array[64, int]
+      var dueLen = 0
+      var sleepMs = 0
+      withLock escalatorLock:
+        while pendingLen == 0:
+          wait(escalatorCond, escalatorLock)
+        let now = getMonoTime()
+        var i = 0
+        var nextWait = KillGraceMs
+        while i < pendingLen:
+          if now >= pendingKills[i].at:
+            due[dueLen] = pendingKills[i].pid
+            inc dueLen
+            dec pendingLen
+            pendingKills[i] = pendingKills[pendingLen]
+          else:
+            let rem = int(inMilliseconds(pendingKills[i].at - now))
+            if rem < nextWait: nextWait = rem
+            inc i
+        if dueLen == 0:
+          sleepMs = max(1, min(nextWait, 50))
+      for j in 0 ..< dueLen:
+        escalateOne(due[j])
+      if sleepMs > 0:
+        sleep sleepMs
 
   proc killTree*(pid, job: int) =
     ## SIGTERM to the group, SIGKILL after a short grace period when something
@@ -159,11 +205,16 @@ when defined(posix):
     discard kill(Pid(-pid), SIGTERM)
     discard kill(Pid(pid), SIGTERM)
     withLock escalatorLock:
-      if escalator != nil:
-        joinThread escalator[]
-        deallocShared escalator
-      escalator = createShared(Thread[int])
-      createThread(escalator[], escalate, pid)
+      for i in 0 ..< pendingLen:
+        if pendingKills[i].pid == pid: return
+      if pendingLen < pendingKills.len:
+        pendingKills[pendingLen] = PendingKill(
+          pid: pid, at: getMonoTime() + initDuration(milliseconds = KillGraceMs))
+        inc pendingLen
+        if not escalatorStarted:
+          escalatorStarted = true
+          createThread(escalatorThread, escalatorLoop)
+        signal(escalatorCond)
 else:
   proc startChild*(exe: string, args: seq[string], workDir: string): Child =
     let cmd = resolveExe(exe)
@@ -176,10 +227,14 @@ else:
       let job = createJobObjectW(nil, nil)
       if job != 0:
         let h = openProcess(0x0101, 0, DWORD(result.pid))     # SET_QUOTA or TERMINATE
+        var assigned = false
         if h != 0:
-          discard assignProcessToJobObject(job, h)
+          assigned = assignProcessToJobObject(job, h) != 0
           discard closeHandle(h)
-        result.job = int(job)
+        if assigned:
+          result.job = int(job)
+        else:
+          discard closeHandle(job)
 
   proc readSome*(c: var Child, buf: var string): int =
     c.process.outputStream.readData(addr buf[0], buf.len)
