@@ -362,7 +362,9 @@ suite "names Nim takes for the same":
       p.renameUnit(a, b)
       check p.findUnit(b) >= 0
       check fileExists(root / "casing" / b & ".nim") and fileExists(root / "casing" / b & ".nfm")
-      check not fileExists(root / "casing" / a & ".nim")
+      var names: seq[string]
+      for _, f in walkDir(root / "casing"): names.add f.extractFilename
+      check (b & ".nim") in names and (a & ".nim") notin names
       check ("import " & b) in readFile(p.mainPath) or b in readFile(p.mainPath)
     p.save()
     check loadProject(p.filePath).findUnit("my_unit") >= 0
