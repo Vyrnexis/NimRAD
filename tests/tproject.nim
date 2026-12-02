@@ -375,6 +375,7 @@ suite "names Nim takes for the same":
       discard p.newFormUnit("myUnit")
       let old = root / "linked" / "myUnit.nim"
       let other = root / "linked" / "myunit.nim"
+      if fileExists(other): skip()     # case-insensitive filesystem (e.g. macOS APFS)
       createHardlink(old, other)       # `sameFile`, yet two names
       let before = readFile(old)
       expect ProjectError: p.renameUnit("myUnit", "myunit")
