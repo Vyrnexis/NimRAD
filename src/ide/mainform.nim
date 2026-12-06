@@ -16,9 +16,10 @@
 ## `refreshTree`, `refreshActions`, ... are called from an idle hook after
 ## every batch of events (`flush`), and by hand in headless scripts (`sync`).
 
-import std/[os, strutils]
+import std/[math, os, strutils]
 import nimvcl
-from sdl3 import Rect, getDisplayForRect, getDisplayUsableBounds
+from sdl3 import Rect, getDisplayContentScale, getDisplayForRect,
+                 getDisplayUsableBounds, getPrimaryDisplay
 import ./[project, ideconfig, icons, actions, palette, uniteditor]
 import ./[ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, ideui]
 export ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, ideui
@@ -33,19 +34,38 @@ proc rememberWindow*(ide: IdeForm) =
   else:
     let size = w.logicalSize
     let pos = w.position
-    ide.settings.window = (pos.x, pos.y, int(size.w), int(size.h), false)
+    ide.settings.window = (int(round(w.toLogical(pos.x.float32))),
+                           int(round(w.toLogical(pos.y.float32))),
+                           int(round(size.w)), int(round(size.h)), false)
+
+proc windowPointScale(): float32 =
+  ## Expected window points per logical px on the primary display (matches
+  ## nimvcl's coordScale for `poDesigned` window placement).
+  let primary = getPrimaryDisplay()
+  let d = if primary != 0: float32(getDisplayContentScale(primary)) else: 0'f32
+  let ds = if d > 0: d else: 1'f32
+  let compositor =
+    when defined(macosx): true
+    else: isWaylandDriver()
+  let pd = if compositor: ds else: 1'f32
+  computeScales(ds, pd, Application.forceScale, Application.userZoom).coordScale
 
 proc onSomeDisplay(x, y, w, h: int): bool =
   ## Whether a good part of the rectangle (the title bar at least) lies on a
   ## display, so a window put there can be reached; a display that has gone
-  ## (a monitor unplugged) must not hide the IDE.
-  var r = Rect(x: cint(x), y: cint(y), w: cint(w), h: cint(h))
+  ## (a monitor unplugged) must not hide the IDE. Coordinates are logical px.
+  let s = windowPointScale()
+  let px = int(round(x.float32 * s))
+  let py = int(round(y.float32 * s))
+  let pw = int(round(w.float32 * s))
+  let ph = int(round(h.float32 * s))
+  var r = Rect(x: cint(px), y: cint(py), w: cint(pw), h: cint(ph))
   let d = getDisplayForRect(addr r)
   var u: Rect
   if d == 0 or not getDisplayUsableBounds(d, u): return false
-  let ix = min(x + w, int(u.x + u.w)) - max(x, int(u.x))
-  let iy = min(y + 40, int(u.y + u.h)) - max(y, int(u.y))
-  ix >= 100 and iy >= 20
+  let ix = min(px + pw, int(u.x + u.w)) - max(px, int(u.x))
+  let iy = min(py + int(round(40'f32 * s)), int(u.y + u.h)) - max(py, int(u.y))
+  ix >= int(round(100'f32 * s)) and iy >= int(round(20'f32 * s))
 
 var reporting = false     ## an error is being reported (see `reportUnhandled`)
 
