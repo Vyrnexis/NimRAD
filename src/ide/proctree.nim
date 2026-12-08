@@ -21,8 +21,43 @@ type
       process: Process
 
 when defined(windows):
+  const
+    JobObjectExtendedLimitInformation = 9'i32
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000'i32
+
+  type
+    JobObjectBasicLimitInfo = object
+      perProcessUserTimeLimit: int64
+      perJobUserTimeLimit: int64
+      limitFlags: DWORD
+      minimumWorkingSetSize: uint
+      maximumWorkingSetSize: uint
+      activeProcessLimit: DWORD
+      affinity: uint
+      priorityClass: DWORD
+      schedulingClass: DWORD
+
+    IoCounters = object
+      readOperationCount: uint64
+      writeOperationCount: uint64
+      otherOperationCount: uint64
+      readTransferCount: uint64
+      writeTransferCount: uint64
+      otherTransferCount: uint64
+
+    JobObjectExtendedLimitInfo = object
+      basicLimitInformation: JobObjectBasicLimitInfo
+      ioInfo: IoCounters
+      processMemoryLimit: uint
+      jobMemoryLimit: uint
+      peakProcessMemoryUsed: uint
+      peakJobMemoryUsed: uint
+
   proc createJobObjectW(attrs: pointer, name: WideCString): Handle
     {.stdcall, dynlib: "kernel32", importc: "CreateJobObjectW".}
+  proc setInformationJobObject(job: Handle, infoClass: cint, info: pointer,
+                               infoLen: DWORD): WINBOOL
+    {.stdcall, dynlib: "kernel32", importc: "SetInformationJobObject".}
   proc assignProcessToJobObject(job, process: Handle): WINBOOL
     {.stdcall, dynlib: "kernel32", importc: "AssignProcessToJobObject".}
   proc terminateJobObject(job: Handle, exitCode: cuint): WINBOOL
@@ -53,6 +88,7 @@ when defined(posix):
   var cWEXITED {.importc: "WEXITED", header: "<sys/wait.h>".}: cint
   var cWNOWAIT {.importc: "WNOWAIT", header: "<sys/wait.h>".}: cint
   var cPPID {.importc: "P_PID", header: "<sys/wait.h>".}: cint
+  var cFDupFdCloexec {.importc: "F_DUPFD_CLOEXEC", header: "<fcntl.h>".}: cint
 
   proc startChild*(exe: string, args: seq[string], workDir: string): Child =
     ## Raises `OSError` when the program cannot be started.
@@ -68,6 +104,17 @@ when defined(posix):
       if pipe(fds) != 0: raiseOSError(osLastError())
       discard fcntl(fds[0], F_SETFD, FD_CLOEXEC)
       discard fcntl(fds[1], F_SETFD, FD_CLOEXEC)
+    # if stdio fds were closed in the parent, fds[1] could be 0, 1, or 2; move it
+    # above fd 2 so addopen/adddup2/addclose cannot clobber or leave CLOEXEC on it
+    if fds[1] <= 2:
+      let moved = fcntl(fds[1], cFDupFdCloexec, cint(3))
+      if moved < 0:
+        let err = osLastError()
+        discard close(fds[0])
+        discard close(fds[1])
+        raiseOSError(err)
+      discard close(fds[1])
+      fds[1] = moved
     var acts: Tposix_spawn_file_actions
     var attr: Tposix_spawnattr
     discard posix_spawn_file_actions_init(acts)
@@ -79,7 +126,8 @@ when defined(posix):
     discard posix_spawn_file_actions_addopen(acts, 0, "/dev/null", O_RDONLY, 0)
     discard posix_spawn_file_actions_adddup2(acts, fds[1], 1)
     discard posix_spawn_file_actions_adddup2(acts, fds[1], 2)
-    discard posix_spawn_file_actions_addclose(acts, fds[1])
+    if fds[1] > 2:
+      discard posix_spawn_file_actions_addclose(acts, fds[1])
     var mask, defaults: Sigset
     discard sigemptyset(mask)
     discard sigfillset(defaults)
@@ -106,8 +154,17 @@ when defined(posix):
       raiseOSError(OSErrorCode(rc))
     Child(pid: int(pid), fd: fds[0])
 
+  proc closePipe*(c: var Child) =
+    ## Closes the read end of the pipe (idempotent). Calling this before
+    ## `waitExited` prevents deadlocking a child still writing if reading stopped
+    ## before EOF.
+    if c.fd >= 0:
+      discard close(c.fd)
+      c.fd = -1
+
   proc readSome*(c: var Child, buf: var string): int =
     ## Blocks until output is there; 0 = the end, -1 = failure.
+    if c.fd < 0: return 0
     while true:
       result = posix.read(c.fd, addr buf[0], buf.len)
       if result < 0 and errno == EINTR: continue
@@ -122,19 +179,12 @@ when defined(posix):
 
   proc readable*(c: Child, ms: int): bool =
     ## Whether a read would not block within `ms` milliseconds (the end counts).
+    if c.fd < 0: return true
     var pfd = TPollfd(fd: c.fd, events: POLLIN)
     while true:
       let r = poll(addr pfd, 1, cint(ms))
       if r < 0 and errno == EINTR: continue
       return r != 0
-
-  proc waitChild*(c: var Child): int =
-    ## The exit code (128 + signal when it was killed).
-    discard close(c.fd)
-    var status: cint
-    while waitpid(Pid(c.pid), status, 0) < 0:
-      if errno != EINTR: return -1
-    if WIFSIGNALED(status): 128 + int(WTERMSIG(status)) else: int(WEXITSTATUS(status))
 
   const KillGraceMs = 300
 
@@ -147,17 +197,38 @@ when defined(posix):
     escalatorCond: Cond
     escalatorThread: Thread[void]
     escalatorStarted: bool
+    escalatorStopping: bool
     pendingKills: array[64, PendingKill]
     pendingLen: int
   initLock escalatorLock
   initCond escalatorCond
 
+  proc removePendingKill(pid: int) =
+    if pid <= 0: return
+    withLock escalatorLock:
+      var i = 0
+      while i < pendingLen:
+        if pendingKills[i].pid == pid:
+          dec pendingLen
+          pendingKills[i] = pendingKills[pendingLen]
+        else:
+          inc i
+
+  proc waitChild*(c: var Child): int =
+    ## The exit code (128 + signal when it was killed).
+    c.closePipe()
+    var status: cint
+    while waitpid(Pid(c.pid), status, 0) < 0:
+      if errno != EINTR:
+        removePendingKill(c.pid)
+        return -1
+    removePendingKill(c.pid)
+    if WIFSIGNALED(status): 128 + int(WTERMSIG(status)) else: int(WEXITSTATUS(status))
+
   proc escalateOne(pid: int) =
-    ## After the grace period: SIGKILL for what ignored the SIGTERM. A child
-    ## that is not reaped yet (`waitChild`) still owns its pid and its group;
-    ## if the leader was already reaped, any surviving member still keeps the
-    ## process group `-pid` alive (preventing pgid reuse), so kill `-pid` only
-    ## while that group still exists.
+    ## After the grace period: SIGKILL for what ignored the SIGTERM. Only signal
+    ## while `pid` is still our unreaped child (`waitid` returns 0), so a reaped
+    ## child's PID/PGID can never be killed after OS reuse.
     var info: SigInfo
     var rc: cint
     while true:
@@ -167,34 +238,36 @@ when defined(posix):
     if rc == 0:
       discard kill(Pid(-pid), SIGKILL)
       discard kill(Pid(pid), SIGKILL)
-    elif errno == ECHILD and kill(Pid(-pid), 0) == 0:
-      discard kill(Pid(-pid), SIGKILL)
 
   proc escalatorLoop() {.thread.} =
     while true:
-      var due: array[64, int]
-      var dueLen = 0
       var sleepMs = 0
       withLock escalatorLock:
-        while pendingLen == 0:
+        while pendingLen == 0 and not escalatorStopping:
           wait(escalatorCond, escalatorLock)
+        if escalatorStopping:
+          while pendingLen > 0:
+            dec pendingLen
+            let pid = pendingKills[pendingLen].pid
+            escalateOne(pid)
+          return
         let now = getMonoTime()
         var i = 0
         var nextWait = KillGraceMs
+        var escalated = false
         while i < pendingLen:
           if now >= pendingKills[i].at:
-            due[dueLen] = pendingKills[i].pid
-            inc dueLen
+            let pid = pendingKills[i].pid
             dec pendingLen
             pendingKills[i] = pendingKills[pendingLen]
+            escalateOne(pid)
+            escalated = true
           else:
             let rem = int(inMilliseconds(pendingKills[i].at - now))
             if rem < nextWait: nextWait = rem
             inc i
-        if dueLen == 0:
+        if not escalated and pendingLen > 0:
           sleepMs = max(1, min(nextWait, 50))
-      for j in 0 ..< dueLen:
-        escalateOne(due[j])
       if sleepMs > 0:
         sleep sleepMs
 
@@ -211,10 +284,38 @@ when defined(posix):
         pendingKills[pendingLen] = PendingKill(
           pid: pid, at: getMonoTime() + initDuration(milliseconds = KillGraceMs))
         inc pendingLen
-        if not escalatorStarted:
+        if not escalatorStarted and not escalatorStopping:
           escalatorStarted = true
           createThread(escalatorThread, escalatorLoop)
         signal(escalatorCond)
+
+  proc flushEscalator*() =
+    ## Immediately sends SIGKILL to any remaining pending escalations without
+    ## waiting for the grace period.
+    withLock escalatorLock:
+      while pendingLen > 0:
+        dec pendingLen
+        let pid = pendingKills[pendingLen].pid
+        escalateOne(pid)
+
+  proc shutdownProctree*() =
+    ## Immediately escalates any remaining pending kills with SIGKILL and joins
+    ## the escalator thread cleanly.
+    var needJoin = false
+    withLock escalatorLock:
+      while pendingLen > 0:
+        dec pendingLen
+        let pid = pendingKills[pendingLen].pid
+        escalateOne(pid)
+      if escalatorStarted:
+        escalatorStopping = true
+        needJoin = true
+        signal(escalatorCond)
+    if needJoin:
+      joinThread(escalatorThread)
+      withLock escalatorLock:
+        escalatorStarted = false
+        escalatorStopping = false
 else:
   proc startChild*(exe: string, args: seq[string], workDir: string): Child =
     let cmd = resolveExe(exe)
@@ -226,6 +327,10 @@ else:
     when defined(windows):
       let job = createJobObjectW(nil, nil)
       if job != 0:
+        var info: JobObjectExtendedLimitInfo
+        info.basicLimitInformation.limitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        discard setInformationJobObject(
+          job, JobObjectExtendedLimitInformation, addr info, DWORD(sizeof(info)))
         let h = openProcess(0x0101, 0, DWORD(result.pid))     # SET_QUOTA or TERMINATE
         var assigned = false
         if h != 0:
@@ -235,6 +340,8 @@ else:
           result.job = int(job)
         else:
           discard closeHandle(job)
+
+  proc closePipe*(c: var Child) = discard
 
   proc readSome*(c: var Child, buf: var string): int =
     c.process.outputStream.readData(addr buf[0], buf.len)
@@ -261,3 +368,7 @@ else:
       if h != 0:
         discard terminateProcess(h, 1)
         discard closeHandle(h)
+
+  proc flushEscalator*() = discard
+
+  proc shutdownProctree*() = discard
