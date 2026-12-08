@@ -9,8 +9,18 @@
 ## candidates at once and adds the server's when they come (the list is
 ## updated in place), and Search > Go to Definition asks it where the
 ## identifier at the caret is declared.
+##
+## Auto-popup (settings `autoComplete`, `autoCompleteDelayMs`,
+## `autoCompleteMinChars`): `onCodeEdited` is told of every change of a code
+## view; right after `ident.` the list opens at once, after a word of
+## `autoCompleteMinChars` it opens when the typing pauses (`flushAutoComplete`,
+## from the idle hook), after `(` or `,` the parameter hints show. Never in a
+## comment or a string, never on deleting, and once a list was shown for a word
+## (picked or dismissed) not again for that word. Such a list inserts nothing
+## by itself and does not take the Enter of the line (`codepicker` `autoMode`);
+## a miss is silent.
 
-import std/[os, strutils, sequtils]
+import std/[os, strutils, sequtils, monotimes, times]
 import nimvcl
 import nimvcl/dsl/props
 import ./[ideconfig, nimsource, uniteditor, ideform, ideeditors, codeinsight, codepicker,
@@ -48,12 +58,33 @@ func withoutRange(code: CodeEdit, a, b: CodePos): string =
 proc rowOf(c: Candidate): string =
   if c.detail.len > 0: c.text & "   " & c.detail else: c.text
 
-proc completeCode*(ide: IdeForm): bool {.discardable.} =
-  ## Ctrl+Space: the candidates for the word before the caret. One candidate
-  ## other than the word itself is inserted at once, otherwise they are listed (narrowed while typing; Enter or Tab
-  ## picks). False when there is nothing to offer.
-  let ed = ide.activeCode
-  if ed == nil: return false
+type WordKey = tuple[ed: UnitEditor, line, col: int]
+  ## A word of an editor: the line and column where it starts.
+
+var
+  pending: tuple[ed: UnitEditor, version: int, pos: CodePos, due: MonoTime]
+    ## the auto-popup waiting for the typing to pause (`ed` nil: none)
+  shownFor: WordKey    ## a list was shown for this word: not again by itself
+  lastSeen: tuple[ed: UnitEditor, line, len: int]   ## the caret line at the last change
+
+proc cancelAutoComplete*() =
+  ## Forgets a pending auto-popup (tab switch, project closed, Ctrl+Space).
+  pending.ed = nil
+
+proc autoCompletePending*(): bool = pending.ed != nil
+  ## An auto-popup waits for the typing to pause (for tests).
+
+proc resetAutoComplete*() =
+  ## Forgets everything the auto-popup remembers (a project closed).
+  cancelAutoComplete()
+  shownFor = (nil, 0, 0)
+  lastSeen = (nil, 0, 0)
+
+proc openCompletion(ide: IdeForm, ed: UnitEditor, auto: bool): bool =
+  ## The completion list for the word before the caret. Manual (`auto` false):
+  ## one candidate other than the word itself is inserted at once, nothing to
+  ## offer is said. Auto: only a list (`autoMode`), silent when there is none
+  ## or the word is already the only candidate.
   let c = ed.code
   let pos = c.caretPos
   let w = wordBefore(c.lineAt(pos.line), pos.col)
@@ -62,18 +93,22 @@ proc completeCode*(ide: IdeForm): bool {.discardable.} =
   let infos = componentInfos(ed, w.qualifier)
   var pool = candidatePool(src, w, infos)       # built once; typing only re-ranks it
   var cands = rank(pool, w.prefix)
+  shownFor = (ed, start.line, start.col)        # whatever happens, not again by itself
   if cands.len == 0:
-    ide.say "No code completion for '" & w.prefix & "'"
+    if not auto: ide.say "No code completion for '" & w.prefix & "'"
     return false
-  if cands.len == 1 and cands[0].text != w.prefix:
+  if not auto and cands.len == 1 and cands[0].text != w.prefix:
     c.replaceRange(start, pos, cands[0].text)
     return true
+  if auto and cands.len == 1 and w.prefix.len > 0 and cands[0].text.sameIdent(w.prefix):
+    return false                                # the word is complete already
   let shown = showPicker(ide, c, start, cands.map(rowOf),
     refilter = proc(prefix: string): seq[string] =
       cands = rank(pool, prefix)
       cands.map(rowOf),
     accept = proc(row: int, a, b: CodePos) =
-      if row in 0 ..< cands.len: c.replaceRange(a, b, cands[row].text))
+      if row in 0 ..< cands.len: c.replaceRange(a, b, cands[row].text),
+    autoMode = auto)
   if shown and lspReady():
     # the server's names join the list when they come, if it is still this list
     let serial = pickerSerial()
@@ -92,7 +127,16 @@ proc completeCode*(ide: IdeForm): bool {.discardable.} =
         let l = c.lineAt(cp.line)
         cands = rank(pool, l[min(start.col, l.len) ..< min(cp.col, l.len)])
         updateRows(cands.map(rowOf)))
-  true
+  if auto: shown else: true
+
+proc completeCode*(ide: IdeForm): bool {.discardable.} =
+  ## Ctrl+Space: the candidates for the word before the caret. One candidate
+  ## other than the word itself is inserted at once, otherwise they are listed (narrowed while typing; Enter or Tab
+  ## picks). False when there is nothing to offer.
+  cancelAutoComplete()
+  let ed = ide.activeCode
+  if ed == nil: return false
+  ide.openCompletion(ed, auto = false)
 
 proc jumpToLocation(ide: IdeForm, loc: LspLocation) =
   ## Opens the unit of `loc` with the caret there; a place outside the
@@ -180,18 +224,14 @@ proc showSignatures(ide: IdeForm, c: CodeEdit, pos: CodePos, sigs: seq[string], 
   else:
     showMultiLineTip(ide, c, pos, sigs.join("\n"), name)
 
-proc parameterHints*(ide: IdeForm): bool {.discardable.} =
-  ## Shift+Ctrl+Space: the parameters of the procedure that is called at the
-  ## caret (the call must be on this line), over the line: at once those
-  ## declared in the unit, then (with the language server ready) the server's,
-  ## which also knows the procedures of nimvcl, the standard library and the
-  ## other units. It goes away when the caret leaves the call.
-  let ed = ide.activeCode
-  if ed == nil: return false
+proc hintsAt(ide: IdeForm, ed: UnitEditor, quiet: bool): bool =
+  ## The parameter hints at the caret of `ed`; `quiet` (shown by itself after
+  ## `(` or `,`): a miss is not said and leaves the tip as it is.
   let c = ed.code
   let pos = c.caretPos
   let (name, _) = callAt(c.lineAt(pos.line), pos.col)
   if name.len == 0:
+    if quiet: return false
     hideTip()
     ide.say "No call at the caret"
     return false
@@ -199,9 +239,9 @@ proc parameterHints*(ide: IdeForm): bool {.discardable.} =
   if sigs.len > 0:
     ide.showSignatures(c, pos, sigs, name)
   else:
-    hideTip()
+    if not (quiet and tipOpen() and tipKey() == name): hideTip()
     if not lspReady():
-      ide.say "No parameter list for '" & name & "' in this unit"
+      if not quiet: ide.say "No parameter list for '" & name & "' in this unit"
       return false
   if lspReady():
     let file = lspFileOf(ed)
@@ -215,7 +255,7 @@ proc parameterHints*(ide: IdeForm): bool {.discardable.} =
         if cp.line != pos.line or cp.line >= c.lineCount or
            callAt(c.lineAt(cp.line), cp.col).name != name: return
         if labels.len == 0:
-          if not shownLocal: ide.say "No parameter list for '" & name & "'"
+          if not shownLocal and not quiet: ide.say "No parameter list for '" & name & "'"
           return
         if shownLocal and not (tipOpen() and tipKey() == name): return   # closed meanwhile
         var uniq: seq[string]
@@ -223,3 +263,74 @@ proc parameterHints*(ide: IdeForm): bool {.discardable.} =
           if l notin uniq: uniq.add l
         ide.showSignatures(c, pos, uniq, name))
   true
+
+proc parameterHints*(ide: IdeForm): bool {.discardable.} =
+  ## Shift+Ctrl+Space: the parameters of the procedure that is called at the
+  ## caret (the call must be on this line), over the line: at once those
+  ## declared in the unit, then (with the language server ready) the server's,
+  ## which also knows the procedures of nimvcl, the standard library and the
+  ## other units. It goes away when the caret leaves the call.
+  let ed = ide.activeCode
+  if ed == nil: return false
+  ide.hintsAt(ed, quiet = false)
+
+# ------------------------------------------------------------ auto-popup
+
+proc showsCode(ed: UnitEditor): bool = not (ed.isForm and ed.designerVisible)
+  ## The code view of `ed` is the one showing.
+
+proc onCodeEdited*(ide: IdeForm, ed: UnitEditor) =
+  ## The text of the code view of `ed` changed (typing). Arms, opens or
+  ## cancels the auto-popup and shows the parameter hints after `(` or `,`.
+  if ed == nil: return
+  let c = ed.code
+  let pos = c.caretPos
+  if pos.line < 0 or pos.line >= c.lineCount:
+    cancelAutoComplete()
+    return
+  let line = c.lineAt(pos.line)
+  let deleted = lastSeen.ed == ed and lastSeen.line == pos.line and line.len < lastSeen.len
+  lastSeen = (ed, pos.line, line.len)
+  if not ide.settings.autoComplete or codepicker.isOpen() or not ed.showsCode or
+     ide.activeEditor != ed:
+    return
+  let col = min(pos.col, line.len)
+  let w = wordBefore(line, col)
+  if shownFor.ed == ed and (shownFor.line != pos.line or shownFor.col != w.start or w.prefix.len == 0):
+    shownFor = (nil, 0, 0)                        # another word now
+  if deleted:
+    cancelAutoComplete()
+    return
+  var src = ""
+  for i in 0 .. pos.line:
+    if i > 0: src.add '\n'
+    src.add c.lineAt(i)
+  if inCommentOrString(src, pos.line, col):
+    cancelAutoComplete()
+    return
+  if col > 0 and line[col - 1] in {'(', ','}:
+    cancelAutoComplete()
+    discard ide.hintsAt(ed, quiet = true)
+    return
+  let t = autoCompleteTrigger(line, col, ide.settings.autoCompleteMinChars)
+  if not t.trigger or (shownFor.ed == ed and shownFor.line == pos.line and shownFor.col == w.start):
+    cancelAutoComplete()
+    return
+  if t.immediate:
+    cancelAutoComplete()
+    discard ide.openCompletion(ed, auto = true)
+  else:
+    pending = (ed, c.model.version, pos,
+               getMonoTime() + initDuration(milliseconds = ide.settings.autoCompleteDelayMs))
+
+proc flushAutoComplete*(ide: IdeForm) =
+  ## From the idle hook: opens the pending auto-popup once its delay is over,
+  ## if the same editor is still active with the same text and caret.
+  if pending.ed == nil or getMonoTime() < pending.due: return
+  let p = pending
+  cancelAutoComplete()
+  let ed = ide.activeCode
+  if ed == nil or ed != p.ed or not ide.settings.autoComplete or codepicker.isOpen(): return
+  let c = ed.code
+  if c.model.version != p.version or c.caretPos != p.pos or not Control(c).focused: return
+  discard ide.openCompletion(ed, auto = true)

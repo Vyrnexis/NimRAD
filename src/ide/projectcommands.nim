@@ -5,7 +5,7 @@
 import nimvcl
 import std/[os, strutils, sequtils]
 import ./[cmdargs, project, ideconfig, messagespanel, uniteditor, mainfile,
-          ideform, ideeditors, lspcmds]
+          ideform, ideeditors, lspcmds, codecmds]
 
 proc refuseWhileBusy(ide: IdeForm, what: string): bool =
   ## True (after saying so) while the compiler or the program runs: the build
@@ -44,6 +44,7 @@ proc closeProject*(ide: IdeForm): bool =
   if not ide.trySaveProject(): return false
   ide.rememberOpenUnits()      # before the editors go
   if not ide.closeAllEditors(): return false
+  resetAutoComplete()
   ide.stopProjectLsp()
   if ide.project != nil:
     ide.project.unregisterFonts()

@@ -119,6 +119,32 @@ suite "settings":
     writeFile(path, """{"lspPath": "  nimlangserver  "}""")
     check loadSettings(path).lspPath == "nimlangserver"
 
+  test "auto-complete: defaults, round trip, old files, clamping and bad values":
+    let d = defaultSettings()
+    check d.autoComplete and d.autoCompleteDelayMs == 150 and d.autoCompleteMinChars == 2
+    check DefaultAutoCompleteDelayMs == 150 and DefaultAutoCompleteMinChars == 2
+    var s = defaultSettings()
+    s.autoComplete = false
+    s.autoCompleteDelayMs = 400
+    s.autoCompleteMinChars = 3
+    check saveSettings(s, path)
+    check loadSettings(path) == s
+    writeFile(path, """{"theme": "dark"}""")                         # an old file
+    let o = loadSettings(path)
+    check o.autoComplete and o.autoCompleteDelayMs == 150 and o.autoCompleteMinChars == 2
+    writeFile(path, """{"autoCompleteDelayMs": -50, "autoCompleteMinChars": 0}""")
+    let lo = loadSettings(path)
+    check lo.autoCompleteDelayMs == 0 and lo.autoCompleteMinChars == 1
+    writeFile(path, """{"autoCompleteDelayMs": 99999999999, "autoCompleteMinChars": 40}""")
+    let hi = loadSettings(path)
+    check hi.autoCompleteDelayMs == 2000 and hi.autoCompleteMinChars == 8
+    writeFile(path, """{"autoCompleteDelayMs": 0, "autoCompleteMinChars": 8}""")
+    let edge = loadSettings(path)
+    check edge.autoCompleteDelayMs == 0 and edge.autoCompleteMinChars == 8
+    writeFile(path, """{"autoComplete": "yes", "autoCompleteDelayMs": "slow", "autoCompleteMinChars": 2.5}""")
+    let b = loadSettings(path)
+    check b.autoComplete and b.autoCompleteDelayMs == 150 and b.autoCompleteMinChars == 2
+
   test "recent projects: front, no duplicates, max 10":
     var s = defaultSettings()
     for i in 1 .. 12: s.addRecent("/p/" & $i)

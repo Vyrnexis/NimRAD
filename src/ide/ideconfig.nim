@@ -6,6 +6,7 @@
 ##  "editorFontSize": 13, "editorFontFamily": "", "editorTabWidth": 2,
 ##  "editorInsertSpaces": true, "editorLineNumbers": true, "nimPath": "nim", "layout": "", "showHints": false,
 ##  "lspEnabled": true, "lspPath": "", "lspTimeoutMs": 15000,
+##  "autoComplete": true, "autoCompleteDelayMs": 150, "autoCompleteMinChars": 2,
 ##  "window": {"x": 100, "y": 60, "w": 1360, "h": 860, "maximized": false},
 ##  "codeTemplates": [{"name": "log", "description": "echo a line", "code": "echo \"|\""}],
 ##  "sessions": [{"project": "/home/me/app/app.nimproj", "units": ["app", "unit1"], "active": "unit1"}]}
@@ -39,6 +40,12 @@ const
   DefaultLspTimeoutMs* = 15000
   MinLspTimeoutMs* = 1000
   MaxLspTimeoutMs* = 120000
+  DefaultAutoCompleteDelayMs* = 150
+  MinAutoCompleteDelayMs* = 0
+  MaxAutoCompleteDelayMs* = 2000
+  DefaultAutoCompleteMinChars* = 2
+  MinAutoCompleteMinChars* = 1
+  MaxAutoCompleteMinChars* = 8
 
 type
   Settings* = object
@@ -55,6 +62,9 @@ type
     lspEnabled*: bool              ## use the language server (nimlangserver)
     lspPath*: string               ## the language server to run ("" = look for nimlangserver)
     lspTimeoutMs*: int             ## a request gives up after this long (`MinLspTimeoutMs .. MaxLspTimeoutMs`)
+    autoComplete*: bool            ## the completion list opens by itself while typing
+    autoCompleteDelayMs*: int      ## after this pause (`MinAutoCompleteDelayMs .. MaxAutoCompleteDelayMs`)
+    autoCompleteMinChars*: int     ## once the word has this many characters (`MinAutoCompleteMinChars .. MaxAutoCompleteMinChars`)
     window*: WindowState           ## where the main window was (w = 0: never saved)
     codeTemplates*: seq[UserTemplate]  ## the user's own code templates (Ctrl+J)
     sessions*: seq[Session]        ## the open units of closed projects, most recent first
@@ -70,7 +80,9 @@ type
 proc defaultSettings*(): Settings =
   Settings(theme: "light", editorFontSize: DefaultFontSize, editorTabWidth: DefaultTabWidth,
            editorInsertSpaces: true, editorLineNumbers: true, nimPath: "nim",
-           lspEnabled: true, lspPath: "", lspTimeoutMs: DefaultLspTimeoutMs)
+           lspEnabled: true, lspPath: "", lspTimeoutMs: DefaultLspTimeoutMs,
+           autoComplete: true, autoCompleteDelayMs: DefaultAutoCompleteDelayMs,
+           autoCompleteMinChars: DefaultAutoCompleteMinChars)
 
 const LegacySettingsDirName* = "nimvcl-ide"   ## the folder before the rename to NimRAD
 
@@ -163,6 +175,14 @@ proc loadSettings*(path = settingsPath()): Settings =
     result.lspPath = j["lspPath"].getStr.strip
   if j.hasKey("lspTimeoutMs") and j["lspTimeoutMs"].kind == JInt:
     result.lspTimeoutMs = j["lspTimeoutMs"].getBiggestInt.clamp(MinLspTimeoutMs.BiggestInt, MaxLspTimeoutMs.BiggestInt).int
+  if j.hasKey("autoComplete") and j["autoComplete"].kind == JBool:
+    result.autoComplete = j["autoComplete"].getBool
+  if j.hasKey("autoCompleteDelayMs") and j["autoCompleteDelayMs"].kind == JInt:
+    result.autoCompleteDelayMs = j["autoCompleteDelayMs"].getBiggestInt.clamp(
+      MinAutoCompleteDelayMs.BiggestInt, MaxAutoCompleteDelayMs.BiggestInt).int
+  if j.hasKey("autoCompleteMinChars") and j["autoCompleteMinChars"].kind == JInt:
+    result.autoCompleteMinChars = j["autoCompleteMinChars"].getBiggestInt.clamp(
+      MinAutoCompleteMinChars.BiggestInt, MaxAutoCompleteMinChars.BiggestInt).int
   if j.hasKey("codeTemplates") and j["codeTemplates"].kind == JArray:
     for e in j["codeTemplates"]:
       if e.kind != JObject: continue
@@ -205,6 +225,8 @@ proc saveSettings*(s: Settings, path = settingsPath()): bool =
                "editorLineNumbers": s.editorLineNumbers, "nimPath": s.nimPath,
                "layout": s.layout, "showHints": s.showHints,
                "lspEnabled": s.lspEnabled, "lspPath": s.lspPath, "lspTimeoutMs": s.lspTimeoutMs,
+               "autoComplete": s.autoComplete, "autoCompleteDelayMs": s.autoCompleteDelayMs,
+               "autoCompleteMinChars": s.autoCompleteMinChars,
                "codeTemplates": s.codeTemplates.mapIt(%*{"name": it.name, "description": it.description, "code": it.code}),
                "sessions": s.sessions.mapIt(%*{"project": it.project, "units": it.units, "active": it.active}),
                "window": {"x": s.window.x, "y": s.window.y, "w": s.window.w, "h": s.window.h,

@@ -172,3 +172,61 @@ suite "parameter hints":
     check signaturesOf(src, "long")[0].text == "proc long(x: int, y: seq[int]): bool"
     check signaturesOf(src, "nosuch").len == 0
     check signaturesOf("proc foo[T](x: T): T =\n  x\n", "foo")[0].text == "proc foo(x: T): T"
+
+suite "auto-popup":
+  test "inCommentOrString: code, comments, strings":
+    check not inCommentOrString("let x = foo", 0, 11)
+    check not inCommentOrString("", 0, 0)
+    check not inCommentOrString("abc", 5, 1)                  # no such line
+    check inCommentOrString("x = 1 # a comm", 0, 14)
+    check inCommentOrString("## doc te", 0, 9)
+    check not inCommentOrString("x = 1 # a comm", 0, 5)       # before the comment
+    check inCommentOrString("echo \"hel", 0, 9)               # unterminated string
+    check inCommentOrString("echo \"hello\"", 0, 8)          # inside a closed one
+    check not inCommentOrString("echo \"hello\"", 0, 12)     # after the closing quote
+    check not inCommentOrString("echo \"hello\".len", 0, 16)
+    check inCommentOrString("echo r\"raw te", 0, 13)
+    check inCommentOrString("echo \"\"", 0, 6)                # right after the opening quote
+    check inCommentOrString("x #[ block co", 0, 13)
+    check not inCommentOrString("x #[ block ]# fo", 0, 16)
+    check inCommentOrString("x #[ block\nstill in it", 1, 8)
+    check not inCommentOrString("x #[ block\nover ]# code", 1, 12)
+    check inCommentOrString("#[ a\n#[ nested ]#\nstill", 2, 3)
+    check inCommentOrString("let s = \"\"\"\ntriple quot", 1, 6)
+    check not inCommentOrString("let s = \"\"\"\ndone\"\"\"\nfoo", 2, 3)
+    check inCommentOrString("let s = \"\"\"abc", 0, 14)
+    check not inCommentOrString("let s = \"\"\"abc\"\"\" & fo", 0, 21)
+    check not inCommentOrString("# comment\nfoo", 1, 3)
+    check not inCommentOrString("x = 'a'", 0, 7)
+    check inCommentOrString("a\r\nb # c\r\n", 1, 5)          # CRLF
+
+  test "autoCompleteTrigger: dot after an identifier opens at once":
+    check autoCompleteTrigger("self.", 5, 2) == (true, true)
+    check autoCompleteTrigger("  Form1.", 8, 2) == (true, true)
+    check autoCompleteTrigger("x = Button1.", 12, 2) == (true, true)
+    check autoCompleteTrigger("foo.", 4, 2) == (true, true)
+    check autoCompleteTrigger("self.Button1.", 13, 2) == (true, true)
+    check autoCompleteTrigger("x.", 2, 8) == (true, true)      # minChars does not matter
+    check autoCompleteTrigger(".", 1, 2) == (false, false)
+    check autoCompleteTrigger("foo(.", 5, 2) == (false, false)
+    check autoCompleteTrigger("0..", 3, 2) == (false, false)
+    check autoCompleteTrigger("a ..", 4, 2) == (false, false)
+    check autoCompleteTrigger("1.", 2, 2) == (false, false)    # a number
+
+  test "autoCompleteTrigger: a word of minChars opens after a pause":
+    check autoCompleteTrigger("bu", 2, 2) == (true, false)
+    check autoCompleteTrigger("b", 1, 2) == (false, false)
+    check autoCompleteTrigger("b", 1, 1) == (true, false)
+    check autoCompleteTrigger("self.ca", 7, 2) == (true, false)
+    check autoCompleteTrigger("  foo(bar", 9, 3) == (true, false)
+    check autoCompleteTrigger("  foo(ba", 8, 3) == (false, false)
+    check autoCompleteTrigger("x = 12", 6, 2) == (false, false)   # a number
+    check autoCompleteTrigger("x = 0xff", 8, 2) == (false, false)
+    check autoCompleteTrigger("foo ", 4, 2) == (false, false)      # punctuation / blank
+    check autoCompleteTrigger("foo(", 4, 2) == (false, false)
+    check autoCompleteTrigger("foo,", 4, 2) == (false, false)
+    check autoCompleteTrigger("", 0, 2) == (false, false)
+    check autoCompleteTrigger("abc", 99, 2) == (true, false)       # col clamped
+    check autoCompleteTrigger("abc", 0, 1) == (false, false)
+    check autoCompleteTrigger("ab", 2, 0) == (true, false)         # minChars at least 1
+

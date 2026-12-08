@@ -12,6 +12,11 @@
 ## the list and is given to the editor. A click in the list picks, a click
 ## elsewhere or losing the focus closes it (nimvcl).
 ##
+## A list opened by itself while typing (`autoMode`, auto-popup completion)
+## must not take the Enter of the line: Tab picks, but Enter picks only after
+## the user moved the choice (Up, Down, PageUp, PageDown); otherwise it closes
+## the list and the editor gets the Enter (a new line).
+##
 ## The hint is a tooltip popup (`pkTooltip`): no input, it stays until
 ## `hideTip`. The hover tip (`showMultiLineTip`: diagnostics, the language
 ## server's hover text) is the same tooltip with several lines, wrapped at
@@ -45,6 +50,8 @@ type
     accept: Accept
     popup: PopupWindow
     done: bool
+    auto: bool             ## opened by itself (`autoMode`)
+    navigated: bool        ## the user moved the choice
 
   TipPanel = ref object of Container
     text: string
@@ -132,10 +139,11 @@ method doKeyDown*(p: PickPanel, key: var Key, shift: ShiftState) =
   if key == keyEscape: return                       # nimvcl closes the popup
   if shift * {ssCtrl, ssAlt} == {}:
     if key in [keyUp, keyDown, keyPageUp, keyPageDown]:
+      p.navigated = true
       p.list.doKeyDown(key, shift)
       key = Key(0)
       return
-    if key == keyEnter or key == keyTab:
+    if key == keyTab or (key == keyEnter and (not p.auto or p.navigated)):
       key = Key(0)
       p.pick()
       return
@@ -175,10 +183,17 @@ proc textWidth(owner: Form, s: string): float32 =
     ctx.measureDevice(s, Control(owner).font)[0] / ctx.scale
   else: float32(s.len) * 8
 
+proc pickerAutoMode*(): bool =
+  ## The open list was opened by itself (`autoMode`).
+  isOpen() and current.auto
+
 proc showPicker*(owner: Form, code: CodeEdit, start: CodePos, items: seq[string],
-                 refilter: Refilter, accept: Accept): bool {.discardable.} =
+                 refilter: Refilter, accept: Accept,
+                 autoMode = false): bool {.discardable.} =
   ## Opens the list of `items` under `start`, the start of the word being
   ## completed (the caret is at its end or after). False when it cannot be shown.
+  ## With `autoMode` (opened by itself while typing) Enter picks only after
+  ## the choice was moved; otherwise it is the editor's.
   closePicker()
   if items.len == 0 or owner == nil or not owner.hasWindow or not owner.visible: return false
   let ih = rowHeight(owner)
@@ -196,7 +211,8 @@ proc showPicker*(owner: Form, code: CodeEdit, start: CodePos, items: seq[string]
   list.align = alClient
   list.setBounds(0, 0, w, h)
   list.itemIndex = 0
-  let panel = PickPanel(code: code, list: list, start: start, refilter: refilter, accept: accept)
+  let panel = PickPanel(code: code, list: list, start: start, refilter: refilter, accept: accept,
+                        auto: autoMode)
   panel.initContainer()
   panel.setBounds(0, 0, w, h)
   panel.insertControl list

@@ -76,6 +76,57 @@ func wordBefore*(line: string, col: int): Word =
     while q > 0 and isIdentByte(line[q - 1]): dec q
     result.qualifier = line[q ..< e]
 
+proc inCommentOrString*(src: string, line, col: int): bool =
+  ## The caret at `line`, `col` of `src` stands inside a comment (line, block
+  ## or doc comment) or a string literal (normal, raw, triple-quoted, also
+  ## one that goes on over several lines). Right after the closing quote of a
+  ## string or the `]#` of a block comment is outside. As `NimHighlighter` lexes.
+  if line < 0 or col < 0: return false
+  let h = newNimHighlighter()
+  var state: LexState = 0
+  var toks: seq[Token]
+  var ln = 0
+  var p = 0
+  while ln < line:                     # the state at the start of `line`
+    let e = src.find('\n', p)
+    if e < 0: return false             # no such line
+    toks.setLen 0
+    state = h.lexLine(src[p ..< e].strip(chars = {'\r'}, leading = false), state, toks)
+    p = e + 1
+    inc ln
+  var e = src.find('\n', p)
+  if e < 0: e = src.len
+  let text = src[p ..< e].strip(chars = {'\r'}, leading = false)
+  # the text before the caret and a blank: inside a comment or a string the
+  # blank belongs to it, after one it does not
+  let probe = text[0 ..< min(col, text.len)] & ' '
+  toks.setLen 0
+  discard h.lexLine(probe, state, toks)
+  let at = probe.high
+  for t in toks:
+    if at >= t.start and at < t.start + t.len:
+      return t.kind in {tkComment, tkDocComment, tkString}
+  false
+
+func autoCompleteTrigger*(line: string, col, minChars: int): tuple[trigger: bool, immediate: bool] =
+  ## Whether typing that left the caret at `col` of `line` opens the
+  ## completion list by itself: at once right after a `.` that follows an
+  ## identifier (`self.`, `Button1.`), after a pause when the identifier
+  ## before the caret has at least `minChars` characters (a number does not).
+  let c = clamp(col, 0, line.len)
+  if c == 0: return (false, false)
+  if line[c - 1] == '.':
+    var a = c - 1
+    while a > 0 and isIdentByte(line[a - 1]): dec a
+    if a < c - 1 and line[a] notin {'0'..'9'}:
+      return (true, true)
+    return (false, false)
+  var a = c
+  while a > 0 and isIdentByte(line[a - 1]): dec a
+  if c - a >= max(minChars, 1) and line[a] notin {'0'..'9'}:
+    return (true, false)
+  (false, false)
+
 func looseKey(s: string): string =
   ## `s` without case and underscores: what completion matches by, so `button`
   ## also offers `Button` (Delphi's completion ignores case too).
