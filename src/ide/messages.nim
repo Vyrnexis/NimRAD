@@ -107,6 +107,22 @@ proc parseLocation(line: string, file: var string, ln, col: var int,
     i = line.find('(', i + 1)
   false
 
+func stripAnsi*(s: string): string =
+  ## `s` without ANSI SGR escape sequences (`ESC[...m`), as colored compiler or
+  ## program output carries them.
+  if '\e' notin s: return s
+  result = newStringOfCap(s.len)
+  var i = 0
+  while i < s.len:
+    if s[i] == '\e' and i + 1 < s.len and s[i + 1] == '[':
+      var j = i + 2
+      while j < s.len and s[j] in {'0'..'9', ';'}: inc j
+      if j < s.len and s[j] == 'm':
+        i = j + 1
+        continue
+    result.add s[i]
+    inc i
+
 func isTraceFile(s: string): bool =
   ## The file of a traceback entry without a line number. With spaces in it, it
   ## must be an absolute path: other text may mention a `.nim` file too.
@@ -115,30 +131,34 @@ func isTraceFile(s: string): bool =
 
 proc parseLine*(line: string): Message =
   ## Parses one line on its own (no continuation or note handling).
+  let line = stripAnsi(line)
   var file, rest, text: string
   var ln, col: int
   var k: MessageKind
   if parseLocation(line, file, ln, col, rest):
     result = Message(file: file, line: ln, col: col)
-    if col == 0:
-      result.kind = mkInfo
-      result.isTrace = true
-      result.text = rest
-    elif rest.startsWith("template/generic instantiation"):
+    # a diagnostic with column 0 (or none) is still a diagnostic, not a frame
+    if rest.startsWith("template/generic instantiation"):
       result.kind = mkInfo
       result.text = rest
     elif splitKind(rest, k, text):
       result.kind = k
       result.text = text
+    elif col == 0:
+      result.kind = mkInfo
+      result.isTrace = true
+      result.text = rest.strip(trailing = false)   # Nim pads the proc column
     else:
       result.kind = mkInfo
       result.text = rest
   elif splitKind(line, k, text):
     result = Message(kind: k, text: text)
-  elif (let sp = line.rfind(' '); sp > 4 and sp < line.high and
-        line[0 ..< sp].isTraceFile):
-    # "file.nim proc": a traceback entry without a line number
-    result = Message(kind: mkInfo, file: line[0 ..< sp], text: line[sp + 1 .. ^1], isTrace: true)
+  elif (let t = line.strip(leading = false); let sp = t.rfind(' ');
+        sp > 4 and sp < t.high and t[0 ..< sp].strip(leading = false).isTraceFile):
+    # "file.nim proc": a traceback entry without a line number (the file column
+    # may be padded with spaces)
+    result = Message(kind: mkInfo, file: t[0 ..< sp].strip(leading = false),
+                     text: t[sp + 1 .. ^1], isTrace: true)
   else:
     result = Message(kind: mkInfo, text: line)
 
@@ -148,7 +168,7 @@ func isInstantiation(m: Message): bool =
 
 proc feed*(p: var MessageParser, line: string) =
   ## Adds one output line (without its newline).
-  let line = line.strip(leading = false, chars = {'\r', '\n'})
+  let line = stripAnsi(line).strip(leading = false, chars = {'\r', '\n'})
   if line.len == 0:
     if p.open: inc p.blanks      # a blank line may sit inside a long error text
     return
@@ -206,7 +226,7 @@ proc feedRuntime*(p: var RuntimeParser, line: string,
   ## ordinary output). `own` tells the files of the project; the unhandled
   ## exception is placed at the innermost frame in such a file (any frame when
   ## `own` is nil, none when no frame is in one).
-  let line = line.strip(leading = false, chars = {'\r', '\n'})
+  let line = stripAnsi(line).strip(leading = false, chars = {'\r', '\n'})
   if line.startsWith(TraceHeader):
     p.inTrace = true
     p.frames = @[]

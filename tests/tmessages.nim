@@ -164,4 +164,51 @@ suite "parser":
     got.add p.flush()
     check got.len == parseMessages(text).len
     check got[0].text == parseMessages(text)[0].text
+suite "v0.3.4 regressions":
+  proc feedAll(lines: seq[string], own: proc(f: string): bool = nil): seq[Message] =
+    var rp: RuntimeParser
+    for l in lines: result.add rp.feedRuntime(l, own)
+
+  test "C-H3: a diagnostic with column 0 or no column is not a traceback frame":
+    for l in ["/a/b.nim(10, 0) Error: boom", "/a/b.nim(10) Error: boom"]:
+      let m = parseLine(l)
+      check not m.isTrace
+      check m.kind == mkError and m.file == "/a/b.nim" and m.line == 10 and m.col == 0
+      check m.text == "boom"
+    let w = parseLine("/a/b.nim(4, 0) Warning: careful [User]")
+    check w.kind == mkWarning and not w.isTrace
+    let ms = parseMessages("/a/b.nim(10, 0) Error: boom\n")
+    check ms.len == 1 and ms[0].kind == mkError and ms[0].hasLocation
+    # a real frame with a line number is still one
+    let f = parseLine("/a/b.nim(12)            main")
+    check f.isTrace and f.line == 12 and f.text == "main"
+
+  test "C-H4: space-padded frames without a line number keep the traceback going":
+    let m = parseLine("system.nim               sysFatal")
+    check m.isTrace and m.file == "system.nim" and m.text == "sysFatal"
+    check parseLine("/home/me/my app/x.nim     doIt   ").isTrace
+    let ms = feedAll(@["Traceback (most recent call last)",
+                       "/p/app.nim(5)            app",
+                       "system.nim               sysFatal",
+                       "/p/app.nim(9)            later",
+                       "Error: unhandled exception: bad [ValueError]"])
+    check ms.len == 5
+    check ms[2].isTrace and ms[2].file == "system.nim"
+    check ms[4].kind == mkError and ms[4].file == "/p/app.nim" and ms[4].line == 9
+
+  test "C-H5: ANSI colors are ignored":
+    check stripAnsi("\e[1m\e[31mred\e[0m plain") == "red plain"
+    check stripAnsi("no escapes") == "no escapes"
+    let m = parseLine("\e[1m/a/b.nim(3, 11) \e[31mError: \e[0mundeclared identifier: 'y'")
+    check m.kind == mkError and m.file == "/a/b.nim" and m.line == 3 and m.col == 11
+    check m.text == "undeclared identifier: 'y'"
+    let ms = parseMessages("\e[36m/a/b.nim(1, 2) \e[33mWarning: \e[0mw\n\e[32mHint: \e[0mh\n")
+    check ms.len == 2 and ms[0].kind == mkWarning and ms[1].kind == mkHint
+    check "\e" notin ms[0].text
+    let rs = feedAll(@["\e[31mTraceback (most recent call last)\e[0m",
+                       "\e[1m/p/app.nim(5) app\e[0m",
+                       "\e[31mError: unhandled exception: bad [ValueError]\e[0m"])
+    check rs.len == 3 and rs[0].isTraceHead and rs[1].isTrace
+    check rs[2].kind == mkError and rs[2].line == 5 and rs[2].text == "unhandled exception: bad [ValueError]"
+
 removeDir dir
