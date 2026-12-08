@@ -22,7 +22,9 @@ proc refreshTree*(ide: IdeForm) =
   let ed = ide.activeEditor
   var flat: seq[(Component, int)]
   if ed != nil and ed.isForm: flat = ed.componentTree
-  var sig = ""
+  # the generation of the design: after a reload or rebase the components are
+  # new objects (the old ones are freed) even when names and classes match
+  var sig = if ed != nil and ed.isForm: $ed.designGen & "|" else: ""
   for (c, d) in flat: sig.add $d & ":" & c.name & ":" & classNameOfComp(c) & ";"
   if sig != ide.treeSig:
     ide.treeSig = sig

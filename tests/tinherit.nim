@@ -547,6 +547,73 @@ suite "an ancestor that is saved while its descendants are open":
     check said.anyIt("no longer" in it)
     d.save()
     check "Label1" notin nfm("unit2")
+    d.onMessage = hooked             # `said` does not outlive this test
+
+  test "after a rebase the Object Inspector edits the new designer (undoable)":
+    a.setOn("Button1", "caption", pvString("Six"))
+    discard ide.openUnit("unit2")                          # d is bound to the inspector
+    check ide.bound == d
+    let old = d.designer
+    ide.saveEditor(a)                                      # the ancestor: d is rebuilt
+    check d.designer != old
+    check ide.inspector.designer == d.designer
+    d.setOn("Button1", "left", pvFloat(250))
+    check Control(d.comp("Button1")).left == 250
+    check d.designer.canUndo and d.designModified
+    check d.undo()
+    check Control(d.comp("Button1")).left != 250
+    discard ide.openUnit("unit2")
+    ide.saveActive()
+    check not d.modified
+
+  test "the Object TreeView is rebuilt after a rebase, even with the same names":
+    a.setOn("Button1", "caption", pvString("Seven"))
+    discard ide.openUnit("unit2")
+    ide.refreshTree()
+    let gen = d.designGen
+    check ide.treeComps.len > 0
+    ide.saveEditor(a)                                      # same names and classes
+    check d.designGen > gen
+    ide.refreshTree()
+    let now = d.componentTree.mapIt(it[0])
+    check ide.treeComps.len == now.len
+    for c in ide.treeComps: check c in now                 # no freed component
+    let g2 = d.designGen
+    d.reloadFromDisk()
+    check d.designGen > g2
+    ide.refreshTree()
+    let now2 = d.componentTree.mapIt(it[0])
+    for c in ide.treeComps: check c in now2
+
+  test "a rebase that cannot build the form keeps the unsaved changes":
+    d.setOn("Button1", "left", pvFloat(260))
+    let pending = d.pendingDesign
+    check "left = 260" in pending
+    let good = nfm("unit1")
+    writeFile(root / "live" / "unit1.nfm", "object Form1: Form\n  object\n")
+    check not d.rebaseOnAncestor(pending)
+    check not d.hasDesigner and d.loadError.len > 0
+    check d.designModified and d.modified                  # still asks to be saved
+    check d.pendingDesign == pending                       # a retry gets them back
+    # the ancestor is fixed: the retry builds the form with the changes
+    writeFile(root / "live" / "unit1.nfm", good)
+    check d.rebaseOnAncestor(d.pendingDesign)
+    check d.hasDesigner and d.loadError == ""
+    check Control(d.comp("Button1")).left == 260
+    check d.designModified
+    # broken again: Save writes the kept changes and the form is clean
+    let pending2 = d.pendingDesign
+    writeFile(root / "live" / "unit1.nfm", "object Form1: Form\n  object\n")
+    check not d.rebaseOnAncestor(pending2)
+    check d.designModified
+    d.save()
+    check "left = 260" in nfm("unit2")
+    check not d.designModified and not d.modified
+    check d.pendingDesign == ""
+    writeFile(root / "live" / "unit1.nfm", good)
+    d.reloadFromDisk()
+    check d.hasDesigner and Control(d.comp("Button1")).left == 260
+    check not d.designModified           # (the imports may follow the fixed ancestor)
 
   test "no errors were reported":
     check errors.len == 0

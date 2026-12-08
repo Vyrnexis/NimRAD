@@ -53,6 +53,8 @@ type
     fHost: PropEditorHost          ## where the "..." editors find pictures (see `propHost`)
     fNfmEol: string
     fDesignDirty: bool
+    fPendingNfm: string            ## unsaved form changes kept when a rebase could not build the form
+    fDesignGen: int                ## bumped whenever the design surface is torn down or built
     fLastModified: bool
     fNames: Table[Component, string]
     fExtra: Component              ## selected through the tree, outside the designer
@@ -137,9 +139,15 @@ proc isInherited*(e: UnitEditor): bool =
   ## The unit's form inherits from another form of the project.
   e.fUnit.isForm and e.fUnit.ancestor.len > 0
 
-proc modified*(e: UnitEditor): bool = e.fDesignDirty or e.fCode.modified
-proc designModified*(e: UnitEditor): bool = e.fDesignDirty
+proc modified*(e: UnitEditor): bool =
+  e.fDesignDirty or e.fPendingNfm.len > 0 or e.fCode.modified
+proc designModified*(e: UnitEditor): bool = e.fDesignDirty or e.fPendingNfm.len > 0
   ## The form has unsaved changes (the code may have too, see `modified`).
+  ## Also true while the unsaved changes are only kept as text because the
+  ## form could not be built on a changed ancestor (see `rebaseOnAncestor`).
+proc designGen*(e: UnitEditor): int = e.fDesignGen
+  ## Changes every time the designed form is torn down or built again: the
+  ## components of an earlier generation are freed (see `refreshTree`).
 
 proc checkModified(e: UnitEditor) =
   let m = e.modified
@@ -459,6 +467,7 @@ proc buildDesign(e: UnitEditor, text: string, strict = true) =
   let opt = newNfmOptions(strict = strict)
   let form = loadNfm(text, nil, opt, e.project.nfmPathOf(e.fUnit))
   for w in opt.warnings: e.say w          # e.g. a picture that is not there
+  inc e.fDesignGen
   e.fBusy = true
   defer: e.fBusy = false
   let frame = newPanel(e.fScroll, "", 16, 16, 100, 100)
@@ -507,6 +516,7 @@ proc buildDesign(e: UnitEditor, text: string, strict = true) =
   e.syncNames()
 
 proc teardownDesign(e: UnitEditor) =
+  if e.fDesigner != nil or e.fForm != nil: inc e.fDesignGen
   if e.fDesigner != nil:
     e.fDesigner.detach()
     for t in e.tiles:
@@ -1077,7 +1087,7 @@ proc changedOnDisk*(e: UnitEditor): seq[string] =
   ## The names of the files `save` is about to write that were changed (or made)
   ## by someone else since this editor read or wrote them. A file that is gone is
   ## not a change: saving makes it again.
-  if e.fDesigner != nil and e.fDesignDirty:
+  if e.fDesigner != nil and e.fDesignDirty or e.fDesigner == nil and e.fPendingNfm.len > 0:
     let f = e.project.nfmPathOf(e.fUnit)
     let st = fileStamp(f)
     if st.len > 0 and st != e.fNfmStamp: result.add f.extractFilename
@@ -1147,11 +1157,16 @@ proc save*(e: UnitEditor) =
   ## `nimrad: imports` markers of the `.nim` follow the classes of the form
   ## (see `unitimports`).
   e.removeEmptyHandlers()
-  if e.fDesigner != nil and e.fDesignDirty:
-    let nfm = e.designNfm
+  # the unsaved form, or the changes kept when it could not be rebuilt
+  let nfm =
+    if e.fDesigner != nil and e.fDesignDirty: e.designNfm
+    elif e.fDesigner == nil: e.fPendingNfm
+    else: ""
+  if nfm.len > 0:
     writeFileAtomic(e.project.nfmPathOf(e.fUnit), nfm)
     e.fNfmStamp = fileStamp(e.project.nfmPathOf(e.fUnit))
     e.fDesignDirty = false
+    e.fPendingNfm = ""
     if e.fUnit.isForm:
       e.setCodeText(syncFromNfm(e.codeOf, nfm, e.nfmDir, e.project.importAll,
                                 e.project.userClassImports(e.unitName)))
@@ -1224,6 +1239,12 @@ proc rebuildDesign(e: UnitEditor, text: string, fromFile, tolerant: bool,
   let sel = e.selection
   if sel.len == 1: selName = sel[0].name
   let wasDesigner = e.designerVisible
+  # the Object Inspector edits through the designer: it must follow the new one
+  # (the old one is detached, its undo stack would swallow the edits)
+  let insp = e.fInsp
+  if insp != nil: e.unbindInspector()
+  defer:
+    if insp != nil: e.bindInspector(insp)
   e.teardownDesign()
   let madeScroll = e.ensureScroll()          # the form could not be loaded at first
   proc fail(ex: ref CatchableError) =
@@ -1264,6 +1285,7 @@ proc reloadFromDisk*(e: UnitEditor) =
     discard e.rebuildDesign("", true, false, dropped)
   e.syncLoadedImports()
   e.fDesignDirty = false
+  e.fPendingNfm = ""
   e.fExtra = nil
   e.refreshInspector()
   e.checkModified()
@@ -1272,7 +1294,10 @@ proc reloadFromDisk*(e: UnitEditor) =
 proc pendingDesign*(e: UnitEditor): string =
   ## The `.nfm` text of the form's unsaved changes ("" when there are none), as
   ## the difference from the ancestor file as it is on disk now.
-  if e.fDesigner != nil and e.fDesignDirty and e.fForm != nil: e.designNfm else: ""
+  ## When an earlier rebase could not build the form, the changes it kept.
+  if e.fDesigner != nil and e.fDesignDirty and e.fForm != nil: e.designNfm
+  elif e.fDesigner == nil and e.fPendingNfm.len > 0: e.fPendingNfm
+  else: ""
 
 proc rebaseOnAncestor*(e: UnitEditor, pending = ""): bool {.discardable.} =
   ## The ancestor's `.nfm` changed on disk: rebuilds the designed form on top of
@@ -1284,6 +1309,9 @@ proc rebaseOnAncestor*(e: UnitEditor, pending = ""): bool {.discardable.} =
   ## are laid over the new ancestor and stay unsaved. Without it the form is
   ## read from its file. An override of something the new ancestor no longer
   ## has is dropped, with a message, and the form is then marked modified.
+  ## When the form cannot be built at all, the unsaved changes are kept as
+  ## text (`pendingDesign` gives them back, `save` writes them) and the form
+  ## stays modified.
   if not e.fUnit.isForm or e.fUnit.nfmPath.len == 0 or e.fScroll == nil and e.loadError.len == 0:
     return false
   if pending.len == 0 and not fileExists(e.project.nfmPathOf(e.fUnit)): return false
@@ -1293,11 +1321,14 @@ proc rebaseOnAncestor*(e: UnitEditor, pending = ""): bool {.discardable.} =
   let built = e.rebuildDesign(text, false, true, dropped)
   let dirty = pending.len > 0 or dropped
   e.fDesignDirty = dirty and built
+  if built: e.fPendingNfm = ""
+  elif pending.len > 0: e.fPendingNfm = pending
   e.fExtra = nil
   if built and e.fDesignDirty:
     # the unsaved form, not the stale file, says which classes are used
     let nfm = e.designNfm
     if nfm.len > 0: e.syncImportsFrom(nfm)
+  elif e.fPendingNfm.len > 0: e.syncImportsFrom(e.fPendingNfm)
   else: e.syncLoadedImports()
   e.refreshInspector()
   e.checkModified()
