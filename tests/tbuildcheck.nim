@@ -177,4 +177,59 @@ suite "up to date":
     check current()
     removeFile dir / "build" / "junk2.txt"
 
+suite "v0.3.4 regressions (C-H6)":
+  test "a file time before 1970 or out of the nanosecond range is handled":
+    check build()
+    check current()
+    let f = dir / "data.txt"
+    let keep = getLastModificationTime(f)
+    let text = readFile f
+    setLastModificationTime(f, fromUnix(-86_400 * 365))     # 1969
+    check current()               # only the time changed: the hash still matches
+    check build()
+    check current()
+    setLastModificationTime(f, fromUnix(-11_644_473_600))    # the zero FILETIME (1601)
+    check current()               # no OverflowDefect; same content
+    check build()
+    check current()
+    writeFile f, text & "x"
+    setLastModificationTime(f, fromUnix(-11_644_473_600))
+    check not current()
+    writeFile f, text
+    setLastModificationTime(f, keep)
+    check build()
+    check current()
+
+  when not defined(windows):
+    test "changes inside a linked folder build again; link loops end":
+      let outside = root / "assets"
+      createDir outside
+      writeFile outside / "pic.txt", "a\n"
+      createSymlink(outside, dir / "assets")
+      createSymlink(dir, outside / "loop")              # back to the project
+      check build()
+      check current()
+      writeFile outside / "pic.txt", "b\n"
+      check not current()
+      check build()
+      check current()
+      removeFile dir / "assets"
+      removeFile outside / "loop"
+      check build()
+
+    test "an unreadable folder does not stop the build and is never up to date":
+      let locked = dir / "locked"
+      createDir locked
+      writeFile locked / "x.txt", "x"
+      setFilePermissions(locked, {})
+      defer:
+        setFilePermissions(locked, {fpUserRead, fpUserWrite, fpUserExec})
+        removeDir locked
+      var readable = true
+      try: (for _ in walkDir(locked, checkDir = true): discard)
+      except OSError: readable = false
+      if not readable:                                  # not root
+        check build()
+        check not current()
+
 removeDir root

@@ -35,7 +35,7 @@ import ./[project, fileio]
 
 const
   StampName* = "nimrad-build.json"
-  StampVersion = 1
+  StampVersion = 2             ## 2: `NoTime` is the unknown time (was -1)
   MaxProjectFiles = 4000       ## a larger folder is not tracked: always build
   MaxHashSize = 4_000_000'i64  ## bigger project files are compared by size and time only
   MaxHashTotal = 64_000_000'i64 ## so are the files after this many bytes were hashed (UI thread)
@@ -44,7 +44,8 @@ type
   FileStamp = object
     path: string
     size: int64
-    mtime: int64               ## nanoseconds since the epoch, -1 = unknown (compare by hash)
+    mtime: int64               ## nanoseconds since the epoch (negative before 1970),
+                               ## `NoTime` = unknown (compare by hash)
     hash: string               ## "" = none
 
   Snapshot* = object
@@ -55,11 +56,19 @@ type
     files: seq[FileStamp]
     tooMany: bool
 
-func nanos(t: Time): int64 = t.toUnix * 1_000_000_000'i64 + t.nanosecond.int64
+const NoTime = low(int64)      ## an unknown file time
+
+func nanos(t: Time): int64 =
+  ## `t` in nanoseconds since the epoch; `NoTime` when that does not fit an
+  ## int64 (before 1677 or after 2262, e.g. the zero FILETIME of 1601).
+  const lim = high(int64) div 1_000_000_000'i64 - 1
+  let s = t.toUnix
+  if s < -lim or s > lim: NoTime
+  else: s * 1_000_000_000'i64 + t.nanosecond.int64
 
 proc stampOf(path: string, hash = "", keepTime = true): FileStamp =
   ## Size and time of the file now (size -1: not readable).
-  result = FileStamp(path: path, size: -1, mtime: -1, hash: hash)
+  result = FileStamp(path: path, size: -1, mtime: NoTime, hash: hash)
   try:
     let fi = getFileInfo(path)
     result.size = fi.size
@@ -72,7 +81,7 @@ proc sameFile(f: FileStamp): bool =
   try: fi = getFileInfo(f.path)
   except OSError: return false
   if fi.kind notin {pcFile, pcLinkToFile}: return false
-  if fi.size == f.size and f.mtime >= 0 and nanos(fi.lastWriteTime) == f.mtime: return true
+  if fi.size == f.size and f.mtime != NoTime and nanos(fi.lastWriteTime) == f.mtime: return true
   if f.hash.len == 0: return false
   try: result = $secureHashFile(f.path) == f.hash
   except CatchableError: result = false
@@ -129,13 +138,22 @@ proc projectFiles(p: Project, args: seq[string], tooMany: var bool): seq[string]
       return
   let exe = p.exePath.normalizedPath
   let projFile = p.filePath.normalizedPath
-  # the walk does not enter hidden folders (.git), nimcache or the output folder
+  # the walk does not enter hidden folders (.git), nimcache or the output folder;
+  # it follows links to folders, each real folder once (a link may loop back).
+  # A folder that cannot be read raises OSError: nothing can be told then.
+  var visited: seq[string]
+  proc enter(dir: string): bool =
+    let real = try: expandFilename(dir) except OSError: dir.normalizedPath
+    if real in visited: return false
+    visited.add real
+    true
   proc walk(dir: string, tooMany: var bool): seq[string] =
-    for kind, f in walkDir(dir, skipSpecial = true):
+    for kind, f in walkDir(dir, checkDir = true, skipSpecial = true):
       case kind
-      of pcDir:
+      of pcDir, pcLinkToDir:
         let name = f.extractFilename
         if (name.len > 1 and name[0] == '.') or f.normalizedPath in skip: continue
+        if not enter(f): continue
         result.add walk(f, tooMany)
       of pcFile, pcLinkToFile:
         # the `.nimproj` is not an input: what in it matters is in the arguments
@@ -147,6 +165,7 @@ proc projectFiles(p: Project, args: seq[string], tooMany: var bool): seq[string]
       if tooMany or result.len > MaxProjectFiles:
         tooMany = true
         return
+  discard enter(pDir)
   result = walk(pDir, tooMany)
 
 func toJson(f: FileStamp): JsonNode =
@@ -169,16 +188,19 @@ proc takeSnapshot*(p: Project, args: seq[string], nimExe: string): Snapshot =
       margin = getLastModificationTime(sp) - initDuration(seconds = 2)
       for f in parseFile(sp)["files"]:
         let st = f.fileStamp
-        if st.hash.len > 0 and st.mtime >= 0: prev[st.path] = st
+        if st.hash.len > 0 and st.mtime != NoTime: prev[st.path] = st
   except CatchableError: prev.clear()
   var hashed = 0'i64
-  for f in p.projectFiles(args, result.tooMany):
+  var files: seq[string]
+  try: files = p.projectFiles(args, result.tooMany)
+  except OSError: result.tooMany = true       # an unreadable folder: always build
+  for f in files:
     var st = stampOf(f)
     try:
       if st.size >= 0 and st.size <= MaxHashSize:
         let old = prev.getOrDefault(f)
-        if old.hash.len > 0 and old.size == st.size and old.mtime == st.mtime and
-           st.mtime < nanos(margin):
+        if old.hash.len > 0 and old.size == st.size and st.mtime != NoTime and
+           old.mtime == st.mtime and nanos(margin) != NoTime and st.mtime < nanos(margin):
           st.hash = old.hash
         elif hashed + st.size <= MaxHashTotal:
           st.hash = $secureHashFile(f)
@@ -213,10 +235,10 @@ proc recordBuild*(p: Project, snap: Snapshot): bool {.discardable.} =
         if $secureHashFile(path) != st.hash: return false
         verified += st.size
       else:
-        st.mtime = -1                                       # not verified: the hash decides later
+        st.mtime = NoTime                                   # not verified: the hash decides later
       try:
         if getLastModificationTime(path) >= snap.started - initDuration(seconds = 1):
-          st.mtime = -1                                     # maybe changed since: use the hash
+          st.mtime = NoTime                                 # maybe changed since: use the hash
       except OSError: return false
       deps.add toJson(st)
     var files = newJArray()
