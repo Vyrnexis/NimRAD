@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.3.4 - 2026-12-08
+
+Requires nimvcl 0.5.1 (`>= 0.5.1`).
+
+- Aligned saved window coordinates with nimvcl 0.5.1 display scaling and refreshed the symbol index.
+- Process & builder stability: fixed POSIX low-fd (`0..2`) collision in `posix_spawn`, fixed the `SIGKILL` escalator PID/PGID reuse race and exit flush, added `shutdownBuilder()` to join worker threads cleanly before `Application.shutdown()`, prevented pipe deadlocks on early `readSome` errors, configured `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` on Windows, bounded line scanning and stop-path backpressure, and fixed the compile-cancellation race.
+- Designer & inheritance: rebind the Object Inspector and bump `UnitEditor.designGen` for the Object TreeView after `rebuildDesign`, and preserve unsaved form changes when `rebaseOnAncestor` fails.
+- Project & imports: roll back unit renames completely when `.nimproj` fails to save, fix `addUserImport` with multi-line bracket imports, and scope `import nimvcl` checks in `importsModule` to `nimvcl/*` modules.
+- Messages & build checks: strip ANSI SGR codes, fix column-0 compiler diagnostics and space-padded lineless traceback frames, guard `buildcheck` timestamp overflow (bumping `StampVersion` to 2), handle unreadable directories, and follow symlinked subdirectories with cycle detection.
+- Editor & utilities: keep exact matches in code completion and cache the candidate pool while narrowing, fix bookmark tracking on multi-line inserts at column 0 and pre-shift undo recovery, harden `findinfiles` (unreadable dirs, symlinks with cycle guard, streaming matches), and back up corrupt `settings.json` before falling back to defaults.
+
 ## 0.3.3 - 2026-12-01
 
 Requires nimvcl 0.5.0 (`>= 0.5.0`).

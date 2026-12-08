@@ -21,8 +21,8 @@ runtime. (NimRAD was called nimvcl-ide before 0.2.0; see
 <img src="docs/images/ide-dark.png" width="32%" alt="The dark theme">
 </p>
 
-**Status:** version 0.3.3, built on nimvcl 0.5.0 (`nimrad.nimble` requires
-`>= 0.5.0`). Linux is the supported platform; Windows and macOS are
+**Status:** version 0.3.4, built on nimvcl 0.5.1 (`nimrad.nimble` requires
+`>= 0.5.1`). Linux is the supported platform; Windows and macOS are
 experimental. New to it? Start with the [tutorial](docs/tutorial.md); the
 [user guide](docs/user-guide.md) covers the rest. Source:
 <https://github.com/Vyrnexis/NimRAD>.
