@@ -4,11 +4,17 @@
 ## feeds them from the active editor, the form's components and the settings.
 ##
 ## Without a form (or in a plain unit) the component names are simply missing.
+##
+## With the language server ready (`lspcmds`), Complete Code shows the local
+## candidates at once and adds the server's when they come (the list is
+## updated in place), and Search > Go to Definition asks it where the
+## identifier at the caret is declared.
 
-import std/[strutils, sequtils]
+import std/[os, strutils, sequtils]
 import nimvcl
 import nimvcl/dsl/props
-import ./[ideconfig, nimsource, uniteditor, ideform, codeinsight, codepicker]
+import ./[ideconfig, nimsource, uniteditor, ideform, ideeditors, codeinsight, codepicker,
+          lspproto, lspcmds]
 
 proc activeCode(ide: IdeForm): UnitEditor =
   ## The active editor when its code view is showing.
@@ -54,7 +60,7 @@ proc completeCode*(ide: IdeForm): bool {.discardable.} =
   let start: CodePos = (pos.line, w.start)
   let src = withoutRange(c, start, pos)        # the word being typed is not a name of the unit
   let infos = componentInfos(ed, w.qualifier)
-  let pool = candidatePool(src, w, infos)       # built once; typing only re-ranks it
+  var pool = candidatePool(src, w, infos)       # built once; typing only re-ranks it
   var cands = rank(pool, w.prefix)
   if cands.len == 0:
     ide.say "No code completion for '" & w.prefix & "'"
@@ -62,13 +68,63 @@ proc completeCode*(ide: IdeForm): bool {.discardable.} =
   if cands.len == 1 and cands[0].text != w.prefix:
     c.replaceRange(start, pos, cands[0].text)
     return true
-  discard showPicker(ide, c, start, cands.map(rowOf),
+  let shown = showPicker(ide, c, start, cands.map(rowOf),
     refilter = proc(prefix: string): seq[string] =
       cands = rank(pool, prefix)
       cands.map(rowOf),
     accept = proc(row: int, a, b: CodePos) =
       if row in 0 ..< cands.len: c.replaceRange(a, b, cands[row].text))
+  if shown and lspReady():
+    # the server's names join the list when they come, if it is still this list
+    let serial = pickerSerial()
+    ide.lspSyncEditorNow(ed)
+    lspRequestCompletion(lspFileOf(ed), pos.line, utf8ColToUtf16(c.lineAt(pos.line), pos.col),
+      proc(items: seq[LspCompletion]) =
+        if items.len == 0 or not codepicker.isOpen() or pickerSerial() != serial or
+           ide.activeEditor != ed: return
+        var extra: seq[Candidate]
+        for it in items:
+          let t = if it.label.len > 0: it.label else: it.insertText
+          extra.add Candidate(text: t, kind: ckLsp, detail: it.detail)
+        pool = mergeLspCandidates(pool, extra)
+        let cp = c.caretPos
+        if cp.line != start.line or cp.col < start.col: return
+        let l = c.lineAt(cp.line)
+        cands = rank(pool, l[min(start.col, l.len) ..< min(cp.col, l.len)])
+        updateRows(cands.map(rowOf)))
   true
+
+proc jumpToLocation(ide: IdeForm, loc: LspLocation) =
+  ## Opens the unit of `loc` with the caret there; a place outside the
+  ## project is only named in the status bar.
+  let file = normalizedPath(loc.file)
+  let name = ide.unitOfFile(file)
+  let ed = if name.len > 0: ide.openUnit(name) else: nil
+  if ed == nil:
+    ide.say "Declared in " & file & " line " & $(loc.line + 1)
+    return
+  let text = if loc.line >= 0 and loc.line < ed.code.lineCount: ed.code.lineAt(loc.line) else: ""
+  ed.gotoLine(loc.line + 1, utf16ColToUtf8(text, loc.col) + 1)
+  ide.activeControl = ed.code
+
+proc gotoDefinition*(ide: IdeForm): bool {.discardable.} =
+  ## Search > Go to Definition: asks the language server where the identifier
+  ## at the caret is declared and jumps there when it answers. False (and said)
+  ## when there is no code view or the server is not ready.
+  let ed = ide.activeCode
+  if ed == nil: return false
+  if not lspReady():
+    ide.say "Language server is not ready"
+    return false
+  ide.lspSyncEditorNow(ed)
+  let c = ed.code
+  let pos = c.caretPos
+  result = lspRequestDefinition(lspFileOf(ed), pos.line,
+    utf8ColToUtf16(c.lineAt(pos.line), pos.col),
+    proc(locs: seq[LspLocation]) =
+      if locs.len == 0: ide.say "No declaration found"
+      else: ide.jumpToLocation(locs[0]))
+  if result: ide.say "Looking for the declaration..."
 
 proc userTemplates(ide: IdeForm): seq[CodeTemplate] =
   mergeTemplates(ide.settings.codeTemplates.mapIt(

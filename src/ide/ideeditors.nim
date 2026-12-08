@@ -7,7 +7,8 @@ import nimvcl/controls/inspector
 import std/[os, strutils, algorithm]
 import nimvcl/dsl/[props, props_std]
 import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
-          projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker]
+          projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker,
+          lspcmds]
 
 
 # object tree -----------------------------------------------------------
@@ -319,7 +320,7 @@ proc refreshActions*(ide: IdeForm) =
   a[aRevertProp].enabled = designer and ide.canRevertProperty      # the Inspector's selected row differs
   a[aRevertComponent].enabled = designer and ide.canRevertComponent
   for id in [aFind, aReplace, aFindNext, aGotoLine]: a[id].enabled = ed != nil
-  for id in [aCodeComplete, aCodeTemplate, aParamHints]: a[id].enabled = ed != nil and not designer
+  for id in [aCodeComplete, aCodeTemplate, aParamHints, aGotoDef]: a[id].enabled = ed != nil and not designer
   a[aFindUnit].enabled = ed != nil
   a[aFindInFiles].enabled = hasProject
   for i in 0 ..< BookmarkSlots:
@@ -442,6 +443,7 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
     (true, nfm, o.code.text)
   ed.code.onCaretMove = proc(s: Control, line, col: int) =
     ide.updateStatus()
+    ide.lspShowLineDiag(ed)
     if tipOpen() and (line >= ed.code.lineCount or callAt(ed.code.lineAt(line), col).name != tipKey()):
       hideTip()                  # the caret left the call the parameter hint is about
 
@@ -475,6 +477,7 @@ proc openUnit*(ide: IdeForm, unitName: string): UnitEditor =
   ide.sheets.add sheet
   ide.hookEditor ed
   ide.applyEditorOptions ed
+  ide.lspOpenEditor ed
   ide.pages.activePage = sheet
   ide.bindActive()
   ide.say "Opened " & unitName
@@ -509,6 +512,7 @@ proc saveEditor*(ide: IdeForm, ed: UnitEditor) =
         pending.add k.pendingDesign()
   ed.save()
   ide.todoDirty = true
+  ide.lspNotifySaved ed
   for i, k in kids: k.rebaseOnAncestor(pending[i])
 
 proc trySave*(ide: IdeForm, ed: UnitEditor): bool =
@@ -563,6 +567,7 @@ proc closeEditor*(ide: IdeForm, ed: UnitEditor): bool =
     ide.bound = nil
   let keep = if ide.activeIndex == i: nil else: ide.activeEditor  # a background tab stays active
   let sheet = ide.sheets[i]
+  ide.lspCloseEditor ed
   ide.editors.delete i
   ide.sheets.delete i
   ed.dispose()

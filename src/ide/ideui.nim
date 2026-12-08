@@ -122,6 +122,7 @@ proc connectActions*(ide: IdeForm) =
   on aFindNext: ide.findNext()
   on aFindInFiles: ide.findInFilesCommand()
   on aGotoLine: ide.gotoLineDialog()
+  on aGotoDef: ide.gotoDefinition()
   on aViewProjectMgr: ide.toggleDockPanel(ide.pnlProject)
   on aViewInspector: ide.toggleDockPanel(ide.pnlInspector)
   on aViewTree: ide.toggleDockPanel(ide.pnlTree)
@@ -215,6 +216,7 @@ proc buildMenu*(ide: IdeForm) =
   for id in [aFind, aReplace, aFindNext, aFindInFiles]: search.addAct a[id]
   search.addSeparator()
   search.addAct a[aGotoLine]
+  search.addAct a[aGotoDef]
   search.addAct a[aFindUnit]
   search.addAct a[aQuickFix]
   search.addSeparator()

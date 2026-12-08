@@ -15,7 +15,7 @@
 ## The hint is a tooltip popup (`pkTooltip`): no input, it stays until
 ## `hideTip`.
 
-import std/[strutils, sequtils]
+import std/sequtils
 import nimvcl
 import nimvcl/core/popup
 import ./nimsource
@@ -45,12 +45,18 @@ type
 
 var
   current: PickPanel
+  serial: int                ## counts the lists shown (`pickerSerial`)
   tip: PopupWindow
   tipOf: string              ## what the hint is about (`codecmds` closes it when the caret leaves it)
 
 # ------------------------------------------------------------------- the list
 
 proc isOpen*(): bool = current != nil and not current.done
+
+proc pickerSerial*(): int =
+  ## Changes with every list shown: an asynchronous reply checks that the
+  ## list it was asked for is still the open one.
+  serial
 
 proc pickerRows*(): seq[string] =
   ## The rows shown now (for tests).
@@ -191,6 +197,7 @@ proc showPicker*(owner: Form, code: CodeEdit, start: CodePos, items: seq[string]
   let pt = code.pointOfPos(start)
   let anchor = code.clientToForm(rectF(pt.x, pt.y, 1, code.rowHeight))
   current = panel
+  inc serial
   try:
     panel.popup = showPopup(owner, panel, anchor, plBelow, pkMenu)
   except CatchableError:
