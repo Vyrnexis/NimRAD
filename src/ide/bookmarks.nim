@@ -4,12 +4,15 @@
 ##
 ## nimvcl's markers are the truth: they follow their line when lines are
 ## inserted or removed, are dropped with a deleted line, are carried by
-## Alt+Up/Down and come back with an undo. The slots follow them. A change
-## listener on the model first moves the slots by the same rule as the markers
-## (first line, old count, new count); `reconcile` then compares them with
-## `markerLines`: a slot whose marker is not where the slot is takes the
-## unclaimed marker on a neighbouring line (a moved line), else it is dropped
-## and remembered in `lost`, so that the marker an undo puts back gets its slot
+## Alt+Up/Down and come back with an undo. The slots follow them. Before each
+## edit of the text the slots move by the same rule as the markers (nimvcl's
+## `markersSplice`: an Enter or a multi-line insert at the start of a line
+## pushes the line down, a deleted or joined line is dropped); a change that is
+## not an edit (a load) moves them like `markersChanged`. `reconcile` then
+## compares them with `markerLines`: a slot whose marker is not where the slot
+## is takes the unclaimed marker on a neighbouring line, else it is dropped.
+## A dropped slot remembers the line it had before the edit in `lost`, which
+## is where the undo of that edit puts its marker back, so the slot gets it
 ## again. A slot never stays on a line without a marker.
 
 import nimvcl
@@ -17,16 +20,71 @@ import nimvcl
 const BookmarkSlots* = 10
 
 type
+  LinesMove = tuple[active: bool, first, last, nbFirst, nbLast: int, up: bool]
+
   Bookmarks* = ref object
     code: CodeEdit
     lines: array[BookmarkSlots, int]     ## -1: the slot is free
     lost: array[BookmarkSlots, int]      ## where a dropped slot was, -1 none
+    spliced: bool                        ## the slots were moved by `splice`
+    move: LinesMove                      ## an Alt+Up/Down about to happen
 
 func shifted(l, first, oldN, newN: int): int =
-  ## The rule of nimvcl's `markersChanged`.
+  ## The rule of nimvcl's `markersChanged` (a change that is not an edit).
   if l >= first + oldN: l + newN - oldN
   elif l >= first + newN: first + max(newN, 1) - 1
   else: l
+
+func movedLine(l: int, mv: LinesMove): int =
+  ## Where Alt+Up/Down takes line `l`.
+  let blk = mv.last - mv.first + 1
+  let nb = mv.nbLast - mv.nbFirst + 1
+  if l in mv.first .. mv.last: l + (if mv.up: -nb else: nb)
+  elif l in mv.nbFirst .. mv.nbLast: l + (if mv.up: blk else: -blk)
+  else: l
+
+func splicedLine*(l: int, a, b: CodePos, repl: string): int =
+  ## Where the text between `a` and `b` being replaced by `repl` takes line
+  ## `l`, -1 when the line goes away: the rule of nimvcl's `markersSplice` and
+  ## `spliceMarkerLine`.
+  var k = 0
+  for c in repl:
+    if c == '\n': inc k
+  let span = b.line - a.line
+  if l < a.line: return l
+  if l > b.line: return l + k - span
+  let i = l - a.line
+  let r =
+    if span == 0:
+      # Enter (or several lines) at the start of a line push the line down
+      if k > 0 and a == b and a.col == 0 and repl.len > 0 and repl[^1] == '\n': k else: 0
+    elif k == 0:
+      if a.col == 0 and b.col == 0 and repl.len == 0:   # whole lines deleted
+        (if i == span: 0 else: -1)
+      else: (if i == 0: 0 else: -1)                     # joined into the first line
+    elif i == span: (if k >= span: k else: -1)
+    else: (if i <= k: i else: -1)
+  if r < 0: -1 else: a.line + r
+
+proc splice(b: Bookmarks, a, z: CodePos, repl: string) =
+  ## Before an edit of the text: the slots move with their lines.
+  b.spliced = true
+  let mv = b.move
+  b.move.active = false
+  var k = 0
+  for c in repl:
+    if c == '\n': inc k
+  let isMove = mv.active and a.col == 0 and k == z.line - a.line and
+               a.line == (if mv.up: mv.nbFirst else: mv.first)
+  for i in 0 ..< BookmarkSlots:
+    let l = b.lines[i]
+    if l < 0: continue
+    if isMove and l in a.line .. z.line:
+      b.lines[i] = movedLine(l, mv)
+    else:
+      let n = splicedLine(l, a, z, repl)
+      b.lines[i] = n
+      if n < 0: b.lost[i] = l          # the line before the edit: where an undo puts it back
 
 proc reconcile(b: Bookmarks) =
   let marks = b.code.markerLines(MarkerKind.mkBookmark)
@@ -56,21 +114,19 @@ proc newBookmarks*(code: CodeEdit): Bookmarks =
     b.lines[i] = -1
     b.lost[i] = -1
   code.onLinesMove = proc(e: CodeEdit, first, last, nbFirst, nbLast: int, up: bool) =
-    ## Alt+Up/Down: the slots swap with their lines (before the markers do, so
-    ## that `reconcile` finds them in place).
-    let blk = last - first + 1
-    let nb = nbLast - nbFirst + 1
-    proc moved(l: int): int =
-      if l in first .. last: l + (if up: -nb else: nb)
-      elif l in nbFirst .. nbLast: l + (if up: blk else: -blk)
-      else: l
-    for i in 0 ..< BookmarkSlots:
-      if b.lines[i] >= 0: b.lines[i] = moved(b.lines[i])
-      if b.lost[i] >= 0: b.lost[i] = moved(b.lost[i])
+    ## Alt+Up/Down: the slots go with their lines when the edit comes.
+    b.move = (true, first, last, nbFirst, nbLast, up)
+  let inner = code.model.onSplice        # the editor's own markers keep moving
+  code.model.onSplice = proc(a, z: CodePos, repl: string) =
+    b.splice(a, z, repl)
+    if inner != nil: inner(a, z, repl)
   discard code.model.addChangeListener(proc(first, oldN, newN: int) =
-    for i in 0 ..< BookmarkSlots:
-      if b.lines[i] >= 0: b.lines[i] = shifted(b.lines[i], first, oldN, newN)
-      if b.lost[i] >= 0: b.lost[i] = shifted(b.lost[i], first, oldN, newN)
+    if b.spliced:
+      b.spliced = false
+    else:                                # a load: no undo brings markers back
+      for i in 0 ..< BookmarkSlots:
+        if b.lines[i] >= 0: b.lines[i] = shifted(b.lines[i], first, oldN, newN)
+        b.lost[i] = -1
     b.reconcile())
   b
 
