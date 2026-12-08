@@ -122,48 +122,56 @@ proc nimvclSymbols*(): seq[string] =
   symbolNames
 
 proc rank*(cands: seq[Candidate], prefix: string): seq[Candidate] =
-  ## The candidates that match `prefix`, kind first, then the shorter name, then
-  ## alphabetical; a name that is the same identifier as an earlier one, or as
-  ## the prefix itself, is left out.
+  ## The candidates that match `prefix`: one that is the same identifier as the
+  ## prefix first (so `Button1` stays offered next to `Button10`), then by kind,
+  ## then the shorter name, then alphabetical; a name that is the same
+  ## identifier as an earlier one is left out.
+  let loose = prefix.looseKey
+  let exactKey = if prefix.len > 0: prefix.styleKey else: ""
   var seen = initHashSet[string]()
-  if prefix.len > 0: seen.incl prefix.styleKey
   var keep: seq[Candidate]
   for c in cands:
-    if c.text.len == 0 or not c.text.startsWithStyle(prefix): continue
+    if c.text.len == 0 or not c.text.looseKey.startsWith(loose): continue
     let k = c.text.styleKey
     if k in seen: continue
     seen.incl k
     keep.add c
   keep.sort(proc(a, b: Candidate): int =
-    result = cmp(ord(a.kind), ord(b.kind))
+    if exactKey.len > 0:               # the word as typed is a name: it comes first
+      result = cmp(a.text.styleKey != exactKey, b.text.styleKey != exactKey)
+    if result == 0: result = cmp(ord(a.kind), ord(b.kind))
     if result == 0:                    # the prefix as typed (case included) first
       result = cmp(not a.text.startsWith(prefix), not b.text.startsWith(prefix))
     if result == 0: result = cmp(a.text.len, b.text.len)
     if result == 0: result = cmp(a.text, b.text))
   result = if keep.len > MaxCandidates: keep[0 ..< MaxCandidates] else: keep
 
-proc candidatesFor*(src: string, w: Word, comps: seq[ComponentInfo]): seq[Candidate] =
-  ## The ranked candidates for the word at the caret.
-  var all: seq[Candidate]
+proc candidatePool*(src: string, w: Word, comps: seq[ComponentInfo]): seq[Candidate] =
+  ## Every candidate for the word at the caret, whatever its prefix, unranked.
+  ## It depends on what stands before the word (a qualifier or not) but not on
+  ## the prefix, so a popup builds it once and `rank`s it while typing.
   var member = false
   if w.dotted and w.qualifier.len > 0:
     for c in comps:
       let isSelf = w.qualifier == "self" and c.isForm
       if isSelf or (not c.isForm and c.name.sameIdent(w.qualifier)):
         member = true
-        for (n, d) in c.members: all.add Candidate(text: n, kind: ckMember, detail: d)
+        for (n, d) in c.members: result.add Candidate(text: n, kind: ckMember, detail: d)
         if isSelf:
           for o in comps:
-            if not o.isForm: all.add Candidate(text: o.name, kind: ckComponent)
+            if not o.isForm: result.add Candidate(text: o.name, kind: ckComponent)
         break
   if not member:
-    for n in unitIdents(src): all.add Candidate(text: n, kind: ckUnit)
+    for n in unitIdents(src): result.add Candidate(text: n, kind: ckUnit)
     if not w.dotted:
-      for c in comps: all.add Candidate(text: c.name, kind: ckComponent)
-    for n in nimvclSymbols(): all.add Candidate(text: n, kind: ckSymbol)
+      for c in comps: result.add Candidate(text: c.name, kind: ckComponent)
+    for n in nimvclSymbols(): result.add Candidate(text: n, kind: ckSymbol)
     if not w.dotted:
-      for k in NimKeywords: all.add Candidate(text: k, kind: ckKeyword)
-  rank(all, w.prefix)
+      for k in NimKeywords: result.add Candidate(text: k, kind: ckKeyword)
+
+proc candidatesFor*(src: string, w: Word, comps: seq[ComponentInfo]): seq[Candidate] =
+  ## The ranked candidates for the word at the caret.
+  rank(candidatePool(src, w, comps), w.prefix)
 
 # --------------------------------------------------------------- templates
 

@@ -43,8 +43,8 @@ proc rowOf(c: Candidate): string =
   if c.detail.len > 0: c.text & "   " & c.detail else: c.text
 
 proc completeCode*(ide: IdeForm): bool {.discardable.} =
-  ## Ctrl+Space: the candidates for the word before the caret. One candidate is
-  ## inserted at once, several are listed (narrowed while typing; Enter or Tab
+  ## Ctrl+Space: the candidates for the word before the caret. One candidate
+  ## other than the word itself is inserted at once, otherwise they are listed (narrowed while typing; Enter or Tab
   ## picks). False when there is nothing to offer.
   let ed = ide.activeCode
   if ed == nil: return false
@@ -54,18 +54,17 @@ proc completeCode*(ide: IdeForm): bool {.discardable.} =
   let start: CodePos = (pos.line, w.start)
   let src = withoutRange(c, start, pos)        # the word being typed is not a name of the unit
   let infos = componentInfos(ed, w.qualifier)
-  var cands = candidatesFor(src, w, infos)
+  let pool = candidatePool(src, w, infos)       # built once; typing only re-ranks it
+  var cands = rank(pool, w.prefix)
   if cands.len == 0:
     ide.say "No code completion for '" & w.prefix & "'"
     return false
-  if cands.len == 1:
+  if cands.len == 1 and cands[0].text != w.prefix:
     c.replaceRange(start, pos, cands[0].text)
     return true
   discard showPicker(ide, c, start, cands.map(rowOf),
     refilter = proc(prefix: string): seq[string] =
-      var w2 = w
-      w2.prefix = prefix
-      cands = candidatesFor(src, w2, infos)
+      cands = rank(pool, prefix)
       cands.map(rowOf),
     accept = proc(row: int, a, b: CodePos) =
       if row in 0 ..< cands.len: c.replaceRange(a, b, cands[row].text))

@@ -38,11 +38,12 @@ suite "candidates":
   test "plain word: unit identifiers, components, symbols, keywords; best kind first":
     let src = "proc doWork() =\n  discard\n# dowork in a comment\nlet doneFlag = \"dosomething\"\n"
     let c = candidatesFor(src, wordBefore("do", 2), comps)
-    check c.texts[0 .. 1] == @["doWork", "doneFlag"] or c.texts[0 .. 1] == @["doneFlag", "doWork"]
+    check c.texts[0] == "do"                # the prefix itself (a keyword) first
+    check c.texts[1 .. 2] == @["doWork", "doneFlag"] or c.texts[1 .. 2] == @["doneFlag", "doWork"]
     check "dosomething" notin c.texts
-    check "do" notin c.texts                # the prefix itself
     check c.allIt(it.text.toLowerAscii.startsWith("do"))
-    check c.mapIt(ord(it.kind)).isSorted(system.cmp[int])
+    let rest = c.filterIt(it.text != "do")   # the keyword `do` is the prefix itself, first
+    check rest.mapIt(ord(it.kind)).isSorted(system.cmp[int])
     let k = candidatesFor("", wordBefore("whi", 3), comps)
     check "while" in k.texts and k[0].kind in {ckSymbol, ckKeyword}
 
@@ -56,6 +57,23 @@ suite "candidates":
   test "an identifier is offered once, the shorter first":
     let src = "let foo_bar = 1\nlet fooBar = 2\nlet foobarbaz = 3\n"
     check candidatesFor(src, wordBefore("foo", 3), @[]).texts[0 .. 1] == @["foo_bar", "foobarbaz"]
+
+  test "a name that is the whole word is kept and comes first":
+    let src = "let Button10 = 1\n"
+    let c = candidatesFor(src, wordBefore("Button1", 7), comps)
+    check c.texts[0] == "Button1" and "Button10" in c.texts
+    let k = candidatesFor("", wordBefore("button_1", 8), comps)   # same identifier, other spelling
+    check k.texts[0] == "Button1"
+    check candidatesFor("", wordBefore("Label1", 6), comps).texts == @["Label1"]
+
+  test "the pool is built once and ranked by any prefix":
+    let src = "proc doWork() =\n  discard\nlet doneFlag = 1\n"
+    let pool = candidatePool(src, wordBefore("d", 1), comps)
+    for p in ["d", "do", "doW", "done", "zzqx", ""]:
+      check rank(pool, p) == candidatesFor(src, wordBefore(p, p.len), comps)
+    let m = candidatePool("", wordBefore("Button1.", 8), comps)
+    check rank(m, "on").texts == @["onClick"]
+    check rank(m, "w").texts == @["width"]
 
   test "nothing matches":
     check candidatesFor("let a = 1", wordBefore("zzqx", 4), comps).len == 0
