@@ -21,10 +21,6 @@ type
     line*: int             ## 1-based
     exported*: bool
 
-const ProcWords = ["proc", "func", "method", "iterator", "template", "macro", "converter"]
-
-func isIdentCh(c: char): bool = c in IdentChars or ord(c) >= 0x80
-
 func nameAt(s: string, i: int): (string, int) =
   ## The identifier (or backticked operator name) at `i` and the index after it.
   var j = i
@@ -33,7 +29,7 @@ func nameAt(s: string, i: int): (string, int) =
     while j < s.len and s[j] != '`': inc j
     if j < s.len: inc j
     return (s[i ..< j].strip(chars = {'`'}), j)
-  while j < s.len and isIdentCh(s[j]): inc j
+  while j < s.len and isIdentByte(s[j]): inc j
   (s[i ..< j], j)
 
 func wordAt(s: string, w: string): bool =
@@ -51,7 +47,7 @@ func declNames(s: string, kind: OutlineKind, detail: string, line: int): seq[Out
   var i = 0
   while i < s.len:
     while i < s.len and s[i] in {' ', '\t'}: inc i
-    if i >= s.len or not (isIdentCh(s[i]) or s[i] == '`'): return
+    if i >= s.len or not (isIdentByte(s[i]) or s[i] == '`'): return
     let (name, e) = nameAt(s, i)
     if name.len == 0: return
     var j = e
@@ -84,7 +80,7 @@ proc outlineOf*(src: string): seq[OutlineItem] =
       section = ""
       indent = -1
       var handled = false
-      for w in ProcWords:
+      for w in RoutineWords:
         if l.wordAt(w):
           var p = w.len
           while p < l.len and l[p] in {' ', '\t'}: inc p

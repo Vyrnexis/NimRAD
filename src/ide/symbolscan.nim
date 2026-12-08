@@ -17,7 +17,7 @@
 ## symbols that no other module declares.
 
 import std/[strutils, algorithm, os, sets, sequtils]
-import ./fileio
+import ./[fileio, nimsource]
 
 const
   SecondaryModules* = ["nimvcl/dsl/props", "nimvcl/dsl/props_std",
@@ -25,16 +25,7 @@ const
                        "nimvcl/controls/designsurface", "nimvcl/platform/dialogs"]
   SkippedModules* = ["nimvcl", "nimvcl/prelude"]    ## only re-export
 
-  routineKeywords = ["proc", "func", "template", "macro", "iterator", "method", "converter"]
-
 type Section = enum secNone, secType, secValue
-
-func isIdentCh(c: char): bool = c in IdentChars
-
-func identAt(s: string, i: int): string =
-  var j = i
-  while j < s.len and s[j].isIdentCh: inc j
-  s[i ..< j]
 
 func leadingSpaces(s: string): int =
   while result < s.len and s[result] == ' ': inc result
@@ -120,7 +111,7 @@ proc scanSource*(text: string): seq[string] =
       section = secNone
       sectionIndent = -1
       var handled = false
-      for kw in routineKeywords:
+      for kw in RoutineWords:
         if l.startsWith(kw & " "):
           var exported = false
           let name = declName(l[kw.len + 1 .. ^1].strip(trailing = false), exported)

@@ -20,6 +20,45 @@ func isValidIdent*(s: string): bool =
     s.allIt(it in {'a'..'z', 'A'..'Z', '0'..'9', '_'}) and
     not s.contains("__") and not s.endsWith("_") and s notin NimKeywords
 
+const RoutineWords* = ["proc", "func", "method", "iterator", "template", "macro", "converter"]
+  ## The keywords that start a routine declaration.
+
+func isIdentByte*(c: char): bool =
+  ## A byte of a Nim identifier (UTF-8 bytes of non-ASCII letters included).
+  c in IdentChars or ord(c) >= 0x80
+
+func splitParams*(sig: string): seq[string] =
+  ## The parameters of a parameter list (`a, b: int; c = f(1, 2)`), split at
+  ## the commas and semicolons outside brackets and strings, each stripped;
+  ## empty parts are left out.
+  var depth = 0
+  var cur = ""
+  var inStr = false
+  var i = 0
+  while i < sig.len:
+    let ch = sig[i]
+    if inStr:
+      cur.add ch
+      if ch == '\\' and i + 1 < sig.len:
+        cur.add sig[i + 1]
+        inc i
+      elif ch == '"': inStr = false
+    elif ch == '"':
+      inStr = true
+      cur.add ch
+    elif ch in {'(', '[', '{'}:
+      inc depth
+      cur.add ch
+    elif ch in {')', ']', '}'}:
+      dec depth
+      cur.add ch
+    elif ch in {',', ';'} and depth <= 0:
+      if cur.strip.len > 0: result.add cur.strip
+      cur = ""
+    else: cur.add ch
+    inc i
+  if cur.strip.len > 0: result.add cur.strip
+
 func styleKey*(s: string): string =
   ## Nim identifier equality as a key: the first letter counts, the rest ignores
   ## case and underscores.
@@ -34,7 +73,7 @@ func sameIdent*(a, b: string): bool =
 
 # ------------------------------------------------------------------ imports
 
-proc codeOfLine(h: NimHighlighter, line: string, state: var int): string =
+proc codeOfLine*(h: NimHighlighter, line: string, state: var int): string =
   ## The line without its comment; "" for a line inside a multi-line string or comment.
   var toks: seq[Token]
   let inside = state != 0
@@ -152,7 +191,7 @@ proc classifyLines*(lines: openArray[string]): seq[LineClass] =
 
 proc identAt*(code: string, i: int): string =
   var j = i
-  while j < code.len and (code[j] in IdentChars or ord(code[j]) >= 0x80): inc j
+  while j < code.len and isIdentByte(code[j]): inc j
   code[i ..< j]
 
 proc declaredClasses*(src: string): seq[string] =
