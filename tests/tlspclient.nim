@@ -56,7 +56,8 @@ while true:
   of "initialize":
     if mode == "crash": quit 3
     reply(id, %*{"capabilities": {"textDocumentSync": 1, "completionProvider": {},
-                                  "definitionProvider": true}})
+                                  "definitionProvider": true, "hoverProvider": true,
+                                  "signatureHelpProvider": {}}})
   of "initialized":
     send %*{"jsonrpc": "2.0", "id": 900, "method": "window/workDoneProgress/create",
             "params": {"token": "tok"}}
@@ -97,6 +98,21 @@ while true:
                   "range": {"start": {"line": pos["line"].getInt + 10,
                                       "character": pos["character"].getInt + 1},
                             "end": {"line": 0, "character": 0}}}])
+  of "textDocument/hover":
+    let pos = p["position"]
+    if pos["line"].getInt == 99: reply(id, newJNull())
+    elif pos["line"].getInt == 98: discard           # never answers (timeout)
+    else:
+      reply(id, %*{"contents": {"kind": "markdown", "value":
+        "```nim\nproc hovered@" & $pos["line"].getInt & ":" & $pos["character"].getInt &
+        "()\n```\nDocs."}})
+  of "textDocument/signatureHelp":
+    let line = p["position"]["line"].getInt
+    if line == 99: reply(id, newJNull())
+    else:
+      reply(id, %*{"signatures": [{"label": "proc sig@" & $line & "(a: int)"},
+                                  {"label": "proc sig@" & $line & "(a: string)"}],
+                   "activeSignature": 0})
   of "shutdown": reply(id, newJNull())
   of "exit": quit 0
   else: discard
@@ -165,6 +181,8 @@ suite "lspclient":
     check lspState() == lsOff
     lspDidOpen(mainNim, "x", 1)          # ignored, no crash
     check not lspRequestCompletion(mainNim, 0, 0, proc(items: seq[LspCompletion]) = discard)
+    check not lspRequestHover(mainNim, 0, 0, proc(t: string) = discard)
+    check not lspRequestSignatureHelp(mainNim, 0, 0, proc(s: seq[string]) = discard)
     lspTick()
     stopLsp()
     check lspState() == lsOff
@@ -221,6 +239,36 @@ suite "lspclient":
     check locs.len == 1
     check locs[0].file == mainNim and locs[0].line == 14 and locs[0].col == 8
 
+    # hover: a newer request replaces the first; markdown fences are stripped
+    var hovers: seq[string]
+    var hoverThreadOk = true
+    let hcb = proc(t: string) =
+      if getThreadId() != uiThread: hoverThreadOk = false
+      hovers.add t
+    check lspRequestHover(mainNim, 1, 2, hcb)
+    check lspRequestHover(mainNim, 3, 4, hcb)
+    check pumpUntil(() => hovers.len >= 1)
+    discard pumpUntil(() => false, 0.3)
+    check hovers == @["proc hovered@3:4()\nDocs."]
+    check hoverThreadOk
+    hovers.setLen 0
+    check lspRequestHover(mainNim, 99, 0, hcb)          # null result
+    check pumpUntil(() => hovers.len >= 1)
+    check hovers == @[""]
+
+    # signature help: same replacement rule
+    var sigs: seq[seq[string]]
+    let scb = proc(s: seq[string]) = sigs.add s
+    check lspRequestSignatureHelp(mainNim, 5, 0, scb)
+    check lspRequestSignatureHelp(mainNim, 6, 0, scb)
+    check pumpUntil(() => sigs.len >= 1)
+    discard pumpUntil(() => false, 0.3)
+    check sigs == @[@["proc sig@6(a: int)", "proc sig@6(a: string)"]]
+    sigs.setLen 0
+    check lspRequestSignatureHelp(mainNim, 99, 0, scb)
+    check pumpUntil(() => sigs.len >= 1)
+    check sigs == @[newSeq[string]()]
+
     lspDidClose(mainNim)
     check not offThread
 
@@ -240,6 +288,17 @@ suite "lspclient":
     check pumpUntil(() => hasDiag("open v1 late"))
     stopLsp()
     check lspState() == lsOff
+
+  test "a hover that is not answered times out with an empty text":
+    var cfg = mockCfg("normal")
+    cfg.timeoutMs = 300
+    check startLsp(cfg)
+    check pumpUntil(() => lspReady())
+    var got: seq[string]
+    check lspRequestHover(mainNim, 98, 0, proc(t: string) = got.add t)
+    check pumpUntil(() => got.len >= 1, 5.0)
+    check got == @[""]
+    stopLsp()
 
   test "restarting stops the old server":
     check startLsp(mockCfg("normal"))

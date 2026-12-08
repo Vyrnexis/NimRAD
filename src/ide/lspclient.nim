@@ -1,6 +1,6 @@
 ## A client for `nimlangserver`: starts the server as a child process, keeps
 ## the documents the IDE has open in sync with it, and delivers diagnostics,
-## completions and definitions on the UI thread.
+## completions, definitions, hovers and signature help on the UI thread.
 ##
 ## * All the exported procs must be called from the UI thread. Two background
 ##   threads per server do the I/O: a writer that takes framed messages from a
@@ -44,6 +44,8 @@ type
   StatusProc* = proc(msg: string)
   CompletionProc* = proc(items: seq[LspCompletion])
   DefinitionProc* = proc(locs: seq[LspLocation])
+  HoverProc* = proc(text: string)
+  SignatureProc* = proc(sigs: seq[string])
 
 const
   MaxCrashes* = 3           ## unexpected ends within `CrashWindowSec` before giving up
@@ -115,13 +117,15 @@ proc writerLoop(c: ptr PipedChild) {.thread.} =
 # ---------------------------------------------------------------- UI state
 
 type
-  ReqKind = enum rkInitialize, rkShutdown, rkCompletion, rkDefinition
+  ReqKind = enum rkInitialize, rkShutdown, rkCompletion, rkDefinition, rkHover, rkSignature
 
   Pending = object
     kind: ReqKind
     at: MonoTime
     onCompletion: CompletionProc
     onDefinition: DefinitionProc
+    onHover: HoverProc
+    onSignature: SignatureProc
 
   Doc = object
     text: string
@@ -138,6 +142,8 @@ var
   pending: Table[int, Pending]
   compId = -1              # the completion request in flight (-1 none)
   defId = -1
+  hoverId = -1
+  sigId = -1
   docs: OrderedTable[string, Doc]  # open documents: held back while starting, sent once ready
   startedAt, initAt: MonoTime
   gotInit = false
@@ -199,6 +205,9 @@ proc initializeParams(): JsonNode =
       "completion": {"dynamicRegistration": false,
                      "completionItem": {"snippetSupport": false}},
       "definition": {"dynamicRegistration": false, "linkSupport": true},
+      "hover": {"dynamicRegistration": false, "contentFormat": ["markdown", "plaintext"]},
+      "signatureHelp": {"dynamicRegistration": false,
+                        "signatureInformation": {"documentationFormat": ["plaintext"]}},
       "publishDiagnostics": {"relatedInformation": false}},
     "window": {"workDoneProgress": true, "showMessage": {}}}
   %*{"processId": getCurrentProcessId(), "clientInfo": {"name": "NimRAD"},
@@ -232,6 +241,8 @@ proc teardown(graceful: bool) =
   progressTitles.clear()
   compId = -1
   defId = -1
+  hoverId = -1
+  sigId = -1
   gotInit = false
 
 proc launch(): bool =
@@ -350,6 +361,12 @@ proc handleResponse(id: int, n: JsonNode) =
   of rkDefinition:
     if id == defId: defId = -1
     if p.onDefinition != nil: p.onDefinition(parseLocations(res))
+  of rkHover:
+    if id == hoverId: hoverId = -1
+    if p.onHover != nil: p.onHover(parseHover(res))
+  of rkSignature:
+    if id == sigId: sigId = -1
+    if p.onSignature != nil: p.onSignature(parseSignatureHelp(res))
 
 proc handleServerRequest(id: JsonNode, meth: string, params: JsonNode) =
   if meth == "workspace/configuration":
@@ -424,7 +441,7 @@ proc lspTick*() =
       return
   var expired: seq[int]
   for id, p in pending:
-    if p.kind in {rkCompletion, rkDefinition} and
+    if p.kind in {rkCompletion, rkDefinition, rkHover, rkSignature} and
        now - p.at >= initDuration(milliseconds = gCfg.timeoutMs):
       expired.add id
   for id in expired:
@@ -433,8 +450,18 @@ proc lspTick*() =
     send makeCancel(id)
     if id == compId: compId = -1
     if id == defId: defId = -1
-    if p.kind == rkCompletion and p.onCompletion != nil: p.onCompletion(@[])
-    if p.kind == rkDefinition and p.onDefinition != nil: p.onDefinition(@[])
+    if id == hoverId: hoverId = -1
+    if id == sigId: sigId = -1
+    case p.kind
+    of rkCompletion:
+      if p.onCompletion != nil: p.onCompletion(@[])
+    of rkDefinition:
+      if p.onDefinition != nil: p.onDefinition(@[])
+    of rkHover:
+      if p.onHover != nil: p.onHover("")
+    of rkSignature:
+      if p.onSignature != nil: p.onSignature(@[])
+    else: discard
 
 # ------------------------------------------------------------ document sync
 
@@ -505,4 +532,34 @@ proc lspRequestDefinition*(file: string, line0, utf16Col: int,
   pending[id] = Pending(kind: rkDefinition, at: getMonoTime(), onDefinition: cb)
   defId = id
   send makeRequest(id, "textDocument/definition", posParams(file, line0, utf16Col))
+  true
+
+proc lspRequestHover*(file: string, line0, utf16Col: int,
+                      cb: HoverProc): bool {.discardable.} =
+  ## Asks for the hover text (type, signature, docs) of the symbol at a 0-based
+  ## line and UTF-16 column. `cb` gets it as plain text ("" when there is
+  ## none or the request timed out); a newer hover request replaces this one.
+  if gState != lsReady: return false
+  if hoverId >= 0 and pending.hasKey(hoverId):
+    pending.del hoverId
+    send makeCancel(hoverId)
+  let id = newId()
+  pending[id] = Pending(kind: rkHover, at: getMonoTime(), onHover: cb)
+  hoverId = id
+  send makeRequest(id, "textDocument/hover", posParams(file, line0, utf16Col))
+  true
+
+proc lspRequestSignatureHelp*(file: string, line0, utf16Col: int,
+                              cb: SignatureProc): bool {.discardable.} =
+  ## Asks for the signatures of the call at a 0-based line and UTF-16 column.
+  ## `cb` gets their labels (empty when there are none or on a timeout); a
+  ## newer request replaces this one.
+  if gState != lsReady: return false
+  if sigId >= 0 and pending.hasKey(sigId):
+    pending.del sigId
+    send makeCancel(sigId)
+  let id = newId()
+  pending[id] = Pending(kind: rkSignature, at: getMonoTime(), onSignature: cb)
+  sigId = id
+  send makeRequest(id, "textDocument/signatureHelp", posParams(file, line0, utf16Col))
   true

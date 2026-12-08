@@ -2,7 +2,7 @@
 ## `nimlangserver`, with no UI and no process handling: JSON-RPC 2.0
 ## framing and message builders, `file://` URIs, UTF-8 byte column <->
 ## UTF-16 code unit column conversion, and parsers for the server's
-## diagnostics, completions and locations.
+## diagnostics, completions, locations, hovers and signature help.
 ##
 ## Positions from the server are 0-based lines and 0-based UTF-16 columns.
 ## The editor works in UTF-8 bytes, so convert with `utf16ColToUtf8` /
@@ -281,6 +281,55 @@ proc parseLocations*(res: JsonNode): seq[LspLocation] =
       let (ok, l) = parseLocation(n)
       if ok: result.add l
   else: discard
+
+proc stripFences(s: string): string =
+  ## Markdown code fences (```nim ... ```) out of `s`: the fence lines go,
+  ## the code between them stays. Runs of blank lines collapse to one, and
+  ## the result is trimmed.
+  var lines: seq[string]
+  for raw in s.splitLines:
+    let l = raw.strip(leading = false)
+    if l.strip.startsWith("```"): continue
+    if l.len == 0 and (lines.len == 0 or lines[^1].len == 0): continue
+    lines.add l
+  lines.join("\n").strip
+
+proc markedText(n: JsonNode): string =
+  ## A `MarkedString` (a string or `{language, value}`) or a `MarkupContent`
+  ## (`{kind, value}`) as text.
+  if n == nil: return ""
+  case n.kind
+  of JString: n.getStr
+  of JObject: n.strOf("value")
+  else: ""
+
+proc parseHover*(res: JsonNode): string =
+  ## The text of a hover result (`Hover`): its `contents` as a `MarkupContent`,
+  ## a bare string, a `MarkedString` or an array of them, with the markdown
+  ## code fences removed. "" for `null` or nothing to show.
+  if res == nil or res.kind != JObject: return ""
+  let c = res{"contents"}
+  if c == nil: return ""
+  var parts: seq[string]
+  if c.kind == JArray:
+    for it in c:
+      let t = stripFences(markedText(it))
+      if t.len > 0: parts.add t
+  else:
+    let t = stripFences(markedText(c))
+    if t.len > 0: parts.add t
+  parts.join("\n\n")
+
+proc parseSignatureHelp*(res: JsonNode): seq[string] =
+  ## The labels of the signatures of a `SignatureHelp` result (empty ones
+  ## left out).
+  if res == nil or res.kind != JObject: return
+  let sigs = res{"signatures"}
+  if sigs == nil or sigs.kind != JArray: return
+  for s in sigs:
+    if s.kind != JObject: continue
+    let l = s.strOf("label").strip
+    if l.len > 0: result.add l
 
 # ---------------------------------------------------------------------------
 # Form diagnostics

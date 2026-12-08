@@ -259,6 +259,38 @@ suite "parsers":
     check parseLocations(%*[]).len == 0
     check parseLocations(%*[{"nouri": 1}, 3]).len == 0
 
+  test "hover: MarkupContent with code fences":
+    let h = %*{"contents": {"kind": "markdown",
+      "value": "```nim\nproc add(a, b: int): int\n```\n\n\n\nAdds `a` and `b`.\n  "}}
+    check parseHover(h) == "proc add(a, b: int): int\n\nAdds `a` and `b`."
+
+  test "hover: string, MarkedString, array":
+    check parseHover(%*{"contents": "  plain text \n"}) == "plain text"
+    check parseHover(%*{"contents": {"language": "nim", "value": "var x: int"}}) == "var x: int"
+    let arr = %*{"contents": [{"language": "nim", "value": "proc f()"}, "",
+                              "```nim\nlet y = 1\n```", "docs"]}
+    check parseHover(arr) == "proc f()\n\nlet y = 1\n\ndocs"
+    check parseHover(%*{"contents": {"kind": "plaintext", "value": "a\nb"}}) == "a\nb"
+
+  test "hover: null and malformed":
+    check parseHover(nil) == ""
+    check parseHover(newJNull()) == ""
+    check parseHover(%*{"contents": nil}) == ""
+    check parseHover(%*{"contents": 3}) == ""
+    check parseHover(%*{"contents": {"kind": "markdown", "value": "```\n```"}}) == ""
+    check parseHover(%*[1]) == ""
+
+  test "signature help":
+    let sh = %*{"signatures": [
+      {"label": "proc add(a, b: int): int", "parameters": []},
+      {"label": ""}, "junk",
+      {"label": "proc add(a, b: float): float"}],
+      "activeSignature": 0}
+    check parseSignatureHelp(sh) == @["proc add(a, b: int): int", "proc add(a, b: float): float"]
+    check parseSignatureHelp(nil).len == 0
+    check parseSignatureHelp(newJNull()).len == 0
+    check parseSignatureHelp(%*{"signatures": nil}).len == 0
+
 suite "filterFormDiagnostics":
   proc d(msg: string): LspDiag = LspDiag(message: msg, severity: 1)
 
