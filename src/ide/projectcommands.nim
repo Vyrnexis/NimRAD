@@ -411,8 +411,7 @@ proc renameUnit*(ide: IdeForm, oldName, newName: string): bool =
   let wasDesigner = ed != nil and ed.designerVisible
   if wasOpen and not ide.closeEditor(ed): return false
   try:
-    ide.project.renameUnit(oldName, name)
-    ide.project.save()
+    ide.project.renameUnit(oldName, name)   # saves the `.nimproj`; all or nothing
   except CatchableError as e:
     ide.fail "Cannot rename " & oldName & ": " & e.msg
     if wasOpen: discard ide.openUnit(oldName)

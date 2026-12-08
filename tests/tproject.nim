@@ -259,6 +259,30 @@ suite "renaming is all or nothing":
       check readFile(p.mainPath) == mainBefore
       check p.units == before
 
+  test "a project file that cannot be saved puts the files and the units back":
+    let app = root / "atomicsave" / "app"
+    let p = newApplicationProject(app, "app")
+    writeFile(app / "foo.nim", "const foo* = 1\n")
+    discard p.addUnit("foo", app / "foo.nim")
+    p.addToMain(p.units[^1])
+    p.save()
+    let mainBefore = readFile(p.mainPath)
+    let before = p.units
+    # the `.nimproj` turned into a (non-empty) folder: it can't be written, also as root
+    removeFile p.filePath
+    createDir p.filePath
+    writeFile(p.filePath / "keep", "")
+    try:
+      expect CatchableError: p.renameUnit("foo", "bar")
+    finally:
+      removeDir p.filePath
+    check fileExists(app / "foo.nim") and not fileExists(app / "bar.nim")
+    check readFile(p.mainPath) == mainBefore
+    check p.units == before and p.findUnit("foo") >= 0 and p.findUnit("bar") < 0
+    # and when it can, the rename saves the project file itself
+    p.renameUnit("foo", "bar")
+    check loadProject(p.filePath).findUnit("bar") >= 0
+
 suite "rename the project":
   test "the project file and the main file move, the units stay":
     let p = loadProject(root / "app" / "hello.nimproj")

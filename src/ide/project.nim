@@ -667,8 +667,9 @@ proc mkdirTracked*(undo: var Undo, dir: string) =
 proc renameUnit*(p: Project, oldName, newName: string) =
   ## Renames the unit and its files (same folder), then updates the `import` in
   ## the main file and the other units, and the .nfm path of its `loadForm`.
-  ## The form type is not renamed. All or nothing: when a file cannot be
-  ## written, the ones already changed are put back.
+  ## The form type is not renamed. The `.nimproj` is saved with it. All or
+  ## nothing: when a file (the `.nimproj` too) cannot be written, the ones
+  ## already changed are put back and the units are as before.
   if not validName(newName): raise newException(ProjectError, "bad unit name " & newName)
   let i = p.findUnit(oldName)
   if i < 0: raise newException(ProjectError, "no unit " & oldName)
@@ -711,6 +712,7 @@ proc renameUnit*(p: Project, oldName, newName: string) =
         if root.inherited:
           root.ancestor = relPosix(newNfm, kidNfm.parentDir)
           rewrites.add((kidNfm, writeNfm(root)))
+  let unitsBefore = p.units
   var undo: Undo
   try:
     for (old, new) in [(oldNim, newNim), (oldNfm, newNfm)]:
@@ -719,14 +721,18 @@ proc renameUnit*(p: Project, oldName, newName: string) =
       else: undo.moveTracked(old, new)
     for (f, content) in rewrites:
       undo.writeTracked(f, content)
+    u.name = newName
+    u.nimPath = p.relativeTo(newNim)
+    if newNfm.len > 0: u.nfmPath = p.relativeTo(newNfm)
+    p.units[i] = u
+    for k in kids: p.units[k].ancestor = newName
+    # the `.nimproj` names the new files: written last, so a failure leaves
+    # the disk, the project file and the units in memory as they were
+    p.save()
   except CatchableError:
+    p.units = unitsBefore
     rollback undo
     raise
-  u.name = newName
-  u.nimPath = p.relativeTo(newNim)
-  if newNfm.len > 0: u.nfmPath = p.relativeTo(newNfm)
-  p.units[i] = u
-  for k in kids: p.units[k].ancestor = newName
 
 proc renameProject*(p: Project, newName: string) =
   ## Renames the project: the `.nimproj` and, when it is named after the
