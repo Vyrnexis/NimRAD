@@ -153,6 +153,13 @@ method doKeyDown*(p: PickPanel, key: var Key, shift: ShiftState) =
       p.code.doKeyDown(k, shift)
       if not p.done: p.narrow()
       return
+  if key == keySpace and shift == {ssCtrl}:
+    # Ctrl+Space while the list is already open (e.g. opened by auto-complete):
+    # promote to manual mode, or insert at once when only one candidate fits.
+    key = Key(0)
+    if p.list.count == 1: p.pick()
+    else: p.auto = false
+    return
   var k = key
   key = Key(0)
   let code = p.code
