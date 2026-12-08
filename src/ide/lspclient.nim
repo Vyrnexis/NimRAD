@@ -1,0 +1,508 @@
+## A client for `nimlangserver`: starts the server as a child process, keeps
+## the documents the IDE has open in sync with it, and delivers diagnostics,
+## completions and definitions on the UI thread.
+##
+## * All the exported procs must be called from the UI thread. Two background
+##   threads per server do the I/O: a writer that takes framed messages from a
+##   channel and writes them to the server's stdin, and a reader that splits
+##   its stdout into messages (`FrameReader`) and hands each to the UI thread
+##   with nimvcl's `runOnUi`. Every message carries the generation of the
+##   server it came from; a message of an older server (after a stop or a
+##   restart) is dropped, as in `builder`.
+## * Handshake: `initialize`, then `initialized`. The server is only *ready*
+##   once it asked for `workspace/configuration` (and got our project mapping)
+##   or, when it never asks, `configGraceMs` after the `initialize` answer.
+##   `nimlangserver` picks its project file from that configuration, so a
+##   `didOpen` sent earlier would be checked against the wrong project:
+##   documents opened while starting are held back and sent once ready.
+## * `lspTick` (call it from the IDE's idle hook) runs the timers: the
+##   handshake fallback, the `initialize` timeout and the request timeouts.
+## * A server that ends on its own is restarted, at most `MaxCrashes` times a
+##   minute; after that the state stays `lsFailed` until `startLsp` again.
+##
+## Without `nimlangserver` installed `startLsp` returns false and the state
+## stays `lsOff`: the IDE simply works without it.
+
+import std/[os, json, tables, monotimes, times, atomics, strutils]
+import nimvcl
+import ./[proctree, lspproto]
+
+type
+  LspState* = enum lsOff, lsStarting, lsReady, lsFailed
+
+  LspConfig* = object
+    exe*: string            ## the server; "" = `findNimLangServer()`
+    args*: seq[string]      ## "" = `--clientProcessId=<our pid>` (tests pass their own)
+    rootDir*: string        ## the project directory (workspace root)
+    mainFile*: string       ## the project's main `.nim` (absolute or relative to `rootDir`)
+    timeoutMs*: int = 15000 ## nimsuggest timeout sent to the server; also our request timeout
+    configGraceMs*: int = 2000
+      ## ready this long after `initialize` when the server never asks for its configuration
+    stderrLog*: string      ## file for the server's stderr; "" = discarded
+
+  DiagProc* = proc(file: string, diags: seq[LspDiag])
+  StatusProc* = proc(msg: string)
+  CompletionProc* = proc(items: seq[LspCompletion])
+  DefinitionProc* = proc(locs: seq[LspLocation])
+
+const
+  MaxCrashes* = 3           ## unexpected ends within `CrashWindowSec` before giving up
+  CrashWindowSec = 60
+  StopGraceMs = 150         ## how long `stopLsp` lets the server end by itself
+
+proc findNimLangServer*(configuredPath = ""): string =
+  ## The `nimlangserver` to run: `configuredPath` when it exists (a path or a
+  ## name in PATH), else `nimlangserver` in PATH, else the one in nimble's
+  ## `bin` directory. "" when there is none.
+  if configuredPath.len > 0:
+    if fileExists(configuredPath): return absolutePath(configuredPath)
+    result = findExe(configuredPath)
+    if result.len > 0: return
+  result = findExe("nimlangserver")
+  if result.len > 0: return
+  var dirs: seq[string]
+  let nimbleDir = getEnv("NIMBLE_DIR")
+  if nimbleDir.len > 0: dirs.add nimbleDir / "bin"
+  dirs.add getHomeDir() / ".nimble" / "bin"
+  for d in dirs:
+    let p = d / addFileExt("nimlangserver", ExeExt)
+    if fileExists(p): return p
+
+# ----------------------------------------------------------------- threads
+
+type
+  ReaderArgs = object
+    gen: int
+    child: ptr PipedChild
+
+  InMsg = object
+    gen: int
+    body: string
+    eof: bool              ## the server's stdout reached its end
+
+var
+  outbox: Channel[string]  # framed messages for the writer; "" ends it
+  gChild: PipedChild       # touched by the threads only through the pointer they get
+  readerThread: Thread[ReaderArgs]
+  writerThread: Thread[ptr PipedChild]
+  readerDone: Atomic[bool]
+
+proc deliver(m: InMsg) {.gcsafe.}
+
+proc readerLoop(a: ReaderArgs) {.thread.} =
+  var fr: FrameReader
+  var buf = newString(65536)
+  var msg: string
+  while true:
+    let n = a.child[].readSome(buf)
+    if n <= 0: break
+    fr.feed buf[0 ..< n]
+    while fr.nextMessage(msg):
+      runOnUi(InMsg(gen: a.gen, body: msg), deliver)
+  readerDone.store true
+  runOnUi(InMsg(gen: a.gen, eof: true), deliver)
+
+proc writerLoop(c: ptr PipedChild) {.thread.} =
+  var ok = true
+  while true:
+    var m: string
+    {.cast(gcsafe).}:
+      m = outbox.recv()
+    if m.len == 0: break
+    if ok: ok = c[].writeAll(m)        # a broken pipe: keep draining until told to end
+  c[].closeStdin()                     # the server sees the end of its input
+
+# ---------------------------------------------------------------- UI state
+
+type
+  ReqKind = enum rkInitialize, rkShutdown, rkCompletion, rkDefinition
+
+  Pending = object
+    kind: ReqKind
+    at: MonoTime
+    onCompletion: CompletionProc
+    onDefinition: DefinitionProc
+
+  Doc = object
+    text: string
+    version: int
+
+var
+  running = false          # threads and child exist
+  curGen = 0               # generation of the live server; older messages are dropped
+  gState = lsOff
+  gCfg: LspConfig
+  gExe: string
+  gRoot: string
+  nextId = 0
+  pending: Table[int, Pending]
+  compId = -1              # the completion request in flight (-1 none)
+  defId = -1
+  docs: OrderedTable[string, Doc]  # open documents: held back while starting, sent once ready
+  startedAt, initAt: MonoTime
+  gotInit = false
+  crashTimes: seq[MonoTime]
+  progressTitles: Table[string, string]
+  gOnDiag: DiagProc
+  gOnStatus: StatusProc
+
+proc lspState*(): LspState = gState
+proc lspReady*(): bool = gState == lsReady
+proc lspPid*(): int =
+  ## The pid of the running server (0 when none); for diagnostics and tests.
+  if running: gChild.pid else: 0
+
+proc setLspCallbacks*(onDiag: DiagProc, onStatus: StatusProc = nil) =
+  ## `onDiag(file, diags)` gets every `publishDiagnostics` (an empty list
+  ## clears the file); `onStatus` gets short progress and server messages.
+  gOnDiag = onDiag
+  gOnStatus = onStatus
+
+proc status(msg: string) =
+  if gOnStatus != nil and msg.len > 0: gOnStatus(msg)
+
+proc send(s: string) =
+  if running: outbox.send s
+
+proc newId(): int =
+  inc nextId
+  nextId
+
+proc docUri(file: string): JsonNode = %*{"uri": pathToUri(file)}
+
+proc openParams(file: string, d: Doc): JsonNode =
+  %*{"textDocument": {"uri": pathToUri(file), "languageId": "nim",
+                      "version": d.version, "text": d.text}}
+
+proc posParams(file: string, line0, utf16Col: int): JsonNode =
+  %*{"textDocument": docUri(file), "position": {"line": line0, "character": utf16Col}}
+
+proc projectFile(): string =
+  ## `nimlangserver` joins the mapping's `projectFile` to the workspace root,
+  ## so a main file inside the project goes relative.
+  result = gCfg.mainFile
+  if result.isAbsolute and gRoot.len > 0:
+    let rel = relativePath(result, gRoot)
+    if not rel.startsWith(".."): result = rel
+
+proc configJson(): JsonNode =
+  %*{"projectMapping": [{"projectFile": projectFile(), "fileRegex": ".*\\.nim$"}],
+     "maxNimsuggestProcesses": 1, "autoCheckFile": true, "checkOnSave": true,
+     "timeout": gCfg.timeoutMs}
+
+proc initializeParams(): JsonNode =
+  let caps = %*{
+    "workspace": {"configuration": true},
+    "textDocument": {
+      "synchronization": {"dynamicRegistration": false, "didSave": true,
+                          "willSave": false, "willSaveWaitUntil": false},
+      "completion": {"dynamicRegistration": false,
+                     "completionItem": {"snippetSupport": false}},
+      "definition": {"dynamicRegistration": false, "linkSupport": true},
+      "publishDiagnostics": {"relatedInformation": false}},
+    "window": {"workDoneProgress": true, "showMessage": {}}}
+  %*{"processId": getCurrentProcessId(), "clientInfo": {"name": "NimRAD"},
+     "rootUri": pathToUri(gRoot), "rootPath": gRoot,
+     "workspaceFolders": [{"uri": pathToUri(gRoot), "name": lastPathPart(gRoot)}],
+     "capabilities": caps, "trace": "off"}
+
+# ------------------------------------------------------------- life cycle
+
+proc teardown(graceful: bool) =
+  ## Ends the server and its threads. `graceful` asks it to shut down first
+  ## and gives it `StopGraceMs` to do so. Blocks only briefly: the tree is
+  ## killed (SIGKILL after proctree's grace) whatever the server does.
+  if not running: return
+  inc curGen                           # whatever the old server still says is dropped
+  if graceful:
+    outbox.send makeRequest(newId(), "shutdown", nil)
+    outbox.send makeNotification("exit", nil)
+  outbox.send ""                       # the writer closes stdin and ends
+  if graceful:
+    let t0 = getMonoTime()
+    while not readerDone.load and getMonoTime() - t0 < initDuration(milliseconds = StopGraceMs):
+      sleep 5
+  killTree(gChild)                     # also helpers (nimsuggest) left behind
+  joinThread writerThread
+  joinThread readerThread
+  discard waitChild(gChild)
+  outbox.close()
+  running = false
+  pending.clear()
+  progressTitles.clear()
+  compId = -1
+  defId = -1
+  gotInit = false
+
+proc launch(): bool =
+  ## Starts the server of `gCfg`/`gExe`; the open documents stay and are sent
+  ## once it is ready.
+  let args = if gCfg.args.len > 0: gCfg.args
+             else: @["--clientProcessId=" & $getCurrentProcessId()]
+  try:
+    gChild = startChildPiped(gExe, args, gRoot, gCfg.stderrLog)
+  except CatchableError as e:
+    gState = lsFailed
+    status("cannot start nimlangserver: " & e.msg)
+    return false
+  inc curGen
+  outbox.open()
+  readerDone.store false
+  try:
+    createThread(writerThread, writerLoop, addr gChild)
+    try:
+      createThread(readerThread, readerLoop, ReaderArgs(gen: curGen, child: addr gChild))
+    except CatchableError:
+      outbox.send ""
+      joinThread writerThread
+      raise
+  except CatchableError as e:
+    killTree(gChild)
+    discard waitChild(gChild)
+    outbox.close()
+    gState = lsFailed
+    status("cannot start nimlangserver: " & e.msg)
+    return false
+  running = true
+  gState = lsStarting
+  gotInit = false
+  startedAt = getMonoTime()
+  let id = newId()
+  pending[id] = Pending(kind: rkInitialize, at: startedAt)
+  send makeRequest(id, "initialize", initializeParams())
+  true
+
+proc fail(msg: string) =
+  teardown(graceful = false)
+  gState = lsFailed
+  status(msg)
+
+proc becomeReady() =
+  if gState != lsStarting: return
+  gState = lsReady
+  for file, d in docs:
+    send makeNotification("textDocument/didOpen", openParams(file, d))
+  status("nimlangserver ready")
+
+proc stopLsp*() =
+  ## Shuts the server down (politely, then by force), joins its threads and
+  ## forgets the open documents and requests in flight. The state is `lsOff`.
+  teardown(graceful = gState in {lsStarting, lsReady})
+  docs.clear()
+  gState = lsOff
+
+proc startLsp*(cfg: LspConfig): bool =
+  ## Stops any running server, then starts the one of `cfg`. False when there
+  ## is no server to run (state `lsOff`) or it cannot be started (`lsFailed`).
+  ## Open documents with `lspDidOpen` afterwards (they wait for the handshake).
+  stopLsp()
+  crashTimes.setLen 0
+  gCfg = cfg
+  if gCfg.timeoutMs <= 0: gCfg.timeoutMs = 15000
+  if gCfg.configGraceMs <= 0: gCfg.configGraceMs = 2000
+  gExe =
+    if cfg.exe.len == 0: findNimLangServer()
+    elif fileExists(cfg.exe): absolutePath(cfg.exe)
+    else: findExe(cfg.exe)
+  if gExe.len == 0:
+    gState = lsOff
+    return false
+  gRoot = if cfg.rootDir.len > 0: absolutePath(cfg.rootDir) else: getCurrentDir()
+  launch()
+
+proc serverEnded() =
+  ## The server's output ended without `stopLsp`: restart it, unless it keeps
+  ## doing that.
+  let wasActive = gState in {lsStarting, lsReady}
+  teardown(graceful = false)
+  if not wasActive: return
+  let now = getMonoTime()
+  var recent: seq[MonoTime]
+  for t in crashTimes:
+    if now - t < initDuration(seconds = CrashWindowSec): recent.add t
+  recent.add now
+  crashTimes = recent
+  if crashTimes.len >= MaxCrashes:
+    gState = lsFailed
+    status("nimlangserver stopped unexpectedly " & $crashTimes.len & " times; giving up")
+  else:
+    status("nimlangserver stopped unexpectedly; restarting")
+    discard launch()
+
+# ---------------------------------------------------------------- messages
+
+proc handleResponse(id: int, n: JsonNode) =
+  var p: Pending
+  if not pending.pop(id, p): return      # superseded, timed out or unknown
+  let res = n{"result"}
+  case p.kind
+  of rkInitialize:
+    if n.hasKey("error"):
+      fail("nimlangserver: initialize failed: " & n{"error", "message"}.getStr)
+      return
+    send makeNotification("initialized", newJObject())
+    gotInit = true
+    initAt = getMonoTime()
+  of rkShutdown: discard
+  of rkCompletion:
+    if id == compId: compId = -1
+    if p.onCompletion != nil: p.onCompletion(parseCompletions(res))
+  of rkDefinition:
+    if id == defId: defId = -1
+    if p.onDefinition != nil: p.onDefinition(parseLocations(res))
+
+proc handleServerRequest(id: JsonNode, meth: string, params: JsonNode) =
+  if meth == "workspace/configuration":
+    let items = params{"items"}
+    let count = if items != nil and items.kind == JArray: items.len else: 1
+    var arr = newJArray()
+    for _ in 0 ..< count: arr.add configJson()
+    send makeResponse(id, arr)
+    becomeReady()
+  else:
+    # window/workDoneProgress/create, client/registerCapability, ...
+    send makeResponse(id, newJNull())
+
+proc progressText(params: JsonNode): string =
+  let token = $params{"token"}
+  let v = params{"value"}
+  if v == nil or v.kind != JObject: return
+  let kind = v{"kind"}.getStr
+  if kind == "begin": progressTitles[token] = v{"title"}.getStr
+  let title = progressTitles.getOrDefault(token)
+  let msg = v{"message"}.getStr
+  if kind == "end": progressTitles.del token
+  result = if title.len > 0 and msg.len > 0: title & ": " & msg
+           elif msg.len > 0: msg
+           else: title
+
+proc handleNotification(meth: string, params: JsonNode) =
+  case meth
+  of "textDocument/publishDiagnostics":
+    var file: string
+    let ds = parseDiagnostics(params, file)
+    if gOnDiag != nil and file.len > 0: gOnDiag(file, ds)
+  of "$/progress":
+    if params != nil and params.kind == JObject: status(progressText(params))
+  of "window/showMessage":
+    status(params{"message"}.getStr)
+  else: discard
+
+proc handleMessage(body: string) =
+  var n: JsonNode
+  try: n = parseJson(body)
+  except CatchableError: return
+  if n.kind != JObject: return
+  let meth = n{"method"}
+  let id = n{"id"}
+  if meth != nil and meth.kind == JString:
+    if id != nil and id.kind in {JInt, JString}:
+      handleServerRequest(id, meth.getStr, n{"params"})
+    else:
+      handleNotification(meth.getStr, n{"params"})
+  elif id != nil and id.kind == JInt:
+    handleResponse(id.getInt, n)
+
+proc deliver(m: InMsg) =
+  {.cast(gcsafe).}:
+    if m.gen != curGen or not running: return
+    if m.eof: serverEnded()
+    else: handleMessage(m.body)
+
+proc lspTick*() =
+  ## The timers; call it regularly (the IDE's idle hook). Finishes the
+  ## handshake of a server that never asks for its configuration, gives up on
+  ## one that does not answer `initialize`, and ends requests that took longer
+  ## than `timeoutMs` (their callback gets an empty result).
+  if not running: return
+  let now = getMonoTime()
+  if gState == lsStarting:
+    if gotInit:
+      if now - initAt >= initDuration(milliseconds = gCfg.configGraceMs): becomeReady()
+    elif now - startedAt >= initDuration(milliseconds = gCfg.timeoutMs):
+      fail("nimlangserver did not answer in " & $gCfg.timeoutMs & " ms")
+      return
+  var expired: seq[int]
+  for id, p in pending:
+    if p.kind in {rkCompletion, rkDefinition} and
+       now - p.at >= initDuration(milliseconds = gCfg.timeoutMs):
+      expired.add id
+  for id in expired:
+    var p: Pending
+    if not pending.pop(id, p): continue
+    send makeCancel(id)
+    if id == compId: compId = -1
+    if id == defId: defId = -1
+    if p.kind == rkCompletion and p.onCompletion != nil: p.onCompletion(@[])
+    if p.kind == rkDefinition and p.onDefinition != nil: p.onDefinition(@[])
+
+# ------------------------------------------------------------ document sync
+
+proc lspDidOpen*(file, text: string, version: int) =
+  ## The editor opened `file`. Sent now when the server is ready, else held
+  ## back until it is. Ignored while no server runs.
+  if gState notin {lsStarting, lsReady}: return
+  let d = Doc(text: text, version: version)
+  docs[file] = d
+  if gState == lsReady:
+    send makeNotification("textDocument/didOpen", openParams(file, d))
+
+proc lspDidChange*(file, text: string, version: int) =
+  ## The whole new text of `file` (full document sync).
+  if gState notin {lsStarting, lsReady}: return
+  let known = file in docs
+  docs[file] = Doc(text: text, version: version)
+  if gState != lsReady: return
+  if not known:
+    send makeNotification("textDocument/didOpen", openParams(file, docs[file]))
+  else:
+    send makeNotification("textDocument/didChange",
+      %*{"textDocument": {"uri": pathToUri(file), "version": version},
+         "contentChanges": [{"text": text}]})
+
+proc lspDidSave*(file, text: string) =
+  ## `file` was saved with `text` (the server checks it again).
+  if gState notin {lsStarting, lsReady}: return
+  if file in docs: docs[file].text = text
+  if gState == lsReady:
+    send makeNotification("textDocument/didSave",
+                          %*{"textDocument": docUri(file), "text": text})
+
+proc lspDidClose*(file: string) =
+  ## The editor closed `file`.
+  if file notin docs: return
+  docs.del file
+  if gState == lsReady:
+    send makeNotification("textDocument/didClose", %*{"textDocument": docUri(file)})
+
+# ---------------------------------------------------------------- requests
+
+proc lspRequestCompletion*(file: string, line0, utf16Col: int,
+                           cb: CompletionProc): bool {.discardable.} =
+  ## Asks for completions at a 0-based line and UTF-16 column. `cb` runs on
+  ## the UI thread with the items; it is never called when a newer completion
+  ## request replaces this one (that one is cancelled). False (and nothing
+  ## sent) while the server is not ready.
+  if gState != lsReady: return false
+  if compId >= 0 and pending.hasKey(compId):
+    pending.del compId
+    send makeCancel(compId)
+  let id = newId()
+  pending[id] = Pending(kind: rkCompletion, at: getMonoTime(), onCompletion: cb)
+  compId = id
+  send makeRequest(id, "textDocument/completion", posParams(file, line0, utf16Col))
+  true
+
+proc lspRequestDefinition*(file: string, line0, utf16Col: int,
+                           cb: DefinitionProc): bool {.discardable.} =
+  ## Asks where the symbol at a 0-based line and UTF-16 column is defined;
+  ## like `lspRequestCompletion`, a newer request replaces this one.
+  if gState != lsReady: return false
+  if defId >= 0 and pending.hasKey(defId):
+    pending.del defId
+    send makeCancel(defId)
+  let id = newId()
+  pending[id] = Pending(kind: rkDefinition, at: getMonoTime(), onDefinition: cb)
+  defId = id
+  send makeRequest(id, "textDocument/definition", posParams(file, line0, utf16Col))
+  true
