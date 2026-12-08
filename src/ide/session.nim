@@ -8,10 +8,10 @@
 ## 5. `self.Label1.caption = "Hi"` typed into the handler, 6. Compile (the
 ## event loop runs until the background build ends), 7. the messages, 8. dark theme.
 
-import std/[os, strutils, times]
+import std/[os, strutils]
 import nimvcl
 import nimvcl/dsl/props
-import ./[mainform, uniteditor, project, palette, messagespanel]
+import ./[mainform, uniteditor, palette, messagespanel]
 
 type
   ShotProc* = proc(name: string)
