@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.4.1 - 2026-12-08
+
+Requires nimvcl 0.6.0 (`>= 0.6.0`).
+
+- **LSP Phase 2 (rich editor integration with `nimvcl 0.6.0`):**
+  - Inline diagnostic squiggles (`dkSquiggleError`, `dkSquiggleWarning`, `dkSquiggleInfo`) via `CodeEdit.setDecorations("lsp", ...)` with UTF-16→UTF-8 range conversion and unsaved-form component filtering.
+  - Mouse-hover tooltips (`CodeEdit.onHover` / `onHoverEnd`) combining inline diagnostic tips with asynchronous `textDocument/hover` replies in a wrapped multi-line `TipPanel` (`showMultiLineTip`).
+  - LSP-backed Parameter Hints (`Shift+Ctrl+Space`) via `textDocument/signatureHelp`, extending parameter hints to `nimvcl` and stdlib procs.
+  - Refreshed `symbolindex.nim` for `nimvcl 0.6.0`.
+
 ## 0.4.0 - 2026-12-08
 
 Requires nimvcl 0.5.1 (`>= 0.5.1`). Optional `nimlangserver` support (falls back seamlessly to built-in code insight when `nimlangserver` is not installed).
