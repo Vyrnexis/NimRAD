@@ -446,6 +446,9 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
     ide.lspShowLineDiag(ed)
     if tipOpen() and (line >= ed.code.lineCount or callAt(ed.code.lineAt(line), col).name != tipKey()):
       hideTip()                  # the caret left the call the parameter hint is about
+  ed.code.onHover = proc(e: CodeEdit, pos: CodePos, area: HoverArea, pt: PointF) =
+    ide.lspHover(ed, pos, area)
+  ed.code.onHoverEnd = proc(e: CodeEdit) = ide.lspHoverEnd(ed)
 
 proc openUnit*(ide: IdeForm, unitName: string): UnitEditor =
   ## Opens (or activates) the editor tab of a unit; nil when there is no such unit.

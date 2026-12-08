@@ -172,10 +172,20 @@ proc insertTemplate*(ide: IdeForm): bool {.discardable.} =
       if r in 0 ..< shown.len: expandTemplate(c, shown[r], a, b))
   true
 
+proc showSignatures(ide: IdeForm, c: CodeEdit, pos: CodePos, sigs: seq[string], name: string) =
+  ## One signature (or a few short ones) on one line; more, one per line.
+  let line = sigs.join("    ")
+  if sigs.len <= 1 or (sigs.len <= 3 and line.len <= 100):
+    showTip(ide, c, pos, line, name)
+  else:
+    showMultiLineTip(ide, c, pos, sigs.join("\n"), name)
+
 proc parameterHints*(ide: IdeForm): bool {.discardable.} =
-  ## Shift+Ctrl+Space: the parameters of the procedure of the unit that is
-  ## called at the caret (the call must be on this line), over the line. It
-  ## goes away when the caret leaves the call.
+  ## Shift+Ctrl+Space: the parameters of the procedure that is called at the
+  ## caret (the call must be on this line), over the line: at once those
+  ## declared in the unit, then (with the language server ready) the server's,
+  ## which also knows the procedures of nimvcl, the standard library and the
+  ## other units. It goes away when the caret leaves the call.
   let ed = ide.activeCode
   if ed == nil: return false
   let c = ed.code
@@ -185,9 +195,31 @@ proc parameterHints*(ide: IdeForm): bool {.discardable.} =
     hideTip()
     ide.say "No call at the caret"
     return false
-  let sigs = signaturesOf(c.text, name)
-  if sigs.len == 0:
+  let sigs = signaturesOf(c.text, name).mapIt(it.text)
+  if sigs.len > 0:
+    ide.showSignatures(c, pos, sigs, name)
+  else:
     hideTip()
-    ide.say "No parameter list for '" & name & "' in this unit"
-    return false
-  showTip(ide, c, pos, sigs.mapIt(it.text).join("    "), name)
+    if not lspReady():
+      ide.say "No parameter list for '" & name & "' in this unit"
+      return false
+  if lspReady():
+    let file = lspFileOf(ed)
+    if file.len == 0: return sigs.len > 0
+    ide.lspSyncEditorNow(ed)
+    let shownLocal = sigs.len > 0
+    lspRequestSignatureHelp(file, pos.line, utf8ColToUtf16(c.lineAt(pos.line), pos.col),
+      proc(labels: seq[string]) =
+        if ide.activeCode != ed: return
+        let cp = c.caretPos
+        if cp.line != pos.line or cp.line >= c.lineCount or
+           callAt(c.lineAt(cp.line), cp.col).name != name: return
+        if labels.len == 0:
+          if not shownLocal: ide.say "No parameter list for '" & name & "'"
+          return
+        if shownLocal and not (tipOpen() and tipKey() == name): return   # closed meanwhile
+        var uniq: seq[string]
+        for l in labels:
+          if l notin uniq: uniq.add l
+        ide.showSignatures(c, pos, uniq, name))
+  true

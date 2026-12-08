@@ -14,18 +14,25 @@
 ## * Diagnostics: kept as the server sent them (`IdeForm.lsp.diags`) and as
 ##   shown (`lsp.live`, filtered and converted to 1-based UTF-8 columns). The
 ##   gutter marks them with `MarkerKind.mkUser0`; the build's `mkError` marks
-##   are never touched. `lspShowLineDiag` says the one under the caret.
+##   are never touched. `lspShowLineDiag` says the one under the caret. The
+##   text gets squiggles under their ranges (decoration layer `LspDecoLayer`,
+##   the message as the decoration's `tip`).
+## * Hover: `lspHover` (the editor's `onHover`) shows the diagnostics under the
+##   mouse at once and asks the server for the hover text of the symbol there;
+##   `lspHoverEnd` closes the tip.
 ##
 ## Go to Definition is `codecmds.gotoDefinition` (it opens units).
 
 import std/[os, tables, sets, times, strutils, algorithm]
 import nimvcl
-import ./[lspclient, lspproto, messages, messagespanel, project, uniteditor, ideform]
+import ./[lspclient, lspproto, messages, messagespanel, project, uniteditor, ideform,
+          codepicker, nimsource]
 export lspclient
 
 const
   LspChangeDelay* = 0.3     ## seconds without edits before the text goes to the server
   MaxDiagFileSize = 4 * 1024 * 1024
+  LspDecoLayer* = "lsp"     ## the decoration layer of the live diagnostics
 
 proc defaultLspAutoStart*(): bool =
   ## Whether a new IDE starts the language server with its projects: not in
@@ -58,16 +65,21 @@ proc kindOfSeverity(severity: int): MessageKind =
   of 2: MessageKind.mkWarning
   else: MessageKind.mkHint
 
-proc toMessages(ide: IdeForm, file: string, diags: seq[LspDiag]): seq[Message] =
-  ## `diags` as Messages rows: without the "undeclared" ones about components
-  ## the designer has but the saved `.nfm` not yet, columns 1-based in bytes.
-  let ed = ide.editorOfFile(file)
-  var shown = diags
+proc shownDiags(ed: UnitEditor, diags: seq[LspDiag]): seq[LspDiag] =
+  ## `diags` without the "undeclared" ones about components the designer of
+  ## `ed` has but the saved `.nfm` not yet.
+  result = diags
   if ed != nil and ed.isForm and ed.designModified:
     var names = initHashSet[string]()
     for (c, _) in ed.componentTree:
       if c.name.len > 0: names.incl c.name
-    shown = filterFormDiagnostics(diags, names)
+    result = filterFormDiagnostics(diags, names)
+
+proc toMessages(ide: IdeForm, file: string, diags: seq[LspDiag]): seq[Message] =
+  ## `diags` as Messages rows: without the "undeclared" ones about components
+  ## the designer has but the saved `.nfm` not yet, columns 1-based in bytes.
+  let ed = ide.editorOfFile(file)
+  let shown = shownDiags(ed, diags)
   var fileLines: seq[string]
   var loaded = false
   for d in shown:
@@ -84,12 +96,35 @@ proc toMessages(ide: IdeForm, file: string, diags: seq[LspDiag]): seq[Message] =
     result.add Message(kind: kindOfSeverity(d.severity), file: file, line: d.line + 1,
                        col: utf16ColToUtf8(text, d.col) + 1, text: d.message)
 
+proc decorationKind(severity: int): DecorationKind =
+  case severity
+  of 1: dkSquiggleError
+  of 2: dkSquiggleWarning
+  else: dkSquiggleInfo
+
+proc lspDecorations*(code: CodeEdit, diags: seq[LspDiag]): seq[Decoration] =
+  ## `diags` as squiggles in `code`: 0-based UTF-16 ranges become UTF-8
+  ## positions against the lines of the text, the message is the tip.
+  proc lineText(l: int): string =
+    if l >= 0 and l < code.lineCount: code.lineAt(l) else: ""
+  for d in diags:
+    if d.line < 0 or d.line >= code.lineCount: continue
+    let a: CodePos = (d.line, utf16ColToUtf8(lineText(d.line), d.col))
+    var b: CodePos = (d.endLine, utf16ColToUtf8(lineText(d.endLine), d.endCol))
+    if b.line < a.line or (b.line == a.line and b.col < a.col): b = a
+    result.add Decoration(startPos: a, endPos: b, kind: decorationKind(d.severity),
+                          tip: d.message.strip)
+
 proc markEditor(ide: IdeForm, ed: UnitEditor, file: string) =
-  ## The gutter marks of the live errors and warnings of `file` in `ed`.
+  ## The gutter marks of the live errors and warnings of `file` in `ed`, and
+  ## the squiggles of all its live diagnostics.
   ed.code.clearMarkers(MarkerKind.mkUser0)
   for m in ide.lsp.live.getOrDefault(file):
     if m.kind in {MessageKind.mkError, MessageKind.mkWarning}:
       ed.code.addMarker(m.line - 1, MarkerKind.mkUser0)
+  let decs = lspDecorations(ed.code, shownDiags(ed, ide.lsp.diags.getOrDefault(file)))
+  if decs.len == 0: ed.code.clearDecorations(LspDecoLayer)
+  else: ed.code.setDecorations(LspDecoLayer, decs)
 
 proc publishLive(ide: IdeForm) =
   ## Messages shows the live diagnostics of every file, by file name.
@@ -159,6 +194,7 @@ proc lspCloseEditor*(ide: IdeForm, ed: UnitEditor) =
   let file = ide.lsp.docs[i].file
   ide.lsp.docs.delete i
   ed.code.clearMarkers(MarkerKind.mkUser0)
+  ed.code.clearDecorations(LspDecoLayer)
   for d in ide.lsp.docs:
     if d.file == file: return             # still open in another editor
   lspDidClose(file)
@@ -203,12 +239,54 @@ proc lspNotifySaved*(ide: IdeForm, ed: UnitEditor) =
   ide.syncDoc(i)
   lspDidSave(ide.lsp.docs[i].file, ed.code.text)
 
+# -------------------------------------------------------------------- hover
+
+proc diagTipsAt(ed: UnitEditor, pos: CodePos, area: HoverArea): string =
+  ## The messages of the diagnostics under `pos` (in the gutter: on its line).
+  var tips: seq[string]
+  let decs = if area == haGutter: ed.code.decorations(LspDecoLayer)
+             else: ed.code.decorationsAt(pos)
+  for d in decs:
+    if area == haGutter and (pos.line < d.startPos.line or pos.line > d.endPos.line): continue
+    if d.tip.len > 0 and d.tip notin tips: tips.add d.tip
+  tips.join("\n")
+
+proc lspHover*(ide: IdeForm, ed: UnitEditor, pos: CodePos, area: HoverArea) =
+  ## The mouse rests on `pos` of `ed`: the diagnostics there show at once; on
+  ## an identifier, with the server ready, its hover text joins them when it
+  ## comes (if the mouse is still there).
+  if ed == nil: return
+  let code = ed.code
+  let diagText = diagTipsAt(ed, pos, area)
+  if diagText.len > 0: showMultiLineTip(ide, code, pos, diagText)
+  if area != haText or not lspReady() or pos.line >= code.lineCount: return
+  let line = code.lineAt(pos.line)
+  if pos.col < 0 or pos.col >= line.len or not isIdentByte(line[pos.col]): return
+  let file = lspFileOf(ed)
+  if file.len == 0: return
+  ide.lspSyncEditorNow(ed)
+  lspRequestHover(file, pos.line, utf8ColToUtf16(line, pos.col),
+    proc(text: string) =
+      if not code.isHovering() or code.hoverPos() != pos: return
+      let all = if diagText.len > 0 and text.len > 0: diagText & "\n\n" & text
+                elif text.len > 0: text
+                else: diagText
+      if all.len > 0 and (text.len > 0 or not hoverTipOpen()):
+        showMultiLineTip(ide, code, pos, all))
+
+proc lspHoverEnd*(ide: IdeForm, ed: UnitEditor) =
+  ## The hover of `ed` is over: its tip goes.
+  closeTip()
+
 # ---------------------------------------------------------------- life cycle
 
 proc stopProjectLsp*(ide: IdeForm) =
   ## Stops the server and removes everything it showed.
   stopLsp()
-  for e in ide.editors: e.code.clearMarkers(MarkerKind.mkUser0)
+  for e in ide.editors:
+    e.code.clearMarkers(MarkerKind.mkUser0)
+    e.code.clearDecorations(LspDecoLayer)
+  closeTip()
   ide.lsp.docs.setLen 0
   ide.lsp.diags.clear()
   ide.lsp.live.clear()
