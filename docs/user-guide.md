@@ -18,7 +18,7 @@ To upgrade an existing Nimble install, uninstall first or pin a version (Nimble
 installed):
 
 ```sh
-nimble uninstall -y nimrad && nimble install -y https://github.com/Vyrnexis/NimRAD
+nimble uninstall -y nimrad && nimble --refresh install -y https://github.com/Vyrnexis/NimRAD
 ```
 
 See the [README](../README.md) for the requirements (Nim 2.2+, SDL3, SDL3_ttf,

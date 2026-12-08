@@ -108,7 +108,7 @@ To upgrade an existing nimble install (Nimble 0.26 treats an unversioned URL
 as already satisfied when an older version is installed):
 
 ```sh
-nimble uninstall -y nimrad && nimble install -y https://github.com/Vyrnexis/NimRAD
+nimble uninstall -y nimrad && nimble --refresh install -y https://github.com/Vyrnexis/NimRAD
 # or pin a release / head directly:
 nimble install -y "https://github.com/Vyrnexis/NimRAD@0.4.1"
 ```
