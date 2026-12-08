@@ -13,9 +13,12 @@
 ## elsewhere or losing the focus closes it (nimvcl).
 ##
 ## The hint is a tooltip popup (`pkTooltip`): no input, it stays until
-## `hideTip`.
+## `hideTip`. The hover tip (`showMultiLineTip`: diagnostics, the language
+## server's hover text) is the same tooltip with several lines, wrapped at
+## `TipMaxWidth` and cut after `TipMaxLines`; `closeTip` closes it but not a
+## parameter hint (a form has one tooltip, so each replaces the other).
 
-import std/sequtils
+import std/[sequtils, strutils]
 import nimvcl
 import nimvcl/core/popup
 import ./nimsource
@@ -24,6 +27,9 @@ const
   VisibleRows = 8
   MinWidth = 180'f32
   MaxWidth = 520'f32
+  TipMaxWidth* = 600'f32    ## the hover tip wraps its lines at this width
+  TipMaxLines* = 12         ## and shows at most this many
+  HoverTipKey = "\0hover"  ## `tipOf` of the hover tip
 
 type
   Refilter* = proc(prefix: string): seq[string]
@@ -42,6 +48,8 @@ type
 
   TipPanel = ref object of Container
     text: string
+    lines: seq[string]     ## the hover tip's wrapped lines (empty: one line hint)
+    lineH: float32
 
 var
   current: PickPanel
@@ -219,7 +227,14 @@ method paint*(t: TipPanel, c: Canvas) =
   let th = t.theme
   c.fillRect(t.clientRect, th.tooltipBg)
   c.frameRect(t.clientRect, th.tooltipBorder, 1)
-  c.textRect(t.text, t.font, t.clientRect.inflate(-6), th.tooltipText, taLeft, vaCenter)
+  if t.lines.len == 0:
+    c.textRect(t.text, t.font, t.clientRect.inflate(-6), th.tooltipText, taLeft, vaCenter)
+  else:
+    let r = t.clientRect.inflate(-6)
+    for i, l in t.lines:
+      if l.len > 0:
+        c.textRect(l, t.font, rectF(r.x, r.y + float32(i) * t.lineH, r.w, t.lineH),
+                   th.tooltipText, taLeft, vaCenter)
 
 proc tipOpen*(): bool = tip != nil and tip.isOpen
 
@@ -228,12 +243,102 @@ proc tipKey*(): string = tipOf
 proc tipText*(): string =
   if tipOpen(): TipPanel(tip.content).text else: ""
 
+proc hoverTipOpen*(): bool = tipOpen() and tipOf == HoverTipKey
+  ## The open tooltip is the hover tip.
+
+proc tipLines*(): seq[string] =
+  ## The wrapped lines of the open hover tip (for tests).
+  if tipOpen(): TipPanel(tip.content).lines else: @[]
+
 proc hideTip*() =
   tipOf = ""
   if tip != nil:
     let p = tip
     tip = nil
     if p.isOpen: closePopup(p)
+
+proc closeTip*() =
+  ## Closes the hover tip (not a parameter hint).
+  if hoverTipOpen(): hideTip()
+
+proc wrapTipLines*(text: string, maxWidth: float32, maxLines: int,
+                   width: proc(s: string): float32): seq[string] =
+  ## `text` as lines no wider than `maxWidth` (as `width` measures): each line
+  ## of the text wrapped at spaces (a word too long for a line is cut), runs
+  ## of blank lines kept as one, at most `maxLines` (the last ending in "…"
+  ## when there was more). Tabs become two spaces.
+  var lines: seq[string]
+  for raw0 in text.splitLines:
+    let raw = raw0.replace("\t", "  ").strip(leading = false)
+    if raw.len == 0:
+      if lines.len > 0 and lines[^1].len > 0: lines.add ""
+      continue
+    let indent = raw.len - raw.strip(trailing = false).len
+    var cur = ""
+    var i = 0
+    while i < raw.len:
+      var j = i
+      while j < raw.len and raw[j] == ' ': inc j
+      while j < raw.len and raw[j] != ' ': inc j
+      let piece = raw[i ..< j]                    # leading spaces and a word
+      if cur.len > 0 and width(cur & piece) > maxWidth:
+        lines.add cur
+        cur = repeat(' ', min(indent, 8)) & piece.strip(trailing = false)
+      else:
+        cur.add piece
+      while cur.len > 1 and width(cur) > maxWidth:   # one word wider than a line
+        var lo = 1                                    # the longest head that fits
+        var hi = cur.len - 1
+        while lo < hi:
+          let mid = (lo + hi + 1) div 2
+          if width(cur[0 ..< mid]) <= maxWidth: lo = mid else: hi = mid - 1
+        var k = lo
+        while k > 1 and (ord(cur[k]) and 0xC0) == 0x80: dec k   # not inside a rune
+        lines.add cur[0 ..< k]
+        cur = cur[k .. ^1]
+      i = j
+    if cur.len > 0: lines.add cur
+  while lines.len > 0 and lines[^1].len == 0: lines.setLen lines.len - 1
+  if lines.len > maxLines:
+    lines.setLen maxLines
+    while lines.len > 1 and lines[^1].len == 0: lines.setLen lines.len - 1
+    lines[^1] = lines[^1] & " …"
+  lines
+
+proc showMultiLineTip*(owner: Form, code: CodeEdit, at: CodePos, text: string,
+                       key = ""): bool {.discardable.} =
+  ## The hover tip: `text` (several lines) over the line of `at`, wrapped at
+  ## `TipMaxWidth`, in the editor's font. It takes no input, the editor keeps
+  ## the focus. Replaces any other tip. With a `key` it is a parameter hint
+  ## about `key` (as `showTip`) instead of the hover tip.
+  hideTip()
+  if text.strip.len == 0 or owner == nil or not owner.hasWindow or not owner.visible or
+     code == nil: return false
+  let font = code.font
+  let ctx = owner.ctx
+  let live = ctx != nil and not ctx.isClosed
+  let measure = proc(s: string): float32 =
+    if live: ctx.measureDevice(s, font)[0] / ctx.scale else: float32(s.len) * 8
+  let lines = wrapTipLines(text, TipMaxWidth, TipMaxLines, measure)
+  if lines.len == 0: return false
+  let lineH = if live: max(ceil(ctx.fontMetrics(font).lineHeight) + 2, 14) else: 18'f32
+  var w = 0'f32
+  for l in lines: w = max(w, measure(l))
+  let t = TipPanel(text: lines.join("\n"), lines: lines, lineH: lineH)
+  t.initContainer()
+  t.font = font
+  t.setBounds(0, 0, min(w, TipMaxWidth) + 14, float32(lines.len) * lineH + 12)
+  let pt = code.pointOfPos(at)
+  let anchor = code.clientToForm(rectF(pt.x, pt.y, 1, code.rowHeight))
+  try:
+    tip = showPopup(owner, t, anchor, plAbove, pkTooltip)
+  except CatchableError:
+    tip = nil
+    return false
+  tip.onClosed = proc(q: PopupWindow) =
+    if tip == q: tip = nil
+  tipOf = if key.len > 0: key else: HoverTipKey
+  true
 
 proc showTip*(owner: Form, code: CodeEdit, at: CodePos, text, key: string): bool {.discardable.} =
   ## The one line `text` over the line of `at`; `key` is what it is about.
