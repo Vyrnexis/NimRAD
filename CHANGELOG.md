@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-08
+
+Requires nimvcl 0.5.1 (`>= 0.5.1`). Optional `nimlangserver` support (falls back seamlessly to built-in code insight when `nimlangserver` is not installed).
+
+- **Optional Nim Language Server (`nimlangserver`) integration (LSP MVP):**
+  - Added `PipedChild` / `startChildPiped` in `proctree.nim` with separate stdin/stdout/stderr pipes and process-group / Windows Job Object cleanup.
+  - Added `lspproto.nim` (JSON-RPC 2.0 `Content-Length` framing, file URI conversion, UTF-8/UTF-16 column conversion, response parsers, and unsaved `.nfm` form-component diagnostic filtering).
+  - Added `lspclient.nim` (background reader/writer threads, `workspace/configuration` `projectMapping` handshake gating, debounced document sync, crash backoff, and clean shutdown).
+  - Added `lspcmds.nim` and IDE wiring: live diagnostics in Messages (`[live]`) + gutter markers (`mkUser0`) + status bar on caret line, asynchronous merged code completion (`Ctrl+Space` shows local candidates immediately and merges LSP results in place via `codepicker.updateRows`), and **Search > Go to Definition** (`Ctrl+Alt+G`).
+  - Added `lspEnabled`, `lspPath`, and `lspTimeoutMs` settings in `settings.json`.
+- **Code insight, editor & cleanup improvements:**
+  - Fixed `Form1.` member completion (in addition to `self.`).
+  - Unified `isIdentByte`, `RoutineWords`, `splitParams`, and `codeOfLine` in `nimsource.nim` across `codeinsight`, `codeoutline`, `codepicker`, and `symbolscan`.
+  - Batched Output panel updates in `messagespanel.nim` via `addStrings`, fixed `nimPath` stripping and `window.maximized` validation in `ideconfig.nim`, removed the `[UnreachableElse]` warning in `buildcheck.nim`, and removed unused imports in `session.nim`.
+
 ## 0.3.4 - 2026-12-08
 
 Requires nimvcl 0.5.1 (`>= 0.5.1`).
