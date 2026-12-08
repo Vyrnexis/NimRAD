@@ -13,6 +13,14 @@ nimble install https://github.com/Vyrnexis/NimRAD    # or: nimble build -d:relea
 nimrad
 ```
 
+To upgrade an existing Nimble install, uninstall first or pin a version (Nimble
+0.26 treats an unversioned URL as satisfied when any version is already
+installed):
+
+```sh
+nimble uninstall -y nimrad && nimble install -y https://github.com/Vyrnexis/NimRAD
+```
+
 See the [README](../README.md) for the requirements (Nim 2.2+, SDL3, SDL3_ttf,
 SDL3_image). `nim` must be on your `PATH` for building projects (`nimPath` in
 `settings.json` selects another compiler). The IDE finds nimvcl's source
@@ -530,14 +538,16 @@ not saved are searched as they are in the editor. The list stops at 1000 lines a
 over 2 MB are skipped.
 
 **Code completion** (`Ctrl+Space`, Edit menu, in the code view). The word before the caret is
-completed from a list under it: after `self.` the components of the form and its own
-properties and events; after a component name (`Button1.`) the properties and events of its
-class, with their types; elsewhere the identifiers of the unit, the components, the names
-nimvcl exports and the Nim keywords, in that order. Names match as in Nim: the first letter
+completed from a list under it: after `self.` (or the form's own name, e.g. `Form1.`) the
+components of the form and its own properties and events; after a component name (`Button1.`)
+the properties and events of its class, with their types; elsewhere the identifiers of the
+unit, the components, any `nimlangserver` (LSP) completions, the names nimvcl exports and the
+Nim keywords, in that order. Local candidates appear immediately and LSP completions merge into
+the open list as they arrive. Names match as in Nim: the first letter
 exactly, the rest ignoring case and underscores. `Up`, `Down`, `PageUp` and `PageDown` choose,
 `Enter` or `Tab` replace the typed word, `Esc` closes. Keep typing to narrow the list
 (`Backspace` widens it); any other key, a click elsewhere or leaving the window closes it. When
-only one name fits it is inserted without a list.
+only one candidate fits (and differs from what is already typed) it is inserted without a list.
 
 **Code templates** (`Ctrl+J`, Edit menu). When the word before the caret is the name of a
 template the template replaces it, indented like the line (one level is the editor's tab
@@ -555,8 +565,23 @@ first one; none: the end), and each pair of leading spaces in `code` is one inde
 
 **Parameter hints** (`Shift+Ctrl+Space`, Edit menu). With the caret inside `name(` (on the
 same line), a hint over the line shows the declaration of `name` in the current unit, one per
-overload; it goes away when the caret leaves the call. Only procedures declared in the unit
-itself are known, not those of imported modules.
+overload; it goes away when the caret leaves the call. When `nimlangserver` is running,
+parameter hints also resolve procedures from `nimvcl` and the standard library.
+
+**Language server (`nimlangserver`, optional).** When `nimlangserver` is installed on `PATH`
+(or in `~/.nimble/bin`), NimRAD starts it automatically for the open project and falls back
+silently to its built-in code insight if it is missing or disabled:
+
+* **Live diagnostics:** errors and warnings appear as inline squiggles in the editor, gutter
+  markers, and `[live]` rows in **Messages** (separate from compiler build messages). Hovering
+  over a squiggle or placing the caret on the line shows the message. Unsaved components added
+  in the form designer are filtered out of `undeclared` diagnostics until the `.nfm` is saved.
+* **Hover tooltips:** resting the mouse over an identifier shows its type/documentation from
+  `nimlangserver` (combined with any diagnostic on that span).
+* **Go to Definition** (`Ctrl+Alt+G`, Search menu): jumps to the declaration of the identifier
+  at the caret across project units (external declarations are named in the status bar).
+* **Settings** (`settings.json`): `"lspEnabled"` (default `true`), `"lspPath"` (default `""`,
+  auto-detect), and `"lspTimeoutMs"` (default `15000`, clamped to `1000..120000`).
 
 **Bookmarks.** `Shift+Ctrl+0` to `Shift+Ctrl+9` put bookmark 0 to 9 on the line of the
 caret (on the line already: it is removed); `Ctrl+0` to `Ctrl+9` jump to it, opening the
@@ -584,6 +609,7 @@ close the project. The same commands are in **Search > Toggle Bookmarks** and
 | `Ctrl+A` | Select All |
 | `Ctrl+F` / `Ctrl+H` / `F3` | Find / Replace / Find Next |
 | `Alt+G` | Go to Line |
+| `Ctrl+Alt+G` | Go to Definition (LSP) |
 | `Ctrl+.` | Quick Fix of a compiler message (add a missing import, correct a name) |
 | `Shift+Ctrl+A` | Find Unit: add the import of the identifier at the caret |
 | `F12` | Toggle Form / Unit |

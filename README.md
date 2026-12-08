@@ -53,7 +53,11 @@ experimental. New to it? Start with the [tutorial](docs/tutorial.md); the
 - **Events**: double click a component to create its handler in the unit's
   code; `F12` switches between form and code.
 - **Code editor** with Nim highlighting, folding, bracket matching, find and
-  replace.
+  replace, plus optional **`nimlangserver` (LSP)** integration (live diagnostic
+  squiggles, mouse-hover tooltips, async merged code completion, parameter
+  hints for `nimvcl`/stdlib, and **Go to Definition** with `Ctrl+Alt+G`;
+  falls back cleanly to the built-in code insight when `nimlangserver` is not
+  installed).
 - **Fast builds**: a form unit imports only the modules of the controls it
   uses (an import block that the IDE keeps up to date) instead of all of
   nimvcl.
@@ -98,6 +102,15 @@ With nimble (this also installs nimvcl):
 ```sh
 nimble install https://github.com/Vyrnexis/NimRAD
 nimrad
+```
+
+To upgrade an existing nimble install (Nimble 0.26 treats an unversioned URL
+as already satisfied when an older version is installed):
+
+```sh
+nimble uninstall -y nimrad && nimble install -y https://github.com/Vyrnexis/NimRAD
+# or pin a release / head directly:
+nimble install -y "https://github.com/Vyrnexis/NimRAD@0.4.1"
 ```
 
 From source:
@@ -153,7 +166,7 @@ instead of the nimble package (see `config.nims`).
 | `Alt+G` | Go to Line | `Shift+Ctrl+F11` | Project Options |
 | `Ctrl+F12` | View Units | `F8` / `Ctrl+Alt+Down` | Next compiler message |
 | `Shift+F12` | View Forms | `Alt+F4` | Exit |
-| `Shift+Ctrl+A` | Find Unit | | |
+| `Shift+Ctrl+A` | Find Unit | `Ctrl+Alt+G` | Go to Definition (LSP) |
 
 ## Platform support
 
