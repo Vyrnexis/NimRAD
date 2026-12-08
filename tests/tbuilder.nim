@@ -1,6 +1,7 @@
 import std/[unittest, os, strutils, times, sequtils]
+when defined(posix): import std/posix
 import nimvcl
-import ide/[project, builder, messages, buildcheck]
+import ide/[project, builder, proctree, messages, buildcheck]
 
 let root = getTempDir() / ("nimrad-build-" & $getCurrentProcessId())
 removeDir root
@@ -332,7 +333,128 @@ suite "async":
     cancelCompile()
     check pumpUntil(proc(): bool = doneCalls > 0)
     check buildState() == bsIdle
-    # (the compile may have finished before the kill: both outcomes are fine)
+    if wasCancelled():
+      check not doneOk and doneExe == ""
 
+  when defined(posix):
+    test "C1: startChild works when stdio fds 0 and 1 are closed":
+      let saved0 = dup(0)
+      let saved1 = dup(1)
+      check saved0 >= 3 and saved1 >= 3
+      var r: tuple[exitCode: int, lines: seq[string]]
+      block:
+        discard close(0)
+        discard close(1)
+        defer:
+          discard dup2(saved0, 0)
+          discard close(saved0)
+          discard dup2(saved1, 1)
+          discard close(saved1)
+        r = runCapture("/bin/sh", @["-c", "echo out-line; echo err-line >&2"])
+      check r.exitCode == 0
+      check "out-line" in r.lines
+      check "err-line" in r.lines
+
+    test "C2: flushEscalator immediately SIGKILLs stubborn pending children":
+      let p = mkProject("flushstubborn", stubbornSrc)
+      check p.compileProjectSync().ok
+      var c = startChild(p.exePath, @[], p.dir)
+      var buf = newString(64)
+      let n = c.readSome(buf)
+      check n > 0
+      let t0 = epochTime()
+      killTree(c.pid, c.job)
+      flushEscalator()
+      let code = c.waitChild()
+      check epochTime() - t0 < 0.25
+      check code == 128 + int(SIGKILL)
+
+    test "C4: closePipe is idempotent and unblocks a writer before waitExited":
+      var c = startChild("/bin/sh", @["-c", "while true; do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; done"], "")
+      let t0 = epochTime()
+      c.closePipe()
+      c.closePipe()
+      c.waitExited()
+      let code = c.waitChild()
+      check epochTime() - t0 < 5.0
+      check code != 0
+
+    test "C-H7: cancelled compile exiting 0 is still reported as cancelled without stamp":
+      reset()
+      let p = mkProject("cancelrace", okSrc)
+      let fakeNim = root / "fake-nim-zero.sh"
+      writeFile(fakeNim, "#!/bin/sh\ntrap '' TERM\necho ready\nsleep 0.1\nexit 0\n")
+      setFilePermissions(fakeNim, {fpUserRead, fpUserWrite, fpUserExec})
+      var o = defaultBuildOptions()
+      o.nimExe = fakeNim
+      check compileProject(p, addLine, onDone, o)
+      check pumpUntil(proc(): bool = lines.len >= 1, 10)
+      cancelCompile()
+      check pumpUntil(proc(): bool = doneCalls > 0, 10)
+      check wasCancelled()
+      check not doneOk
+      check doneExe == ""
+      check not fileExists(p.stampPath(p.compileArgs(o)))
+
+    test "C-H2: huge output without newlines is capped and linear-time":
+      let t0 = epochTime()
+      let r = runCapture("/bin/sh", @["-c", "head -c 200000 /dev/zero | tr '\\0' 'a'; printf '\\ntail\\n'"])
+      check r.exitCode == 0
+      check epochTime() - t0 < 5.0
+      check r.lines.len >= 4
+      check r.lines[^1] == "tail"
+      var totalA = 0
+      for i in 0 ..< r.lines.len - 1:
+        check r.lines[i].len <= MaxLineLen
+        totalA += r.lines[i].len
+      check totalA == 200000
+
+    test "C-H2: stopped stubborn flooder drops output instead of flooding UI":
+      const stubbornFloodSrc = """
+import std/[os, posix]
+signal(SIGTERM, SIG_IGN)
+echo "ready"
+stdout.flushFile
+var i = 0
+while true:
+  inc i
+  echo "flood ", i
+"""
+      reset()
+      let p = mkProject("stubbornflood", stubbornFloodSrc)
+      check p.compileProjectSync().ok
+      var stopped = false
+      var postStopBatches = 0
+      var gotFirst = false
+      let floodCb = proc(ls: seq[string]) =
+        gotFirst = true
+        if stopped: inc postStopBatches
+      check runProject(p, floodCb, onExit)
+      check pumpUntil(proc(): bool = gotFirst, 20)
+      stopped = true
+      stopProject()
+      check pumpUntil(proc(): bool = exitCalls > 0, 20)
+      check postStopBatches <= 20
+      check buildState() == bsIdle
+
+    test "C3: shutdownBuilder stops active job, joins threads, and allows restart":
+      reset()
+      let p = mkProject("shutdowntest", stubbornSrc)
+      check p.compileProjectSync().ok
+      check runProject(p, addLine, onExit)
+      check pumpUntil(proc(): bool = lines.len >= 1, 20)
+      shutdownBuilder()
+      check buildState() == bsIdle
+      discard pumpUntil(proc(): bool = false, 0.1)
+      check exitCalls == 0
+      # builder and escalator remain reusable after shutdownBuilder
+      reset()
+      check runProject(p, addLine, onExit)
+      check pumpUntil(proc(): bool = lines.len >= 1, 20)
+      stopProject()
+      check pumpUntil(proc(): bool = exitCalls > 0, 20)
+      check buildState() == bsIdle
+
+shutdownBuilder()
 Application.shutdown()
 removeDir root

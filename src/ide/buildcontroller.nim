@@ -182,13 +182,14 @@ proc compileDone(ide: IdeForm, ok: bool) =
     return
   let dt = epochTime() - ide.buildStart
   ide.messages.finish()
-  ide.lastBuildOk = ok
+  let cancelled = wasCancelled()
+  ide.lastBuildOk = ok and not cancelled
   inc ide.buildCount
   let lines = ide.countLines
   ide.lastBuildInfo = $lines & " lines, " & secs(dt)
   ide.setPart(spBuild, ide.lastBuildInfo)
   ide.setPart(spState, "Ready")
-  if wasCancelled():
+  if cancelled:
     ide.messages.addNote("Build cancelled", icInfo)
     ide.say "Build cancelled"
   elif ok:

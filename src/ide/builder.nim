@@ -127,6 +127,8 @@ proc requestStop(ctl: ptr JobCtl): bool =
       killTree(ctl.pid, ctl.job)
       result = true
 
+const MaxLineLen* = 65536      ## cap on a single line without '\n' before hard-wrapping
+
 proc streamProcess(exe: string, args: seq[string], workDir: string,
                    emit: proc(lines: seq[string]) {.gcsafe.}, ctl: ptr JobCtl): int =
   ## Runs the process with stdout and stderr merged, calling `emit` with the
@@ -143,29 +145,46 @@ proc streamProcess(exe: string, args: seq[string], workDir: string,
   try:
     var buf = newString(16384)
     var acc = ""
+    var scanStart = 0
     while true:
       if acc.len > 0 and not child.readable(200):
         emit @[acc]                      # a partial line (a prompt) must not wait for its newline
-        acc = ""
+        acc.setLen 0
+        scanStart = 0
       let n = child.readSome(buf)
       if n <= 0: break
-      acc.add buf[0 ..< n]
+      let oldLen = acc.len
+      acc.setLen(oldLen + n)
+      copyMem(addr acc[oldLen], addr buf[0], n)
       var batch: seq[string]
-      var start = 0
-      while true:
-        let nl = acc.find('\n', start)
+      var lineStart = 0
+      var scanPos = scanStart
+      while scanPos < acc.len:
+        let nl = acc.find('\n', scanPos)
         if nl < 0: break
-        var line = acc[start ..< nl]
+        while nl - lineStart > MaxLineLen:
+          batch.add acc[lineStart ..< lineStart + MaxLineLen]
+          lineStart += MaxLineLen
+        var line = acc[lineStart ..< nl]
         if line.endsWith('\r'): line.setLen line.len - 1
         batch.add line
-        start = nl + 1
-      if start > 0: acc = acc[start .. ^1]
+        lineStart = nl + 1
+        scanPos = lineStart
+      while acc.len - lineStart >= MaxLineLen:
+        batch.add acc[lineStart ..< lineStart + MaxLineLen]
+        lineStart += MaxLineLen
+      if lineStart >= acc.len:
+        acc.setLen 0
+      elif lineStart > 0:
+        acc = acc[lineStart .. ^1]
+      scanStart = acc.len
       if batch.len > 0: emit batch
     if acc.len > 0: emit @[acc]
   except CatchableError:
     killTree(child.pid, child.job)       # nobody reads its output any more
     raise
   finally:
+    child.closePipe()                    # unblock a child still writing if readSome failed early
     child.waitExited()                   # always: the child is never left unwaited
     if ctl != nil: ctl.release()         # ... and no kill can reach its pid once it is reaped
     result = child.waitChild()
@@ -214,6 +233,7 @@ type
 
   JobArgs = object
     kind: JobKind
+    gen: int
     exe: string
     args: seq[string]
     dir: string
@@ -221,10 +241,12 @@ type
 
   LinesMsg = object
     kind: JobKind
+    gen: int
     lines: seq[string]
 
   DoneMsg = object
     kind: JobKind
+    gen: int
     code: int
     exe: string
 
@@ -232,6 +254,7 @@ var
   ctls: array[JobKind, JobCtl]          # shared with the workers
   threads: array[JobKind, Thread[JobArgs]]
   threadUsed: array[JobKind, bool]      # UI thread only from here on
+  curGen: array[JobKind, int]           # UI thread only; ignores stale messages after shutdown
   backlog: Atomic[int]                  # batches sent and not yet delivered
   gState = bsIdle
   gCancelled = false
@@ -251,19 +274,22 @@ proc wasCancelled*(): bool =
   gCancelled
 
 proc deliverLines(m: LinesMsg) =
+  if m.gen != curGen[m.kind]: return
   discard backlog.fetchSub 1
   let cb = gOnLines[m.kind]
   if cb != nil: cb(m.lines)
 
 proc deliverDone(m: DoneMsg) =
+  if m.gen != curGen[m.kind]: return
   gState = bsIdle
   case m.kind
   of jkCompile:
-    if m.code == 0 and gProject != nil: recordBuild(gProject, gSnapshot)
+    let ok = m.code == 0 and not gCancelled
+    if ok and gProject != nil: recordBuild(gProject, gSnapshot)
     gProject = nil
     let cb = gOnCompileDone
     gOnCompileDone = nil
-    if cb != nil: cb(m.code == 0, if m.code == 0: m.exe else: "")
+    if cb != nil: cb(ok, if ok: m.exe else: "")
   of jkRun:
     let cb = gOnExit
     gOnExit = nil
@@ -271,12 +297,17 @@ proc deliverDone(m: DoneMsg) =
 
 proc worker(a: JobArgs) {.thread.} =
   let kind = a.kind
+  let gen = a.gen
   var code = -1
   let emit = proc(ls: seq[string]) {.gcsafe.} =
-    # let the UI catch up instead of piling batches into its queue
-    while backlog.load >= MaxBacklog and not ctls[kind].stop.load: sleep 2
+    # let the UI catch up instead of piling batches into its queue; once
+    # stopped, drop further output instead of flooding `runOnUi` during kill grace
+    while backlog.load >= MaxBacklog:
+      if ctls[kind].stop.load: return
+      sleep 2
+    if ctls[kind].stop.load: return
     discard backlog.fetchAdd 1
-    runOnUi(LinesMsg(kind: kind, lines: ls), deliverLines)
+    runOnUi(LinesMsg(kind: kind, gen: gen, lines: ls), deliverLines)
   try:
     {.cast(gcsafe).}:
       code = streamProcess(a.exe, a.args, a.dir, emit, addr ctls[kind])
@@ -286,19 +317,22 @@ proc worker(a: JobArgs) {.thread.} =
     except CatchableError: discard
   finally:
     # the IDE leaves its busy state only through this message: it is always sent
-    runOnUi(DoneMsg(kind: kind, code: code, exe: a.outExe), deliverDone)
+    runOnUi(DoneMsg(kind: kind, gen: gen, code: code, exe: a.outExe), deliverDone)
 
 proc startJob(kind: JobKind, a: JobArgs, onLines: LinesProc) =
   if threadUsed[kind]:
     joinThread threads[kind]      # the previous worker has delivered its end
     threadUsed[kind] = false
+  inc curGen[kind]
+  var args = a
+  args.gen = curGen[kind]
   ctls[kind].stop.store false
   addr(ctls[kind]).begin()
   backlog.store 0
   gCancelled = false
   gOnLines[kind] = onLines
   try:
-    createThread(threads[kind], worker, a)
+    createThread(threads[kind], worker, args)
     threadUsed[kind] = true
   except CatchableError:
     addr(ctls[kind]).release()
@@ -367,3 +401,22 @@ proc stopProject*() =
 proc cancelCompile*() =
   ## Kills a running compiler and its helpers (`onDone(false, "")` still fires).
   if gState == bsCompiling: stopJob jkCompile
+
+proc shutdownBuilder*() =
+  ## Cancels any active compile or run job, joins all worker threads cleanly,
+  ## and flushes/stops the process-tree kill escalator so no background thread
+  ## can race with `Application.shutdown`.
+  for k in JobKind:
+    stopJob k
+    ctls[k].stop.store true
+    inc curGen[k]
+    gOnLines[k] = nil
+  gState = bsIdle
+  gProject = nil
+  gOnCompileDone = nil
+  gOnExit = nil
+  for k in JobKind:
+    if threadUsed[k]:
+      joinThread threads[k]
+      threadUsed[k] = false
+  shutdownProctree()

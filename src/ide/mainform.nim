@@ -21,6 +21,7 @@ import nimvcl
 from sdl3 import Rect, getDisplayContentScale, getDisplayForRect,
                  getDisplayUsableBounds, getPrimaryDisplay
 import ./[project, ideconfig, icons, actions, palette, uniteditor]
+from ./builder import shutdownBuilder
 import ./[ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, ideui]
 export ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, ideui
 
@@ -195,6 +196,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860): Ide
       canClose = false                   # a failed save counts as Cancel
       return
     ide.programReset()
+    shutdownBuilder()
     ide.rememberOpenUnits()
     ide.rememberWindow()
     ide.saveLayout()
