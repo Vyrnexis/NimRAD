@@ -1,5 +1,5 @@
 import std/[unittest, strutils, sequtils, algorithm]
-import ide/codeinsight
+import ide/[codeinsight, nimsource]
 
 proc texts(c: seq[Candidate]): seq[string] = c.mapIt(it.text)
 
@@ -75,6 +75,30 @@ suite "candidates":
     check rank(m, "on").texts == @["onClick"]
     check rank(m, "w").texts == @["width"]
 
+  test "the form's own name works like self":
+    let f = candidatesFor("", wordBefore("Form1.", 6), comps)
+    check "Button1" in f.texts and "Label1" in f.texts and "caption" in f.texts and "onShow" in f.texts
+    check f.texts == candidatesFor("", wordBefore("self.", 5), comps).texts
+    check candidatesFor("", wordBefore("Form_1.on", 9), comps).texts == @["onShow"]
+
+  test "language server items: local names win, ranked after components":
+    let local = @[Candidate(text: "Button1", kind: ckComponent), Candidate(text: "doWork", kind: ckUnit)]
+    let lsp = @[Candidate(text: "Button_1", kind: ckLsp, detail: "lsp"),
+                Candidate(text: "button1", kind: ckLsp),
+                Candidate(text: "doWork", kind: ckLsp),
+                Candidate(text: "doThings", kind: ckLsp, detail: "proc"),
+                Candidate(text: "do_things", kind: ckLsp),
+                Candidate(text: "", kind: ckLsp)]
+    let m = mergeLspCandidates(local, lsp)
+    check m.texts == @["Button1", "doWork", "button1", "doThings"]
+    check m[0].kind == ckComponent and m[3].kind == ckLsp and m[3].detail == "proc"
+    check ord(ckComponent) < ord(ckLsp) and ord(ckLsp) < ord(ckSymbol)
+    let r = rank(mergeLspCandidates(@[Candidate(text: "doWork", kind: ckUnit),
+                                      Candidate(text: "do", kind: ckKeyword),
+                                      Candidate(text: "doSymbol", kind: ckSymbol)],
+                                    @[Candidate(text: "doLsp", kind: ckLsp)]), "do")
+    check r.texts == @["do", "doWork", "doLsp", "doSymbol"]
+
   test "nothing matches":
     check candidatesFor("let a = 1", wordBefore("zzqx", 4), comps).len == 0
 
@@ -116,6 +140,17 @@ suite "templates":
     for t in all:
       check t.code.count(CaretMark) == 1
       check CaretMark notin t.expand("", "  ").text
+
+suite "parameter lists":
+  test "split at top-level commas and semicolons":
+    check splitParams("a, b: int") == @["a", "b: int"]
+    check splitParams("s: string; t: string") == @["s: string", "t: string"]
+    check splitParams("x: seq[int], f: proc (a, b: int), t: (int, int) = (1, 2)") ==
+      @["x: seq[int]", "f: proc (a, b: int)", "t: (int, int) = (1, 2)"]
+    check splitParams("s = \"a, b; (c\", n = {1, 2}") == @["s = \"a, b; (c\"", "n = {1, 2}"]
+    check splitParams("q = \"\\\", x\"") == @["q = \"\\\", x\""]
+    check splitParams("").len == 0
+    check splitParams(" a ,, b ") == @["a", "b"]
 
 suite "parameter hints":
   test "the call at the caret":

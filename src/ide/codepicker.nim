@@ -18,6 +18,7 @@
 import std/[strutils, sequtils]
 import nimvcl
 import nimvcl/core/popup
+import ./nimsource
 
 const
   VisibleRows = 8
@@ -65,6 +66,25 @@ proc closePicker*() =
     current.done = true
     if p != nil: closePopup(p)
 
+proc updateRows*(rows: seq[string]) =
+  ## Replaces the rows of the open list in place (an asynchronous completion
+  ## reply), keeping the focus and the typing state. The chosen row stays chosen
+  ## when it is still there, otherwise the first row is; no rows close the list.
+  if not isOpen(): return
+  if rows.len == 0:
+    closePicker()
+    return
+  let list = current.list
+  let i = list.itemIndex
+  let was = if i >= 0 and i < list.count: list.itemText(i) else: ""
+  list.items = rows
+  var sel = 0
+  if was.len > 0:
+    let k = rows.find(was)
+    if k >= 0: sel = k
+  list.itemIndex = sel
+  list.makeVisible sel
+
 proc pick(p: PickPanel) =
   let row = p.list.itemIndex
   let a = p.start
@@ -90,7 +110,7 @@ proc narrow(p: PickPanel) =
   p.list.makeVisible 0
 
 proc isWordText(t: string): bool =
-  t.len > 0 and t.allIt(it in IdentChars or ord(it) >= 0x80)
+  t.len > 0 and t.allIt(isIdentByte(it))
 
 method doKeyDown*(p: PickPanel, key: var Key, shift: ShiftState) =
   if p.done: return

@@ -6,7 +6,7 @@
 ##
 ## Completion: the identifier before the caret is the prefix; candidates match
 ## it by `styleKey` (first letter exact, the rest ignoring case and
-## underscores). After `self.` or `<component>.` the candidates are the members
+## underscores). After `self.` (or the form's own name), or `<component>.`, the candidates are the members
 ## handed in by the caller (the form's components, the properties and events of
 ## the class); anywhere else they are, in this order of preference, the
 ## identifiers of the unit, the form's components, the nimvcl symbols and the
@@ -27,7 +27,7 @@ const
 
 type
   CandKind* = enum
-    ckMember, ckUnit, ckComponent, ckSymbol, ckKeyword   ## in order of preference
+    ckMember, ckUnit, ckComponent, ckLsp, ckSymbol, ckKeyword   ## in order of preference
 
   Candidate* = object
     text*: string
@@ -59,8 +59,6 @@ type
   Signature* = object
     text*: string            ## `proc foo(a: int, b: string): bool`
     params*: seq[string]
-
-func isIdentByte(c: char): bool = c in IdentChars or ord(c) >= 0x80
 
 # ------------------------------------------------------------------ words
 
@@ -153,7 +151,7 @@ proc candidatePool*(src: string, w: Word, comps: seq[ComponentInfo]): seq[Candid
   var member = false
   if w.dotted and w.qualifier.len > 0:
     for c in comps:
-      let isSelf = w.qualifier == "self" and c.isForm
+      let isSelf = c.isForm and (w.qualifier == "self" or c.name.sameIdent(w.qualifier))
       if isSelf or (not c.isForm and c.name.sameIdent(w.qualifier)):
         member = true
         for (n, d) in c.members: result.add Candidate(text: n, kind: ckMember, detail: d)
@@ -168,6 +166,20 @@ proc candidatePool*(src: string, w: Word, comps: seq[ComponentInfo]): seq[Candid
     for n in nimvclSymbols(): result.add Candidate(text: n, kind: ckSymbol)
     if not w.dotted:
       for k in NimKeywords: result.add Candidate(text: k, kind: ckKeyword)
+
+proc mergeLspCandidates*(localPool, lspItems: seq[Candidate]): seq[Candidate] =
+  ## `localPool` followed by the items of the language server that name no
+  ## identifier of it (by `styleKey`, also among themselves): what the IDE
+  ## knows in memory (the form's components, the unit's names) always wins.
+  result = localPool
+  var seen = initHashSet[string]()
+  for c in localPool: seen.incl c.text.styleKey
+  for c in lspItems:
+    if c.text.len == 0: continue
+    let k = c.text.styleKey
+    if k in seen: continue
+    seen.incl k
+    result.add c
 
 proc candidatesFor*(src: string, w: Word, comps: seq[ComponentInfo]): seq[Candidate] =
   ## The ranked candidates for the word at the caret.
@@ -296,12 +308,11 @@ proc signaturesOf*(src, name: string): seq[Signature] =
   if name.len == 0: return
   let lines = src.split('\n')
   let classes = classifyLines(lines)
-  const Kinds = ["proc", "func", "method", "template", "iterator", "macro", "converter"]
   for ln in 0 ..< lines.len:
     if classes[ln] != lcCode: continue
     let s = lines[ln].strip(chars = {'\r'}, leading = false).strip(trailing = false)
     var kind = ""
-    for k in Kinds:
+    for k in RoutineWords:
       if s.startsWith(k & " "): kind = k
     if kind.len == 0: continue
     var p = kind.len
