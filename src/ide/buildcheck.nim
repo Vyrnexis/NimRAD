@@ -161,7 +161,6 @@ proc projectFiles(p: Project, args: seq[string], tooMany: var bool): seq[string]
         let nf = f.normalizedPath
         if nf == exe or nf == projFile or f.extractFilename.endsWith(".tmp"): continue
         result.add f
-      else: discard
       if tooMany or result.len > MaxProjectFiles:
         tooMany = true
         return
