@@ -5,7 +5,7 @@
 import nimvcl
 import std/[os, strutils, sequtils]
 import ./[cmdargs, project, ideconfig, messagespanel, uniteditor, mainfile,
-          ideform, ideeditors]
+          ideform, ideeditors, lspcmds]
 
 proc refuseWhileBusy(ide: IdeForm, what: string): bool =
   ## True (after saying so) while the compiler or the program runs: the build
@@ -44,6 +44,7 @@ proc closeProject*(ide: IdeForm): bool =
   if not ide.trySaveProject(): return false
   ide.rememberOpenUnits()      # before the editors go
   if not ide.closeAllEditors(): return false
+  ide.stopProjectLsp()
   if ide.project != nil:
     ide.project.unregisterFonts()
   ide.project = nil
@@ -91,6 +92,7 @@ proc openProject*(ide: IdeForm, path: string): bool =
   if not ide.closeProject(): return false
   ide.project = p
   p.registerFonts()
+  ide.startProjectLsp()          # the units opened below are sent to it
   ide.messages.clear()
   ide.refreshProject()
   ide.rememberProject()
@@ -124,6 +126,7 @@ proc newApplication*(ide: IdeForm, dir = "", name = ""): bool =
     if previous.len > 0: discard ide.openProject(previous)   # the old project stays open
     ide.fail "Cannot create the project: " & e.msg
     return false
+  ide.startProjectLsp()
   ide.messages.clear()
   ide.refreshProject()
   ide.rememberProject()
@@ -440,6 +443,7 @@ proc renameProject*(ide: IdeForm, newName: string): bool =
     ide.fail "Cannot rename the project: " & e.msg
     if mainEd != nil: discard ide.openMain()
     return false
+  if lspState() != lsOff: ide.startProjectLsp()   # the main file has a new name
   ide.settings.removeRecent(oldPath)
   ide.rememberProject()
   ide.rebuildRecentMenu()

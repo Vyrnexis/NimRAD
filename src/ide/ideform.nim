@@ -13,6 +13,8 @@ import nimvcl/controls/inspector
 import std/[os, tables, strutils]
 import ./[project, builder, ideconfig, actions, palette, projecttree,
           messagespanel, uniteditor, findinfiles, todopanel, codeexplorer]
+from ./lspproto import LspDiag
+from ./messages import Message
 
 proc versionOf(nimble: string): string {.compileTime.} =
   ## The `version = "..."` line of nimrad.nimble.
@@ -55,6 +57,22 @@ type
     insertSpaces*, lineNumbers*: bool
 
   WatchedState* = tuple[msgs, units: int, state: BuildState, prop: string]
+
+  LspDoc* = object
+    ## An open editor as the language server knows it (see `lspcmds`).
+    ed*: UnitEditor
+    file*: string               ## its `.nim`, normalized
+    sent*: int                  ## the model version the server has
+    seen*: int                  ## the last version noticed (a change restarts the delay)
+    changedAt*: float           ## when `seen` was noticed (`epochTime`)
+
+  LspIdeState* = object
+    ## The IDE side of the language server (`lspcmds`); the process is `lspclient`'s.
+    autoStart*: bool            ## start it with a project (false in headless tests)
+    docs*: seq[LspDoc]
+    diags*: Table[string, seq[LspDiag]]  ## the server's last diagnostics, by normalized file
+    live*: Table[string, seq[Message]]   ## the same as shown (filtered, 1-based UTF-8 columns)
+    caretSaid*: string          ## the line diagnostic last said in the status bar
 
   BuildPhase* = enum
     ## One state instead of a handful of flags. The `...ForRun` phases start the
@@ -111,6 +129,7 @@ type
     lastBuildOk*: bool
     lastBuildInfo*: string
     buildCount*: int
+    lsp*: LspIdeState           ## the language server's documents and diagnostics (`lspcmds`)
     # modal dialogs (replaced by tests)
     askSave*: proc(unitName: string): SaveChoice
     askOverwrite*: proc(text: string): bool

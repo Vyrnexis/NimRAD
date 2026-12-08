@@ -22,8 +22,8 @@ from sdl3 import Rect, getDisplayContentScale, getDisplayForRect,
                  getDisplayUsableBounds, getPrimaryDisplay
 import ./[project, ideconfig, icons, actions, palette, uniteditor]
 from ./builder import shutdownBuilder
-import ./[ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, ideui]
-export ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, ideui
+import ./[ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, ideui]
+export ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, ideui
 
 proc rememberWindow*(ide: IdeForm) =
   ## Puts the window's position and size (and whether it is maximized) into the
@@ -98,6 +98,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860): Ide
   ## Builds the window (no project yet; see `startup`). `Application.init()`
   ## must have run. The settings are read from (and saved to) `settingsFile`.
   let ide = IdeForm(outlineDelay: 0.3)
+  ide.lsp.autoStart = defaultLspAutoStart()
   ide.initForm()
   ide.settingsFile = settingsFile
   ide.settings = loadSettings(settingsFile)
@@ -197,11 +198,13 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860): Ide
       return
     ide.programReset()
     shutdownBuilder()
+    ide.stopProjectLsp()
     ide.rememberOpenUnits()
     ide.rememberWindow()
     ide.saveLayout()
   Application.addIdleHook("ide-sync", proc() = ide.flush())
   Application.addIdleHook("ide-outline", proc() = ide.flushOutline())
+  Application.addIdleHook("ide-lsp", proc() = ide.lspFlushChanges())
   ide
 
 proc projectArg*(args: openArray[string]): string =
