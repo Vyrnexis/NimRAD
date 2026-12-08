@@ -228,6 +228,21 @@ suite "reading imports":
     for bad in ["block", "type", "a__b", "a_", "1a", ""]: check not validName(bad)
     check validName("my_unit") and validName("Unit1")
 
+  test "import nimvcl stands for nimvcl's modules only, not the user's":
+    let src = "import nimvcl\n"
+    check importsModule(src, "nimvcl/controls/edit")
+    check importsModule(src, "nimvcl")
+    check not importsModule(src, "gauge")
+    check not importsModule(src, "sub/nimvcl")
+    check addUserImport(src, "gauge") == "import nimvcl\nimport gauge\n"
+
+  test "a user import goes below a bracket list that spans lines":
+    let src = "import std/[\n  os, strutils]  # [x\nimport nimvcl/[\n  prelude,\n  dsl/formload\n  ]\n\nproc p() = discard\n"
+    check addUserImport(src, "foo") ==
+      "import std/[\n  os, strutils]  # [x\nimport nimvcl/[\n  prelude,\n  dsl/formload\n  ]\nimport foo\n\nproc p() = discard\n"
+    let s2 = "import std/[os,  # a # and a [\n  strutils]\nlet x = 1\n"
+    check addUserImport(s2, "foo") == "import std/[os,  # a # and a [\n  strutils]\nimport foo\nlet x = 1\n"
+
 suite "units written before the rename":
   test "old markers and the old import-all tag are still recognised":
     let src = "import nimvcl/prelude\n# nimvcl-ide: imports begin\n# nimvcl-ide: imports end\n"

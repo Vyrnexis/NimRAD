@@ -32,6 +32,7 @@
 
 import std/[strutils, algorithm, sets, sequtils, os, options]
 import nimvcl/dsl/nfmsyntax
+import nimvcl/controls/nimlexer
 import ./[mainfile, nimsource]
 
 const
@@ -227,11 +228,23 @@ proc componentNames*(nfmText: string, baseDir = ""): seq[string] =
 
 # ------------------------------------------------------------ user imports
 
+proc codeOnly(h: NimHighlighter, line: string, state: var int): string =
+  ## The line without its comment; "" for a line inside a multi-line string or comment.
+  var toks: seq[Token]
+  let inside = state != 0
+  state = h.lexLine(line, state, toks)
+  if inside: return ""
+  for t in toks:
+    if t.kind in {tkComment, tkDocComment}: return line[0 ..< t.start]
+  line
+
 proc importsModule*(src, module: string): bool =
   ## Whether the source imports `module` (`nimvcl/controls/edit`), by its own
   ## line, in a `[a, b]` group, or through `import nimvcl` (everything).
   for p in importedModules(src):
-    if p == module or p == "nimvcl": return true
+    if p == module: return true
+    # `import nimvcl` brings in nimvcl's own modules only, not the user's
+    if p == "nimvcl" and module.startsWith("nimvcl/"): return true
 
 proc addUserImport*(src, module: string): string =
   ## `import <module>` in the unit's own import area: right above the IDE's
@@ -247,21 +260,26 @@ proc addUserImport*(src, module: string): string =
     at = r.b
     indent = lines.blockIndent r
   else:
+    # comments come off through the lexer (a `#` in a string is no comment);
+    # an import goes on after a trailing comma or while a `[` is open
+    let h = newNimHighlighter()
+    var state = 0
     var k = 0
     var cont = false
+    var depth = 0
     while k < lines.len:
-      let t = lines[k].strip
-      let code = if t.find('#') >= 0: t[0 ..< t.find('#')].strip else: t
+      let code = h.codeOnly(lines[k].strip(chars = {'\r'}, leading = false), state).strip
       if cont:
         at = k + 1
-        cont = code.endsWith(",")
-      elif t.len == 0 or t.startsWith("#") or code.startsWith("{.p") or
-           code.startsWith("export "):
+        depth += code.count('[') - code.count(']')
+        cont = depth > 0 or code.endsWith(",")
+      elif code.len == 0 or code.startsWith("{.p") or code.startsWith("export "):
         discard
       elif code.startsWith("import ") or code.startsWith("from "):
         at = k + 1
         indent = lines[k][0 ..< lines[k].len - lines[k].strip(trailing = false).len]
-        cont = code.endsWith(",")
+        depth = code.count('[') - code.count(']')
+        cont = depth > 0 or code.endsWith(",")
       else: break
       inc k
     if at < 0:
