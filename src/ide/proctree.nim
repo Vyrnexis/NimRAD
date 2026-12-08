@@ -1,6 +1,8 @@
 ## Child processes that can be stopped as a whole tree.
 ##
 ## `startChild` runs a program with stdout and stderr merged into one pipe.
+## `startChildPiped` runs a program with separate writable stdin and readable
+## stdout pipes while redirecting stderr to a log file or `/dev/null` (`NUL`).
 ## The child leads a process group (posix) or a job object (Windows), so
 ## `killTree` also ends the helpers it started (the C compiler of `nim c`, the
 ## processes a program spawned). The read end of the pipe then reaches its end,
@@ -20,10 +22,31 @@ type
     else:
       process: Process
 
+  PipedChild* = object
+    ## Child process with separate writable stdin, readable stdout, and stderr
+    ## redirected to a log file or the null device (never merged into stdout).
+    pid*: int
+    job*: int              ## Windows: the job object handle (0 elsewhere)
+    when defined(posix):
+      inFd: cint           ## write end of child's stdin (-1 when closed)
+      outFd: cint          ## read end of child's stdout (-1 when closed)
+    elif defined(windows):
+      procHandle: Handle
+      inHandle: Handle
+      outHandle: Handle
+      exitFlag: bool
+      exitStatus: int
+    else:
+      process: Process
+      inClosed: bool
+      outClosed: bool
+
 when defined(windows):
   const
     JobObjectExtendedLimitInformation = 9'i32
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000'i32
+    CREATE_SUSPENDED = 0x00000004'i32
+    ERROR_BROKEN_PIPE = 109'i32
 
   type
     JobObjectBasicLimitInfo = object
@@ -198,10 +221,163 @@ when defined(posix):
     escalatorThread: Thread[void]
     escalatorStarted: bool
     escalatorStopping: bool
+    sigpipeIgnored: bool
     pendingKills: array[64, PendingKill]
     pendingLen: int
   initLock escalatorLock
   initCond escalatorCond
+
+  proc makePipeCloexec(fds: var array[2, cint]): bool =
+    when defined(linux):
+      cPipe2(fds, O_CLOEXEC) == 0
+    else:
+      if pipe(fds) != 0: return false
+      discard fcntl(fds[0], F_SETFD, FD_CLOEXEC)
+      discard fcntl(fds[1], F_SETFD, FD_CLOEXEC)
+      true
+
+  proc moveAboveStdio(fd: var cint): bool =
+    ## If `fd` landed on 0, 1, or 2 (when parent closed stdio), relocate it above
+    ## fd 2 so posix_spawn dup2/close actions cannot clobber or keep CLOEXEC on it.
+    if fd <= 2:
+      let moved = fcntl(fd, cFDupFdCloexec, cint(3))
+      if moved < 0: return false
+      discard close(fd)
+      fd = moved
+    true
+
+  proc startChildPiped*(exe: string, args: seq[string], workDir: string,
+                        stderrLog = ""): PipedChild =
+    ## Starts a child with separate stdin/stdout pipes and stderr redirected to
+    ## `stderrLog` (or `/dev/null` when empty). Raises `OSError` on failure.
+    withLock escalatorLock:
+      if not sigpipeIgnored:
+        # Ignore SIGPIPE so `writeAll` gets EPIPE instead of killing the process.
+        # Spawned children still get default signal handlers via POSIX_SPAWN_SETSIGDEF.
+        discard signal(SIGPIPE, SIG_IGN)
+        sigpipeIgnored = true
+    var cmd = resolveExe(exe)
+    if not fileExists(cmd): raise newException(OSError, "no such program")
+    if workDir.len > 0: cmd = absolutePath(cmd)
+
+    var inPipe: array[2, cint] = [-1'i32, -1'i32]
+    var outPipe: array[2, cint] = [-1'i32, -1'i32]
+    var errFd: cint = -1'i32
+
+    proc closeOpened() =
+      if inPipe[0] >= 0: discard close(inPipe[0]); inPipe[0] = -1
+      if inPipe[1] >= 0: discard close(inPipe[1]); inPipe[1] = -1
+      if outPipe[0] >= 0: discard close(outPipe[0]); outPipe[0] = -1
+      if outPipe[1] >= 0: discard close(outPipe[1]); outPipe[1] = -1
+      if errFd >= 0: discard close(errFd); errFd = -1
+
+    if not makePipeCloexec(inPipe):
+      raiseOSError(osLastError())
+    if not makePipeCloexec(outPipe):
+      let err = osLastError()
+      closeOpened()
+      raiseOSError(err)
+    if stderrLog.len > 0:
+      errFd = posix.open(stderrLog.cstring, O_WRONLY or O_CREAT or O_TRUNC or O_CLOEXEC,
+                         Mode(0o644))
+    else:
+      errFd = posix.open("/dev/null", O_WRONLY or O_CLOEXEC, Mode(0))
+    if errFd < 0:
+      let err = osLastError()
+      closeOpened()
+      raiseOSError(err)
+
+    if not moveAboveStdio(inPipe[0]) or not moveAboveStdio(outPipe[1]) or
+       not moveAboveStdio(errFd):
+      let err = osLastError()
+      closeOpened()
+      raiseOSError(err)
+
+    var acts: Tposix_spawn_file_actions
+    var attr: Tposix_spawnattr
+    discard posix_spawn_file_actions_init(acts)
+    discard posix_spawnattr_init(attr)
+    defer:
+      discard posix_spawn_file_actions_destroy(acts)
+      discard posix_spawnattr_destroy(attr)
+    discard posix_spawn_file_actions_adddup2(acts, inPipe[0], 0)
+    discard posix_spawn_file_actions_adddup2(acts, outPipe[1], 1)
+    discard posix_spawn_file_actions_adddup2(acts, errFd, 2)
+    discard posix_spawn_file_actions_addclose(acts, inPipe[0])
+    discard posix_spawn_file_actions_addclose(acts, outPipe[1])
+    discard posix_spawn_file_actions_addclose(acts, errFd)
+
+    var mask, defaults: Sigset
+    discard sigemptyset(mask)
+    discard sigfillset(defaults)
+    discard posix_spawnattr_setsigmask(attr, mask)
+    discard posix_spawnattr_setsigdefault(attr, defaults)
+    discard posix_spawnattr_setpgroup(attr, 0)       # its own group: pgid = its pid
+    discard posix_spawnattr_setflags(attr, POSIX_SPAWN_SETSIGMASK or POSIX_SPAWN_SETSIGDEF or
+                                           POSIX_SPAWN_SETPGROUP)
+    var argv: seq[string]
+    if workDir.len > 0:
+      # posix_spawn cannot change directory: let the shell do it, then replace itself
+      argv = @["sh", "-c", "cd -- \"$1\" || exit 127; shift; exec \"$@\"", "sh", workDir, cmd]
+    else:
+      argv = @[cmd]
+    argv.add args
+    let cargv = allocCStringArray(argv)
+    defer: deallocCStringArray(cargv)
+    var pid: Pid
+    let prog = if workDir.len > 0: "/bin/sh" else: cmd
+    let rc = posix_spawn(pid, prog.cstring, acts, attr, cargv, cEnviron)
+    discard close(inPipe[0])
+    discard close(outPipe[1])
+    discard close(errFd)
+    if rc != 0:
+      discard close(inPipe[1])
+      discard close(outPipe[0])
+      raiseOSError(OSErrorCode(rc))
+    PipedChild(pid: int(pid), inFd: inPipe[1], outFd: outPipe[0])
+
+  proc writeAll*(c: var PipedChild, data: string): bool =
+    ## Writes all bytes of `data` to the child's stdin, retrying on EINTR and
+    ## partial writes. Returns false when stdin is closed or the pipe is broken.
+    if c.inFd < 0: return false
+    if data.len == 0: return true
+    var off = 0
+    while off < data.len:
+      let n = posix.write(c.inFd, unsafeAddr data[off], data.len - off)
+      if n < 0:
+        if errno == EINTR: continue
+        return false
+      if n == 0: return false
+      off += int(n)
+    true
+
+  proc readSome*(c: var PipedChild, buf: var string): int =
+    ## Blocks until stdout data is available; 0 = EOF, -1 = error.
+    if c.outFd < 0 or buf.len == 0: return 0
+    while true:
+      result = posix.read(c.outFd, addr buf[0], buf.len)
+      if result < 0 and errno == EINTR: continue
+      return
+
+  proc closeStdin*(c: var PipedChild) =
+    ## Closes the write end of the child's stdin (idempotent).
+    if c.inFd >= 0:
+      discard close(c.inFd)
+      c.inFd = -1
+
+  proc closePipes*(c: var PipedChild) =
+    ## Closes both stdin and stdout pipes (idempotent).
+    c.closeStdin()
+    if c.outFd >= 0:
+      discard close(c.outFd)
+      c.outFd = -1
+
+  proc waitExited*(c: var PipedChild) =
+    ## Blocks until the child has ended without reaping it.
+    if c.pid <= 0: return
+    var info: SigInfo
+    while waitid(cPPID, Id(c.pid), info, cWEXITED or cWNOWAIT) < 0:
+      if errno != EINTR: return
 
   proc removePendingKill(pid: int) =
     if pid <= 0: return
@@ -217,6 +393,18 @@ when defined(posix):
   proc waitChild*(c: var Child): int =
     ## The exit code (128 + signal when it was killed).
     c.closePipe()
+    var status: cint
+    while waitpid(Pid(c.pid), status, 0) < 0:
+      if errno != EINTR:
+        removePendingKill(c.pid)
+        return -1
+    removePendingKill(c.pid)
+    if WIFSIGNALED(status): 128 + int(WTERMSIG(status)) else: int(WEXITSTATUS(status))
+
+  proc waitChild*(c: var PipedChild): int =
+    ## Reaps the child and returns its exit code (128 + signal when killed).
+    c.closePipes()
+    if c.pid <= 0: return -1
     var status: cint
     while waitpid(Pid(c.pid), status, 0) < 0:
       if errno != EINTR:
@@ -372,3 +560,210 @@ else:
   proc flushEscalator*() = discard
 
   proc shutdownProctree*() = discard
+
+  when defined(windows):
+    proc startChildPiped*(exe: string, args: seq[string], workDir: string,
+                          stderrLog = ""): PipedChild =
+      ## Starts a child with separate stdin/stdout pipes and stderr redirected to
+      ## `stderrLog` (or `NUL` when empty), assigned to a kill-on-close Job Object.
+      var cmd = resolveExe(exe)
+      if not fileExists(cmd): raise newException(OSError, "no such program")
+      if workDir.len > 0: cmd = absolutePath(cmd)
+
+      var sa: SECURITY_ATTRIBUTES
+      sa.nLength = sizeof(SECURITY_ATTRIBUTES).int32
+      sa.lpSecurityDescriptor = nil
+      sa.bInheritHandle = 1
+
+      var
+        childInRd = INVALID_HANDLE_VALUE
+        parentInWr = INVALID_HANDLE_VALUE
+        parentOutRd = INVALID_HANDLE_VALUE
+        childOutWr = INVALID_HANDLE_VALUE
+        childErrWr = INVALID_HANDLE_VALUE
+
+      proc closeAll() =
+        if childInRd != INVALID_HANDLE_VALUE: discard closeHandle(childInRd); childInRd = INVALID_HANDLE_VALUE
+        if parentInWr != INVALID_HANDLE_VALUE: discard closeHandle(parentInWr); parentInWr = INVALID_HANDLE_VALUE
+        if parentOutRd != INVALID_HANDLE_VALUE: discard closeHandle(parentOutRd); parentOutRd = INVALID_HANDLE_VALUE
+        if childOutWr != INVALID_HANDLE_VALUE: discard closeHandle(childOutWr); childOutWr = INVALID_HANDLE_VALUE
+        if childErrWr != INVALID_HANDLE_VALUE: discard closeHandle(childErrWr); childErrWr = INVALID_HANDLE_VALUE
+
+      if createPipe(childInRd, parentInWr, sa, 0) == 0'i32:
+        raiseOSError(osLastError())
+      if setHandleInformation(parentInWr, HANDLE_FLAG_INHERIT, 0) == 0'i32:
+        let err = osLastError(); closeAll(); raiseOSError(err)
+      if createPipe(parentOutRd, childOutWr, sa, 0) == 0'i32:
+        let err = osLastError(); closeAll(); raiseOSError(err)
+      if setHandleInformation(parentOutRd, HANDLE_FLAG_INHERIT, 0) == 0'i32:
+        let err = osLastError(); closeAll(); raiseOSError(err)
+
+      if stderrLog.len > 0:
+        let wlog = newWideCString(stderrLog)
+        childErrWr = createFileW(wlog, GENERIC_WRITE, FILE_SHARE_READ or FILE_SHARE_WRITE,
+                                 addr sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0)
+      else:
+        let wnul = newWideCString("NUL")
+        childErrWr = createFileW(wnul, GENERIC_WRITE, FILE_SHARE_READ or FILE_SHARE_WRITE,
+                                 addr sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0)
+      if childErrWr == INVALID_HANDLE_VALUE:
+        let err = osLastError(); closeAll(); raiseOSError(err)
+
+      var cmdLine = quoteShell(cmd)
+      for a in args:
+        cmdLine.add ' '
+        cmdLine.add quoteShell(a)
+
+      var si: STARTUPINFO
+      si.cb = sizeof(si).int32
+      si.dwFlags = STARTF_USESTDHANDLES
+      si.hStdInput = childInRd
+      si.hStdOutput = childOutWr
+      si.hStdError = childErrWr
+
+      var procInfo: PROCESS_INFORMATION
+      var wcmd = newWideCString(cmdLine)
+      var wwd = if workDir.len > 0: newWideCString(workDir) else: newWideCString(cstring(nil))
+      let flags = NORMAL_PRIORITY_CLASS or CREATE_UNICODE_ENVIRONMENT or
+                  CREATE_NO_WINDOW or CREATE_SUSPENDED
+      let ok = winlean.createProcessW(nil, wcmd, nil, nil, 1, flags, nil, wwd, si, procInfo)
+      let err = osLastError()
+
+      discard closeHandle(childInRd)
+      discard closeHandle(childOutWr)
+      discard closeHandle(childErrWr)
+      if ok == 0:
+        discard closeHandle(parentInWr)
+        discard closeHandle(parentOutRd)
+        raiseOSError(err)
+
+      result.pid = int(procInfo.dwProcessId)
+      result.procHandle = procInfo.hProcess
+      result.inHandle = parentInWr
+      result.outHandle = parentOutRd
+
+      let job = createJobObjectW(nil, nil)
+      if job != 0:
+        var info: JobObjectExtendedLimitInfo
+        info.basicLimitInformation.limitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        discard setInformationJobObject(
+          job, JobObjectExtendedLimitInformation, addr info, DWORD(sizeof(info)))
+        if assignProcessToJobObject(job, procInfo.hProcess) != 0:
+          result.job = int(job)
+        else:
+          discard closeHandle(job)
+      discard resumeThread(procInfo.hThread)
+      discard closeHandle(procInfo.hThread)
+
+    proc writeAll*(c: var PipedChild, data: string): bool =
+      if c.inHandle == 0 or c.inHandle == INVALID_HANDLE_VALUE: return false
+      if data.len == 0: return true
+      var off = 0
+      while off < data.len:
+        let chunk = min(data.len - off, int(high(int32)))
+        var written: int32 = 0
+        if winlean.writeFile(c.inHandle, unsafeAddr data[off], int32(chunk),
+                             addr written, nil) == 0:
+          return false
+        if written <= 0: return false
+        off += int(written)
+      true
+
+    proc readSome*(c: var PipedChild, buf: var string): int =
+      if c.outHandle == 0 or c.outHandle == INVALID_HANDLE_VALUE or buf.len == 0:
+        return 0
+      var nread: int32 = 0
+      let ok = winlean.readFile(c.outHandle, addr buf[0],
+                                int32(min(buf.len, int(high(int32)))), addr nread, nil)
+      if ok == 0:
+        if getLastError() == ERROR_BROKEN_PIPE: return 0
+        return -1
+      int(nread)
+
+    proc closeStdin*(c: var PipedChild) =
+      if c.inHandle != 0 and c.inHandle != INVALID_HANDLE_VALUE:
+        discard closeHandle(c.inHandle)
+        c.inHandle = INVALID_HANDLE_VALUE
+
+    proc closePipes*(c: var PipedChild) =
+      c.closeStdin()
+      if c.outHandle != 0 and c.outHandle != INVALID_HANDLE_VALUE:
+        discard closeHandle(c.outHandle)
+        c.outHandle = INVALID_HANDLE_VALUE
+
+    proc waitExited*(c: var PipedChild) =
+      if c.exitFlag or c.procHandle == 0 or c.procHandle == INVALID_HANDLE_VALUE: return
+      discard waitForSingleObject(c.procHandle, INFINITE)
+      var status: int32 = 0
+      if getExitCodeProcess(c.procHandle, status) != 0 and status != STILL_ACTIVE:
+        c.exitFlag = true
+        c.exitStatus = int(status)
+
+    proc waitChild*(c: var PipedChild): int =
+      c.closePipes()
+      if c.exitFlag:
+        result = c.exitStatus
+      elif c.procHandle != 0 and c.procHandle != INVALID_HANDLE_VALUE:
+        discard waitForSingleObject(c.procHandle, INFINITE)
+        var status: int32 = 0
+        if getExitCodeProcess(c.procHandle, status) != 0 and status != STILL_ACTIVE:
+          c.exitFlag = true
+          c.exitStatus = int(status)
+          result = int(status)
+        else:
+          result = -1
+      else:
+        result = -1
+      if c.procHandle != 0 and c.procHandle != INVALID_HANDLE_VALUE:
+        discard closeHandle(c.procHandle)
+        c.procHandle = INVALID_HANDLE_VALUE
+      if c.job != 0:
+        discard closeHandle(Handle(c.job))
+        c.job = 0
+  else:
+    proc startChildPiped*(exe: string, args: seq[string], workDir: string,
+                          stderrLog = ""): PipedChild =
+      discard stderrLog
+      let cmd = resolveExe(exe)
+      result.process = startProcess(cmd, workDir, args, nil, {poUsePath})
+      result.pid = result.process.processID
+
+    proc writeAll*(c: var PipedChild, data: string): bool =
+      if c.inClosed or c.process == nil: return false
+      if data.len == 0: return true
+      try:
+        c.process.inputStream.writeData(unsafeAddr data[0], data.len)
+        true
+      except CatchableError:
+        false
+
+    proc readSome*(c: var PipedChild, buf: var string): int =
+      if c.outClosed or c.process == nil or buf.len == 0: return 0
+      try:
+        c.process.outputStream.readData(addr buf[0], buf.len)
+      except CatchableError:
+        -1
+
+    proc closeStdin*(c: var PipedChild) =
+      if not c.inClosed and c.process != nil:
+        c.inClosed = true
+        try: c.process.inputStream.close()
+        except CatchableError: discard
+
+    proc closePipes*(c: var PipedChild) =
+      c.closeStdin()
+      c.outClosed = true
+
+    proc waitExited*(c: var PipedChild) =
+      if c.process != nil: discard c.process.waitForExit()
+
+    proc waitChild*(c: var PipedChild): int =
+      c.closePipes()
+      if c.process == nil: return -1
+      result = c.process.waitForExit()
+      c.process.close()
+      c.process = nil
+
+proc killTree*(c: PipedChild) =
+  ## Terminates `c` and any descendants in its process group / job object.
+  killTree(c.pid, c.job)
