@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.4.2 - 2026-12-08
+
+Requires nimvcl 0.6.1 (`>= 0.6.1`).
+
+- **Duotone Soft-Fill icons & unified single-row toolbar:**
+  - Upgraded `icons.nim` to a 2-layer duotone procedural renderer (rounded stroke + soft tinted fill) for all 35 IDE icons and 36 palette icons, adapting automatically when toggling light/dark themes.
+  - Replaced the 2-row toolbar with a single unified toolbar featuring labeled **Compile** and **Run** buttons, a **Stop** button, and a **`Design | Code`** `SegmentedControl` toggle synced with `F12` and active-unit state.
+- **Auto-popup code completion & parameter hints:**
+  - Automatically opens code completion right after `.` (e.g. `self.`, `Form1.`, `Button1.`) or after typing 2+ identifier characters outside comments and string literals, without hijacking `Enter` (use `Tab` to accept, or navigate with arrows then `Enter`).
+  - Pressing `Ctrl+Space` while the auto-popup is open promotes it to manual mode (or inserts immediately when only one match remains).
+  - Typing `(` or `,` automatically shows parameter hints (local + LSP).
+  - Added `autoComplete`, `autoCompleteDelayMs`, and `autoCompleteMinChars` settings in `settings.json`.
+- Refreshed `symbolindex.nim` for `nimvcl 0.6.1`.
+
 ## 0.4.1 - 2026-12-08
 
 Requires nimvcl 0.6.0 (`>= 0.6.0`).
