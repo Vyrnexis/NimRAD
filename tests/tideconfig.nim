@@ -83,6 +83,42 @@ suite "settings":
     writeFile(path, """{"window": "big"}""")
     check loadSettings(path).window.w == 0
 
+  test "maximized alone, without valid bounds, is ignored":
+    writeFile(path, """{"window": {"maximized": true}}""")
+    check loadSettings(path).window == (0, 0, 0, 0, false)
+    writeFile(path, """{"window": {"x": 1, "y": 2, "w": 10, "h": 700, "maximized": true}}""")
+    check loadSettings(path).window == (0, 0, 0, 0, false)
+
+  test "nimPath is stripped":
+    writeFile(path, """{"nimPath": "  /opt/nim/bin/nim \t"}""")
+    check loadSettings(path).nimPath == "/opt/nim/bin/nim"
+    writeFile(path, """{"nimPath": "   "}""")
+    check loadSettings(path).nimPath == "nim"
+
+  test "language server: defaults, round trip, old files, clamping and bad values":
+    let d = defaultSettings()
+    check d.lspEnabled and d.lspPath == "" and d.lspTimeoutMs == DefaultLspTimeoutMs
+    var s = defaultSettings()
+    s.lspEnabled = false
+    s.lspPath = "/usr/local/bin/nimlangserver"
+    s.lspTimeoutMs = 30000
+    check saveSettings(s, path)
+    check loadSettings(path) == s
+    writeFile(path, """{"theme": "dark"}""")                         # an old file
+    let o = loadSettings(path)
+    check o.lspEnabled and o.lspPath == "" and o.lspTimeoutMs == DefaultLspTimeoutMs
+    writeFile(path, """{"lspTimeoutMs": 5}""")
+    check loadSettings(path).lspTimeoutMs == MinLspTimeoutMs
+    writeFile(path, """{"lspTimeoutMs": 99999999999}""")
+    check loadSettings(path).lspTimeoutMs == MaxLspTimeoutMs
+    writeFile(path, """{"lspTimeoutMs": -3}""")
+    check loadSettings(path).lspTimeoutMs == MinLspTimeoutMs
+    writeFile(path, """{"lspEnabled": "no", "lspPath": 3, "lspTimeoutMs": "long"}""")
+    let b = loadSettings(path)
+    check b.lspEnabled and b.lspPath == "" and b.lspTimeoutMs == DefaultLspTimeoutMs
+    writeFile(path, """{"lspPath": "  nimlangserver  "}""")
+    check loadSettings(path).lspPath == "nimlangserver"
+
   test "recent projects: front, no duplicates, max 10":
     var s = defaultSettings()
     for i in 1 .. 12: s.addRecent("/p/" & $i)

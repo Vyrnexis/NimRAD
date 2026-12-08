@@ -5,6 +5,7 @@
 ## {"recentProjects": ["/home/me/app/app.nimproj"], "theme": "light",
 ##  "editorFontSize": 13, "editorFontFamily": "", "editorTabWidth": 2,
 ##  "editorInsertSpaces": true, "editorLineNumbers": true, "nimPath": "nim", "layout": "", "showHints": false,
+##  "lspEnabled": true, "lspPath": "", "lspTimeoutMs": 15000,
 ##  "window": {"x": 100, "y": 60, "w": 1360, "h": 860, "maximized": false},
 ##  "codeTemplates": [{"name": "log", "description": "echo a line", "code": "echo \"|\""}],
 ##  "sessions": [{"project": "/home/me/app/app.nimproj", "units": ["app", "unit1"], "active": "unit1"}]}
@@ -35,6 +36,9 @@ const
   DefaultTabWidth* = 2
   MinWindowW* = 480              ## smaller saved windows are ignored
   MinWindowH* = 320
+  DefaultLspTimeoutMs* = 15000
+  MinLspTimeoutMs* = 1000
+  MaxLspTimeoutMs* = 120000
 
 type
   Settings* = object
@@ -48,6 +52,9 @@ type
     nimPath*: string               ## the compiler to run ("nim" = look in PATH)
     layout*: string                ## docking layout string (opaque to this module)
     showHints*: bool               ## compiler hints are requested and listed
+    lspEnabled*: bool              ## use the language server (nimlangserver)
+    lspPath*: string               ## the language server to run ("" = look for nimlangserver)
+    lspTimeoutMs*: int             ## a request gives up after this long (`MinLspTimeoutMs .. MaxLspTimeoutMs`)
     window*: WindowState           ## where the main window was (w = 0: never saved)
     codeTemplates*: seq[UserTemplate]  ## the user's own code templates (Ctrl+J)
     sessions*: seq[Session]        ## the open units of closed projects, most recent first
@@ -62,7 +69,8 @@ type
 
 proc defaultSettings*(): Settings =
   Settings(theme: "light", editorFontSize: DefaultFontSize, editorTabWidth: DefaultTabWidth,
-           editorInsertSpaces: true, editorLineNumbers: true, nimPath: "nim")
+           editorInsertSpaces: true, editorLineNumbers: true, nimPath: "nim",
+           lspEnabled: true, lspPath: "", lspTimeoutMs: DefaultLspTimeoutMs)
 
 const LegacySettingsDirName* = "nimvcl-ide"   ## the folder before the rename to NimRAD
 
@@ -144,11 +152,17 @@ proc loadSettings*(path = settingsPath()): Settings =
   if j.hasKey("editorLineNumbers") and j["editorLineNumbers"].kind == JBool:
     result.editorLineNumbers = j["editorLineNumbers"].getBool
   if j.hasKey("nimPath") and j["nimPath"].kind == JString and j["nimPath"].getStr.strip.len > 0:
-    result.nimPath = j["nimPath"].getStr
+    result.nimPath = j["nimPath"].getStr.strip
   if j.hasKey("layout") and j["layout"].kind == JString:
     result.layout = j["layout"].getStr
   if j.hasKey("showHints") and j["showHints"].kind == JBool:
     result.showHints = j["showHints"].getBool
+  if j.hasKey("lspEnabled") and j["lspEnabled"].kind == JBool:
+    result.lspEnabled = j["lspEnabled"].getBool
+  if j.hasKey("lspPath") and j["lspPath"].kind == JString:
+    result.lspPath = j["lspPath"].getStr.strip
+  if j.hasKey("lspTimeoutMs") and j["lspTimeoutMs"].kind == JInt:
+    result.lspTimeoutMs = j["lspTimeoutMs"].getBiggestInt.clamp(MinLspTimeoutMs.BiggestInt, MaxLspTimeoutMs.BiggestInt).int
   if j.hasKey("codeTemplates") and j["codeTemplates"].kind == JArray:
     for e in j["codeTemplates"]:
       if e.kind != JObject: continue
@@ -178,8 +192,8 @@ proc loadSettings*(path = settingsPath()): Settings =
                           num("w", MinWindowW, 20000), num("h", MinWindowH, 20000))
     if low(int) notin [x, y, ww, hh]:           # all four or nothing
       result.window = (x, y, ww, hh, false)
-    if w.hasKey("maximized") and w["maximized"].kind == JBool:
-      result.window.maximized = w["maximized"].getBool
+      if w.hasKey("maximized") and w["maximized"].kind == JBool:
+        result.window.maximized = w["maximized"].getBool
 
 proc saveSettings*(s: Settings, path = settingsPath()): bool =
   ## Returns false when the file cannot be written.
@@ -190,6 +204,7 @@ proc saveSettings*(s: Settings, path = settingsPath()): bool =
                "editorTabWidth": s.editorTabWidth, "editorInsertSpaces": s.editorInsertSpaces,
                "editorLineNumbers": s.editorLineNumbers, "nimPath": s.nimPath,
                "layout": s.layout, "showHints": s.showHints,
+               "lspEnabled": s.lspEnabled, "lspPath": s.lspPath, "lspTimeoutMs": s.lspTimeoutMs,
                "codeTemplates": s.codeTemplates.mapIt(%*{"name": it.name, "description": it.description, "code": it.code}),
                "sessions": s.sessions.mapIt(%*{"project": it.project, "units": it.units, "active": it.active}),
                "window": {"x": s.window.x, "y": s.window.y, "w": s.window.w, "h": s.window.h,
