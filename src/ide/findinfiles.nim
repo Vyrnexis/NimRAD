@@ -10,7 +10,8 @@
 ##
 ## Limits: `MaxHits` hits, `MaxFileSize` bytes per file (a bigger one is
 ## skipped and counted), `MaxFiles` files in the folder scope, no hidden
-## folders, no `nimcache`, not the output folder.
+## folders, no `nimcache`, not the output folder. The folder scope follows
+## symbolic links (each real folder once) and skips folders it cannot read.
 
 import std/[os, algorithm, strutils]
 import nimvcl/controls/[codemodel, search]
@@ -57,21 +58,29 @@ proc projectFiles*(p: Project, scope: FindScope): seq[string] =
       if f notin result and fileExists(f): result.add f
   of fsFolder:
     let skipDir = normalizedPath(p.outputPath)
+    var visited: seq[string]               # the real folders walked (symlink loops)
+    proc canonical(path: string): string =
+      try: expandFilename(path) except OSError: normalizedPath(path)
     proc walk(dir: string, acc: var seq[string]) =
+      let real = canonical(dir)
+      if real in visited: return
+      visited.add real
       var entries: seq[(PathComponent, string)]
-      for kind, path in walkDir(dir): entries.add (kind, path)
+      try:
+        for kind, path in walkDir(dir): entries.add (kind, path)
+      except OSError:
+        return                             # an unreadable folder is skipped
       entries.sort(proc(a, b: (PathComponent, string)): int = cmp(a[1], b[1]))
       for (kind, path) in entries:
         if acc.len >= MaxFiles: return
         let name = path.extractFilename
         case kind
-        of pcDir:
+        of pcDir, pcLinkToDir:
           if name.startsWith(".") or name == "nimcache" or normalizedPath(path) == skipDir: continue
           walk(path, acc)
-        of pcFile:
+        of pcFile, pcLinkToFile:
           let ext = name.splitFile.ext.toLowerAscii
           if ext in [".nim", ".nfm"]: acc.add path
-        else: discard
     walk(p.dir, result)
 
 proc cut(line: string): string =
@@ -110,7 +119,7 @@ proc findInFiles*(files: seq[string], o: FindOptions, textOf: TextOf = nil): Fin
     discard model.loadText(text)
     var lastLine = -1
     var any = false
-    for mt in searcher.findAll(model):
+    for mt in searcher.matches(model):     # streamed: no list of every match
       if mt.a.line == lastLine: continue
       lastLine = mt.a.line
       if result.hits.len >= MaxHits:

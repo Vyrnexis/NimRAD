@@ -74,4 +74,25 @@ suite "find in files":
     removeFile dir / "huge.nim"
     removeFile dir / "many.nim"
 
+  test "symbolic links are followed once, unreadable folders are skipped":
+    when defined(posix):
+      let ext = root / "outside"
+      createDir ext
+      writeFile(ext / "linked.nim", "var needle = 7\n")
+      createSymlink(ext, dir / "lnk")                        # a linked folder
+      createSymlink(ext / "linked.nim", dir / "alias.nim")  # a linked file
+      createSymlink(dir, dir / "other" / "loop")             # a loop back to the top
+      createDir dir / "locked"
+      writeFile(dir / "locked" / "secret.nim", "var needle = 8\n")
+      setFilePermissions(dir / "locked", {})
+      let files = p.projectFiles(fsFolder).map(rel)
+      setFilePermissions(dir / "locked", {fpUserRead, fpUserWrite, fpUserExec})
+      check "alias.nim" in files and "lnk/linked.nim" in files
+      check not files.anyIt(it.startsWith("other/loop"))
+      check files.len == files.deduplicate.len
+      removeFile dir / "lnk"
+      removeFile dir / "alias.nim"
+      removeFile dir / "other" / "loop"
+      removeDir dir / "locked"
+
 removeDir root
