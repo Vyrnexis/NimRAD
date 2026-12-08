@@ -22,8 +22,8 @@ from sdl3 import Rect, getDisplayContentScale, getDisplayForRect,
                  getDisplayUsableBounds, getPrimaryDisplay
 import ./[project, ideconfig, icons, actions, palette, uniteditor]
 from ./builder import shutdownBuilder
-import ./[ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, ideui]
-export ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, ideui
+import ./[ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, ideui]
+export ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, ideui
 
 proc rememberWindow*(ide: IdeForm) =
   ## Puts the window's position and size (and whether it is maximized) into the
@@ -123,15 +123,15 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860): Ide
   ide.pickFile = pickFileDefault(ide)
   Application.theme = if ide.isDark: themeDark() else: themeLight()
 
-  ide.ideIcons = makeIdeIcons(16)
-  let pal = makePaletteIcons(20)
+  ide.ideIcons = makeIdeIcons(16, ide.isDark)
+  let pal = makePaletteIcons(20, ide.isDark)
   ide.palIcons = pal.images
   ide.palIndex = pal.index
   ide.acts = newIdeActions(ide, ide.ideIcons)
 
   ide.buildMenu()
 
-  # top: toolbars at the left, the component palette filling the rest
+  # top: the main toolbar (one row) at the left, the component palette filling the rest
   let top = newPanel(ide)
   top.align = alTop
   top.borderStyle = pbNone
@@ -139,8 +139,10 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860): Ide
   let bars = newPanel(top)
   bars.align = alLeft
   bars.borderStyle = pbNone
-  bars.width = 380
-  ide.buildToolbars(bars)
+  let bar = ide.buildToolbars(bars)
+  bars.width = ceil(bar.toolbarWidth) + 8
+  let barH = max(bar.preferredSize.h, bar.height)
+  bars.padding = spacing(0, max(round((top.height - barH) / 2), 0), 0, 0)   # centred in the top
   ide.palette = newComponentPalette(top, ide.ideIcons, ide.palIcons, ide.palIndex)
   ide.palette.root.align = alClient
   ide.palette.onPick = proc(cls: string) =
@@ -181,6 +183,8 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860): Ide
     if "\"todo\"" notin ide.settings.layout: ide.pnlTodo.hide()
     if "\"explorer\"" notin ide.settings.layout: ide.pnlExplorer.hide()
 
+  ide.onCodeEdit = proc(ed: UnitEditor) = ide.onCodeEdited(ed)
+  ide.onCancelAutoComplete = proc() = cancelAutoComplete()
   ide.onCloseQuery = proc(sender: Form, canClose: var bool) =
     # ask for every modified unit first (Cancel keeps the window open), then
     # save the chosen ones the way Save All does
@@ -198,6 +202,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860): Ide
       return
     ide.programReset()
     shutdownBuilder()
+    resetAutoComplete()
     ide.stopProjectLsp()
     ide.rememberOpenUnits()
     ide.rememberWindow()
@@ -205,6 +210,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860): Ide
   Application.addIdleHook("ide-sync", proc() = ide.flush())
   Application.addIdleHook("ide-outline", proc() = ide.flushOutline())
   Application.addIdleHook("ide-lsp", proc() = ide.lspFlushChanges())
+  Application.addIdleHook("ide-autocomplete", proc() = ide.flushAutoComplete())
   ide
 
 proc projectArg*(args: openArray[string]): string =

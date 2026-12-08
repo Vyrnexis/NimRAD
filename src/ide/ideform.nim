@@ -92,6 +92,11 @@ type
     recentMenu*: MenuItem
     settingsFailed: bool       ## the last write of the settings file failed (said once)
     palette*: ComponentPalette
+    viewSwitch*: SegmentedControl
+      ## the toolbar's `Design | Code` switch of the active form unit
+    viewSwitchSyncing*: bool    ## `viewSwitch` is being set by code (no `onChange` action)
+    onCodeEdit*: proc(ed: UnitEditor)    ## hook for auto-popup code completion
+    onCancelAutoComplete*: proc()        ## cancels pending auto-completion on tab switch
     site*: DockSite
     pnlTree*, pnlInspector*, pnlProject*, pnlMessages*, pnlEditors*, pnlTodo*, pnlExplorer*: DockPanel
     objTree*: TreeView

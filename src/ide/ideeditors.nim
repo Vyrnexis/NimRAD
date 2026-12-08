@@ -138,6 +138,7 @@ proc toggleView*(ide: IdeForm) =
   if ed != nil and ed.isForm:
     dismissPopups()
     ed.toggleView()
+    ide.actionsDirty = true     # the toolbar's Design | Code switch follows
 
 # inherited forms -------------------------------------------------------
 
@@ -277,7 +278,9 @@ proc selectionChanged*(ide: IdeForm) =
 proc bindActive*(ide: IdeForm) =
   ## Makes the active editor the one the Object Inspector and TreeView show.
   let ed = ide.activeEditor
-  if ide.bound != ed: dismissPopups()   # they belong to the editor left
+  if ide.bound != ed:
+    dismissPopups()   # they belong to the editor left
+    if ide.onCancelAutoComplete != nil: ide.onCancelAutoComplete()
   if ide.bound != nil and ide.bound != ed:
     if ide.bound.hasDesigner: ide.bound.designer.cancelCreate()
     ide.bound.unbindInspector()
@@ -293,6 +296,21 @@ proc bindActive*(ide: IdeForm) =
   if ed != nil: ide.projectTree.selectUnit(ed.unitName)
 
 # actions state ---------------------------------------------------------
+
+proc syncViewSwitch*(ide: IdeForm) =
+  ## The toolbar's `Design | Code` switch shows the view of the active editor:
+  ## enabled for a form unit only, 0 = Form Designer, 1 = code. Setting it here
+  ## does not run its `onChange` (`viewSwitchSyncing`).
+  let sw = ide.viewSwitch
+  if sw == nil: return
+  let ed = ide.activeEditor
+  let isForm = ed != nil and ed.isForm
+  let want = if isForm and ed.designerVisible: 0 else: 1
+  if sw.enabled != isForm: sw.enabled = isForm
+  if sw.itemIndex != want:
+    ide.viewSwitchSyncing = true
+    try: sw.itemIndex = want
+    finally: ide.viewSwitchSyncing = false
 
 proc refreshActions*(ide: IdeForm) =
   let a = ide.acts
@@ -353,6 +371,7 @@ proc refreshActions*(ide: IdeForm) =
   a[aViewTodo].checked = ide.pnlTodo.state != dpHidden
   a[aViewExplorer].checked = ide.pnlExplorer.state != dpHidden
   a[aTheme].checked = ide.isDark
+  ide.syncViewSwitch()
 
 proc sync*(ide: IdeForm) =
   ## Brings all the derived UI state up to date at once (scripts and tests;
@@ -382,6 +401,7 @@ proc flush*(ide: IdeForm) =
     ide.watched = w
     ide.actionsDirty = true
   ide.updateStatus()
+  ide.syncViewSwitch()          # the view can change without an event of ours (F12, a jump)
   if ide.treeDirty:
     ide.treeDirty = false
     ide.refreshTree()
@@ -449,6 +469,8 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
   ed.code.onHover = proc(e: CodeEdit, pos: CodePos, area: HoverArea, pt: PointF) =
     ide.lspHover(ed, pos, area)
   ed.code.onHoverEnd = proc(e: CodeEdit) = ide.lspHoverEnd(ed)
+  ed.code.onChange = proc(s: Control) =
+    if ide.onCodeEdit != nil: ide.onCodeEdit(ed)
 
 proc openUnit*(ide: IdeForm, unitName: string): UnitEditor =
   ## Opens (or activates) the editor tab of a unit; nil when there is no such unit.

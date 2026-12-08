@@ -12,6 +12,10 @@ import ./[bookmarks, project, messages, ideconfig, icons, actions, palette,
 proc setDark*(ide: IdeForm, dark: bool) =
   ide.settings.theme = if dark: "dark" else: "light"
   Application.theme = if dark: themeDark() else: themeLight()
+  if ide.ideIcons != nil:          # the icons' accents follow the background
+    ide.ideIcons.images = makeIdeIcons(ide.ideIcons.width.int, dark).images
+  if ide.palIcons != nil:
+    ide.palIcons.images = makePaletteIcons(ide.palIcons.width.int, dark).images.images
   ide.applyEditorFont()
   ide.refreshActions()
 
@@ -261,23 +265,50 @@ proc buildMenu*(ide: IdeForm) =
   help.addAct a[aAbout]
   ide.rebuildRecentMenu()
 
-proc buildToolbars*(ide: IdeForm, parent: Container) =
+proc buildToolbars*(ide: IdeForm, parent: Container): ToolBar {.discardable.} =
+  ## The main toolbar, one row: File | Edit | Build & Run | the `Design | Code`
+  ## switch. Everything else is in the menus (and their shortcuts).
   let a = ide.acts
-  proc fill(bar: ToolBar, groups: openArray[seq[ActId]]) =
-    ## One group of buttons after the other, a separator between them.
-    bar.images = ide.ideIcons
-    for g, ids in groups:
-      if g > 0: newToolButton(bar, kind = tbsSeparator)
-      for id in ids:
-        let b = newToolButton(bar, "", tbsButton)
-        b.action = a[id]
-        b.showCaption = false
-  let bar1 = newToolBar(parent)
-  bar1.fill [@[aNewApp, aOpenProject, aSave, aSaveAll], @[aNewForm, aAddToProject, aRemoveFromProject],
-             @[aUndo, aRedo]]
-  let bar2 = newToolBar(parent)
-  bar2.fill [@[aCompile, aRun, aReset], @[aToggleView], @[aViewProjectMgr, aViewInspector,
-             aViewTree, aViewMessages]]
+  let bar = newToolBar(parent)
+  bar.images = ide.ideIcons
+  bar.padding = spacing(6, 3, 6, 3)
+  proc divider() =
+    newToolButton(bar, kind = tbsDivider).margins = spacing(3, 0, 3, 0)
+  proc button(id: ActId, caption = false) =
+    let b = newToolButton(bar, "", tbsButton)
+    b.action = a[id]
+    b.showCaption = caption
+  for id in [aOpenProject, aSave, aSaveAll, aNewForm]: button(id)
+  divider()
+  for id in [aUndo, aRedo]: button(id)
+  divider()
+  button(aCompile, caption = true)
+  button(aRun, caption = true)
+  button(aReset)
+  divider()
+  let sw = newSegmentedControl(bar, @["Design", "Code"], itemIndex = 1)
+  sw.align = alCustom
+  sw.margins = spacing(3, 0, 0, 0)
+  sw.hint = "Switch between Form Designer and Code Editor (F12)"
+  let ps = sw.preferredSize
+  sw.setBounds(0, 0, ps.w, ps.h)
+  sw.enabled = false               # until a form unit is active (`syncViewSwitch`)
+  sw.onChange = proc(s: Control) =
+    if ide.viewSwitchSyncing: return
+    let ed = ide.activeEditor
+    if ed != nil and ed.isForm and ed.designerVisible != (sw.itemIndex == 0):
+      ide.toggleView()
+    ide.syncViewSwitch()           # back to the actual view when nothing changed
+  ide.viewSwitch = sw
+  bar
+
+proc toolbarWidth*(bar: ToolBar): float32 =
+  ## The width the bar needs to show all its items without the overflow menu.
+  result = bar.padding.horizontal
+  for c in bar.children:
+    if c.visible and c.align == alCustom:
+      let w = if c of ToolButton: c.preferredSize.w else: c.width
+      result += c.margins.horizontal + w
 
 proc buildDocking*(ide: IdeForm) =
   let site = newDockSite(ide)
