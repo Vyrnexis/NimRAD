@@ -100,6 +100,22 @@ suite "settings":
     check loadSettings(path) == defaultSettings()
     writeFile(path, "[1, 2]")
     check loadSettings(path) == defaultSettings()
+    for f in walkFiles(path & ".bak*"): removeFile f
+
+  test "a corrupt file is moved aside before the defaults can overwrite it":
+    let broken = """{"recentProjects": ["/p/a.nimproj"], "codeTemplates": [ oops"""
+    writeFile(path, broken)
+    check loadSettings(path) == defaultSettings()
+    check not fileExists(path) and readFile(path & ".bak") == broken
+    check saveSettings(defaultSettings(), path)
+    check readFile(path & ".bak") == broken          # saving the defaults keeps the backup
+    writeFile(path, "null")                           # a second bad file does not replace it
+    check loadSettings(path) == defaultSettings()
+    check readFile(path & ".bak") == broken and readFile(path & ".bak1") == "null"
+    check backupPath(path) == path & ".bak2"
+    for f in walkFiles(path & ".bak*"): removeFile f
+    check loadSettings(path) == defaultSettings()     # a missing file makes no backup
+    check not fileExists(path & ".bak")
 
   test "wrong field types fall back per field":
     writeFile(path, """{"theme": 3, "editorFontSize": "big", "nimPath": "", "recentProjects": ["/a", 4, "/a", "/b"], "layout": "L", "showHints": "yes"}""")

@@ -19,7 +19,9 @@
 ## `_`, or without code, is ignored.
 ##
 ## `loadSettings` never fails: a missing or corrupt file, or a field of the
-## wrong type, gives the default for that field. `saveSettings` writes through
+## wrong type, gives the default for that field. A file that is not a JSON
+## object (or cannot be read) is first moved aside to `settings.json.bak`
+## (`backupPath`), so saving the defaults later cannot wipe it. `saveSettings` writes through
 ## a temporary file so a crash cannot leave half a file.
 
 import std/[json, os, strutils, sequtils]
@@ -94,14 +96,34 @@ proc sessionOf*(s: Settings, project: string): Session =
   for e in s.sessions:
     if e.project == project: return e
 
+proc backupPath*(path: string): string =
+  ## Where `loadSettings` keeps a settings file it cannot use: `<path>.bak`, or
+  ## `<path>.bak1`, `.bak2`, ... so an earlier backup is never overwritten.
+  result = path & ".bak"
+  var n = 1
+  while (fileExists(result) or symlinkExists(result)) and n < 1000:
+    result = path & ".bak" & $n
+    inc n
+
+proc backupCorrupt(path: string) =
+  ## Moves an unusable settings file aside, so the next `saveSettings` does
+  ## not silently replace the user's projects, templates and sessions.
+  if not fileExists(path): return
+  try: moveFile(path, backupPath(path))
+  except CatchableError: discard
+
 proc loadSettings*(path = settingsPath()): Settings =
   result = defaultSettings()
+  if not fileExists(path): return
   var j: JsonNode
   try:
     j = parseJson(readFile(path))
   except CatchableError:
+    backupCorrupt(path)
     return
-  if j.kind != JObject: return
+  if j.kind != JObject:
+    backupCorrupt(path)
+    return
   if j.hasKey("recentProjects") and j["recentProjects"].kind == JArray:
     for e in j["recentProjects"]:
       if e.kind == JString and e.getStr.len > 0 and e.getStr notin result.recentProjects and
