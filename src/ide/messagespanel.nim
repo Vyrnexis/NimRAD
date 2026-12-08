@@ -14,6 +14,14 @@
 ## Quick fixes: `fixProvider` (set by the IDE) gives the fixes of an error when
 ## it is added; the row says so (`[Ctrl+.  Add import ...]`), `fixesOf` returns
 ## them and the context menu item "Quick Fix" calls `onQuickFix(msgIndex)`.
+##
+## Live diagnostics (the language server's, `setLiveDiagnostics`) are kept
+## apart from the build messages in `liveDiags`: their rows come first in the
+## list, start with `[live]`, and are not counted in `errorCount` /
+## `warningCount` nor visited by `jumpNext`. `clear` (a new build) keeps them;
+## a new `setLiveDiagnostics` or `clearLiveDiagnostics` never touches the build
+## messages. A double click on a live row jumps like on any other
+## (`jumpLive`); `selectedMessage` is -1 for it (`selectedLive` gives its index).
 
 import std/[os, strutils]
 import nimvcl
@@ -26,6 +34,7 @@ const
 type
   Row = object
     msg: int                   ## index into `msgs`, -1 for a note of the IDE
+                               ## (a live diagnostic has no `Row`)
     text: string               ## notes only
     icon: int
 
@@ -43,6 +52,7 @@ type
     fixes*: seq[seq[QuickFix]]  ## parallel to `msgs`
     errorCount*, warningCount*: int
     cursor*: int               ## index into `msgs` of the message last jumped to, -1 none
+    liveDiags*: seq[Message]   ## the live (language server) diagnostics, listed first
     fShowHints: bool
     rows: seq[Row]
     parser: MessageParser
@@ -62,6 +72,26 @@ proc firstLine(s: string): string =
 func shown(p: MessagesPanel, m: Message): bool =
   p.fShowHints or m.kind != MessageKind.mkHint
 
+const LiveTagBase = -2
+  ## item.tag of live diagnostic `i` is `LiveTagBase - i` (-1 is a note)
+
+func liveIndexOfTag(tag: int): int =
+  if tag <= LiveTagBase: LiveTagBase - tag else: -1
+
+proc kindLabel(m: Message): string =
+  case m.kind
+  of MessageKind.mkError: "Error: "
+  of MessageKind.mkWarning: "Warning: "
+  of MessageKind.mkHint: "Hint: "
+  of MessageKind.mkInfo: ""
+
+proc addMessageItem(p: MessagesPanel, m: Message, text: string, tag: int) =
+  let where = if m.hasLocation: m.file.extractFilename else: ""
+  let pos = if m.hasLocation: $m.line & ":" & $m.col else: ""
+  let it = p.list.items.add(text, where, pos)
+  it.imageIndex = iconOfKind(m)
+  it.tag = tag
+
 proc addItem(p: MessagesPanel, r: Row) =
   if r.msg < 0:
     let it = p.list.items.add(r.text)
@@ -70,18 +100,14 @@ proc addItem(p: MessagesPanel, r: Row) =
     return
   let m = p.msgs[r.msg]
   if not p.shown(m): return
-  let label = case m.kind
-    of MessageKind.mkError: "Error: "
-    of MessageKind.mkWarning: "Warning: "
-    of MessageKind.mkHint: "Hint: "
-    of MessageKind.mkInfo: ""
-  let where = if m.hasLocation: m.file.extractFilename else: ""
-  let pos = if m.hasLocation: $m.line & ":" & $m.col else: ""
-  var text = (if m.isTrace: "  at " else: label) & firstLine(m.text)
+  var text = (if m.isTrace: "  at " else: kindLabel(m)) & firstLine(m.text)
   if p.fixes[r.msg].len > 0: text.add "   [Ctrl+.  " & p.fixes[r.msg][0].title & "]"
-  let it = p.list.items.add(text, where, pos)
-  it.imageIndex = iconOfKind(m)
-  it.tag = r.msg
+  p.addMessageItem(m, text, r.msg)
+
+proc addLiveItems(p: MessagesPanel) =
+  for i, m in p.liveDiags:
+    if p.shown(m):
+      p.addMessageItem(m, "[live] " & kindLabel(m) & firstLine(m.text), LiveTagBase - i)
 
 proc addRow(p: MessagesPanel, m: Message) =
   let r = Row(msg: p.msgs.len)
@@ -96,9 +122,15 @@ func fixesOf*(p: MessagesPanel, msgIndex: int): seq[QuickFix] =
   if msgIndex >= 0 and msgIndex < p.fixes.len: p.fixes[msgIndex] else: @[]
 
 proc selectedMessage*(p: MessagesPanel): int =
-  ## Index into `msgs` of the selected row, -1 when none.
+  ## Index into `msgs` of the selected row, -1 when none (or a note or a live
+  ## diagnostic is selected).
   let i = p.list.itemIndex
-  if i >= 0 and i < p.list.items.count: p.list.items[i].tag else: -1
+  if i >= 0 and i < p.list.items.count: max(p.list.items[i].tag, -1) else: -1
+
+proc selectedLive*(p: MessagesPanel): int =
+  ## Index into `liveDiags` of the selected row, -1 when it is not a live one.
+  let i = p.list.itemIndex
+  if i >= 0 and i < p.list.items.count: liveIndexOfTag(p.list.items[i].tag) else: -1
 
 proc firstWithFix*(p: MessagesPanel): int =
   for i in 0 ..< p.fixes.len:
@@ -113,14 +145,36 @@ template bulk*(p: MessagesPanel, body: untyped) =
   finally:
     p.list.endUpdate()
 
+proc rebuildList(p: MessagesPanel) =
+  ## The live rows, then the rows of the build.
+  p.bulk:
+    p.list.items.clear()
+    p.addLiveItems()
+    for r in p.rows: p.addItem r
+
 func showHints*(p: MessagesPanel): bool = p.fShowHints
 proc `showHints=`*(p: MessagesPanel, v: bool) =
   ## Shows or hides the hint rows (rebuilds the list).
   if v == p.fShowHints: return
   p.fShowHints = v
-  p.bulk:
-    p.list.items.clear()
-    for r in p.rows: p.addItem r
+  p.rebuildList()
+
+proc setLiveDiagnostics*(p: MessagesPanel, diags: seq[Message]) =
+  ## Replaces the live (language server) diagnostics; the build messages stay.
+  p.liveDiags = diags
+  p.rebuildList()
+
+proc clearLiveDiagnostics*(p: MessagesPanel) =
+  ## Removes the live diagnostics; the build messages stay.
+  if p.liveDiags.len == 0: return
+  p.liveDiags.setLen 0
+  p.rebuildList()
+
+proc jumpLive*(p: MessagesPanel, liveIndex: int) =
+  ## Does what a double click on live diagnostic `liveIndex` does.
+  if liveIndex >= 0 and liveIndex < p.liveDiags.len and p.onJump != nil:
+    let m = p.liveDiags[liveIndex]
+    if m.hasLocation: p.onJump(m.file, m.line, m.col)
 
 proc wanted(m: Message): bool =
   ## Plain output lines (`CC: x.nim`, config hints) stay in the Output tab only.
@@ -146,7 +200,10 @@ proc newMessagesPanel*(parent: Container, images: ImageList): MessagesPanel =
   p.list.onItemDblClick = proc(sender: Control, index, column: int) =
     if index < 0 or index >= p.list.items.count: return
     let k = p.list.items[index].tag
-    if k >= 0 and k < p.msgs.len and p.msgs[k].hasLocation and p.onJump != nil:
+    let li = liveIndexOfTag(k)
+    if li >= 0:
+      p.jumpLive li
+    elif k >= 0 and k < p.msgs.len and p.msgs[k].hasLocation and p.onJump != nil:
       p.cursor = k
       p.onJump(p.msgs[k].file, p.msgs[k].line, p.msgs[k].col)
 
@@ -172,7 +229,13 @@ proc newMessagesPanel*(parent: Container, images: ImageList): MessagesPanel =
   p.output.font = currentTheme().monoFont
 
 proc clear*(p: MessagesPanel) =
-  p.list.items.clear()
+  ## Clears the build messages and the output; the live diagnostics stay.
+  p.list.beginUpdate()
+  try:
+    p.list.items.clear()
+    p.addLiveItems()
+  finally:
+    p.list.endUpdate()
   p.output.clear()
   p.msgs.setLen 0
   p.fixes.setLen 0
@@ -189,7 +252,7 @@ proc addOutputLines*(p: MessagesPanel, lines: openArray[string]) =
   ## batch. The tab keeps the last `MaxOutputLines` lines.
   if lines.len == 0: return
   let o = p.output
-  for l in lines: o.lines.add l
+  o.lines.addStrings(lines)
   if o.lines.count > MaxOutputLines + OutputTrimStep:
     var kept: seq[string]
     for i in o.lines.count - MaxOutputLines ..< o.lines.count: kept.add o.lines[i]
