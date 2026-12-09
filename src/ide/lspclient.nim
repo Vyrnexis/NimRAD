@@ -188,7 +188,7 @@ proc projectFile(): string =
   ## so a main file inside the project goes relative.
   result = gCfg.mainFile
   if result.isAbsolute and gRoot.len > 0:
-    let rel = relativePath(result, gRoot)
+    let rel = relativePath(result, gRoot, '/')
     if not rel.startsWith(".."): result = rel
 
 proc configJson(): JsonNode =

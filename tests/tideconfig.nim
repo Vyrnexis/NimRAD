@@ -157,12 +157,18 @@ suite "settings":
     s.removeRecent("/p/5")
     check "/p/5" notin s.recentProjects
 
+  proc removeBackups(p: string) =
+    let prefix = extractFilename(p) & ".bak"
+    for kind, f in walkDir(p.parentDir):
+      if kind == pcFile and extractFilename(f).startsWith(prefix):
+        removeFile f
+
   test "corrupt file":
     writeFile(path, "{ not json")
     check loadSettings(path) == defaultSettings()
     writeFile(path, "[1, 2]")
     check loadSettings(path) == defaultSettings()
-    for f in walkFiles(path & ".bak*"): removeFile f
+    removeBackups(path)
 
   test "a corrupt file is moved aside before the defaults can overwrite it":
     let broken = """{"recentProjects": ["/p/a.nimproj"], "codeTemplates": [ oops"""
@@ -175,7 +181,7 @@ suite "settings":
     check loadSettings(path) == defaultSettings()
     check readFile(path & ".bak") == broken and readFile(path & ".bak1") == "null"
     check backupPath(path) == path & ".bak2"
-    for f in walkFiles(path & ".bak*"): removeFile f
+    removeBackups(path)
     check loadSettings(path) == defaultSettings()     # a missing file makes no backup
     check not fileExists(path & ".bak")
 
