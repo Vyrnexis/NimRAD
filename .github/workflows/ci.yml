@@ -66,16 +66,22 @@ jobs:
       # path, so images, fonts and screenshots all fail); the official SDL
       # release DLLs work.
       - name: Install SDL3
+        shell: pwsh
         run: |
-          sdl="$RUNNER_TEMP/sdl"; mkdir -p "$sdl"
-          for u in libsdl-org/SDL/releases/download/release-3.4.18/SDL3-3.4.18-win32-x64.zip \
-                   libsdl-org/SDL_ttf/releases/download/release-3.2.2/SDL3_ttf-3.2.2-win32-x64.zip \
-                   libsdl-org/SDL_image/releases/download/release-3.4.8/SDL3_image-3.4.8-win32-x64.zip; do
-            curl -fsSL -o "$sdl/pkg.zip" "https://github.com/$u"
-            tar -xf "$sdl/pkg.zip" -C "$sdl"
-          done
-          ls "$sdl"/*.dll
-          echo "$RUNNER_TEMP\\sdl" >> "$GITHUB_PATH"
+          $sdl = Join-Path $env:RUNNER_TEMP "sdl"
+          New-Item -ItemType Directory -Force -Path $sdl | Out-Null
+          $urls = @(
+            "libsdl-org/SDL/releases/download/release-3.4.18/SDL3-3.4.18-win32-x64.zip",
+            "libsdl-org/SDL_ttf/releases/download/release-3.2.2/SDL3_ttf-3.2.2-win32-x64.zip",
+            "libsdl-org/SDL_image/releases/download/release-3.4.8/SDL3_image-3.4.8-win32-x64.zip"
+          )
+          foreach ($u in $urls) {
+            $zip = Join-Path $sdl "pkg.zip"
+            curl.exe -fsSL -o $zip "https://github.com/$u"
+            Expand-Archive -Force -Path $zip -DestinationPath $sdl
+          }
+          Get-ChildItem "$sdl\*.dll"
+          Add-Content -Path $env:GITHUB_PATH -Value $sdl
       - name: Get nimvcl
         # A sibling checkout is picked up by config.nims.
         run: git clone --depth 1 --branch v0.6.2 https://github.com/Vyrnexis/nimvcl.git nimvcl
