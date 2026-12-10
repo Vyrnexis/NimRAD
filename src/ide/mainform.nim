@@ -22,6 +22,7 @@ from sdl3 import Rect, getDisplayContentScale, getDisplayForRect,
                  getDisplayUsableBounds, getPrimaryDisplay
 import ./[project, ideconfig, icons, actions, palette, uniteditor, projlock, osshell]
 from ./builder import shutdownBuilder
+from ./nimsuggest import stopSuggest
 import ./[ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, ideui]
 export ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, ideui
 
@@ -207,6 +208,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
       canClose = false                   # a failed save counts as Cancel
       return
     ide.programReset()
+    stopSuggest()                        # before the builder stops proctree's escalator
     shutdownBuilder()
     resetAutoComplete()
     ide.stopProjectLsp()

@@ -10,6 +10,13 @@
 ## updated in place), and Search > Go to Definition asks it where the
 ## identifier at the caret is declared.
 ##
+## Without it (not installed, or not ready yet), the same three commands ask
+## an on-demand `nimsuggest` (`nimsuggest` module) when it is available and a
+## project is open: Go to Definition (`def`), Ctrl+Space (`sug`; also when
+## the unit itself offers nothing, the list then opens with the answer) and
+## Shift+Ctrl+Space (`con`). Never for the automatic popups, so typing stays
+## snappy, and never while the language server is ready.
+##
 ## Auto-popup (settings `autoComplete`, `autoCompleteDelayMs`,
 ## `autoCompleteMinChars`): `onCodeEdited` is told of every change of a code
 ## view; right after `ident.` the list opens at once, after a word of
@@ -24,7 +31,12 @@ import std/[os, strutils, sequtils, monotimes, times]
 import nimvcl
 import nimvcl/dsl/props
 import ./[ideconfig, nimsource, uniteditor, ideform, ideeditors, codeinsight, codepicker,
-          lspproto, lspcmds]
+          lspproto, lspcmds, project, nimsuggest]
+
+proc postSuggestReply(r: sink SuggestReply) {.nimcall, gcsafe.} =
+  runOnUi(r, deliverSuggestReply)
+
+setSuggestPoster(postSuggestReply)   # nimsuggest's answers reach the UI thread
 
 proc activeCode(ide: IdeForm): UnitEditor =
   ## The active editor when its code view is showing.
@@ -57,6 +69,41 @@ func withoutRange(code: CodeEdit, a, b: CodePos): string =
 
 proc rowOf(c: Candidate): string =
   if c.detail.len > 0: c.text & "   " & c.detail else: c.text
+
+# ------------------------------------------------------- nimsuggest fallback
+
+const SuggestFlagPrefixes = ["-d:", "--define:", "-u:", "--undef:", "-p:", "--path:",
+                             "--mm:", "--threads:"]
+
+proc suggestOptions(ide: IdeForm): SuggestOptions =
+  ## The defaults plus what the project's build passes that changes what the
+  ## code means: its defines and paths (and nimvcl's `src`). Output, linker and
+  ## hint options are left out. A `nim.cfg` / `config.nims` next to the main
+  ## file is read by nimsuggest itself.
+  result = defaultSuggestOptions()
+  let p = ide.project
+  if p == nil: return
+  for f in p.nimFlags:
+    for pre in SuggestFlagPrefixes:
+      if f.startsWith(pre):
+        result.args.add f
+        break
+  for d in p.defines: result.args.add "-d:" & d
+  let src = p.nimvclSrc
+  if src.len > 0: result.args.add "--path:" & src
+
+proc suggestFallback(ide: IdeForm): bool =
+  ## nimsuggest stands in for the language server: it is not ready, a project
+  ## is open and nimsuggest is available.
+  not lspReady() and ide.project != nil and suggestAvailable()
+
+proc dirtyTextOf(ed: UnitEditor): string =
+  ## The unsaved text of the code view ("" when the file on disk is current).
+  if ed.modified: ed.code.text else: ""
+
+proc suggestFailed(fallback: string): string =
+  let m = lastSuggestMessage()
+  if m.len > 0: m.splitLines()[0] else: fallback
 
 type WordKey = tuple[ed: UnitEditor, line, col: int]
   ## A word of an editor: the line and column where it starts.
@@ -94,7 +141,51 @@ proc openCompletion(ide: IdeForm, ed: UnitEditor, auto: bool): bool =
   var pool = candidatePool(src, w, infos)       # built once; typing only re-ranks it
   var cands = rank(pool, w.prefix)
   shownFor = (ed, start.line, start.col)        # whatever happens, not again by itself
+  let viaSuggest = not auto and ide.suggestFallback()
+
+  proc typed(): tuple[ok: bool, prefix: string] =
+    ## The word from `start` to the caret, while the caret is still in it.
+    let cp = c.caretPos
+    if cp.line != start.line or cp.col < start.col or cp.line >= c.lineCount: return
+    let l = c.lineAt(cp.line)
+    (true, l[min(start.col, l.len) ..< min(cp.col, l.len)])
+
+  proc show(): bool =
+    showPicker(ide, c, start, cands.map(rowOf),
+      refilter = proc(prefix: string): seq[string] =
+        cands = rank(pool, prefix)
+        cands.map(rowOf),
+      accept = proc(row: int, a, b: CodePos) =
+        if row in 0 ..< cands.len: c.replaceRange(a, b, cands[row].text),
+      autoMode = auto)
+
+  proc suggestItems(onDone: proc(extra: seq[Candidate])): bool =
+    ## Asks nimsuggest for the completions at `pos`.
+    let file = lspFileOf(ed)
+    if file.len == 0: return false
+    suggestCompletion(ide.project.mainPath, file, pos.line + 1, pos.col, dirtyTextOf(ed),
+      proc(items: seq[SuggestItem]) =
+        var extra: seq[Candidate]
+        for it in items:
+          extra.add Candidate(text: shortName(it.name), kind: ckLsp, detail: it.signature)
+        onDone(extra),
+      ide.suggestOptions)
+
   if cands.len == 0:
+    if viaSuggest:
+      # nothing in the unit: the list opens with nimsuggest's answer, if the
+      # caret is still in the word and no other list opened meanwhile
+      let asked = suggestItems(proc(extra: seq[Candidate]) =
+        if ide.activeEditor != ed or codepicker.isOpen(): return
+        let (ok, prefix) = typed()
+        if not ok: return
+        pool = mergeLspCandidates(pool, extra)
+        cands = rank(pool, prefix)
+        if cands.len == 0: ide.say suggestFailed("No code completion for '" & prefix & "'")
+        else: discard show())
+      if asked:
+        ide.say "Asking nimsuggest..."
+        return true
     if not auto: ide.say "No code completion for '" & w.prefix & "'"
     return false
   if not auto and cands.len == 1 and cands[0].text != w.prefix:
@@ -102,31 +193,30 @@ proc openCompletion(ide: IdeForm, ed: UnitEditor, auto: bool): bool =
     return true
   if auto and cands.len == 1 and w.prefix.len > 0 and cands[0].text.sameIdent(w.prefix):
     return false                                # the word is complete already
-  let shown = showPicker(ide, c, start, cands.map(rowOf),
-    refilter = proc(prefix: string): seq[string] =
-      cands = rank(pool, prefix)
-      cands.map(rowOf),
-    accept = proc(row: int, a, b: CodePos) =
-      if row in 0 ..< cands.len: c.replaceRange(a, b, cands[row].text),
-    autoMode = auto)
-  if shown and lspReady():
-    # the server's names join the list when they come, if it is still this list
+  let shown = show()
+  if shown and (lspReady() or viaSuggest):
+    # the server's (or nimsuggest's) names join the list when they come, if it
+    # is still this list
     let serial = pickerSerial()
-    ide.lspSyncEditorNow(ed)
-    lspRequestCompletion(lspFileOf(ed), pos.line, utf8ColToUtf16(c.lineAt(pos.line), pos.col),
-      proc(items: seq[LspCompletion]) =
-        if items.len == 0 or not codepicker.isOpen() or pickerSerial() != serial or
-           ide.activeEditor != ed: return
-        var extra: seq[Candidate]
-        for it in items:
-          let t = if it.label.len > 0: it.label else: it.insertText
-          extra.add Candidate(text: t, kind: ckLsp, detail: it.detail)
-        pool = mergeLspCandidates(pool, extra)
-        let cp = c.caretPos
-        if cp.line != start.line or cp.col < start.col: return
-        let l = c.lineAt(cp.line)
-        cands = rank(pool, l[min(start.col, l.len) ..< min(cp.col, l.len)])
-        updateRows(cands.map(rowOf)))
+    proc merge(extra: seq[Candidate]) =
+      if extra.len == 0 or not codepicker.isOpen() or pickerSerial() != serial or
+         ide.activeEditor != ed: return
+      pool = mergeLspCandidates(pool, extra)
+      let (ok, prefix) = typed()
+      if not ok: return
+      cands = rank(pool, prefix)
+      updateRows(cands.map(rowOf))
+    if lspReady():
+      ide.lspSyncEditorNow(ed)
+      lspRequestCompletion(lspFileOf(ed), pos.line, utf8ColToUtf16(c.lineAt(pos.line), pos.col),
+        proc(items: seq[LspCompletion]) =
+          var extra: seq[Candidate]
+          for it in items:
+            let t = if it.label.len > 0: it.label else: it.insertText
+            extra.add Candidate(text: t, kind: ckLsp, detail: it.detail)
+          merge(extra))
+    else:
+      discard suggestItems(merge)
   if auto: shown else: true
 
 proc completeCode*(ide: IdeForm): bool {.discardable.} =
@@ -138,38 +228,65 @@ proc completeCode*(ide: IdeForm): bool {.discardable.} =
   if ed == nil: return false
   ide.openCompletion(ed, auto = false)
 
-proc jumpToLocation*(ide: IdeForm, loc: LspLocation) =
-  ## Opens the unit of `loc` with the caret there; a file outside the project
-  ## (nimvcl, the standard library) opens as a read-only tab. Only when that
-  ## file is not there or cannot be opened is the place named in the status bar.
-  let file = normalizedPath(loc.file)
+proc jumpToFile(ide: IdeForm, file: string, line0: int, colOf: proc(text: string): int) =
+  ## Opens the unit of `file` with the caret on 0-based `line0`, at the byte
+  ## column `colOf` gives for the text of that line; a file outside the
+  ## project (nimvcl, the standard library) opens as a read-only tab. Only when
+  ## that file is not there or cannot be opened is the place named in the
+  ## status bar.
+  let file = normalizedPath(file)
   let name = ide.unitOfFile(file)
   var ed = if name.len > 0: ide.openUnit(name) else: nil
   if ed == nil and name.len == 0 and fileExists(file): ed = ide.openExternalFile(file)
   if ed == nil:
-    ide.say "Declared in " & file & " line " & $(loc.line + 1)
+    ide.say "Declared in " & file & " line " & $(line0 + 1)
     return
-  let text = if loc.line >= 0 and loc.line < ed.code.lineCount: ed.code.lineAt(loc.line) else: ""
-  ed.gotoLine(loc.line + 1, utf16ColToUtf8(text, loc.col) + 1)
+  let text = if line0 >= 0 and line0 < ed.code.lineCount: ed.code.lineAt(line0) else: ""
+  ed.gotoLine(line0 + 1, colOf(text) + 1)
   ide.activeControl = ed.code
 
+proc jumpToLocation*(ide: IdeForm, loc: LspLocation) =
+  ## Opens the unit of `loc` (a language server answer: 0-based line, UTF-16
+  ## column) with the caret there; see `jumpToFile`.
+  ide.jumpToFile(loc.file, loc.line,
+                 proc(text: string): int = utf16ColToUtf8(text, loc.col))
+
+proc jumpToSuggestion*(ide: IdeForm, it: SuggestItem) =
+  ## Opens the unit of a nimsuggest answer (1-based line, 0-based byte
+  ## column) with the caret there; see `jumpToFile`.
+  ide.jumpToFile(it.file, it.line - 1, proc(text: string): int = min(max(it.col, 0), text.len))
+
 proc gotoDefinition*(ide: IdeForm): bool {.discardable.} =
-  ## Search > Go to Definition: asks the language server where the identifier
-  ## at the caret is declared and jumps there when it answers. False (and said)
-  ## when there is no code view or the server is not ready.
+  ## Search > Go to Definition: asks the language server (or, while it is not
+  ## ready, nimsuggest) where the identifier at the caret is declared and jumps
+  ## there when it answers. False (and said) when there is no code view or
+  ## neither can be asked.
   let ed = ide.activeCode
   if ed == nil: return false
-  if not lspReady():
-    ide.say "Language server is not ready"
-    return false
-  ide.lspSyncEditorNow(ed)
   let c = ed.code
   let pos = c.caretPos
-  result = lspRequestDefinition(lspFileOf(ed), pos.line,
-    utf8ColToUtf16(c.lineAt(pos.line), pos.col),
-    proc(locs: seq[LspLocation]) =
-      if locs.len == 0: ide.say "No declaration found"
-      else: ide.jumpToLocation(locs[0]))
+  if lspReady():
+    ide.lspSyncEditorNow(ed)
+    result = lspRequestDefinition(lspFileOf(ed), pos.line,
+      utf8ColToUtf16(c.lineAt(pos.line), pos.col),
+      proc(locs: seq[LspLocation]) =
+        if locs.len == 0: ide.say "No declaration found"
+        else: ide.jumpToLocation(locs[0]))
+  elif ide.suggestFallback():
+    let file = lspFileOf(ed)
+    if file.len > 0:
+      result = suggestDefinition(ide.project.mainPath, file, pos.line + 1, pos.col,
+        dirtyTextOf(ed),
+        proc(locs: seq[SuggestItem]) =
+          if locs.len == 0: ide.say suggestFailed("No declaration found")
+          else: ide.jumpToSuggestion(locs[0]),
+        ide.suggestOptions)
+    if not result:
+      ide.say suggestFailed("Cannot ask nimsuggest for this file")
+      return false
+  else:
+    ide.say "Language server is not ready"
+    return false
   if result: ide.say "Looking for the declaration..."
 
 proc userTemplates(ide: IdeForm): seq[CodeTemplate] =
@@ -228,7 +345,9 @@ proc showSignatures(ide: IdeForm, c: CodeEdit, pos: CodePos, sigs: seq[string], 
 
 proc hintsAt(ide: IdeForm, ed: UnitEditor, quiet: bool): bool =
   ## The parameter hints at the caret of `ed`; `quiet` (shown by itself after
-  ## `(` or `,`): a miss is not said and leaves the tip as it is.
+  ## `(` or `,`): a miss is not said and leaves the tip as it is. The language
+  ## server's signatures join (or replace) the unit's when they come; while it
+  ## is not ready, nimsuggest's do, but only when asked (not `quiet`).
   let c = ed.code
   let pos = c.caretPos
   let (name, _) = callAt(c.lineAt(pos.line), pos.col)
@@ -238,32 +357,40 @@ proc hintsAt(ide: IdeForm, ed: UnitEditor, quiet: bool): bool =
     ide.say "No call at the caret"
     return false
   let sigs = signaturesOf(c.text, name).mapIt(it.text)
+  let remote = lspReady() or (not quiet and ide.suggestFallback())
   if sigs.len > 0:
     ide.showSignatures(c, pos, sigs, name)
   else:
     if not (quiet and tipOpen() and tipKey() == name): hideTip()
-    if not lspReady():
+    if not remote:
       if not quiet: ide.say "No parameter list for '" & name & "' in this unit"
       return false
+  if not remote: return true
+  let file = lspFileOf(ed)
+  if file.len == 0: return sigs.len > 0
+  let shownLocal = sigs.len > 0
+  proc onLabels(labels: seq[string]) =
+    if ide.activeCode != ed: return
+    let cp = c.caretPos
+    if cp.line != pos.line or cp.line >= c.lineCount or
+       callAt(c.lineAt(cp.line), cp.col).name != name: return
+    if labels.len == 0:
+      if not shownLocal and not quiet:
+        ide.say suggestFailed("No parameter list for '" & name & "'")
+      return
+    if shownLocal and not (tipOpen() and tipKey() == name): return   # closed meanwhile
+    var uniq: seq[string]
+    for l in labels:
+      if l notin uniq: uniq.add l
+    ide.showSignatures(c, pos, uniq, name)
   if lspReady():
-    let file = lspFileOf(ed)
-    if file.len == 0: return sigs.len > 0
     ide.lspSyncEditorNow(ed)
-    let shownLocal = sigs.len > 0
     lspRequestSignatureHelp(file, pos.line, utf8ColToUtf16(c.lineAt(pos.line), pos.col),
-      proc(labels: seq[string]) =
-        if ide.activeCode != ed: return
-        let cp = c.caretPos
-        if cp.line != pos.line or cp.line >= c.lineCount or
-           callAt(c.lineAt(cp.line), cp.col).name != name: return
-        if labels.len == 0:
-          if not shownLocal and not quiet: ide.say "No parameter list for '" & name & "'"
-          return
-        if shownLocal and not (tipOpen() and tipKey() == name): return   # closed meanwhile
-        var uniq: seq[string]
-        for l in labels:
-          if l notin uniq: uniq.add l
-        ide.showSignatures(c, pos, uniq, name))
+                            onLabels)
+  elif not suggestContext(ide.project.mainPath, file, pos.line + 1, pos.col, dirtyTextOf(ed),
+      proc(items: seq[SuggestItem]) = onLabels(items.mapIt(it.heading)),
+      ide.suggestOptions):
+    return sigs.len > 0
   true
 
 proc parameterHints*(ide: IdeForm): bool {.discardable.} =
