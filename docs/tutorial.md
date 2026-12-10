@@ -20,14 +20,15 @@ the form itself.)
 
 ## 2. Place the components
 
-The component palette is at the top right. Click **Label** (the big **A**),
-then click on the form: the label appears where you clicked. Do the same with
-**Edit** (a box with a line in it) and **Button**. After every drop the palette
-goes back to the pointer arrow. Move the components with the mouse so that they
-sit one below the other.
+The **Tool Palette** is docked on the right, below the Project Manager. Click
+**Label** (the big **A**), then click on the form: the label appears where you
+clicked. Do the same with **Edit** (a box with a line in it) and **Button**.
+After every drop the palette goes back to the pointer arrow. Move the components
+with the mouse so that they sit one below the other.
 
-Can't find a component? Press `Ctrl+Alt+C`, type part of its name and press
-`Enter`: the highlighted component is placed on the form.
+Can't find a component? Press `Ctrl+Alt+C`, type part of its name (or camel-hump
+initials like `SG` for `StringGrid`) and press `Enter`: the highlighted
+component is placed on the form.
 
 ## 3. Set the properties
 
@@ -102,6 +103,9 @@ builds again.
 * Add a second form with **File > New Form**, or a descendant of the first with
   **File > New Inherited Form**: it follows its ancestor, shows the properties
   you changed in bold and can put them back with **Edit > Revert to Inherited**.
-* Try the **Dark Theme** in the View menu.
+* Try the **Dark Theme** in the View menu, or pick a syntax color scheme in
+  **Tools > Options...**.
+* Jump quickly to files, symbols (`@`), or IDE commands (`>`) with **Quick
+  Open** (`Ctrl+P`) and **Command Palette** (`Shift+Ctrl+P`).
 * The [user guide](user-guide.md) describes every part of the window, project
   options, and the files the IDE keeps.

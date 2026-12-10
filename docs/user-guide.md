@@ -62,9 +62,10 @@ closed; **View > Reset Layout** brings back the default arrangement.
 Type in the filter edit at the top of the **Tool Palette** (or press
 `Ctrl+Alt+C`, **View > Find Component**, which also reveals the panel if it is
 hidden). The tree narrows to matching components under their categories,
-matching anywhere in the class name and in any case (`grid` finds `StringGrid`
-and `DrawGrid`). Clicking a component picks it; clicking it again (or `Esc` in
-the tree) returns to the pointer.
+matching prefixes, substrings, camel-hump initials (`SG` finds `StringGrid`,
+`cb` finds `CheckBox` and `ComboBox`), and keyword aliases in any case (`grid`
+finds `StringGrid` and `DrawGrid`). Clicking a component picks it; clicking it
+again (or `Esc` in the tree) returns to the pointer.
 
 | Key (in the edit) | Effect |
 |---|---|

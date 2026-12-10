@@ -30,11 +30,14 @@ experimental. New to it? Start with the [tutorial](docs/tutorial.md); the
 ## Features
 
 - **Form designer** on top of the nimvcl property registry: drop components
-  from the palette, move and size them (grid and guide lines), edit them in
-  the Object Inspector and the Object TreeView. Forms are saved as `.nfm`
-  files.
-- **Palette search** (`Ctrl+Alt+C`): type part of a class name, pick with the
-  arrow keys, `Enter` drops it on the form.
+  from the dockable vertical **Tool Palette** (movable to any dock side), move
+  and size them (grid and guide lines), right-click any component or form for a
+  designer context menu (Cut/Copy/Paste/Delete, Z-order, Align/Size/Tab Order,
+  Revert to Inherited, View Code), and edit properties in the Object Inspector
+  and Object TreeView. Forms are saved as `.nfm` files.
+- **Tool Palette search** (`Ctrl+Alt+C`): filter across all categories by
+  prefix, substring, camel-hump initials (`SG` → `StringGrid`), or keyword
+  alias; pick with the arrow keys, `Enter` drops it on the form.
 - **Inherited forms** (File > New Inherited Form): a descendant stores only
   its differences and follows the ancestor, like Delphi's visual form
   inheritance. Open descendants are rebuilt when the ancestor is saved,
@@ -52,13 +55,21 @@ experimental. New to it? Start with the [tutorial](docs/tutorial.md); the
   takes it out again.
 - **Events**: double click a component to create its handler in the unit's
   code; `F12` switches between form and code.
-- **Code editor** with Nim highlighting, folding, bracket matching, find and
-  replace, automatic reload of unmodified files changed on disk, read-only
-  `[RO]` tabs for external `nimvcl`/stdlib definitions, and optional
-  **`nimlangserver` (LSP)** integration (live diagnostic squiggles, mouse-hover
-  tooltips, async merged code completion, parameter hints, and **Go to
-  Definition** with `Ctrl+Alt+G`; falls back to an on-demand **`nimsuggest`**
-  process and built-in code insight when `nimlangserver` is not installed).
+- **Code editor & Code Insight** with 14 built-in syntax color schemes (*One
+  Dark*, *Catppuccin*, *Dracula*, *Nord*, *Tokyo Night*, *Gruvbox*, *Monokai*,
+  *Solarized*, *Delphi Classic*, *GitHub Light*, and more, customizable in
+  **Tools > Options...**), folding, bracket matching, find and replace,
+  **Format Unit** (`Shift+Alt+F` via `nimpretty`/`nph`), automatic reload of
+  unmodified files changed on disk, read-only `[RO]` tabs for external
+  `nimvcl`/stdlib definitions, instant local Tier-1 completion/signatures/Go to
+  Definition (scoped locals, UFCS & inherited fields, camel-hump matching,
+  cross-unit exports), and optional **`nimlangserver` (LSP)** integration
+  (live diagnostic squiggles, mouse-hover tooltips, async merged completion,
+  parameter hints, and **Go to Definition** with `Ctrl+Alt+G`; falls back to
+  on-demand **`nimsuggest`** when `nimlangserver` is not installed).
+- **Quick Open (`Ctrl+P`) & Command Palette (`Shift+Ctrl+P`)**: fuzzy-jump to
+  any project file, `file:line`, `@symbol` across units, or `>command` for any
+  enabled IDE action.
 - **Fast builds**: a form unit imports only the modules of the controls it
   uses (an import block that the IDE keeps up to date) instead of all of
   nimvcl.
