@@ -12,18 +12,18 @@ that makes the documentation pictures (`src/ide/session.nim`, used by
 
 `mainform` builds the window and re-exports the parts. Everything the user can
 do is a proc on `IdeForm`, so the menu, the scripted session and the tests drive
-the same code. The few modal dialogs are hooks (`askSave`, `showError`,
-`askText`, `pickFile`, `pickItem`, `askAlign`, `askSize`, `askOrder`, `askEditorOptions`, `askFindInFiles`) that tests replace.
+the same code. The few modal dialogs are hooks (`askSave`, `askOverwrite`, `askLocked`, `showError`,
+`askText`, `pickFile`, `pickItem`, `askAlign`, `askSize`, `askOrder`, `askEditorOptions`, `askFindInFiles`) that tests replace; `revealPath` is the hook for opening the OS file manager.
 
 | Module | Holds |
 |---|---|
 | `ideform` | The `IdeForm` object and the helpers every part shares |
-| `ideeditors` | Editor tabs, the Object TreeView, the state of the actions, `sync`, the Edit and Search commands that go to the active editor, Revert to Inherited |
+| `ideeditors` | Editor tabs (including read-only external tabs via `openExternalFile`), idle disk-change auto-reload (`checkDiskChanges`), the Object TreeView, the state of the actions, `sync`, the Edit and Search commands that go to the active editor, Revert to Inherited, and revealing files in the OS file manager (`revealActiveFile`, `revealProjectSelection`) |
 | `designcmds` | Edit > Align..., Size... and Tab Order...: the dialog hooks (`askAlign`, `askSize`, `askOrder`) and the work on the designer |
-| `projectcommands` | Opening, creating and changing projects and units; fonts; options; rename |
+| `projectcommands` | Opening, creating and changing projects and units; single-instance project locking (`projlock`); fonts; options; rename |
 | `buildcontroller` | Compile, Run and Stop as one state machine (`BuildPhase`: idle, compiling, compiling for run, retrying after an automatic import, checking, running; Build is a compile with `buildForce`) |
 | `bookmarks` | The numbered bookmarks of a code editor: slot to line, follow nimvcl's markers (they carry no number): moved with the edits, dropped with a deleted line, carried by Alt+Up/Down, back with an undo |
-| `findcmds`, `findinfiles` | Search > Find in Files: the command (dialog hook, results into Messages) and the search itself (files to read, nimvcl's `Searcher`, limits) |
+| `findcmds`, `findinfiles` | Search > Find in Files: the command (dialog hook, results into Messages) and the search itself (files to read, `.gitignore` filtering via `gitignore`, nimvcl's `Searcher`, limits) |
 | `codeinsight`, `codepicker`, `codecmds` | Edit > Complete Code, Insert Template, Parameter Hints and Search > Go to Definition: the candidates and their ranking (pure: word before the caret, unit identifiers, components, LSP items, nimvcl names, keywords; members from the class registry), the signatures of the unit's procs, the pick list popup (`updateRows` for async LSP merging) and single/multi-line tooltips, and the commands that feed them from the active editor, the form, the language server and the settings (`codeTemplates`); templates expand with the line's indent |
 | `lspproto`, `lspclient`, `lspcmds` | Optional `nimlangserver` (LSP) integration: pure JSON-RPC 2.0 framing, URI and UTF-8/UTF-16 column conversion and response parsers (`lspproto`); background reader/writer threads, `workspace/configuration` `projectMapping` handshake gating, crash backoff and request cancellation (`lspclient`); and IDE wiring for project lifecycle, debounced document sync, live diagnostic squiggles/markers/Messages rows, unsaved-form diagnostic filtering, and mouse-hover tooltips (`lspcmds`) |
 | `todoscan`, `todopanel`, `outlinecmds` | View > To-Do List (and the idle hook `flushOutline` of both windows): the marked comments of a unit (lexer based, pure), the docked list (a tab of Messages, closed in the default layout) and the commands that scan the units (editors' unsaved text first) and refresh the list on its button, when shown and after a save (idle hook `flushOutline`) |
@@ -32,7 +32,7 @@ the same code. The few modal dialogs are hooks (`askSave`, `showError`,
 | `ideui` | Menus, toolbars, docking and the wiring of the actions |
 | `idedialogs` | The real dialogs behind the hooks |
 | `actions` | The action table: captions, hints, shortcuts, icons |
-| `uniteditor` | The editor of one unit: form designer and code view, inheritance, rebuild of descendants |
+| `uniteditor` | The editor of one unit: form designer and code view, inheritance, rebuild of descendants, read-only external files (`newExternalEditor`, `externalPath`), and disk-change detection/reloading (`diskChanged`, `reloadCleanFromDisk`) |
 | `palette`, `projecttree`, `messagespanel`, `icons` | component palette with search, Project Manager, Messages and Output windows, procedurally drawn icons |
 | `session` | The scripted session |
 
@@ -44,6 +44,7 @@ the same code. The few modal dialogs are hooks (`askSave`, `showError`,
 | `proctree` | Child processes that lead a process group (posix) or a job object (Windows, with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), so `killTree` also ends the C compiler and anything the program started: `startChild` (merged stdout/stderr, stdin `/dev/null`) for builds/runs, and `startChildPiped` (`PipedChild`, separate stdin/stdout/stderr) for `nimlangserver` |
 | `buildcheck` | The up-to-date check behind Run: a snapshot of the project folder before the compiler starts, a stamp (`nimrad-build.json`) after a successful build, and `isUpToDate`. Any doubt builds. Limits: 4000 files, 4 MB per hashed file, 64 MB hashed per check |
 | `sdllink` | The SDL link flags for macOS, one definition shared by `config.nims` (the IDE), `builder` (the projects) and the `nim.cfg` of new projects |
+| `toolchain` | Resolving real Nim executables (`toolExe`) and stdlib path via cached `nim dump`, bypassing choosenim proxy shims and spawning via `proctree` |
 | `nimvclpath` | Finding nimvcl's `src` folder: `$NIMVCL_SRC`, the folder the IDE was compiled against, `nimble path nimvcl` |
 | `messages` | Parsing compiler output (`MessageParser`) and the tracebacks of the running program (`RuntimeParser`) into messages |
 | `cmdargs` | Splitting and quoting command line text (compiler flags, run parameters) |
@@ -58,6 +59,9 @@ the same code. The few modal dialogs are hooks (`askSave`, `showError`,
 | `codegen` | Edits of a unit's source text: handler stubs, renames, imports. Line based, uses nimvcl's lexer to skip strings and comments |
 | `nimsource` | What the IDE needs to know about Nim source text in one place: valid identifiers, keywords, the modules a file imports (comments recognised with the lexer) |
 | `fileio` | Atomic writes (a temporary file, then a rename) |
+| `gitignore` | Pure-Nim `gitignore(5)` matcher for workspace search (reads `.gitignore` and `.git/info/exclude` without git subprocesses) |
+| `projlock` | OS-level single-instance project lock (`flock` on POSIX, non-shared `CreateFileW` on Windows) stored under `<configDir>/nimrad/locks/` |
+| `osshell` | Cross-platform OS shell integration: detached `revealInFileManager` (Explorer, Finder, D-Bus `FileManager1` + `xdg-open`) and safe `moveToTrash` (Recycle Bin, `NSFileManager`, FreeDesktop Trash 1.0) |
 | `ideconfig` | `settings.json` in the user config folder, including the open units per project (`sessions`) and the one-time move from `nimvcl-ide` |
 | `quickfix`, `symbols`, `symbolindex`, `symbolscan` | Quick fix rules (pure), the symbol to module lookup, and the generated table of nimvcl symbols (`nimble genindex`; the test `tsymbolindex` fails when it is stale) |
 
