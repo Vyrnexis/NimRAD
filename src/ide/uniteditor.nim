@@ -89,8 +89,8 @@ method paint(p: DesignTitle, c: Canvas) =
   let t = p.theme
   let r = p.clientRect
   c.fillRect(r, t.accent)
-  c.drawMnemonic(p.caption, font(t.font.family, t.font.size, {fsBold}),
-                 r.inflate(-t.spacing), t.accentText, false, taLeft, vaCenter)
+  c.textRect(p.caption, font(t.font.family, t.font.size, {fsBold}),
+             r.inflate(-t.spacing), t.accentText, taLeft, vaCenter)
   # window buttons: minimise, maximise, close
   let cy = r.y + r.h / 2
   var x = r.right - 20
@@ -815,8 +815,11 @@ proc canRevertComponent*(e: UnitEditor, c: Component): bool =
   let ci = classOf(Obj(c))
   if o == nil or ci == nil: return false
   for info in ci.propsOf:
-    if info.revertible and not sameValue(info, Obj(c), o): return true
-  false
+    if not info.revertible or sameValue(info, Obj(c), o): continue
+    if info.name in ["left", "top"] and c == Component(e.fForm): continue
+    return true
+  let oc = Component(o)
+  c != Component(e.fForm) and (c.designLeft != oc.designLeft or c.designTop != oc.designTop)
 
 proc itemAdded(e: UnitEditor, parent, item: Obj) =
   ## A collection editor made `item` (a menu item, a page, a column...): it
@@ -1064,7 +1067,11 @@ proc paste*(e: UnitEditor): bool {.discardable.} =
   except CatchableError as ex:
     e.say "cannot paste: " & ex.msg
     return false
-  if tmp == nil or not (tmp of Container): return false
+  if tmp == nil: return false
+  defer:
+    if tmp of Component: Component(e.fForm).removeComponent(Component(tmp))
+    if tmp of Control: Control(tmp).free()
+  if not (tmp of Container): return false
   let target = e.pasteTarget
   inc e.fPasteCount
   let off = max(e.fDesigner.grid, 8) * float32(e.fPasteCount)
@@ -1075,7 +1082,6 @@ proc paste*(e: UnitEditor): bool {.discardable.} =
     var cn = classOf(Obj(c))
     e.fDesigner.insertNew(target, c, if cn != nil: cn.name else: "")
     added.add c
-  Component(e.fForm).removeComponent(Component(tmp))
   if added.len > 0: e.fDesigner.select(added)
   e.syncNames()
   e.touchDesign()
@@ -1168,13 +1174,16 @@ proc handlerKept(e: UnitEditor, handler: string, bound: seq[(Component, string)]
   let without = removeEmptyHandler(e.codeOf, handler)
   if renameHandler(without, handler, handler & "_") != without: return true
   for d in e.project.descendantsOf(e.unitName):
-    let u = e.project.units[e.project.findUnit(d)]
+    let idx = e.project.findUnit(d)
+    if idx < 0: continue
+    let u = e.project.units[idx]
     if e.openDescendant != nil:
       # an open descendant: what its editor holds, saved or not
       let o = e.openDescendant(d)
       if o.open:
         if o.nfm.len > 0 and bindsHandler(o.nfm, handler): return true
         if renameHandler(o.code, handler, handler & "_") != o.code: return true
+        continue
     try:
       if u.nfmPath.len > 0 and fileExists(e.project.nfmPathOf(u)) and
          bindsHandler(readFile(e.project.nfmPathOf(u)), handler): return true

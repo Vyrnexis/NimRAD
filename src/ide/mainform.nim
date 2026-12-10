@@ -218,6 +218,13 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
     ide.rememberWindow()
     ide.saveLayout()
     ide.projectLock.release()
+  ide.onClose = proc(sender: Form, action: var CloseAction) =
+    for name in ["ide-sync", "ide-outline", "ide-lsp", "ide-disk",
+                 "ide-autocomplete", "ide-checkonsave"]:
+      Application.removeIdleHook(name)
+    Application.onException = nil
+    for ed in ide.editors: ed.dispose()
+    ide.editors.setLen(0)
   Application.addIdleHook("ide-sync", proc() = ide.flush())
   Application.addIdleHook("ide-outline", proc() = ide.flushOutline())
   Application.addIdleHook("ide-lsp", proc() = ide.lspFlushChanges())

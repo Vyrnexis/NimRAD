@@ -84,7 +84,7 @@ proc radioColumn(d: Form, title: string, items: openArray[string], left, top, wi
                  selected: int): seq[RadioButton] =
   let box = newGroupBox(d, title, left, top, width, 24 + 28 * items.len.float32 + 8)
   for i, it in items:
-    result.add newRadioButton(box, it, i == selected, 12, 8 + 28 * i.float32, width - 24)
+    result.add newRadioButton(box, it, i == selected, 12, 24 + 28 * i.float32, width - 24)
 
 proc askAlignDefault*(o: var AlignOptions): bool =
   let d = newForm(nil, 440, 300)
@@ -120,12 +120,14 @@ proc askSizeDefault*(o: var SizeOptions): bool =
   let hnames = ["No change", "Shrink to smallest", "Grow to largest", "Height:"]
   let ws = radioColumn(d, "Width", names, 16, 12, 200, ord o.widthMode)
   let hs = radioColumn(d, "Height", hnames, 224, 12, 200, ord o.heightMode)
-  let wv = newSpinEdit(d, o.width, 120, 120 - 28 + 4 + 12, 84, 24)
+  let wv = newSpinEdit(d, o.width, 120, 12 + 24 + 28 * 3, 84, 24)
   wv.minValue = 1
   wv.maxValue = 10000
-  let hv = newSpinEdit(d, o.height, 328, 120 - 28 + 4 + 12, 84, 24)
+  wv.onChange = proc(s: Control) = ws[3].checked = true
+  let hv = newSpinEdit(d, o.height, 328, 12 + 24 + 28 * 3, 84, 24)
   hv.minValue = 1
   hv.maxValue = 10000
+  hv.onChange = proc(s: Control) = hs[3].checked = true
   let ok = newButton(d, "OK", 244, 200, 84, 32)
   ok.modalResult = mrOk
   ok.isDefault = true

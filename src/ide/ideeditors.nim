@@ -369,7 +369,7 @@ proc refreshActions*(ide: IdeForm) =
   a[aRevealFile].enabled = ed != nil or hasProject
   a[aClose].enabled = ed != nil
   a[aUndo].enabled = writable and (not designer or ed.designer.canUndo)
-  a[aRedo].enabled = writable
+  a[aRedo].enabled = writable and (not designer or ed.designer.canRedo)
   a[aCut].enabled = writable and (not designer or hasCompSel)
   a[aCopy].enabled = ed != nil and (not designer or hasCompSel)
   a[aPaste].enabled = writable
@@ -702,7 +702,8 @@ proc checkDiskChanges*(ide: IdeForm, force = false): int =
                                      bpRetryingForRun, bpChecking}
   if not force and (compiling or now - ide.lastDiskCheck < ide.diskCheckDelay): return 0
   ide.lastDiskCheck = now
-  for ed in ide.editors:
+  let eds = ide.editors
+  for ed in eds:
     if ide.editors.find(ed) < 0: continue            # closed meanwhile
     let ch = ed.diskChanged
     if not (ch.nim or ch.nfm): continue
