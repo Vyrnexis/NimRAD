@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         # the released version the IDE depends on, and nimvcl's main branch
-        nimvcl: [v0.6.1, main]
+        nimvcl: [v0.6.2, main]
     continue-on-error: ${{ matrix.nimvcl == 'main' }}
     env:
       SDL_VIDEO_DRIVER: offscreen
@@ -45,7 +45,7 @@ jobs:
   # Only the nimvcl release the IDE pins (nimrad.nimble) is tried. If SDL's
   # "offscreen" video driver turns out to be missing, use SDL_VIDEO_DRIVER=dummy.
   windows:
-    name: windows (nimvcl v0.6.1)
+    name: windows (nimvcl v0.6.2)
     runs-on: windows-latest
     continue-on-error: true
     defaults:
@@ -72,13 +72,13 @@ jobs:
                    libsdl-org/SDL_ttf/releases/download/release-3.2.2/SDL3_ttf-3.2.2-win32-x64.zip \
                    libsdl-org/SDL_image/releases/download/release-3.4.8/SDL3_image-3.4.8-win32-x64.zip; do
             curl -fsSL -o "$sdl/pkg.zip" "https://github.com/$u"
-            unzip -qo "$sdl/pkg.zip" -d "$sdl"
+            tar -xf "$sdl/pkg.zip" -C "$sdl"
           done
           ls "$sdl"/*.dll
           echo "$RUNNER_TEMP\\sdl" >> "$GITHUB_PATH"
       - name: Get nimvcl
         # A sibling checkout is picked up by config.nims.
-        run: git clone --depth 1 --branch v0.6.1 https://github.com/Vyrnexis/nimvcl.git nimvcl
+        run: git clone --depth 1 --branch v0.6.2 https://github.com/Vyrnexis/nimvcl.git nimvcl
       - name: Install dependencies
         working-directory: nimvcl
         run: nimble install -d -y
@@ -94,7 +94,7 @@ jobs:
         run: for f in build/tests/run-*/*.log; do echo "=== $f"; tail -n 60 "$f"; done
 
   macos:
-    name: macos (nimvcl v0.6.1)
+    name: macos (nimvcl v0.6.2)
     runs-on: macos-latest
     continue-on-error: true
     env:
@@ -108,7 +108,7 @@ jobs:
       - name: Install Nim and SDL3
         run: brew install nim sdl3 sdl3_ttf sdl3_image
       - name: Get nimvcl
-        run: git clone --depth 1 --branch v0.6.1 https://github.com/Vyrnexis/nimvcl.git nimvcl
+        run: git clone --depth 1 --branch v0.6.2 https://github.com/Vyrnexis/nimvcl.git nimvcl
       - name: Install dependencies
         working-directory: nimvcl
         run: nimble install -d -y
