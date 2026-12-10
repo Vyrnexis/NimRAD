@@ -5,7 +5,7 @@
 import nimvcl
 import std/[os, strutils, sequtils]
 import ./[cmdargs, project, ideconfig, messagespanel, uniteditor, mainfile,
-          ideform, ideeditors, lspcmds, codecmds, projlock, nimsuggest]
+          ideform, ideeditors, lspcmds, codecmds, projlock, nimsuggest, osshell]
 
 proc lockDir(ide: IdeForm): string =
   if ide.projectLockDir.len > 0: ide.projectLockDir else: defaultLockDir()
@@ -302,6 +302,63 @@ proc removeFromProject*(ide: IdeForm, unitName: string): bool =
     ide.fail "Cannot remove " & unitName & ": " & e.msg
   ide.afterMainEdit(mainEd)
   ide.refreshProject()
+
+proc deleteUnitToTrash*(ide: IdeForm, unitName = ""): bool =
+  ## Removes a unit from the project (`.nimproj` and main file) and moves its
+  ## existing `.nim` (and `.nfm` for form units) files to the OS Trash / Recycle
+  ## Bin after user confirmation via `askTrash`. Refused while a build/program
+  ## is running, and never deletes the main program file, an external `[RO]`
+  ## tab, the main form, or an ancestor form that still has descendants.
+  if ide.refuseWhileBusy("delete a unit"): return false
+  if ide.project == nil: return false
+  let target = ide.trashTargetUnit(unitName)
+  if target.len == 0: return false
+  let i = ide.project.findUnit(target)
+  if i < 0: return false
+  let u = ide.project.units[i]
+  if ide.project.isMainForm(u):
+    ide.fail "The main form (" & u.formType & ") cannot be removed from the project."
+    return false
+  let kids = ide.project.inheritorsOf(target)
+  if kids.len > 0:
+    ide.fail "Cannot remove " & target & ": it is the ancestor of " & kids.join(", ") &
+             "; remove those forms first."
+    return false
+  var files: seq[string]
+  let nimPath = ide.project.nimPathOf(u)
+  if fileExists(nimPath): files.add nimPath
+  if u.isForm:
+    let nfmPath = ide.project.nfmPathOf(u)
+    if nfmPath.len > 0 and fileExists(nfmPath): files.add nfmPath
+  if ide.askTrash == nil or not ide.askTrash(target, files):
+    return false
+  let (ok, mainEd) = ide.beforeMainEdit()
+  if not ok: return false
+  let ed = ide.editorOf(target)
+  if ed != nil:
+    discard ide.closeEditor(ed, promptSave = false)
+  var removed = false
+  try:
+    ide.project.removeUnit(target)
+    ide.project.save()
+    removed = true
+  except CatchableError as e:
+    ide.fail "Cannot remove " & target & ": " & e.msg
+  ide.afterMainEdit(mainEd)
+  ide.refreshProject()
+  if not removed: return false
+  var trashErrors: seq[string]
+  for f in files:
+    try:
+      if ide.trashPath != nil: ide.trashPath(f)
+      else: moveToTrash(f)
+    except OSError as e:
+      trashErrors.add f.extractFilename & ": " & e.msg
+  if trashErrors.len > 0:
+    ide.fail "Cannot move " & target & " to Trash: " & trashErrors.join("; ")
+    return false
+  ide.say "Moved " & target & " to Trash"
+  true
 
 # options ---------------------------------------------------------------
 

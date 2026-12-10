@@ -148,6 +148,10 @@ type
       ## "<projectName> is already open in another window (PID <pid>). Open anyway?"
     revealPath*: proc(path: string): RevealResult
       ## Opens the OS file manager on `path` (default: `osshell.revealInFileManager`).
+    askTrash*: proc(unitName: string, files: seq[string]): bool
+      ## Confirmation dialog before moving a unit's files to the Trash / Recycle Bin.
+    trashPath*: proc(path: string)
+      ## Moves `path` to the OS Trash / Recycle Bin (default: `osshell.moveToTrash`).
     showError*: proc(text: string)
     askText*: proc(caption, prompt: string, value: var string): bool
     pickFile*: proc(title: string, filters: seq[(string, string)]): string

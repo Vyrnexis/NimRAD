@@ -312,6 +312,32 @@ proc syncViewSwitch*(ide: IdeForm) =
     try: sw.itemIndex = want
     finally: ide.viewSwitchSyncing = false
 
+proc canRemoveUnit*(ide: IdeForm, unitName: string): bool =
+  ## True when `unitName` is a unit of the open project that can be removed
+  ## (not the main form and not the ancestor of another form).
+  if ide.project == nil or unitName.len == 0: return false
+  let i = ide.project.findUnit(unitName)
+  if i < 0: return false
+  let u = ide.project.units[i]
+  not ide.project.isMainForm(u) and ide.project.inheritorsOf(unitName).len == 0
+
+proc trashTargetUnit*(ide: IdeForm, unitName = ""): string =
+  ## Resolves the target project unit for "Move Unit to Trash...": explicit
+  ## `unitName`, else the Project Manager's selected unit, else the active
+  ## project unit. Never resolves to the main program file or an external tab.
+  if ide.project == nil: return ""
+  if unitName.len > 0:
+    return if ide.project.findUnit(unitName) >= 0: unitName else: ""
+  let ed = ide.activeEditor
+  if ed != nil and (ed.isExternal or ide.isMainEditor(ed)):
+    return ""
+  let sel = ide.projectTree.selectedUnit
+  if sel.len > 0 and ide.project.findUnit(sel) >= 0:
+    return sel
+  if ed != nil and ide.project.findUnit(ed.unitName) >= 0:
+    return ed.unitName
+  ""
+
 proc refreshActions*(ide: IdeForm) =
   let a = ide.acts
   let ed = ide.activeEditor
@@ -354,6 +380,7 @@ proc refreshActions*(ide: IdeForm) =
   a[aAddFont].enabled = hasProject
   a[aRemoveFont].enabled = hasProject and ide.project.fonts.len > 0
   a[aRemoveFromProject].enabled = writable and not ide.isMainEditor(ed)
+  a[aDeleteUnit].enabled = hasProject and not busy and ide.canRemoveUnit(ide.trashTargetUnit())
   a[aViewSource].enabled = hasProject
   a[aViewUnits].enabled = hasProject
   a[aViewForms].enabled = hasProject
@@ -669,18 +696,21 @@ proc beforeMainEdit*(ide: IdeForm): tuple[ok: bool, ed: UnitEditor] =
   elif ide.trySave(ed): (true, ed)
   else: (false, nil)
 
-proc closeEditor*(ide: IdeForm, ed: UnitEditor): bool =
-  ## Closes a unit's tab; asks what to do with unsaved changes (false = the
-  ## user cancelled).
+proc closeEditor*(ide: IdeForm, ed: UnitEditor, promptSave = true): bool =
+  ## Closes a unit's tab; asks what to do with unsaved changes when `promptSave`
+  ## is true (false = the user cancelled).
   let i = ide.editors.find(ed)
   if i < 0: return true
   if ed.modified:
-    let choice = ide.askSave(ed.unitName)
-    case choice
-    of scCancel: return false
-    of scSave:
-      if not ide.trySave(ed): return false     # a failed save counts as Cancel
-    of scDiscard: ide.todoDirty = true         # the unsaved text no longer counts
+    if promptSave:
+      let choice = ide.askSave(ed.unitName)
+      case choice
+      of scCancel: return false
+      of scSave:
+        if not ide.trySave(ed): return false     # a failed save counts as Cancel
+      of scDiscard: ide.todoDirty = true         # the unsaved text no longer counts
+    else:
+      ide.todoDirty = true
   if ide.bound == ed:
     dismissPopups()
     if ed.hasDesigner: ed.designer.cancelCreate()

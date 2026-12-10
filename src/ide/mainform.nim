@@ -119,6 +119,8 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   ide.askOverwrite = askOverwriteDefault
   ide.askLocked = askLockedDefault
   ide.revealPath = proc(path: string): RevealResult = revealInFileManager(path)
+  ide.askTrash = askTrashDefault
+  ide.trashPath = proc(path: string) = moveToTrash(path)
   ide.showError = showErrorDefault
   ide.askText = askTextDefault
   ide.pickItem = pickItemDefault

@@ -1,7 +1,7 @@
 ## The real dialogs behind the hooks of `IdeForm` (`askSave`, `showError`,
 ## `askText`, `pickFile`, `pickItem`); tests replace the hooks.
 
-import std/[sequtils, strutils]
+import std/[os, sequtils, strutils]
 import nimvcl
 import ./[project, ideform, findinfiles]
 
@@ -57,6 +57,15 @@ proc askLockedDefault*(projectName: string, pid: int): bool =
     else:
       projectName & " is already open in another NimRAD window. Open it anyway?"
   messageDlg(msg, mtWarning, {mbYes, mbCancel}, mbCancel, "Open Project") == mrYes
+
+proc askTrashDefault*(unitName: string, files: seq[string]): bool =
+  var names: seq[string]
+  for f in files: names.add extractFilename(f)
+  let target = when defined(windows): "Recycle Bin" else: "Trash"
+  let list = if names.len > 0: "\n\n" & names.join("\n") else: ""
+  let msg = "Remove " & unitName & " from the project and move its files to the " &
+            target & "?" & list
+  messageDlg(msg, mtWarning, {mbYes, mbCancel}, mbCancel, "Move Unit to " & target) == mrYes
 
 proc showErrorDefault*(text: string) = messageDlg(text, mtError)
 

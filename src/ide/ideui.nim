@@ -148,6 +148,7 @@ proc connectActions*(ide: IdeForm) =
   on aRemoveFromProject:
     let ed = ide.activeEditor
     if ed != nil: discard ide.removeFromProject(ed.unitName)
+  on aDeleteUnit: discard ide.deleteUnitToTrash()
   on aViewUnits: discard ide.viewUnits()
   on aViewForms: discard ide.viewUnits(formsOnly = true)
   on aViewSource: discard ide.openMain()
@@ -244,7 +245,7 @@ proc buildMenu*(ide: IdeForm) =
   view.addAct a[aTheme]
   view.addItem("Reset &Layout", proc(s: MenuItem) = ide.resetLayout())
   let proj = m.addItem("&Project")
-  for id in [aAddToProject, aAddFont, aRemoveFont, aRemoveFromProject, aViewSource]: proj.addAct a[id]
+  for id in [aAddToProject, aAddFont, aRemoveFont, aRemoveFromProject, aDeleteUnit, aViewSource]: proj.addAct a[id]
   proj.addSeparator()
   proj.addAct a[aProjectOptions]
   proj.addSeparator()
@@ -357,11 +358,18 @@ proc buildDocking*(ide: IdeForm) =
   ide.projectTree = newProjectTree(nil, ide.ideIcons)
   ide.projectTree.onOpenUnit = proc(name: string) = discard ide.openUnit(name)
   ide.projectTree.onOpenMain = proc() = discard ide.openMain()
+  ide.projectTree.tree.onChange = proc(sender: Control, node: TreeNode) =
+    ide.actionsDirty = true
   let projPm = newPopupMenu(ide)
   let projReveal = projPm.addItem(ide.acts[aRevealFile].caption,
                                   proc(s: MenuItem) = discard ide.revealProjectSelection())
+  let projTrash = projPm.addItem(ide.acts[aDeleteUnit].caption,
+                                 proc(s: MenuItem) = discard ide.deleteUnitToTrash(ide.projectTree.selectedUnit))
   projPm.onPopup = proc(m: PopupMenu) =
     projReveal.enabled = ide.project != nil
+    let sel = ide.projectTree.selectedUnit
+    projTrash.enabled = ide.project != nil and not ide.busy and sel.len > 0 and
+                        ide.canRemoveUnit(sel)
   ide.projectTree.tree.popupMenu = projPm
   ide.messages = newMessagesPanel(nil, ide.ideIcons)
   ide.messages.onJump = proc(file: string, line, col: int) = discard ide.jumpTo(file, line, col)

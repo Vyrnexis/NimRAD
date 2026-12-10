@@ -24,6 +24,10 @@ var
   allowLocked = false
   revealed: seq[string]
   revealRes: RevealResult = (true, "")
+  trashAsks: seq[tuple[unit: string, files: seq[string]]]
+  allowTrash = false
+  trashed: seq[string]
+  trashFailMsg = ""
 
 ide.showError = proc(text: string) = errors.add text
 ide.askSave = proc(unitName: string): SaveChoice = scDiscard
@@ -33,6 +37,13 @@ ide.askLocked = proc(projectName: string, pid: int): bool =
 ide.revealPath = proc(path: string): RevealResult =
   revealed.add path
   revealRes
+ide.askTrash = proc(unitName: string, files: seq[string]): bool =
+  trashAsks.add (unitName, files)
+  allowTrash
+ide.trashPath = proc(path: string) =
+  trashed.add path
+  if trashFailMsg.len > 0:
+    raise newException(OSError, trashFailMsg)
 
 let projA = root / "ProjA"
 let projB = root / "ProjB"
@@ -189,6 +200,136 @@ suite "reveal in file manager":
     check ide.closeProject()
     ide.sync()
     check not ide.acts[aRevealFile].enabled
+
+suite "delete unit to trash":
+  test "cancel via askTrash leaves unit, editor, and files untouched":
+    check ide.openProject(projAFile)
+    let ed2 = ide.newForm()
+    check ed2 != nil
+    let u2Name = ed2.unitName
+    let idx = ide.project.findUnit(u2Name)
+    check idx >= 0
+    let u2 = ide.project.units[idx]
+    let u2Nim = ide.project.nimPathOf(u2)
+    let u2Nfm = ide.project.nfmPathOf(u2)
+    check fileExists(u2Nim)
+    check fileExists(u2Nfm)
+
+    ide.sync()
+    check ide.acts[aDeleteUnit].enabled
+
+    trashAsks.setLen 0
+    trashed.setLen 0
+    trashFailMsg = ""
+    allowTrash = false
+    check not ide.deleteUnitToTrash()
+    check trashAsks.len == 1
+    check trashAsks[0].unit == u2Name
+    check trashAsks[0].files == @[u2Nim, u2Nfm]
+    check trashed.len == 0
+    check ide.project.findUnit(u2Name) >= 0
+    check ide.editorOf(u2Name) != nil
+    check fileExists(u2Nim)
+    check fileExists(u2Nfm)
+
+  test "confirm closes open editor, removes unit from project, and trashes .nim and .nfm":
+    let u2Name = "unit2"
+    let idx = ide.project.findUnit(u2Name)
+    check idx >= 0
+    let u2 = ide.project.units[idx]
+    let u2Nim = ide.project.nimPathOf(u2)
+    let u2Nfm = ide.project.nfmPathOf(u2)
+    check ide.editorOf(u2Name) != nil
+
+    trashAsks.setLen 0
+    trashed.setLen 0
+    trashFailMsg = ""
+    allowTrash = true
+    check ide.deleteUnitToTrash()
+    check trashAsks.len == 1
+    check trashAsks[0].unit == u2Name
+    check trashAsks[0].files == @[u2Nim, u2Nfm]
+    check ide.editorOf(u2Name) == nil
+    check ide.project.findUnit(u2Name) < 0
+    check trashed == @[u2Nim, u2Nfm]
+    check ide.status.panels[ord spMessage].text == "Moved " & u2Name & " to Trash"
+
+    # Reloaded project from disk also no longer contains unit2
+    let reloaded = loadProject(projAFile)
+    check reloaded.findUnit(u2Name) < 0
+
+  test "refuses deleting main file, project root, external [RO] tab, and main form":
+    let ed3 = ide.newForm()
+    check ed3 != nil
+    let u3Name = ed3.unitName
+
+    trashAsks.setLen 0
+    trashed.setLen 0
+    allowTrash = true
+
+    # 1. Main program file (active editor and explicit name)
+    check ide.openMain() != nil
+    ide.sync()
+    check not ide.acts[aDeleteUnit].enabled
+    check not ide.deleteUnitToTrash()
+    check not ide.deleteUnitToTrash(ide.project.name)
+    check trashAsks.len == 0
+    check trashed.len == 0
+
+    # 2. External [RO] tab (active editor and explicit name)
+    let edExt = ide.openExternalFile(extFile)
+    check edExt != nil
+    ide.sync()
+    check not ide.acts[aDeleteUnit].enabled
+    check not ide.deleteUnitToTrash()
+    check not ide.deleteUnitToTrash(edExt.unitName)
+    check trashAsks.len == 0
+    check trashed.len == 0
+
+    # 3. Project root selected with no active editor
+    check ide.closeAllEditors()
+    let rootNode = ide.projectTree.tree.items.top(0)
+    check rootNode != nil
+    ide.projectTree.tree.selected = rootNode
+    ide.sync()
+    check not ide.acts[aDeleteUnit].enabled
+    check not ide.deleteUnitToTrash()
+    check trashAsks.len == 0
+    check trashed.len == 0
+
+    # 4. Main form (unit1) cannot be removed
+    errors.setLen 0
+    check not ide.deleteUnitToTrash("unit1")
+    check errors.len == 1
+    check "main form" in errors[0]
+    check trashAsks.len == 0
+    check trashed.len == 0
+
+    # 5. ProjectTree selection of removable unit enables action
+    ide.projectTree.selectUnit(u3Name)
+    ide.sync()
+    check ide.acts[aDeleteUnit].enabled
+
+  test "handles trashPath OSError gracefully via showError without crashing":
+    let u3Name = ide.projectTree.selectedUnit
+    check u3Name.len > 0
+    errors.setLen 0
+    trashAsks.setLen 0
+    trashed.setLen 0
+    allowTrash = true
+    trashFailMsg = "trash permission denied"
+
+    check not ide.deleteUnitToTrash()
+    check trashAsks.len == 1
+    check trashed.len == 2
+    check errors.len == 1
+    check "trash permission denied" in errors[0]
+    check ide.project.findUnit(u3Name) < 0
+
+    trashFailMsg = ""
+    check ide.closeProject()
+    ide.sync()
+    check not ide.acts[aDeleteUnit].enabled
 
 discard ide.closeProject()
 removeDir root
