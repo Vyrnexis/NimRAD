@@ -100,7 +100,7 @@ proc applyFix*(ide: IdeForm, msgIndex: int, fixIndex = 0): FixOutcome =
   ## list when several declare the name) is added above the IDE's block; a
   ## rename replaces the name in place.
   let fixes = ide.messages.fixesOf(msgIndex)
-  if fixIndex >= fixes.len or ide.busy: return foNone
+  if fixIndex < 0 or fixIndex >= fixes.len or ide.busy: return foNone
   let fix = fixes[fixIndex]
   let m = ide.messages.msgs[msgIndex]
   case fix.kind
@@ -119,7 +119,7 @@ proc applyFix*(ide: IdeForm, msgIndex: int, fixIndex = 0): FixOutcome =
   of fkRename:
     if ide.currentLine(m.file, m.line) != fix.lineText:
       ide.say "The file changed since the build; compile again"
-      ide.messages.fixes[msgIndex] = @[]    # the position is stale
+      ide.messages.clearFixes(msgIndex)    # the position is stale
       return foNone
     let r = ide.editUnitFile(m.file, proc(src: string): string =
       renameAt(src, m.line, m.col, fix.ident, fix.replacement))
@@ -128,7 +128,7 @@ proc applyFix*(ide: IdeForm, msgIndex: int, fixIndex = 0): FixOutcome =
     elif r == erNoUnit: ide.say extractFilename(m.file) & " is not a unit of the project"
     else: ide.say "Could not find " & fix.ident & " at that place"
     if done:
-      ide.messages.fixes[msgIndex] = @[]    # the position is stale; the next build lists it again
+      ide.messages.clearFixes(msgIndex)    # the position is stale; the next build lists it again
       foApplied
     else: foNone
 
@@ -203,7 +203,7 @@ proc autoAddImports*(ide: IdeForm): seq[string] =
   ## Project option "Add missing nimvcl imports automatically": adds every import
   ## of the failed build that has exactly one candidate; the notes for Messages
   ## say what was added (empty when nothing was).
-  if not ide.project.autoImports: return
+  if ide.project == nil or not ide.project.autoImports: return
   for k in 0 ..< ide.messages.msgs.len:
     let fx = ide.messages.fixesOf(k)
     if fx.len == 0 or fx[0].kind != fkAddImport or fx[0].modules.len != 1: continue

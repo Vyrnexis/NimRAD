@@ -80,7 +80,8 @@ proc scanTodos*(src: string): seq[TodoItem] =
       while c.startsWith("#"):             # `#`, `##` and the openers `#[`, `##[`
         let opener = if c.startsWith("##["): 3 elif c.startsWith("#["): 2 else: 1
         c = c[opener .. ^1].strip(trailing = false)
-      if c.endsWith("]#"): c.setLen c.len - 2
+      if c.endsWith("]##"): c.setLen c.len - 3
+      elif c.endsWith("]#"): c.setLen c.len - 2
       let (ok, item) = parseComment(c)
       if ok:
         var it = item

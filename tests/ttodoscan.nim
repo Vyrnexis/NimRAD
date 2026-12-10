@@ -33,5 +33,6 @@ suite "todo comments":
     check r[1].owner == "Ann" and r[1].category == "UI" and r[1].text == "b"
   test "only the block comment openers are stripped":
     check scanTodos("# [TODO] no\n#[ [NOTE] no ]#\n#[\n[HACK] no\n]#\n").len == 0
-    let r = scanTodos("#[TODO: a]#\n##[ FIXME: b ]#\n")
-    check r.len == 2 and r[0].text == "a" and r[1].marker == "FIXME"
+    let r = scanTodos("#[TODO: a]#\n##[ FIXME: b ]#\n##[ TODO: fix ]##\n")
+    check r.len == 3 and r[0].text == "a" and r[1].marker == "FIXME"
+    check r[2].marker == "TODO" and r[2].text == "fix"

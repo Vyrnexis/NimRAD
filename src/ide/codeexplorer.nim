@@ -49,29 +49,32 @@ proc newCodeExplorer*(parent: Container, images: ImageList): CodeExplorer =
 proc setItems*(x: CodeExplorer, items: seq[OutlineItem]) =
   ## Rebuilds the tree.
   # remember which groups are closed
-  x.collapsed.clear()
   for n in x.tree.items.topNodes:
-    if n.tag == -1 and not n.expanded: x.collapsed.incl n.groupName
+    if n.tag == -1:
+      if n.expanded: x.collapsed.excl n.groupName
+      else: x.collapsed.incl n.groupName
   x.items = items
   x.tree.beginUpdate()
-  x.tree.items.clear()
-  for g in GroupOrder:
-    var idx: seq[int]
-    for i, it in items:
-      if it.kind == g: idx.add i
-    if idx.len == 0: continue
-    let root = x.tree.items.addChild(nil, GroupNames[g] & " (" & $idx.len & ")")
-    root.tag = -1
-    root.imageIndex = icProject
-    root.selectedIndex = icProject
-    for i in idx:
-      let n = root.addChild(labelOf(items[i]))
-      n.tag = i
-      n.imageIndex = (case g
-                      of okProc: icCompile
-                      of okType: icFormUnit
-                      of okImport: icAdd
-                      else: icUnit)
-      n.selectedIndex = n.imageIndex
-    if GroupNames[g] notin x.collapsed: root.expand()
-  x.tree.endUpdate()
+  try:
+    x.tree.items.clear()
+    for g in GroupOrder:
+      var idx: seq[int]
+      for i, it in items:
+        if it.kind == g: idx.add i
+      if idx.len == 0: continue
+      let root = x.tree.items.addChild(nil, GroupNames[g] & " (" & $idx.len & ")")
+      root.tag = -1
+      root.imageIndex = icProject
+      root.selectedIndex = icProject
+      for i in idx:
+        let n = root.addChild(labelOf(items[i]))
+        n.tag = i
+        n.imageIndex = (case g
+                        of okProc: icCompile
+                        of okType: icFormUnit
+                        of okImport: icAdd
+                        else: icUnit)
+        n.selectedIndex = n.imageIndex
+      if GroupNames[g] notin x.collapsed: root.expand()
+  finally:
+    x.tree.endUpdate()

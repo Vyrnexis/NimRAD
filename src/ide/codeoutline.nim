@@ -42,6 +42,37 @@ func shorten(s: string, n = 40): string =
   if t.len > n: t = t[0 ..< n - 3] & "..."
   t
 
+func stripLineComment(s: string): string =
+  ## Everything before the first `#` outside a string literal.
+  var inStr = false
+  var i = 0
+  while i < s.len:
+    let ch = s[i]
+    if inStr:
+      if ch == '\\' and i + 1 < s.len:
+        inc i
+      elif ch == '"':
+        inStr = false
+    elif ch == '"':
+      inStr = true
+    elif ch == '#':
+      return s[0 ..< i]
+    inc i
+  s
+
+func findTopEq(s: string): int =
+  ## Index of the `=` at bracket/pragma depth 0, or -1.
+  var depth = 0
+  for c, ch in s:
+    case ch
+    of '[', '(', '{': inc depth
+    of ']', ')', '}':
+      if depth > 0: dec depth
+    of '=':
+      if depth == 0: return c
+    else: discard
+  -1
+
 func declNames(s: string, kind: OutlineKind, detail: string, line: int): seq[OutlineItem] =
   ## `a*, b: int = 3` -> a, b. A line that does not start with a name gives nothing.
   var i = 0
@@ -49,7 +80,7 @@ func declNames(s: string, kind: OutlineKind, detail: string, line: int): seq[Out
     while i < s.len and s[i] in {' ', '\t'}: inc i
     if i >= s.len or not (isIdentByte(s[i]) or s[i] == '`'): return
     let (name, e) = nameAt(s, i)
-    if name.len == 0: return
+    if name.len == 0 or name in NimKeywords: return
     var j = e
     var exp = false
     if j < s.len and s[j] == '*':
@@ -103,7 +134,7 @@ proc outlineOf*(src: string): seq[OutlineItem] =
             let k = if w == "type": okType elif w == "const": okConst else: okVar
             for it in declNames(rest, k, (if k == okVar: w else: ""), i + 1): result.add it
             if k == okType and result.len > 0 and result[^1].line == i + 1:
-              let eq = rest.find('=')
+              let eq = findTopEq(rest)
               if eq >= 0: result[^1].detail = shorten(rest[eq + 1 .. ^1])
           handled = true
           break
@@ -113,11 +144,17 @@ proc outlineOf*(src: string): seq[OutlineItem] =
       if l.wordAt("import") or l.wordAt("include") or l.wordAt("export") or l.wordAt("from"):
         # the statement may go on in the next lines (a comma, or an open bracket)
         var stmt = l
+        var lastCode = stripLineComment(l).strip
+        var openBrackets = lastCode.count('[') - lastCode.count(']')
         var j = i
-        while j + 1 < ls.len and (stmt.strip.endsWith(",") or stmt.count('[') > stmt.count(']')) and
+        while j + 1 < ls.len and (lastCode.endsWith(",") or openBrackets > 0) and
               ls[j + 1].len > 0 and ls[j + 1][0] in {' ', '\t'}:
           inc j
-          stmt.add " " & ls[j].strip
+          let nextLine = ls[j].strip
+          stmt.add "\n" & nextLine
+          let nextCode = stripLineComment(nextLine).strip
+          openBrackets += nextCode.count('[') - nextCode.count(']')
+          if nextCode.len > 0: lastCode = nextCode
         if l.wordAt("import"):
           for m in importedModules(stmt): result.add OutlineItem(kind: okImport, name: m, detail: "import", line: i + 1)
         elif l.wordAt("from"):
@@ -144,16 +181,6 @@ proc outlineOf*(src: string): seq[OutlineItem] =
         let items = declNames(body, k, (if k == okVar: section else: ""), i + 1)
         for it in items: result.add it
         if k == okType and items.len > 0:
-          var depth = 0
-          var eq = -1
-          for c, ch in body:       # the `=` of the declaration, not one in a pragma
-            case ch
-            of '[', '(', '{': inc depth
-            of ']', ')', '}': dec depth
-            of '=':
-              if depth == 0:
-                eq = c
-                break
-            else: discard
+          let eq = findTopEq(body)
           if eq >= 0: result[^1].detail = shorten(body[eq + 1 .. ^1])
     inc i

@@ -92,6 +92,11 @@ proc addMessageItem(p: MessagesPanel, m: Message, text: string, tag: int) =
   it.imageIndex = iconOfKind(m)
   it.tag = tag
 
+proc itemText(p: MessagesPanel, msgIndex: int): string =
+  let m = p.msgs[msgIndex]
+  result = (if m.isTrace: "  at " else: kindLabel(m)) & firstLine(m.text)
+  if p.fixes[msgIndex].len > 0: result.add "   [Ctrl+.  " & p.fixes[msgIndex][0].title & "]"
+
 proc addItem(p: MessagesPanel, r: Row) =
   if r.msg < 0:
     let it = p.list.items.add(r.text)
@@ -100,9 +105,7 @@ proc addItem(p: MessagesPanel, r: Row) =
     return
   let m = p.msgs[r.msg]
   if not p.shown(m): return
-  var text = (if m.isTrace: "  at " else: kindLabel(m)) & firstLine(m.text)
-  if p.fixes[r.msg].len > 0: text.add "   [Ctrl+.  " & p.fixes[r.msg][0].title & "]"
-  p.addMessageItem(m, text, r.msg)
+  p.addMessageItem(m, p.itemText(r.msg), r.msg)
 
 proc addLiveItems(p: MessagesPanel) =
   for i, m in p.liveDiags:
@@ -314,6 +317,13 @@ proc rowOf*(p: MessagesPanel, msgIndex: int): int =
   for i in 0 ..< p.list.items.count:
     if p.list.items[i].tag == msgIndex: return i
   -1
+
+proc clearFixes*(p: MessagesPanel, msgIndex: int) =
+  ## Clears any quick fixes of message `msgIndex` and updates its row caption.
+  if msgIndex < 0 or msgIndex >= p.fixes.len: return
+  p.fixes[msgIndex] = @[]
+  let r = p.rowOf(msgIndex)
+  if r >= 0: p.list.items[r].caption = p.itemText(msgIndex)
 
 proc select*(p: MessagesPanel, msgIndex: int) =
   ## Selects (and scrolls to) the row of message `msgIndex`.

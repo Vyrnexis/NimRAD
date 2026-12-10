@@ -37,13 +37,31 @@ func declName(rest: string, exported: var bool): string =
   result = rest.identAt(0)
   exported = rest.len > result.len and rest[result.len] == '*'
 
+func stripLineComment(s: string): string =
+  ## Everything before the first `#` outside a string literal.
+  var inStr = false
+  var i = 0
+  while i < s.len:
+    let ch = s[i]
+    if inStr:
+      if ch == '\\' and i + 1 < s.len:
+        inc i
+      elif ch == '"':
+        inStr = false
+    elif ch == '"':
+      inStr = true
+    elif ch == '#':
+      return s[0 ..< i]
+    inc i
+  s
+
 func enumValues(text: string, values: var seq[string]) =
-  for part in text.split(','):
-    var p = part.strip
-    let c = p.find('#')
-    if c >= 0: p = p[0 ..< c].strip
+  for part in text.stripLineComment.split(','):
+    let p = part.strip
     if p.len > 0 and p[0] in IdentStartChars:
-      values.add p.identAt(0)
+      let id = p.identAt(0)
+      if id notin NimKeywords:
+        values.add id
 
 proc scanDef(lines: seq[string], at: int, rest: string, indent: int, isType: bool,
              res: var seq[string]) =

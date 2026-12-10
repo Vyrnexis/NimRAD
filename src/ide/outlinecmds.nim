@@ -12,7 +12,7 @@
 ## when the text changed (the model's version counts). Both are done by
 ## `flushOutline`, the idle hook.
 
-import std/[os, times]
+import std/[os, monotimes]
 import nimvcl
 import ./[findinfiles, todoscan, todopanel, codeoutline, codeexplorer,
           uniteditor, ideform, ideeditors]
@@ -67,17 +67,19 @@ proc toggleExplorer*(ide: IdeForm) =
   else:
     ide.pnlExplorer.hide()
 
+proc monoSeconds(): float =
+  float(getMonoTime().ticks) / 1e9
+
 proc explorerJump*(ide: IdeForm, line: int) =
   ## Double click on a declaration: the caret goes to its line in the code of
   ## the unit the Code Explorer shows.
   let ed = ide.outlineEd
-  if ed == nil or ide.editors.find(ed) < 0: return
-  if ed.isExternal:                          # a read-only tab: it is the editor itself
-    ide.pages.activePageIndex = ide.editors.find(ed)
-    ide.bindActive()
-    ed.gotoLine(line, 1)
-  else:
-    ide.openUnit(ed.unitName).gotoLine(line, 1)
+  if ed == nil: return
+  let idx = ide.editors.find(ed)
+  if idx < 0: return
+  ide.pages.activePageIndex = idx
+  ide.bindActive()
+  ed.gotoLine(line, 1)
   ide.activeControl = ed.code
 
 proc flushOutline*(ide: IdeForm) =
@@ -90,8 +92,9 @@ proc flushOutline*(ide: IdeForm) =
     ide.refreshExplorer()
   elif ed != nil:
     let v = ed.code.model.version
+    let now = monoSeconds()
     if v != ide.outlineSeen:
       ide.outlineSeen = v                  # edits restart the delay
-      ide.outlineChanged = epochTime()
-    if v != ide.outlineVersion and epochTime() - ide.outlineChanged >= ide.outlineDelay:
+      ide.outlineChanged = now
+    if v != ide.outlineVersion and now - ide.outlineChanged >= ide.outlineDelay:
       ide.refreshExplorer()
