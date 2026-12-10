@@ -227,31 +227,26 @@ proc loadSettings*(path = settingsPath()): Settings =
   if j.hasKey("editorTabWidth") and j["editorTabWidth"].kind == JInt:
     let n = j["editorTabWidth"].getInt
     if n in 1 .. 16: result.editorTabWidth = n
-  if j.hasKey("editorInsertSpaces") and j["editorInsertSpaces"].kind == JBool:
-    result.editorInsertSpaces = j["editorInsertSpaces"].getBool
-  if j.hasKey("editorLineNumbers") and j["editorLineNumbers"].kind == JBool:
-    result.editorLineNumbers = j["editorLineNumbers"].getBool
   if j.hasKey("nimPath") and j["nimPath"].kind == JString and j["nimPath"].getStr.strip.len > 0:
     result.nimPath = j["nimPath"].getStr.strip
   if j.hasKey("layout") and j["layout"].kind == JString:
     result.layout = j["layout"].getStr
-  if j.hasKey("showHints") and j["showHints"].kind == JBool:
-    result.showHints = j["showHints"].getBool
-  if j.hasKey("lspEnabled") and j["lspEnabled"].kind == JBool:
-    result.lspEnabled = j["lspEnabled"].getBool
   if j.hasKey("lspPath") and j["lspPath"].kind == JString:
     result.lspPath = j["lspPath"].getStr.strip
   if j.hasKey("lspTimeoutMs") and j["lspTimeoutMs"].kind == JInt:
     result.lspTimeoutMs = j["lspTimeoutMs"].getBiggestInt.clamp(MinLspTimeoutMs.BiggestInt, MaxLspTimeoutMs.BiggestInt).int
-  if j.hasKey("autoComplete") and j["autoComplete"].kind == JBool:
-    result.autoComplete = j["autoComplete"].getBool
   if j.hasKey("autoCompleteDelayMs") and j["autoCompleteDelayMs"].kind == JInt:
     result.autoCompleteDelayMs = j["autoCompleteDelayMs"].getBiggestInt.clamp(
       MinAutoCompleteDelayMs.BiggestInt, MaxAutoCompleteDelayMs.BiggestInt).int
   if j.hasKey("autoCompleteMinChars") and j["autoCompleteMinChars"].kind == JInt:
     result.autoCompleteMinChars = j["autoCompleteMinChars"].getBiggestInt.clamp(
       MinAutoCompleteMinChars.BiggestInt, MaxAutoCompleteMinChars.BiggestInt).int
-  for (key, field) in [("editorShowIndentGuides", addr result.editorShowIndentGuides),
+  for (key, field) in [("editorInsertSpaces", addr result.editorInsertSpaces),
+                       ("editorLineNumbers", addr result.editorLineNumbers),
+                       ("showHints", addr result.showHints),
+                       ("lspEnabled", addr result.lspEnabled),
+                       ("autoComplete", addr result.autoComplete),
+                       ("editorShowIndentGuides", addr result.editorShowIndentGuides),
                        ("editorShowWhitespace", addr result.editorShowWhitespace),
                        ("editorHighlightCurrentLine", addr result.editorHighlightCurrentLine),
                        ("editorHighlightBrackets", addr result.editorHighlightBrackets),

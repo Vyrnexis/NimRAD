@@ -3,9 +3,19 @@
 
 import std/[os, strutils]
 
+proc toPosixPath*(path: string): string =
+  ## `path` with `/` separators.
+  path.replace('\\', '/')
+
 proc relPosix*(path, base: string): string =
   ## `path` relative to `base`, with `/` separators (how paths are stored and imported).
-  relativePath(path, base).replace('\\', '/')
+  relativePath(path, base).toPosixPath
+
+proc canonicalPath*(path: string): string =
+  ## Absolute path with symlinks resolved; falls back to normalised absolute path
+  ## when `path` does not exist.
+  let abs = absolutePath(path)
+  try: expandFilename(abs) except OSError: normalizedPath(abs)
 
 proc writeFileAtomic*(path, content: string) =
   ## Writes to a temporary file next to `path` and renames it over `path`. The

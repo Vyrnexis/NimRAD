@@ -86,8 +86,6 @@ proc tokenize(s: Src): seq[Tok] =
 
 proc text(s: Src, t: Tok): string = s.lines[t.line][t.start ..< t.start + t.len]
 
-proc isIdentChar(c: char): bool = c in IdentChars or ord(c) >= 0x80
-
 # ------------------------------------------------------------------ procs
 
 type ProcInfo = object
@@ -149,7 +147,7 @@ proc parseProcs(s: Src): seq[ProcInfo] =
           info.firstParam = nm
           var ty = hdr[colon + 1 .. ^1].strip()
           var e = 0
-          while e < ty.len and (isIdentChar(ty[e]) or ty[e] == '.'): inc e
+          while e < ty.len and (isIdentByte(ty[e]) or ty[e] == '.'): inc e
           info.firstType = ty[0 ..< e]
     # extent: following lines that are blank, indented, a comment, or inside a literal
     var last = i
@@ -191,7 +189,7 @@ proc parseProcsCached(src: string, s: Src): seq[ProcInfo] =
 proc handlerNames*(src, formType: string): seq[string] =
   ## Names of the top-level procs whose first parameter has type `formType`,
   ## in source order.
-  for p in parseProcs(split(src)):
+  for p in parseProcsCached(src, split(src)):
     if sameIdent(p.firstType, formType): result.add p.name
 
 proc hasProc*(src, name: string): bool =
@@ -199,8 +197,7 @@ proc hasProc*(src, name: string): bool =
 
 proc firstBodyCol(s: Src, p: ProcInfo): int =
   if p.bodyLine <= p.last:
-    let l = s.lines[p.bodyLine]
-    result = l.len - l.strip(trailing = false).len
+    result = leadingIndent(s.lines[p.bodyLine]).len
   else: result = 2
 
 proc ensureHandler*(src, formType, handlerName, eventParams: string,
@@ -290,14 +287,14 @@ proc emptyHandlers*(src, formType: string): seq[string] =
   ## Handlers whose body is only `discard`. The caller must also clear the
   ## event in the .nfm before `removeEmptyHandler`, or the form no longer compiles.
   let s = split(src)
-  for p in parseProcs(s):
+  for p in parseProcsCached(src, s):
     if sameIdent(p.firstType, formType) and isEmptyBody(s, p): result.add p.name
 
 proc removeEmptyHandler*(src, handlerName: string): string =
   ## Deletes the proc when its body is empty (only `discard` or blank lines),
   ## with one of the blank lines around it. Returns `src` unchanged otherwise.
   var s = split(src)
-  let procs = parseProcs(s)
+  let procs = parseProcsCached(src, s)
   let i = procs.findProc(handlerName)
   if i < 0 or not isEmptyBody(s, procs[i]): return src
   let p = procs[i]
@@ -337,9 +334,9 @@ proc renameHandler*(src, oldName, newName: string): string =
   s.applyEdits edits
   s.join
 
-proc receivers(s: Src, formType: string): seq[string] =
+proc receivers(src: string, s: Src, formType: string): seq[string] =
   result.add "self"
-  for p in parseProcs(s):
+  for p in parseProcsCached(src, s):
     if sameIdent(p.firstType, formType) and p.firstParam.len > 0 and not result.anyIt(sameIdent(it, p.firstParam)):
       result.add p.firstParam
 
@@ -350,7 +347,7 @@ proc renameComponentRefs*(src, oldName, newName: string, formType = ""): string 
   ## and only whole identifiers match. Token level: a receiver that is not a plain
   ## name (`Form1(x).oldName`) or an alias (`let f = self; f.oldName`) is not found.
   var s = split(src)
-  let recv = if formType.len > 0: receivers(s, formType) else: @[]
+  let recv = if formType.len > 0: receivers(src, s, formType) else: @[]
   var edits: seq[Edit]
   for t in tokenize(s):
     if t.kind != tkIdent or not sameIdent(s.text(t), oldName) or t.start == 0: continue
@@ -358,7 +355,7 @@ proc renameComponentRefs*(src, oldName, newName: string, formType = ""): string 
     if l[t.start - 1] != '.': continue
     var e = t.start - 1                       # end of the receiver
     var b = e
-    while b > 0 and isIdentChar(l[b - 1]): dec b
+    while b > 0 and isIdentByte(l[b - 1]): dec b
     if b == e or (b > 0 and l[b - 1] == '.'): continue   # chained: a.b.old is not ours
     if formType.len > 0 and not recv.anyIt(sameIdent(it, l[b ..< e])): continue
     edits.add (t.line, t.start, t.len, newName)
@@ -392,7 +389,7 @@ proc renameImport*(src, oldUnit, newUnit: string, dir = ""): string =
         inImport = false
       prevLine = t.line
     let txt = s.text(t)
-    if t.kind == tkKeyword and t.start == (s.lines[t.line].len - s.lines[t.line].strip(trailing = false).len) and
+    if t.kind == tkKeyword and t.start == leadingIndent(s.lines[t.line]).len and
        txt in ["import", "export", "from", "include"]:
       inImport = true
       depth = 0

@@ -106,14 +106,14 @@ proc moduleOf*(className: string, user: UserClasses): string =
     if c == className: return m
   moduleOf(className)
 
-proc collectClasses(root: NfmNode, baseDir: string, classes: var HashSet[string],
-                    depth = 0) =
-  for n in walk(root): classes.incl n.className
+proc walkWithAncestors(root: NfmNode, baseDir: string,
+                       visit: proc(n: NfmNode) {.closure.}, depth = 0) =
+  for n in walk(root): visit(n)
   if root.inherited and baseDir.len > 0 and depth < 16:
-    # an inherited form also uses the classes of its ancestors
+    # an inherited form also uses the classes/names of its ancestors
     let apath = if root.ancestor.isAbsolute: root.ancestor else: baseDir / root.ancestor
     try:
-      collectClasses(parseNfm(readFile(apath)), apath.parentDir, classes, depth + 1)
+      walkWithAncestors(parseNfm(readFile(apath)), apath.parentDir, visit, depth + 1)
     except CatchableError: discard
 
 proc tryImportsFor*(nfmText: string, baseDir = "", user: UserClasses = []): Option[seq[string]] =
@@ -126,7 +126,7 @@ proc tryImportsFor*(nfmText: string, baseDir = "", user: UserClasses = []): Opti
   except NfmError: return none(seq[string])
   var modules: seq[string]
   var classes = initHashSet[string]()
-  collectClasses(root, baseDir, classes)
+  walkWithAncestors(root, baseDir, proc(n: NfmNode) = classes.incl n.className)
   var seen = initHashSet[string]()
   for c in classes:
     let m = moduleOf(c, user)
@@ -206,17 +206,6 @@ proc syncFromNfm*(src, nfmText: string, baseDir = "", importAll = false,
   syncImports(src, if importAll: wanted.filterIt(it in owned) else: wanted, owned,
               usedModules(src, user))
 
-proc collectNames(root: NfmNode, dir: string, seen: var HashSet[string],
-                  names: var seq[string], depth = 0) =
-  for n in walk(root):
-    if n.name.len > 0 and n.name notin seen:
-      seen.incl n.name
-      names.add n.name
-  if root.inherited and dir.len > 0 and depth < 16:
-    let apath = if root.ancestor.isAbsolute: root.ancestor else: dir / root.ancestor
-    try: collectNames(parseNfm(readFile(apath)), apath.parentDir, seen, names, depth + 1)
-    except CatchableError: discard
-
 proc componentNames*(nfmText: string, baseDir = ""): seq[string] =
   ## The names of the objects in a form file, those of an inherited form's
   ## ancestors included.
@@ -224,19 +213,14 @@ proc componentNames*(nfmText: string, baseDir = ""): seq[string] =
   try: root = parseNfm(nfmText)
   except NfmError: return
   var seen = initHashSet[string]()
-  collectNames(root, baseDir, seen, result)
+  var names: seq[string]
+  walkWithAncestors(root, baseDir, proc(n: NfmNode) =
+    if n.name.len > 0 and n.name notin seen:
+      seen.incl n.name
+      names.add n.name)
+  names
 
 # ------------------------------------------------------------ user imports
-
-proc codeOnly(h: NimHighlighter, line: string, state: var int): string =
-  ## The line without its comment; "" for a line inside a multi-line string or comment.
-  var toks: seq[Token]
-  let inside = state != 0
-  state = h.lexLine(line, state, toks)
-  if inside: return ""
-  for t in toks:
-    if t.kind in {tkComment, tkDocComment}: return line[0 ..< t.start]
-  line
 
 proc importsModule*(src, module: string): bool =
   ## Whether the source imports `module` (`nimvcl/controls/edit`), by its own
@@ -268,7 +252,7 @@ proc addUserImport*(src, module: string): string =
     var cont = false
     var depth = 0
     while k < lines.len:
-      let code = h.codeOnly(lines[k].strip(chars = {'\r'}, leading = false), state).strip
+      let code = h.codeOfLine(lines[k].trimCr, state).strip
       if cont:
         at = k + 1
         depth += code.count('[') - code.count(']')
@@ -277,7 +261,7 @@ proc addUserImport*(src, module: string): string =
         discard
       elif code.startsWith("import ") or code.startsWith("from "):
         at = k + 1
-        indent = lines[k][0 ..< lines[k].len - lines[k].strip(trailing = false).len]
+        indent = leadingIndent(lines[k])
         depth = code.count('[') - code.count(']')
         cont = depth > 0 or code.endsWith(",")
       else: break
@@ -300,7 +284,7 @@ proc setImportAll*(src: string, on: bool): string =
   let tail = if lines.crlf: "\r" else: ""
   for i, l in lines:
     let t = l.strip
-    let indent = l[0 ..< l.len - l.strip(trailing = false).len]
+    let indent = leadingIndent(l)
     if on and t == PreludeLine:
       lines[i] = indent & "import nimvcl   " & ImportAllTag & tail
     elif not on and t.startsWith("import nimvcl ") and (t.endsWith(ImportAllTag) or t.endsWith(LegacyImportAllTag)) and

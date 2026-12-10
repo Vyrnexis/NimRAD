@@ -88,6 +88,15 @@ proc rebuildRecentMenu*(ide: IdeForm) =
     ide.recentMenu.addItem(num & "  " & label.replace("&", "&&"),   # `&&` is a literal `&`, not a mnemonic
                            openHandler(ide, path))
 
+proc activateProject(ide: IdeForm) =
+  ide.startProjectLsp()          # the units opened below are sent to it
+  ide.messages.clear()
+  ide.refreshProject()
+  ide.rememberProject()
+  ide.rebuildRecentMenu()
+  if not ide.restoreOpenUnits() and ide.project.units.len > 0:
+    discard ide.openUnit(ide.project.units[0].name)
+
 proc openProject*(ide: IdeForm, path: string): bool =
   ## Opens a `.nimproj` (the current project is closed first). Refused while a
   ## build or program is running.
@@ -130,12 +139,7 @@ proc openProject*(ide: IdeForm, path: string): bool =
   except CatchableError as e:
     ide.say "Cannot update nim.cfg: " & e.msg
   p.registerFonts()
-  ide.startProjectLsp()          # the units opened below are sent to it
-  ide.messages.clear()
-  ide.refreshProject()
-  ide.rememberProject()
-  ide.rebuildRecentMenu()
-  if not ide.restoreOpenUnits() and p.units.len > 0: discard ide.openUnit(p.units[0].name)
+  ide.activateProject()
   ide.say "Opened project " & p.name
   true
 
@@ -165,12 +169,7 @@ proc newApplication*(ide: IdeForm, dir = "", name = ""): bool =
     ide.fail "Cannot create the project: " & e.msg
     return false
   ide.acquireLock(ide.project.filePath, ide.projectLock)
-  ide.startProjectLsp()
-  ide.messages.clear()
-  ide.refreshProject()
-  ide.rememberProject()
-  ide.rebuildRecentMenu()
-  if ide.project.units.len > 0: discard ide.openUnit(ide.project.units[0].name)
+  ide.activateProject()
   ide.say "Created project " & ide.project.name & " in " & ide.project.dir
   true
 
@@ -280,13 +279,10 @@ proc removeFont*(ide: IdeForm, file = ""): bool =
     except CatchableError: discard
     ide.fail "Cannot remove " & target & ": " & e.msg
 
-proc removeFromProject*(ide: IdeForm, unitName: string): bool =
-  ## Takes a unit out of the project (its files stay on disk). The unit that
-  ## makes the main form cannot be removed.
-  if ide.project == nil: return false
+proc validateUnitRemovable(ide: IdeForm, unitName: string, u: var ProjectUnit): bool =
   let i = ide.project.findUnit(unitName)
   if i < 0: return false
-  let u = ide.project.units[i]
+  u = ide.project.units[i]
   if ide.project.isMainForm(u):
     ide.fail "The main form (" & u.formType & ") cannot be removed from the project."
     return false
@@ -295,10 +291,14 @@ proc removeFromProject*(ide: IdeForm, unitName: string): bool =
     ide.fail "Cannot remove " & unitName & ": it is the ancestor of " & kids.join(", ") &
              "; remove those forms first."
     return false
+  true
+
+proc removeUnitFromProject(ide: IdeForm, unitName: string, promptSave = true): bool =
   let (ok, mainEd) = ide.beforeMainEdit()
   if not ok: return false
   let ed = ide.editorOf(unitName)
-  if ed != nil and not ide.closeEditor(ed): return false
+  if ed != nil and not ide.closeEditor(ed, promptSave = promptSave) and promptSave:
+    return false
   try:
     ide.project.removeUnit(unitName)       # also drops its import and create line from the main file
     ide.project.save()
@@ -307,6 +307,14 @@ proc removeFromProject*(ide: IdeForm, unitName: string): bool =
     ide.fail "Cannot remove " & unitName & ": " & e.msg
   ide.afterMainEdit(mainEd)
   ide.refreshProject()
+
+proc removeFromProject*(ide: IdeForm, unitName: string): bool =
+  ## Takes a unit out of the project (its files stay on disk). The unit that
+  ## makes the main form cannot be removed.
+  if ide.project == nil: return false
+  var u: ProjectUnit
+  if not ide.validateUnitRemovable(unitName, u): return false
+  ide.removeUnitFromProject(unitName, promptSave = true)
 
 proc deleteUnitToTrash*(ide: IdeForm, unitName = ""): bool =
   ## Removes a unit from the project (`.nimproj` and main file) and moves its
@@ -318,17 +326,8 @@ proc deleteUnitToTrash*(ide: IdeForm, unitName = ""): bool =
   if ide.project == nil: return false
   let target = ide.trashTargetUnit(unitName)
   if target.len == 0: return false
-  let i = ide.project.findUnit(target)
-  if i < 0: return false
-  let u = ide.project.units[i]
-  if ide.project.isMainForm(u):
-    ide.fail "The main form (" & u.formType & ") cannot be removed from the project."
-    return false
-  let kids = ide.project.inheritorsOf(target)
-  if kids.len > 0:
-    ide.fail "Cannot remove " & target & ": it is the ancestor of " & kids.join(", ") &
-             "; remove those forms first."
-    return false
+  var u: ProjectUnit
+  if not ide.validateUnitRemovable(target, u): return false
   var files: seq[string]
   let nimPath = ide.project.nimPathOf(u)
   if fileExists(nimPath): files.add nimPath
@@ -337,21 +336,7 @@ proc deleteUnitToTrash*(ide: IdeForm, unitName = ""): bool =
     if nfmPath.len > 0 and fileExists(nfmPath): files.add nfmPath
   if ide.askTrash == nil or not ide.askTrash(target, files):
     return false
-  let (ok, mainEd) = ide.beforeMainEdit()
-  if not ok: return false
-  let ed = ide.editorOf(target)
-  if ed != nil:
-    discard ide.closeEditor(ed, promptSave = false)
-  var removed = false
-  try:
-    ide.project.removeUnit(target)
-    ide.project.save()
-    removed = true
-  except CatchableError as e:
-    ide.fail "Cannot remove " & target & ": " & e.msg
-  ide.afterMainEdit(mainEd)
-  ide.refreshProject()
-  if not removed: return false
+  if not ide.removeUnitFromProject(target, promptSave = false): return false
   var trashErrors: seq[string]
   for f in files:
     try:
@@ -484,19 +469,11 @@ proc newInheritedForm*(ide: IdeForm, ancestor = ""): UnitEditor =
   if ide.project == nil: return nil
   var anc = ancestor
   if anc.len == 0:
-    var names, labels: seq[string]
-    for u in ide.project.formUnits:
-      names.add u.name
-      labels.add u.name & " (" & u.formType & ")"
-    if names.len == 0:
+    if ide.project.formUnits.len == 0:
       ide.fail "The project has no form to inherit from."
       return nil
-    let ed = ide.activeEditor
-    let cur = if ed != nil: max(names.find(ed.unitName), 0) else: 0
-    let i =
-      ide.pickItem("New Inherited Form", labels, cur)
-    if i < 0 or i >= names.len: return nil
-    anc = names[i]
+    anc = ide.chooseUnit("New Inherited Form", formsOnly = true)
+    if anc.len == 0: return nil
   let (ok, mainEd) = ide.beforeMainEdit()
   if not ok: return nil
   try:

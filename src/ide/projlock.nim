@@ -13,6 +13,7 @@
 ## child processes never inherit the lock handle/descriptor.
 
 import std/[os, json, strutils]
+import ./fileio
 
 when defined(windows):
   import std/winlean
@@ -36,12 +37,6 @@ proc defaultLockDir*(): string =
   ## Default directory where NimRAD stores project lock files.
   getConfigDir() / "nimrad" / "locks"
 
-proc canonicalProjectPath(projectPath: string): string =
-  try:
-    result = expandFilename(projectPath)
-  except OSError:
-    result = normalizedPath(absolutePath(projectPath))
-
 proc pathHexHash(s: string): string =
   ## Deterministic 128-bit hex digest (dual-seed 64-bit FNV-1a) for lock filenames.
   var h1 = 0xcbf29ce484222325'u64
@@ -52,11 +47,13 @@ proc pathHexHash(s: string): string =
     h2 = (h2 xor uint64(ord(ch)) xor uint64(i + 1)) * Prime
   toHex(h1, 16).toLowerAscii() & toHex(h2, 16).toLowerAscii()
 
-proc lockFilePath*(projectPath: string, lockDir = defaultLockDir()): string =
-  ## Returns the lock file path for `projectPath` inside `lockDir`.
-  let canonical = canonicalProjectPath(projectPath)
+proc lockFilePathForCanonical(canonical, lockDir: string): string =
   let key = when defined(windows) or defined(macosx): canonical.toLowerAscii() else: canonical
   lockDir / (pathHexHash(key) & ".lock")
+
+proc lockFilePath*(projectPath: string, lockDir = defaultLockDir()): string =
+  ## Returns the lock file path for `projectPath` inside `lockDir`.
+  lockFilePathForCanonical(canonicalPath(projectPath), lockDir)
 
 proc isHeld*(lock: ProjectLock): bool =
   ## Returns `true` if `lock` currently holds an active OS lock.
@@ -68,8 +65,8 @@ proc tryAcquire*(projectPath: string, lock: var ProjectLock,
   ## Returns `false` if another instance (or another open handle/fd in this
   ## process) already holds the lock. Raises `OSError` or `IOError` on other
   ## filesystem failures.
-  let canonical = canonicalProjectPath(projectPath)
-  let path = lockFilePath(projectPath, lockDir)
+  let canonical = canonicalPath(projectPath)
+  let path = lockFilePathForCanonical(canonical, lockDir)
   createDir(path.parentDir)
 
   let payload = $(%*{"pid": getCurrentProcessId(), "project": canonical}) & "\n"

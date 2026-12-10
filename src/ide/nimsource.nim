@@ -27,6 +27,16 @@ func isIdentByte*(c: char): bool =
   ## A byte of a Nim identifier (UTF-8 bytes of non-ASCII letters included).
   c in IdentChars or ord(c) >= 0x80
 
+func leadingIndent*(s: string): string =
+  ## Leading horizontal whitespace (`' '` and `'\t'`) of `s`.
+  var i = 0
+  while i < s.len and s[i] in {' ', '\t'}: inc i
+  s[0 ..< i]
+
+func trimCr*(s: string): string =
+  ## Strips trailing `'\r'` characters from `s`.
+  s.strip(chars = {'\r'}, leading = false)
+
 func splitParams*(sig: string): seq[string] =
   ## The parameters of a parameter list (`a, b: int; c = f(1, 2)`), split at
   ## the commas and semicolons outside brackets and strings, each stripped;
@@ -132,7 +142,7 @@ proc importedModules*(src: string): seq[string] =
     text = ""
     collecting = false
   for raw in src.split('\n'):
-    let code = h.codeOfLine(raw.strip(chars = {'\r'}, leading = false), state).strip
+    let code = h.codeOfLine(raw.trimCr, state).strip
     if collecting:
       text.add " " & code
     elif code.startsWith("import ") or code == "import":
@@ -150,7 +160,7 @@ proc codeIdentKeys*(src: string): HashSet[string] =
   var state = 0
   var toks: seq[Token]
   for raw in src.split('\n'):
-    let line = raw.strip(chars = {'\r'}, leading = false)
+    let line = raw.trimCr
     toks.setLen 0
     state = h.lexLine(line, state, toks)
     for t in toks:
@@ -172,7 +182,7 @@ proc classifyLines*(lines: openArray[string]): seq[LineClass] =
   var state = 0
   var toks: seq[Token]
   for raw in lines:
-    let line = raw.strip(chars = {'\r'}, leading = false)
+    let line = raw.trimCr
     toks.setLen 0
     let inside = state != 0
     state = h.lexLine(line, state, toks)
@@ -205,7 +215,7 @@ proc declaredClasses*(src: string): seq[string] =
     if name.len > 0 and name[0] in IdentStartChars and name notin r: r.add name
   var toks: seq[Token]
   for raw in src.split('\n'):
-    var code = raw.strip(chars = {'\r'}, leading = false)
+    var code = raw.trimCr
     toks.setLen 0
     let inside = state != 0
     state = h.lexLine(code, state, toks)

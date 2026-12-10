@@ -148,24 +148,15 @@ proc validName*(s: string): bool =
 
 proc dir*(p: Project): string = parentDir(p.filePath)
 
-proc unixPath(s: string): string = s.replace('\\', '/')
-
 proc resolve*(p: Project, rel: string): string =
   ## Absolute path of a stored path.
   if rel.isAbsolute: normalizedPath(rel) else: normalizedPath(p.dir / rel)
 
-proc canonical(path: string): string =
-  ## The absolute path with symlinks resolved (the compiler reports real paths:
-  ## macOS puts a project under /var in /private/var). A path that does not
-  ## exist is only normalised.
-  let abs = absolutePath(path)
-  try: expandFilename(abs) except OSError: normalizedPath(abs)
-
 proc relativeTo(p: Project, path: string): string =
   ## `path` as stored in the project: relative to its folder, both sides
   ## canonical (a file named through a symlink still gets the right path).
-  let abs = canonical(if path.isAbsolute: path else: p.dir / path)
-  relPosix(abs, canonical(p.dir))
+  let abs = canonicalPath(if path.isAbsolute: path else: p.dir / path)
+  relPosix(abs, canonicalPath(p.dir))
 
 proc detectNimvclPath*(): string =
   ## The nimvcl `src` folder, or "" when none is found (see `nimvclpath`).
@@ -260,8 +251,7 @@ proc toJson*(p: Project): JsonNode =
     result["classImports"] = ci
   if p.autoImports: result["autoImports"] = %true
   if p.importAll: result["importAll"] = %true
-  if p.extra != nil:
-    for k, v in p.extra: result[k] = v
+  result.addExtra p.extra
 
 proc save*(p: Project) =
   ## Writes the `.nimproj`; a file that already has this content is left alone.
@@ -275,7 +265,7 @@ proc loadProject*(path: string): Project =
   ## Raises `ProjectError` when the file is missing or not a project. The
   ## project's path is stored canonical, so the paths of the files in it agree
   ## with the ones the compiler prints.
-  let abs = canonical(path)
+  let abs = canonicalPath(path)
   var j: JsonNode
   try:
     j = parseJson(readFile(abs))
@@ -288,14 +278,12 @@ proc loadProject*(path: string): Project =
     raise newException(ProjectError, abs & " was made by a newer version of the IDE " &
                        "(file format " & $j["formatVersion"].getInt & ")")
   result = Project(filePath: abs, name: j.str("name", abs.splitFile.name),
-                   mainFile: unixPath(j.str("mainFile", "")), outputDir: unixPath(j.str("outputDir", "build")),
+                   mainFile: toPosixPath(j.str("mainFile", "")), outputDir: toPosixPath(j.str("outputDir", "build")),
                    nimFlags: j.strs("nimFlags"), defines: j.strs("defines"),
                    title: j.str("title", ""), version: j.str("version", ""),
                    runArgs: j.strs("runArgs"),
                    nimvclPath: j.str("nimvclPath", ""))
-  result.extra = newJObject()
-  for k, v in j:
-    if k notin KnownKeys: result.extra[k] = v
+  result.extra = j.unknownKeys(KnownKeys)
   for (key, field) in [("autoImports", addr result.autoImports), ("importAll", addr result.importAll)]:
     if j.hasKey(key) and j[key].kind == JBool: field[] = j[key].getBool
   if result.mainFile.len == 0: result.mainFile = result.name & ".nim"
@@ -304,16 +292,17 @@ proc loadProject*(path: string): Project =
     for e in j["units"]:
       if e.kind != JObject: continue
       # Paths are stored with '/'; a file written by hand on Windows may use '\'.
-      var u = ProjectUnit(name: e.str("name", ""), nimPath: unixPath(e.str("nim", "")),
-                          nfmPath: unixPath(e.str("nfm", "")), formType: e.str("formType", ""),
-                          ancestor: unixPath(e.str("ancestor", "")),
+      var u = ProjectUnit(name: e.str("name", ""), nimPath: toPosixPath(e.str("nim", "")),
+                          nfmPath: toPosixPath(e.str("nfm", "")), formType: e.str("formType", ""),
+                          ancestor: toPosixPath(e.str("ancestor", "")),
                           extra: e.unknownKeys(UnitKeys))
       u.isForm = e.hasKey("isForm") and e["isForm"].kind == JBool and e["isForm"].getBool
       if u.name.len > 0 and u.nimPath.len > 0:
-        for o in result.units:
-          if o.name.styleKey == u.name.styleKey:
-            raise newException(ProjectError, abs & " lists the unit " & u.name &
-                               (if o.name == u.name: " twice" else: " and " & o.name & ", the same name to Nim"))
+        let clash = result.styleClash(u.name)
+        if clash >= 0:
+          let o = result.units[clash]
+          raise newException(ProjectError, abs & " lists the unit " & u.name &
+                             (if o.name == u.name: " twice" else: " and " & o.name & ", the same name to Nim"))
         result.units.add u
   if j.hasKey("classImports") and j["classImports"].kind == JObject:
     for c, m in j["classImports"]:
@@ -321,7 +310,7 @@ proc loadProject*(path: string): Project =
   if j.hasKey("fonts") and j["fonts"].kind == JArray:
     for e in j["fonts"]:
       if e.kind != JObject: continue
-      let f = ProjectFont(file: unixPath(e.str("file", "")), family: e.str("family", ""),
+      let f = ProjectFont(file: toPosixPath(e.str("file", "")), family: e.str("family", ""),
                           style: e.str("style", "regular"), extra: e.unknownKeys(FontKeys))
       if f.file.len > 0 and f.family.len > 0: result.fonts.add f
 
@@ -401,30 +390,39 @@ proc fontFamilies*(p: Project): seq[string] =
   for f in p.fonts:
     if f.family notin result: result.add f.family
 
+func styleIndex(style: string): int =
+  case style
+  of "bold": 1
+  of "italic": 2
+  of "bolditalic": 3
+  else: 0
+
+proc groupFonts(p: Project): seq[tuple[family: string, files: array[4, string]]] =
+  var byFam = initTable[string, int]()
+  for f in p.fonts:
+    var idx = byFam.getOrDefault(f.family, -1)
+    if idx < 0:
+      idx = result.len
+      byFam[f.family] = idx
+      result.add (f.family, ["", "", "", ""])
+    result[idx].files[styleIndex(f.style)] = p.resolve(f.file)
+
 proc registerFonts*(p: Project) =
   ## Registers the project's fonts in this process (the designer and the
   ## Object Inspector use them); missing files are skipped.
-  var seen: seq[string]
-  for f in p.fonts:
-    if f.family in seen: continue
-    seen.add f.family
+  for (fam, files) in p.groupFonts:
     var data: array[4, string]
-    for g in p.fonts:
-      if g.family != f.family or not fileExists(p.resolve(g.file)): continue
-      let i = case g.style
-        of "bold": 1
-        of "italic": 2
-        of "bolditalic": 3
-        else: 0
-      try: data[i] = readFile(p.resolve(g.file))
-      except CatchableError: continue       # unreadable: like a missing one
+    for i, path in files:
+      if path.len > 0 and fileExists(path):
+        try: data[i] = readFile(path)
+        except CatchableError: discard       # unreadable: like a missing one
     if data[0].len == 0:
       for d in data:
         if d.len > 0:
           data[0] = d
           break
     if data[0].len > 0:
-      registerFontFamilyData(f.family, data[0], data[1], data[2], data[3])
+      registerFontFamilyData(fam, data[0], data[1], data[2], data[3])
 
 proc unregisterFonts*(p: Project) =
   ## Takes the project's font families out of this process again (project closed).
@@ -437,30 +435,20 @@ proc fontsBlockLines*(p: Project): seq[string] =
   if p.fonts.len == 0: return
   result.add "import nimvcl/graphics/font"
   let mainDir = p.mainPath.parentDir
-  var seen: seq[string]
   var calls: seq[string]
-  for f in p.fonts:
-    if f.family in seen: continue
-    seen.add f.family
-    let n = seen.len
+  for n, (fam, files) in p.groupFonts:
     var args: array[4, string]
-    for g in p.fonts:
-      if g.family != f.family: continue
-      let i = case g.style
-        of "bold": 1
-        of "italic": 2
-        of "bolditalic": 3
-        else: 0
-      let cn = "projectFont" & $n & ["Regular", "Bold", "Italic", "BoldItalic"][i]
-      result.add "const " & cn & " = staticRead(" &
-                 escape(relPosix(p.resolve(g.file), mainDir)) & ")"
+    for i, path in files:
+      if path.len == 0: continue
+      let cn = "projectFont" & $(n + 1) & ["Regular", "Bold", "Italic", "BoldItalic"][i]
+      result.add "const " & cn & " = staticRead(" & escape(relPosix(path, mainDir)) & ")"
       args[i] = cn
     if args[0].len == 0:
       for a in args:
         if a.len > 0:
           args[0] = a
           break
-    var call = "registerFontFamilyData(" & escape(f.family) & ", " & args[0]
+    var call = "registerFontFamilyData(" & escape(fam) & ", " & args[0]
     for (nm, a) in [("bold", args[1]), ("italic", args[2]), ("boldItalic", args[3])]:
       if a.len > 0 and a != args[0]: call.add ", " & nm & " = " & a
     calls.add call & ")"
@@ -516,7 +504,7 @@ proc removeFont*(p: Project, file: string, deleteFile = true): ProjectFont =
   ## deletes its file (see `deleteFontFile`); with `deleteFile` false the file
   ## stays for the caller to delete once the project and the main file are saved.
   ## Saving the project and updating the main file (`syncFontsBlock`) is up to the caller.
-  let key = unixPath(file)
+  let key = toPosixPath(file)
   var i = -1
   for k, f in p.fonts:
     if f.file == key: i = k
@@ -794,11 +782,6 @@ proc importModeOf(p: Project, src: string): string =
   ## A freshly generated file in the project's import mode (see `importAll`).
   if p.importAll: setImportAll(src, true) else: src
 
-proc writeUnitFiles(p: Project, undo: var Undo, unit, form: string) =
-  let vars = {"unit": unit, "form": form}
-  undo.writeTracked(p.dir / unit & ".nim", p.importModeOf expand(tmplUnit, vars))
-  undo.writeTracked(p.dir / unit & ".nfm", expand(tmplNfm, vars))
-
 proc unitAndForm(p: Project, name: string): tuple[unit, form: string] =
   ## The unit and form type names of a new form: the next `unitN` / `FormN`, or
   ## `name` and its capitalised form. Raises `ProjectError` when the name is bad,
@@ -826,20 +809,25 @@ proc unitAndForm(p: Project, name: string): tuple[unit, form: string] =
                          u.name & "; choose another unit name")
   (unit, form)
 
-proc newFormUnit*(p: Project, name = ""): ProjectUnit =
-  ## Adds `unitN.nim` / `unitN.nfm` (form `FormN`) and registers it; `name`
-  ## chooses another unit name (the form type is then its capitalised form).
-  ## The main file imports it and creates the form (`addToMain`).
-  let (unit, form) = p.unitAndForm(name)
+proc createFormUnit(p: Project, unit, form, ancestor, nimSrc, nfmSrc: string): ProjectUnit =
   var undo: Undo
   try:
-    p.writeUnitFiles(undo, unit, form)
-    result = p.addUnit(unit, unit & ".nim", unit & ".nfm", true, form)
+    undo.writeTracked(p.dir / unit & ".nim", nimSrc)
+    undo.writeTracked(p.dir / unit & ".nfm", nfmSrc)
+    result = p.addUnit(unit, unit & ".nim", unit & ".nfm", true, form, ancestor)
     p.addToMain(result)
   except CatchableError:
     p.units.keepItIf(it.name != unit)
     rollback undo
     raise
+
+proc newFormUnit*(p: Project, name = ""): ProjectUnit =
+  ## Adds `unitN.nim` / `unitN.nfm` (form `FormN`) and registers it; `name`
+  ## chooses another unit name (the form type is then its capitalised form).
+  ## The main file imports it and creates the form (`addToMain`).
+  let (unit, form) = p.unitAndForm(name)
+  let vars = {"unit": unit, "form": form}
+  p.createFormUnit(unit, form, "", p.importModeOf expand(tmplUnit, vars), expand(tmplNfm, vars))
 
 proc formUnits*(p: Project): seq[ProjectUnit] =
   ## The form units (what File > New Inherited Form offers as ancestors).
@@ -860,20 +848,11 @@ proc newInheritedFormUnit*(p: Project, ancestorUnit: string, name = ""): Project
     raise newException(ProjectError, "the form file of " & ancestorUnit & " is missing")
   let (unit, form) = p.unitAndForm(name)
   let rel = relPosix(p.nfmPathOf(anc), p.dir)
-  var undo: Undo
-  try:
-    undo.writeTracked(p.dir / unit & ".nim",
-              p.importModeOf expand(tmplInhNim, {"unit": unit, "form": form, "ancestor": anc.name,
-                                                 "ancestorImport": p.importPath(anc, p.dir),
-                                                 "ancestorForm": anc.formType}))
-    undo.writeTracked(p.dir / unit & ".nfm",
-              expand(tmplInhNfm, {"form": form, "ancestorNfm": rel}))
-    result = p.addUnit(unit, unit & ".nim", unit & ".nfm", true, form, anc.name)
-    p.addToMain(result)
-  except CatchableError:
-    p.units.keepItIf(it.name != unit)
-    rollback undo
-    raise
+  p.createFormUnit(unit, form, anc.name,
+    p.importModeOf expand(tmplInhNim, {"unit": unit, "form": form, "ancestor": anc.name,
+                                       "ancestorImport": p.importPath(anc, p.dir),
+                                       "ancestorForm": anc.formType}),
+    expand(tmplInhNfm, {"form": form, "ancestorNfm": rel}))
 
 proc newApplicationProject*(dir, name: string, nimvclPath = ""): Project =
   ## Creates `dir` (if needed) with `<name>.nimproj`, `<name>.nim`, a first
@@ -882,13 +861,13 @@ proc newApplicationProject*(dir, name: string, nimvclPath = ""): Project =
   ## created here) are gone again, so the same call can be repeated.
   if not validName(name): raise newException(ProjectError, "bad project name " & name)
   if name.styleKey == "unit1".styleKey: raise newException(ProjectError, "project name clashes with unit1")
+  let d = canonicalPath(dir)
   for f in [name & ProjectExt, name & ".nim", "nim.cfg", "unit1.nim", "unit1.nfm"]:
-    if fileExists(canonical(dir) / f):
-      raise newException(ProjectError, canonical(dir) / f & " already exists; choose an empty folder")
+    if fileExists(d / f):
+      raise newException(ProjectError, d / f & " already exists; choose an empty folder")
   var undo: Undo
   try:
     undo.mkdirTracked absolutePath(dir)
-    let d = canonical(dir)
     result = Project(filePath: d / name & ProjectExt, name: name,
                      mainFile: name & ".nim", outputDir: "build", nimvclPath: nimvclPath)
     let src = result.nimvclSrc
@@ -905,8 +884,6 @@ proc newApplicationProject*(dir, name: string, nimvclPath = ""): Project =
     rollback undo
     raise
 
-proc rewriteImportsTracked(p: Project, undo: var Undo): seq[string]
-
 proc rewriteImports*(p: Project): seq[string] =
   ## Puts the program and every unit in the import mode of the project
   ## (`importAll`): `import nimvcl` or the prelude with the control imports of
@@ -915,27 +892,24 @@ proc rewriteImports*(p: Project): seq[string] =
   ## All or nothing: when a file cannot be written the ones already rewritten are put back.
   var undo: Undo
   try:
-    result = p.rewriteImportsTracked(undo)
+    for f in p.sourceFiles:
+      if not fileExists(f): continue
+      let src = readFile(f)
+      var res = setImportAll(src, p.importAll)
+      for u in p.units:
+        if p.nimPathOf(u) == f and u.isForm and u.nfmPath.len > 0 and fileExists(p.nfmPathOf(u)):
+          res = syncFromNfm(res, readFile(p.nfmPathOf(u)), p.nfmPathOf(u).parentDir, p.importAll,
+                            p.userClassImports(u.name))
+      if res != src:
+        undo.writeTracked(f, res)
+        result.add f
   except CatchableError:
     rollback undo
     raise
 
-proc rewriteImportsTracked(p: Project, undo: var Undo): seq[string] =
-  for f in p.sourceFiles:
-    if not fileExists(f): continue
-    let src = readFile(f)
-    var res = setImportAll(src, p.importAll)
-    for u in p.units:
-      if p.nimPathOf(u) == f and u.isForm and u.nfmPath.len > 0 and fileExists(p.nfmPathOf(u)):
-        res = syncFromNfm(res, readFile(p.nfmPathOf(u)), p.nfmPathOf(u).parentDir, p.importAll,
-                          p.userClassImports(u.name))
-    if res != src:
-      undo.writeTracked(f, res)
-      result.add f
-
 proc sameCanonicalPath(a, b: string): bool =
-  let ca = canonical(a)
-  let cb = canonical(b)
+  let ca = canonicalPath(a)
+  let cb = canonicalPath(b)
   when defined(windows):
     ca.toLowerAscii == cb.toLowerAscii
   else:
