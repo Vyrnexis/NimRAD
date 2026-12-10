@@ -95,4 +95,19 @@ suite "find in files":
       removeFile dir / "other" / "loop"
       removeDir dir / "locked"
 
+  test "folder scope respects .gitignore":
+    put ".gitignore", "ignored/\n*.gen.nim\n!keep.gen.nim\n"
+    put "ignored/skip.nim", "var needle = 9\n"
+    put "auto.gen.nim", "var needle = 10\n"
+    put "keep.gen.nim", "var needle = 11\n"
+    let files = p.projectFiles(fsFolder).map(rel)
+    removeFile dir / ".gitignore"
+    removeFile dir / "auto.gen.nim"
+    removeFile dir / "keep.gen.nim"
+    removeDir dir / "ignored"
+    check "keep.gen.nim" in files
+    check "auto.gen.nim" notin files
+    check "ignored/skip.nim" notin files
+    check "app.nim" in files
+
 removeDir root

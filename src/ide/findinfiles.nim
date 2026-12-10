@@ -10,12 +10,13 @@
 ##
 ## Limits: `MaxHits` hits, `MaxFileSize` bytes per file (a bigger one is
 ## skipped and counted), `MaxFiles` files in the folder scope, no hidden
-## folders, no `nimcache`, not the output folder. The folder scope follows
-## symbolic links (each real folder once) and skips folders it cannot read.
+## folders, no `nimcache`, not the output folder, and nothing ignored by
+## `.gitignore` or `.git/info/exclude`. The folder scope follows symbolic links
+## (each real folder once) and skips folders it cannot read.
 
 import std/[os, algorithm, strutils]
 import nimvcl/controls/[codemodel, search]
-import ./project
+import ./[project, gitignore]
 
 const
   MaxHits* = 1000
@@ -61,7 +62,11 @@ proc projectFiles*(p: Project, scope: FindScope): seq[string] =
     var visited: seq[string]               # the real folders walked (symlink loops)
     proc canonical(path: string): string =
       try: expandFilename(path) except OSError: normalizedPath(path)
-    proc walk(dir: string, acc: var seq[string]) =
+    let top = canonical(if p.dir.len == 0: "." else: p.dir)
+    let (rootIgn, lead) = workspaceIgnores(top)
+    proc keyOf(rel: string): string =
+      if lead.len == 0: rel elif rel.len == 0: lead else: lead & "/" & rel
+    proc walk(dir, rel: string, outer: Ignores, acc: var seq[string]) =
       let real = canonical(dir)
       if real in visited: return
       visited.add real
@@ -71,17 +76,31 @@ proc projectFiles*(p: Project, scope: FindScope): seq[string] =
       except OSError:
         return                             # an unreadable folder is skipped
       entries.sort(proc(a, b: (PathComponent, string)): int = cmp(a[1], b[1]))
+      var hasGitignore, isRepo = false
+      for (kind, path) in entries:
+        let name = path.extractFilename
+        if name == ".gitignore" and kind in {pcFile, pcLinkToFile}:
+          hasGitignore = true
+        elif name == ".git":
+          isRepo = true
+      var ign = if isRepo and rel.len > 0: repoIgnores(dir, keyOf(rel)) else: outer
+      if hasGitignore:
+        ign = withIgnoreFile(ign, dir / ".gitignore", keyOf(rel))
       for (kind, path) in entries:
         if acc.len >= MaxFiles: return
         let name = path.extractFilename
+        let childRel = if rel.len == 0: name else: rel & "/" & name
         case kind
         of pcDir, pcLinkToDir:
           if name.startsWith(".") or name == "nimcache" or normalizedPath(path) == skipDir: continue
-          walk(path, acc)
+          if ign.len > 0 and isIgnored(ign, keyOf(childRel), isDir = true): continue
+          walk(path, childRel, ign, acc)
         of pcFile, pcLinkToFile:
           let ext = name.splitFile.ext.toLowerAscii
-          if ext in [".nim", ".nfm"]: acc.add path
-    walk(p.dir, result)
+          if ext in [".nim", ".nfm"]:
+            if ign.len > 0 and isIgnored(ign, keyOf(childRel), isDir = false): continue
+            acc.add path
+    walk(p.dir, "", rootIgn, result)
 
 proc cut(line: string): string =
   result = line.strip
