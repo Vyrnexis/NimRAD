@@ -53,11 +53,12 @@ experimental. New to it? Start with the [tutorial](docs/tutorial.md); the
 - **Events**: double click a component to create its handler in the unit's
   code; `F12` switches between form and code.
 - **Code editor** with Nim highlighting, folding, bracket matching, find and
-  replace, plus optional **`nimlangserver` (LSP)** integration (live diagnostic
-  squiggles, mouse-hover tooltips, async merged code completion, parameter
-  hints for `nimvcl`/stdlib, and **Go to Definition** with `Ctrl+Alt+G`;
-  falls back cleanly to the built-in code insight when `nimlangserver` is not
-  installed).
+  replace, automatic reload of unmodified files changed on disk, read-only
+  `[RO]` tabs for external `nimvcl`/stdlib definitions, and optional
+  **`nimlangserver` (LSP)** integration (live diagnostic squiggles, mouse-hover
+  tooltips, async merged code completion, parameter hints, and **Go to
+  Definition** with `Ctrl+Alt+G`; falls back to an on-demand **`nimsuggest`**
+  process and built-in code insight when `nimlangserver` is not installed).
 - **Fast builds**: a form unit imports only the modules of the controls it
   uses (an import block that the IDE keeps up to date) instead of all of
   nimvcl.

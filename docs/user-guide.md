@@ -314,15 +314,19 @@ waiting for a keyboard.
 | File > Save As... | Renames the current unit: its `.nim` and `.nfm`, the `import` lines in the program and in the other units, and the `loadForm` file name all follow. The form type (`Form2`) keeps its name. On the program file it renames the project |
 | File > Save Project As... | Renames the project: `<name>.nimproj` and `<name>.nim` |
 | File > Close (`Ctrl+W`) | Closes the current unit (asks when it has changes) |
+| File > Reveal in File Manager | Shows the active file (or project folder) in the OS file manager (also on right click in Project Manager) |
 | Project > Add to Project... | Adds an existing `.nim` unit (and its `.nfm`) |
 | Project > Remove from Project | Drops a unit from the project; the files stay on disk. The main form cannot be removed |
+| Project > Move Unit to Trash... | Removes a unit from the project and moves its `.nim` / `.nfm` files to the OS Trash / Recycle Bin after confirmation (also on right click in Project Manager) |
 | Project > View Source | Opens the program file (`<name>.nim`) in the editor; so does a double click on the project node |
 | Project > Options... | Output folder, compiler flags, conditional defines, application title, version |
 | Project > Add Font File... | Copies a font into the project and embeds it in the program (see Colours and fonts) |
 | Project > Remove Font... | Takes a font out of the project, the program file and the `fonts/` folder |
 
 Closing a unit, closing the project or quitting with unsaved changes asks
-**Save**, **Don't Save** or **Cancel**.
+**Save**, **Don't Save** or **Cancel**. Opening a project that is already open
+in another NimRAD window warns you (showing the other window's PID) so two
+instances do not overwrite each other's files.
 
 A project is a folder with `<name>.nimproj` (JSON), `<name>.nim` (the program),
 `nim.cfg` (the path to nimvcl's source), and for each form `unitN.nim` and `unitN.nfm`.
@@ -529,8 +533,8 @@ Tab inserts spaces, and whether the gutter shows line numbers; it applies to eve
 editor and to the ones you open later.
 
 **Find in Files** (`Shift+Ctrl+F`, Search menu) searches every unit of the project or the
-whole project folder (`.nim` and `.nfm` files; hidden folders, `nimcache` and the output
-folder are left out). The text starts as the selection or the word at the caret. Options:
+whole project folder (`.nim` and `.nfm` files; hidden folders, `nimcache`, the output
+folder, and anything ignored by `.gitignore` or `.git/info/exclude` are left out). The text starts as the selection or the word at the caret. Options:
 case sensitive, whole words only, regular expression. Every line found is a row in
 **Messages** with its file and line; double click it, or press `F8` for the next one, to
 open the place (a hit in a `.nfm` opens the form of that unit). Units you have edited but
@@ -568,9 +572,12 @@ same line), a hint over the line shows the declaration of `name` in the current 
 overload; it goes away when the caret leaves the call. When `nimlangserver` is running,
 parameter hints also resolve procedures from `nimvcl` and the standard library.
 
-**Language server (`nimlangserver`, optional).** When `nimlangserver` is installed on `PATH`
-(or in `~/.nimble/bin`), NimRAD starts it automatically for the open project and falls back
-silently to its built-in code insight if it is missing or disabled:
+**Language server (`nimlangserver`, optional) & `nimsuggest` fallback.** When `nimlangserver`
+is installed on `PATH` (or in `~/.nimble/bin`), NimRAD starts it automatically for the open
+project. When `nimlangserver` is missing or disabled, explicit **Go to Definition**
+(`Ctrl+Alt+G`), **Complete Code** (`Ctrl+Space`), and **Parameter Hints** (`Shift+Ctrl+Space`)
+fall back to an on-demand `nimsuggest` process from your Nim toolchain (stopped automatically
+when idle, past 500 MB RSS, or when the project closes), alongside the built-in code insight:
 
 * **Live diagnostics:** errors and warnings appear as inline squiggles in the editor, gutter
   markers, and `[live]` rows in **Messages** (separate from compiler build messages). Hovering
@@ -579,9 +586,16 @@ silently to its built-in code insight if it is missing or disabled:
 * **Hover tooltips:** resting the mouse over an identifier shows its type/documentation from
   `nimlangserver` (combined with any diagnostic on that span).
 * **Go to Definition** (`Ctrl+Alt+G`, Search menu): jumps to the declaration of the identifier
-  at the caret across project units (external declarations are named in the status bar).
+  at the caret across project units, or opens `nimvcl` and standard-library files in a
+  read-only `[RO]` tab (compiler errors and runtime tracebacks outside the project open in
+  read-only `[RO]` tabs too).
 * **Settings** (`settings.json`): `"lspEnabled"` (default `true`), `"lspPath"` (default `""`,
   auto-detect), and `"lspTimeoutMs"` (default `15000`, clamped to `1000..120000`).
+
+**External disk changes.** While idle, NimRAD checks open files every 2 seconds. An unmodified
+`.nim`, `.nfm`, or `[RO]` tab reloads automatically from disk (preserving caret, scroll, and
+numbered bookmarks, and rebasing open inherited forms when an ancestor `.nfm` changes). A tab
+with unsaved edits keeps your changes and notifies you once in the status bar.
 
 **Bookmarks.** `Shift+Ctrl+0` to `Shift+Ctrl+9` put bookmark 0 to 9 on the line of the
 caret (on the line already: it is removed); `Ctrl+0` to `Ctrl+9` jump to it, opening the
@@ -638,7 +652,9 @@ close the project. The same commands are in **Search > Toggle Bookmarks** and
 
 `~/.config/nimrad/settings.json` (`$XDG_CONFIG_HOME` is honoured) holds the
 recent projects, the theme, the editor options (font, size, tab width, spaces, line numbers), the compiler to run, whether
-hints are shown and the docking layout. (Before the rename to NimRAD, version
+hints are shown and the docking layout. Single-instance project lock files live
+under `~/.config/nimrad/locks/` (hashed by project path, so project folders stay
+clean). (Before the rename to NimRAD, version
 0.2.0, the program was called nimvcl-ide and its folder was `nimvcl-ide`; the
 folder is moved to `nimrad` the first time NimRAD starts, and only when `nimrad`
 does not exist yet.)

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **On-demand `nimsuggest` fallback:** when `nimlangserver` is not installed or disabled, Go to Definition (`Ctrl+Alt+G`), explicit `Ctrl+Space` completion, and `Shift+Ctrl+Space` parameter hints fall back to an on-demand `nimsuggest` process (resolved from the Nim toolchain, auto-stopped on idle, 500 MB RSS cap, project close, or IDE exit).
+- **Read-only external file tabs (`[RO]`):** Go to Definition and compiler/traceback jumps into `nimvcl` or Nim's standard library now open the source file directly in a read-only tab (deduplicated by canonical path, excluded from saves and sessions).
+- **Idle disk-change auto-reload:** open files are checked every 2 seconds on idle; unmodified `.nim`, `.nfm` (with safe pre-parse and inherited descendant rebasing), and `[RO]` tabs reload automatically while preserving caret, scroll, and numbered bookmarks, while modified tabs keep unsaved edits and notify once.
+- **Single-instance project locking:** opening a project acquires an OS-released lock under `<config>/nimrad/locks/` (no `.lock` files in project repos) and warns with the owner PID if another NimRAD window already has the project open.
+- **OS file manager integration:** added **Reveal in File Manager** (File menu and Project Manager right-click menu) and **Move Unit to Trash...** (Project menu and Project Manager right-click menu, using the OS Recycle Bin / macOS Trash / FreeDesktop Trash 1.0).
+- **`.gitignore`-aware Find in Files:** folder-scope Find in Files now respects `.gitignore`, `.git/info/exclude`, and nested repositories in pure Nim without invoking `git`.
+- **Toolchain shim resolution:** bypasses `choosenim` proxy shims via cached `nim dump --dump.format:json` (auto-refreshing when the shim path or mtime changes).
+
 ## 0.4.2 - 2026-12-08
 
 Requires nimvcl 0.6.1 (`>= 0.6.1`).
