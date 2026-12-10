@@ -1,10 +1,10 @@
 ## Pure Nim source formatter backend (`nimpretty` / `nph`).
 ##
 ## Formats Nim source text by writing to a temporary `.nim` file, running the
-## configured formatter via `proctree.startChild`, and reading back the result.
+## configured formatter via `proctree.runChildCapture`, and reading back the result.
 ## Zero UI imports; safe to call from any thread.
 
-import std/[os, strutils, atomics, monotimes, times]
+import std/[os, strutils, atomics]
 import ./[proctree, toolchain]
 
 const
@@ -58,31 +58,10 @@ proc resolveFormatterExe(kind: FormatterKind, exeOverride: string): string =
 
 proc runFormatter(exe: string, args: seq[string], workDir: string,
                   timeoutMs = DefaultFormatTimeoutMs): tuple[code: int, output: string, timedOut: bool] =
-  var child = startChild(exe, args, workDir)
-  var output = ""
-  var code = -1
-  var timedOut = false
-  let deadline = getMonoTime() + initDuration(milliseconds = max(timeoutMs, 100))
-  try:
-    var buf = newString(4096)
-    while true:
-      if not child.readable(50):
-        if getMonoTime() >= deadline:
-          timedOut = true
-          killTree(child.pid, child.job)
-          break
-        continue
-      let n = child.readSome(buf)
-      if n <= 0: break
-      output.add buf[0 ..< n]
-  except CatchableError:
-    killTree(child.pid, child.job)
-    raise
-  finally:
-    child.closePipe()
-    child.waitExited()
-    code = child.waitChild()
-  (code, output, timedOut)
+  ## Runs the formatter under `proctree.runChildCapture`: a monotonic deadline
+  ## that also stops a formatter that never stops writing, on every OS.
+  let r = runChildCapture(exe, args, workDir, timeoutMs = max(timeoutMs, 100))
+  (r.exitCode, r.output, r.timedOut)
 
 proc formatNimSource*(source: string, kind: FormatterKind, indent = 2,
                       exeOverride = "", timeoutMs = DefaultFormatTimeoutMs): FormatResult =

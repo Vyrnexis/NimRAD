@@ -67,7 +67,7 @@
 ## Approach and the measurements behind it follow Nimium's `suggest.nim`
 ## (MIT).
 
-import std/[os, strutils, locks, atomics, times, tables]
+import std/[os, strutils, locks, atomics, monotimes, times, tables]
 import ./[proctree, toolchain]
 
 when defined(windows):
@@ -319,7 +319,8 @@ type
     requests: Channel[Request]
     thread: Thread[ptr Owner]
     done: Atomic[bool]   ## set under ownerLock once the thread reads no more requests
-    pid: Atomic[int]     ## of the running nimsuggest, 0 when none
+    pid: Atomic[int]     ## of the running nimsuggest, 0 when none; stored under ownerLock
+    job: Atomic[int]     ## its job object (Windows), 0 when none; stored under ownerLock
 
   SuggestReply* = object
     ## An answer on its way to the UI thread (`deliverSuggestReply`).
@@ -386,16 +387,24 @@ proc takeChunk(s: ptr Session): bool =
   else: s.buf.add chunk
   true
 
-proc stopSession(s: var ptr Session) =
+proc publishChild(o: ptr Owner; pid, job: int) =
+  ## The process `stopSuggest` may kill. Cleared (under `ownerLock`) before
+  ## the process is reaped, so `stopSuggest` never kills a reused pid.
+  withLock ownerLock:
+    o.pid.store(pid)
+    o.job.store(job)
+
+proc stopSession(o: ptr Owner; s: var ptr Session) =
   ## Asks it to quit, kills the tree after `QuitGraceMs`, joins the reader.
   if s == nil: return
   discard s.child.writeAll("quit\n")
   s.child.closeStdin()
-  let deadline = epochTime() + QuitGraceMs / 1000
-  while not s.eof and epochTime() < deadline:
+  let deadline = getMonoTime() + initDuration(milliseconds = QuitGraceMs)
+  while not s.eof and getMonoTime() < deadline:
     if not takeChunk(s): sleep PollMs
   killTree(s.child)
   joinThread(s.reader)
+  publishChild(o, 0, 0)
   discard waitChild(s.child)
   while takeChunk(s): discard      # free what is left in the channel
   s.output.close()
@@ -413,7 +422,7 @@ proc drain(s: ptr Session) =
 type Outcome = enum oAnswered, oTimeout, oStopped, oExited
 
 proc readAnswer(s: ptr Session; timeoutMs: int; lines: var seq[string]): Outcome =
-  let deadline = epochTime() + timeoutMs / 1000
+  let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
   while true:
     var pos = 0
     while true:
@@ -426,10 +435,12 @@ proc readAnswer(s: ptr Session; timeoutMs: int; lines: var seq[string]): Outcome
         return oAnswered
       lines.add line
     if pos > 0: s.buf = s.buf[pos .. ^1]
-    if takeChunk(s): continue
     if s.eof: return oExited
+    # before taking more output: a process that never stops writing must not
+    # outlast the deadline or a stop
     if isStopping(): return oStopped
-    if epochTime() > deadline: return oTimeout
+    if getMonoTime() > deadline: return oTimeout
+    if takeChunk(s): continue
     sleep PollMs
 
 # ---------------------------------------------------------------- the owner
@@ -448,14 +459,13 @@ proc answerOne(o: ptr Owner; s: var ptr Session; req: Request) =
     return
   let key = sessionKey(exe, req.opts, req.project)
   if s != nil and (s.eof or s.key != key):
-    stopSession(s)
-    o.pid.store(0)
+    stopSession(o, s)
   var cmd: string
   try:
     cmd = commandLine(req.command, req.file, req.dirty, req.line, req.col) & "\n"
     if s == nil:
       s = startSession(exe, key, req.project, req.opts.args)
-      o.pid.store(s.child.pid)
+      publishChild(o, s.child.pid, s.child.job)
   except CatchableError as e:
     finish(req, SuggestResult(status: ssError, message: "nimsuggest: " & e.msg))
     return
@@ -473,33 +483,29 @@ proc answerOne(o: ptr Owner; s: var ptr Session; req: Request) =
     let pid = s.child.pid
     finish(req, SuggestResult(status: ssDone, items: items))
     if req.opts.maxMemory > 0 and residentBytes(pid) > req.opts.maxMemory:
-      stopSession(s)
-      o.pid.store(0)
+      stopSession(o, s)
   of oStopped:
     finish(req, SuggestResult(status: ssStopped))
   of oTimeout:
-    stopSession(s)
-    o.pid.store(0)
+    stopSession(o, s)
     finish(req, SuggestResult(status: ssTimeout,
       message: "nimsuggest gave no answer within " & $waited & " ms"))
   of oExited:
     let tail = lines[max(0, lines.len - 10) .. ^1].join("\n")
-    stopSession(s)
-    o.pid.store(0)
+    stopSession(o, s)
     finish(req, SuggestResult(status: ssError,
       message: "nimsuggest exited" & (if tail.len > 0: ":\n" & tail else: "")))
 
 proc ownerLoop(o: ptr Owner) {.thread.} =
   var s: ptr Session = nil
-  var lastUsed = epochTime()
+  var lastUsed = getMonoTime()
   var idleMs = SuggestOptions().idleMs
   while true:
     let (ok, req) = o.requests.tryRecv()
     if not ok:
-      let idle = s == nil or (epochTime() - lastUsed) * 1000 > float(idleMs)
+      let idle = s == nil or inMilliseconds(getMonoTime() - lastUsed) > idleMs
       if idle or isStopping():
-        stopSession(s)
-        o.pid.store(0)
+        stopSession(o, s)
         var last = false
         withLock ownerLock:
           if o.requests.peek == 0:
@@ -516,15 +522,16 @@ proc ownerLoop(o: ptr Owner) {.thread.} =
     try:
       answerOne(o, s, req)
     except CatchableError as e:   # should not happen: answerOne replies itself
-      stopSession(s)
-      o.pid.store(0)
+      stopSession(o, s)
       finish(req, SuggestResult(status: ssError, message: "nimsuggest failed: " & e.msg))
-    lastUsed = epochTime()
+    lastUsed = getMonoTime()
 
 proc send(req: Request) =
   ## Hands `req` to the owner thread, starting one when none runs.
   var old: ptr Owner = nil
   var started = true
+  var failure = ""
+  var sent = false
   withLock ownerLock:
     if stopping.load:
       started = false
@@ -533,11 +540,22 @@ proc send(req: Request) =
         old = owner
         owner = nil
       if owner == nil:
-        owner = createShared(Owner)
-        owner.requests.open()
-        createThread(owner.thread, ownerLoop, owner)
-      owner.requests.send(req)
+        let o = createShared(Owner)
+        o.requests.open()
+        try:
+          createThread(o.thread, ownerLoop, o)
+          owner = o        # only once its thread runs
+        except CatchableError as e:
+          o.requests.close()
+          freeShared(o)
+          failure = e.msg
+      if owner != nil:
+        owner.requests.send(req)
+        sent = true
   if not started: finish(req, SuggestResult(status: ssStopped))
+  elif not sent:
+    finish(req, SuggestResult(status: ssError,
+      message: "nimsuggest: cannot start its thread: " & failure))
   if old != nil:
     joinThread(old.thread)
     old.requests.close()
@@ -694,6 +712,11 @@ proc stopSuggest*() =
   withLock ownerLock:
     o = owner
     owner = nil
+    if o != nil:
+      # the owner may be blocked writing to a nimsuggest that reads no more:
+      # end the process so that write fails and the thread can finish
+      let pid = o.pid.load
+      if pid > 0: killTree(pid, o.job.load)
   if o != nil:
     joinThread(o.thread)
     o.requests.close()

@@ -111,3 +111,70 @@ suite "startChildPiped":
       # closePipes is idempotent even after waitChild
       c.closePipes()
       c.closePipes()
+
+suite "Child guards and runChildCapture":
+  test "a default Child is inert":
+    var c: Child
+    var buf = newString(16)
+    check c.readSome(buf) == 0
+    c.waitExited()
+    check c.waitChild() == -1
+
+  test "runChildCapture raises OSError for a missing executable":
+    expect OSError:
+      discard runChildCapture(getTempDir() / "does-not-exist-xyz", [], "")
+
+  when defined(posix):
+    test "captures merged output and the exit code":
+      let r = runChildCapture("/bin/sh", ["-c", "echo out; echo err >&2; exit 3"], "")
+      check r.ok
+      check not r.timedOut
+      check r.exitCode == 3
+      check "out\n" in r.output
+      check "err\n" in r.output
+
+    test "an empty read buffer reads nothing":
+      var c = startChild("/bin/sh", @["-c", "echo hi"], "")
+      var empty = ""
+      check c.readSome(empty) == 0
+      c.waitExited()
+      check c.waitChild() == 0
+
+    test "output is capped at maxBytes and the child still ends":
+      let r = runChildCapture("/bin/sh", ["-c", "yes | head -c 200000"], "",
+                              maxBytes = 1000)
+      check r.ok
+      check r.exitCode == 0
+      check r.output.len == 1000
+
+    test "a child that never stops writing still times out":
+      let t0 = epochTime()
+      let r = runChildCapture("/bin/sh", ["-c", "yes"], "", timeoutMs = 300,
+                              maxBytes = 4096)
+      check r.timedOut
+      check not r.ok
+      check r.exitCode != 0
+      check r.output.len <= 4096
+      check epochTime() - t0 < 5.0
+
+    test "a silent child times out and its tree is killed":
+      let t0 = epochTime()
+      let r = runChildCapture("/bin/sh", ["-c", "sleep 60 & wait"], "", timeoutMs = 300)
+      check r.timedOut
+      check not r.ok
+      check epochTime() - t0 < 5.0
+
+    test "more than 64 pending kills are all escalated":
+      # ignore SIGTERM so every child needs the SIGKILL escalation
+      var kids: seq[Child]
+      for i in 0 ..< 70:
+        kids.add startChild("/bin/sh", @["-c", "trap '' TERM; echo up; sleep 60"], "")
+      var buf = newString(16)
+      for k in kids.mitems:
+        discard k.readSome(buf)        # the trap is set once it printed
+      let t0 = epochTime()
+      for k in kids: killTree(k.pid, k.job)
+      var codes: seq[int]
+      for k in kids.mitems: codes.add k.waitChild()
+      for c in codes: check c == 128 + 9
+      check epochTime() - t0 < 10.0

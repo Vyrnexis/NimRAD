@@ -215,6 +215,19 @@ suite "nimsuggest process":
     check askSuggestSync("def", mainNim, mainNim, 1, 0, opts = fake()).status == ssDone
     check starts() == 2
 
+  when defined(posix):
+    test "a process that never stops writing still times out":
+      let chatty = binDir / "chatty.sh"
+      writeFile(chatty, "#!/bin/sh\nwhile :; do echo 'chatter line'; done\n")
+      setFilePermissions(chatty, {fpUserRead, fpUserWrite, fpUserExec})
+      var o = fake(chatty)
+      o.startMs = 300
+      let t0 = epochTime()
+      let r = askSuggestSync("def", mainNim, mainNim, 1, 0, opts = o)
+      check r.status == ssTimeout
+      check epochTime() - t0 < 5.0
+      check suggestPid() == 0
+
   test "a crash is an error":
     let r = askSuggestSync("def", mainNim, mainNim, 1, 0, opts = fake(crashesExe))
     check r.status == ssError
