@@ -34,7 +34,9 @@ the same code. The few modal dialogs are hooks (`askSave`, `askOverwrite`, `askL
 | `idedialogs` | The real dialogs behind the hooks |
 | `actions` | The action table: captions, hints, shortcuts, icons |
 | `uniteditor` | The editor of one unit: form designer and code view, inheritance, rebuild of descendants, read-only external files (`newExternalEditor`, `externalPath`), and disk-change detection/reloading (`diskChanged`, `reloadCleanFromDisk`) |
-| `palette`, `projecttree`, `messagespanel`, `icons` | component palette with search, Project Manager, Messages and Output windows, procedurally drawn icons |
+| `palette`, `projecttree`, `messagespanel`, `icons` | dockable vertical Tool Palette with search, Project Manager, Messages and Output windows, procedurally drawn icons |
+| `colorschemes` | 14 built-in syntax highlighting color schemes (One Dark, Catppuccin Mocha/Macchiato/Latte, Dracula, Nord, Tokyo Night, Gruvbox Dark, Monokai, Solarized Dark/Light, Delphi Classic, GitHub Light, Default) and per-token overrides (`resolveScheme`) |
+| `formatter` | Cross-platform Nim source formatting via `nimpretty` / `nph` (`proctree.startChild`, timeout-guarded) |
 | `session` | The scripted session |
 
 ## Building and running
