@@ -352,15 +352,15 @@ proc newOptionsDialog*(o: EditorOptions): OptionsDialog =
   d.fontSize = spin(ed, o.fontSize, 6, 40, 150, 56)
   newLabel(ed, "Tab width (1 - 16):", 16, 98, 130)
   d.tabWidth = spin(ed, o.tabWidth, 1, 16, 150, 94)
-  let box = newGroupBox(ed, "Display", 16, 136, 580, 160)
-  d.insertSpaces = newCheckBox(box, "Insert spaces for Tab", false, 12, 8, 270)
-  d.lineNumbers = newCheckBox(box, "Show line numbers", false, 12, 38, 270)
-  d.indentGuides = newCheckBox(box, "Show indent guides", false, 12, 68, 270)
-  d.whitespace = newCheckBox(box, "Show whitespace", false, 12, 98, 270)
-  d.currentLine = newCheckBox(box, "Highlight the current line", false, 296, 8, 270)
-  d.brackets = newCheckBox(box, "Highlight matching brackets", false, 296, 38, 270)
-  d.folding = newCheckBox(box, "Code folding", false, 296, 68, 270)
-  d.trailingNewline = newCheckBox(box, "End files with a line break on save", false, 296, 98, 270)
+  let box = newGroupBox(ed, "Display", 16, 136, 580, 172)
+  d.insertSpaces = newCheckBox(box, "Insert spaces for Tab", false, 12, 26, 270)
+  d.lineNumbers = newCheckBox(box, "Show line numbers", false, 12, 56, 270)
+  d.indentGuides = newCheckBox(box, "Show indent guides", false, 12, 86, 270)
+  d.whitespace = newCheckBox(box, "Show whitespace", false, 12, 116, 270)
+  d.currentLine = newCheckBox(box, "Highlight the current line", false, 296, 26, 270)
+  d.brackets = newCheckBox(box, "Highlight matching brackets", false, 296, 56, 270)
+  d.folding = newCheckBox(box, "Code folding", false, 296, 86, 270)
+  d.trailingNewline = newCheckBox(box, "End files with a line break on save", false, 296, 116, 270)
 
   # --------------------------------------------------------- Syntax Colors
   let sc = newTabSheet(pc, "Syntax Colors")
@@ -386,26 +386,26 @@ proc newOptionsDialog*(o: EditorOptions): OptionsDialog =
   d.preview.readOnly = true
 
   # ------------------------------------------------- Code Insight & LSP
-  let ci = newTabSheet(pc, "Code Insight & LSP")
+  let ci = newTabSheet(pc, "Code Insight && LSP")
   d.autoComplete = newCheckBox(ci, "Open the completion list automatically while typing",
                                false, 16, 16, 560)
   newLabel(ci, "Delay (ms, 0 - 2000):", 36, 54, 200)
   d.acDelay = spin(ci, o.autoCompleteDelayMs, MinAutoCompleteDelayMs, MaxAutoCompleteDelayMs, 250, 50)
   newLabel(ci, "Characters typed first (1 - 8):", 36, 92, 200)
   d.acMinChars = spin(ci, o.autoCompleteMinChars, MinAutoCompleteMinChars, MaxAutoCompleteMinChars, 250, 88)
-  let lsp = newGroupBox(ci, "Language server", 16, 134, 580, 160)
+  let lsp = newGroupBox(ci, "Language server", 16, 134, 580, 176)
   d.lspEnabled = newCheckBox(lsp, "Use nimlangserver (diagnostics, hover, Go to Definition)",
-                             false, 12, 8, 550)
-  newLabel(lsp, "Path:", 12, 46, 100)
-  d.lspPath = newEdit(lsp, "", 120, 42, 440)
+                             false, 12, 26, 550)
+  newLabel(lsp, "Path:", 12, 64, 100)
+  d.lspPath = newEdit(lsp, "", 120, 60, 440)
   let lspNote = newLabel(lsp, "Empty: nimlangserver is looked for in PATH and ~/.nimble/bin.",
-                         120, 72, 440)
+                         120, 90, 440)
   lspNote.muted = true
-  newLabel(lsp, "Timeout (ms):", 12, 104, 100)
-  d.lspTimeout = spin(lsp, o.lspTimeoutMs, MinLspTimeoutMs, MaxLspTimeoutMs, 120, 100, 110)
+  newLabel(lsp, "Timeout (ms):", 12, 122, 100)
+  d.lspTimeout = spin(lsp, o.lspTimeoutMs, MinLspTimeoutMs, MaxLspTimeoutMs, 120, 118, 110)
 
   # ------------------------------------------------- Toolchain & Lint
-  let tc = newTabSheet(pc, "Toolchain & Lint")
+  let tc = newTabSheet(pc, "Toolchain && Lint")
   newLabel(tc, "Nim compiler:", 16, 20, 120)
   d.nimPath = newEdit(tc, "", 140, 16, 456)
   let nimNote = newLabel(tc, "\"nim\" runs the compiler found in PATH.", 140, 46, 456)
