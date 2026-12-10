@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-10
+
+Requires nimvcl 0.6.2 (`>= 0.6.2`).
+
 - **Delphi 2010+ dockable Tool Palette & clean toolbar:** moved the Component Palette into a movable vertical `DockPanel` (`Tool Palette`, docked below Project Manager on the right by default, with live category tree filtering and `View > Tool Palette`), freeing a clean full-width single-row toolbar with Find, Find in Files, Syntax Check, Format Unit, Theme, and Options buttons.
 - **Form Designer right-click context menu:** right-clicking on a form or component opens Cut/Copy/Paste/Delete, Bring to Front/Send to Back, Align/Size/Tab Order, Revert to Inherited, and View Code (`F12`).
 - **Tabbed `Tools > Options...` dialog & 14 popular syntax color schemes:** added a 4-tab Options dialog (**Editor**, **Syntax Colors** with live Nim preview and per-token color/Bold/Italic overrides, **Code Insight & LSP**, **Toolchain & Lint**) with 14 built-in schemes (*One Dark*, *Catppuccin Mocha / Macchiato / Latte*, *Dracula*, *Nord*, *Tokyo Night*, *Gruvbox Dark*, *Monokai*, *Solarized Dark / Light*, *Delphi Classic*, *GitHub Light*, *Default*) and full `CodeEdit` display flags.

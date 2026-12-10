@@ -21,8 +21,8 @@ runtime. (NimRAD was called nimvcl-ide before 0.2.0; see
 <img src="docs/images/ide-dark.png" width="32%" alt="The dark theme">
 </p>
 
-**Status:** version 0.4.2, built on nimvcl 0.6.1 (`nimrad.nimble` requires
-`>= 0.6.1`), with optional `nimlangserver` LSP integration. Linux is the supported platform; Windows and macOS are
+**Status:** version 0.5.0, built on nimvcl 0.6.2 (`nimrad.nimble` requires
+`>= 0.6.2`), with optional `nimlangserver` LSP integration (and on-demand `nimsuggest` fallback). Linux is the supported platform; Windows and macOS are
 experimental. New to it? Start with the [tutorial](docs/tutorial.md); the
 [user guide](docs/user-guide.md) covers the rest. Source:
 <https://github.com/Vyrnexis/NimRAD>.
@@ -111,7 +111,7 @@ as already satisfied when an older version is installed):
 ```sh
 nimble uninstall -y nimrad && nimble --refresh install -y https://github.com/Vyrnexis/NimRAD
 # or pin a release / head directly:
-nimble install -y "https://github.com/Vyrnexis/NimRAD@0.4.2"
+nimble install -y "https://github.com/Vyrnexis/NimRAD@0.5.0"
 ```
 
 From source:
