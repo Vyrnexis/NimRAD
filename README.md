@@ -19,6 +19,10 @@ runtime. (NimRAD was called nimvcl-ide before 0.2.0; see
 <p>
 <img src="docs/images/ide-compile-error.png" width="32%" alt="A compile error and the jump to it">
 <img src="docs/images/ide-dark.png" width="32%" alt="The dark theme">
+<img src="docs/images/ide-code-catppuccin.png" width="32%" alt="Code editor with Catppuccin Mocha syntax theme">
+</p>
+<p>
+<img src="docs/images/ide-code-onedark.png" width="32%" alt="Code editor with One Dark syntax theme">
 </p>
 
 **Status:** version 0.5.1, built on nimvcl 0.6.2 (`nimrad.nimble` requires

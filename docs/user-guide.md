@@ -552,6 +552,8 @@ settings apply immediately to every open editor and persist in `settings.json`:
   style linting, `nim check` on save (when LSP is off), formatter (`nimpretty`,
   `nph`, or `None`), and format on save.
 
+![Code editor with the Catppuccin Mocha syntax color scheme](images/ide-code-catppuccin.png)
+
 **Quick Open** (`Ctrl+P`, Search menu) and **Command Palette** (`Shift+Ctrl+P`, Tools menu).
 Type a file name or path fragment to jump straight to any project file, add `:line` (for example `unit1.nim:42`) to open at a specific line, prefix with `@` to jump to any top-level symbol across project units, or prefix with `>` (what `Shift+Ctrl+P` opens with) to search and run any enabled IDE command by caption, hint, or shortcut. `Up`/`Down` move the selection, `Enter` opens or runs the item, and `Esc` closes the dialog.
 
