@@ -12,7 +12,8 @@ import nimvcl
 import nimvcl/controls/inspector
 import std/[os, tables, strutils]
 import ./[project, builder, ideconfig, actions, palette, projecttree,
-          messagespanel, uniteditor, findinfiles, todopanel, codeexplorer]
+          messagespanel, uniteditor, findinfiles, todopanel, codeexplorer,
+          projlock, osshell]
 from ./lspproto import LspDiag
 from ./messages import Message
 
@@ -84,6 +85,8 @@ type
     settings*: Settings
     settingsFile*: string
     project*: Project
+    projectLock*: ProjectLock
+    projectLockDir*: string    ## where project lock files live (defaultLockDir(); tests override)
     acts*: IdeActions
     ideIcons*: ImageList
     palIcons*: ImageList
@@ -110,6 +113,8 @@ type
     outlineSeen*: int           ## the last version noticed (a change restarts the delay)
     outlineChanged*: float      ## when `outlineSeen` was noticed (`epochTime`)
     outlineDelay*: float        ## seconds without edits before the Code Explorer follows (0.3)
+    diskCheckDelay*: float      ## seconds between looks at the files of the open editors (2.0; 0 = every idle)
+    lastDiskCheck*: float       ## when they were last looked at (`epochTime`)
     todoDirty*: bool            ## the To-Do List is out of date (shown again at the next idle)
     pages*: PageControl
     status*: StatusBar
@@ -139,6 +144,10 @@ type
     askSave*: proc(unitName: string): SaveChoice
     askOverwrite*: proc(text: string): bool
       ## "X changed on disk. Overwrite?"; false = leave the file alone (the save fails)
+    askLocked*: proc(projectName: string, pid: int): bool
+      ## "<projectName> is already open in another window (PID <pid>). Open anyway?"
+    revealPath*: proc(path: string): RevealResult
+      ## Opens the OS file manager on `path` (default: `osshell.revealInFileManager`).
     showError*: proc(text: string)
     askText*: proc(caption, prompt: string, value: var string): bool
     pickFile*: proc(title: string, filters: seq[(string, string)]): string

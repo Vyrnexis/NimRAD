@@ -4,11 +4,11 @@
 
 import nimvcl
 import nimvcl/controls/inspector
-import std/[os, strutils, algorithm]
+import std/[os, strutils, algorithm, times]
 import nimvcl/dsl/[props, props_std]
 import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
           projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker,
-          lspcmds]
+          lspcmds, osshell]
 
 
 # object tree -----------------------------------------------------------
@@ -293,7 +293,7 @@ proc bindActive*(ide: IdeForm) =
   ide.treeSig = "\0"
   ide.actionsDirty = true
   ide.refreshTree()
-  if ed != nil: ide.projectTree.selectUnit(ed.unitName)
+  if ed != nil and not ed.isExternal: ide.projectTree.selectUnit(ed.unitName)
 
 # actions state ---------------------------------------------------------
 
@@ -318,28 +318,32 @@ proc refreshActions*(ide: IdeForm) =
   let busy = ide.busy
   let hasProject = ide.project != nil
   let designer = ide.routeToDesigner
+  let ro = ed != nil and ed.isExternal       # a read-only file outside the project
+  let writable = ed != nil and not ro
   let hasSel = designer and ed.designer.selection.len > 0
   for id in [aNewApp, aOpenProject]: a[id].enabled = not busy     # the build belongs to this project
   a[aNewForm].enabled = hasProject
   a[aNewInheritedForm].enabled = hasProject and ide.project.formUnits.len > 0
-  a[aSave].enabled = ed != nil
-  a[aSaveAs].enabled = ed != nil
+  a[aSave].enabled = writable
+  a[aSaveAs].enabled = writable
   a[aSaveProjectAs].enabled = hasProject
   a[aSaveAll].enabled = hasProject
+  a[aRevealFile].enabled = ed != nil or hasProject
   a[aClose].enabled = ed != nil
-  a[aUndo].enabled = ed != nil and (not designer or ed.designer.canUndo)
-  a[aRedo].enabled = ed != nil
-  a[aCut].enabled = ed != nil and (not designer or hasSel)
+  a[aUndo].enabled = writable and (not designer or ed.designer.canUndo)
+  a[aRedo].enabled = writable
+  a[aCut].enabled = writable and (not designer or hasSel)
   a[aCopy].enabled = ed != nil and (not designer or hasSel)
-  a[aPaste].enabled = ed != nil
-  a[aDelete].enabled = ed != nil and (not designer or hasSel)
+  a[aPaste].enabled = writable
+  a[aDelete].enabled = writable and (not designer or hasSel)
   a[aSelectAll].enabled = ed != nil
   for id in [aAlignDlg, aSizeDlg, aTabOrder]: a[id].enabled = hasSel
   a[aRevertProp].enabled = designer and ide.canRevertProperty      # the Inspector's selected row differs
   a[aRevertComponent].enabled = designer and ide.canRevertComponent
   for id in [aFind, aReplace, aFindNext, aGotoLine]: a[id].enabled = ed != nil
-  for id in [aCodeComplete, aCodeTemplate, aParamHints, aGotoDef]: a[id].enabled = ed != nil and not designer
-  a[aFindUnit].enabled = ed != nil
+  for id in [aParamHints, aGotoDef]: a[id].enabled = ed != nil and not designer
+  for id in [aCodeComplete, aCodeTemplate]: a[id].enabled = writable and not designer
+  a[aFindUnit].enabled = writable
   a[aFindInFiles].enabled = hasProject
   for i in 0 ..< BookmarkSlots:
     a[ActId(ord(aToggleBookmark0) + i)].enabled = ed != nil
@@ -349,7 +353,7 @@ proc refreshActions*(ide: IdeForm) =
   a[aAddToProject].enabled = hasProject
   a[aAddFont].enabled = hasProject
   a[aRemoveFont].enabled = hasProject and ide.project.fonts.len > 0
-  a[aRemoveFromProject].enabled = ed != nil and not ide.isMainEditor(ed)
+  a[aRemoveFromProject].enabled = writable and not ide.isMainEditor(ed)
   a[aViewSource].enabled = hasProject
   a[aViewUnits].enabled = hasProject
   a[aViewForms].enabled = hasProject
@@ -508,6 +512,51 @@ proc openUnit*(ide: IdeForm, unitName: string): UnitEditor =
   ide.say "Opened " & unitName
   ed
 
+proc externalKey(path: string): string =
+  let real = try: expandFilename(path) except OSError: normalizedPath(absolutePath(path))
+  when defined(windows) or defined(macosx): real.toLowerAscii
+  else: real
+
+proc openExternalFile*(ide: IdeForm, filePath: string): UnitEditor =
+  ## Opens (or activates) a read-only tab of a file outside the project (a
+  ## nimvcl or standard library unit); nil when the file is not there or cannot
+  ## be read. A file that is a unit of the project opens as that unit. The same
+  ## file is one tab, whichever way its path is spelled.
+  if filePath.len == 0 or not fileExists(filePath): return nil
+  let path = normalizedPath(absolutePath(filePath))
+  let unit = ide.unitOfFile(path)
+  if unit.len > 0: return ide.openUnit(unit)
+  let key = externalKey(path)
+  for i, e in ide.editors:
+    if e.isExternal and externalKey(e.externalPath) == key:
+      ide.pages.activePageIndex = i
+      ide.bindActive()
+      return e
+  # a label of its own when another read-only tab has the same file name
+  var label = path.extractFilename & " [RO]"
+  for e in ide.editors:
+    if e.isExternal and e.unitName == label:
+      label = path.parentDir.extractFilename / path.extractFilename & " [RO]"
+      break
+  let sheet = newTabSheet(ide.pages, label)
+  var ed: UnitEditor
+  try:
+    ed = newExternalEditor(sheet, path, label)
+  except CatchableError as e:
+    sheet.free()
+    ide.fail "Cannot open " & path & ": " & e.msg
+    return nil
+  ed.view.align = alClient
+  ide.editors.add ed
+  ide.sheets.add sheet
+  ide.hookEditor ed
+  ide.applyEditorOptions ed
+  ide.lspOpenEditor ed
+  ide.pages.activePage = sheet
+  ide.bindActive()
+  ide.say "Opened " & path & " (read-only)"
+  ed
+
 proc openMain*(ide: IdeForm): UnitEditor =
   ## Project > View Source: the program file in the editor.
   if ide.project == nil: return nil
@@ -524,6 +573,7 @@ proc saveEditor*(ide: IdeForm, ed: UnitEditor) =
   ## inherit from it are rebuilt on top of the new file afterwards (see
   ## `UnitEditor.rebaseOnAncestor`); their own unsaved form changes are taken
   ## before the file is written, so they are kept.
+  if ed.isExternal: return      # read-only: nothing to write
   # pruning first: it can change the form, and the descendants' snapshots
   # below must be taken against what is written
   ed.removeEmptyHandlers()
@@ -540,11 +590,57 @@ proc saveEditor*(ide: IdeForm, ed: UnitEditor) =
   ide.lspNotifySaved ed
   for i, k in kids: k.rebaseOnAncestor(pending[i])
 
+proc checkDiskChanges*(ide: IdeForm, force = false): int =
+  ## The idle hook: looks (at most every `diskCheckDelay` seconds, never while
+  ## the program builds or runs, unless `force`) for open files that someone else
+  ## changed on disk (another editor, `git checkout`, a coding agent). An editor
+  ## without unsaved edits of the file takes it ("Reloaded X from disk": the
+  ## caret stays, the open forms that inherit from a reloaded form are rebuilt
+  ## on it, the tree, the actions, the Code Explorer, the To-Do List and the
+  ## language server follow). One with unsaved edits keeps them and says so once
+  ## per change. Gives how many editors were reloaded.
+  let now = epochTime()
+  let compiling = ide.buildPhase in {bpCompiling, bpCompilingForRun, bpRetrying,
+                                     bpRetryingForRun, bpChecking}
+  if not force and (compiling or now - ide.lastDiskCheck < ide.diskCheckDelay): return 0
+  ide.lastDiskCheck = now
+  for ed in ide.editors:
+    if ide.editors.find(ed) < 0: continue            # closed meanwhile
+    let ch = ed.diskChanged
+    if not (ch.nim or ch.nfm): continue
+    # unsaved form changes of a descendant are taken before the ancestor is read
+    var kids: seq[UnitEditor]
+    var pending: seq[string]
+    if ch.nfm and ed.isForm and not ed.designModified and ide.project != nil:
+      for name in ide.project.descendantsOf(ed.unitName):
+        let k = ide.editorOf(name)
+        if k != nil and k.isForm and k != ed:
+          kids.add k
+          pending.add k.pendingDesign()
+    let r = ed.reloadCleanFromDisk()
+    if r.nim or r.nfm:
+      inc result
+      for i, k in kids:
+        if r.nfm: k.rebaseOnAncestor(pending[i])
+      if ed.isExternal:
+        ide.lspSyncEditorNow ed
+      else:
+        ide.todoDirty = true
+        ide.lspNotifySaved ed
+      if ide.outlineEd == ed: ide.outlineVersion = -1   # the Code Explorer follows at the next idle
+      ide.treeDirty = true
+      ide.actionsDirty = true
+      ide.updateTabs()
+      ide.say "Reloaded " & ed.unitName & " from disk"
+    if ed.diskConflict:
+      ide.say ed.unitName & " changed on disk (unsaved edits kept)"
+
 proc trySave*(ide: IdeForm, ed: UnitEditor): bool =
   ## `saveEditor`, but a failure (read-only file, disk full) is reported and
   ## gives false instead of raising. A file that someone else changed since it was
   ## read is only overwritten when `askOverwrite` agrees; if not, nothing is
   ## written and the answer is false (a failed save).
+  if ed.isExternal: return true         # read-only: there is nothing to save
   # the empty handlers go first, so the check below sees every file the save
   # writes (pruning can make the code or the form modified)
   try: ed.removeEmptyHandlers()
@@ -612,6 +708,9 @@ proc closeAllEditors*(ide: IdeForm): bool =
 proc saveActive*(ide: IdeForm) =
   let ed = ide.activeEditor
   if ed == nil: return
+  if ed.isExternal:
+    ide.say ed.unitName & " is read-only"
+    return
   let ok = ide.trySave(ed)
   ide.updateTabs()
   if ok: ide.say "Saved " & ed.unitName
@@ -656,7 +755,8 @@ proc refreshProject*(ide: IdeForm) =
 
 proc jumpTo*(ide: IdeForm, file: string, line, col: int): bool =
   ## Opens the unit of `file` in its code view with the caret at `line`,
-  ## `col` (1-based, as the compiler prints them).
+  ## `col` (1-based, as the compiler prints them). A `.nim` file outside the
+  ## project opens as a read-only tab (`openExternalFile`).
   let name = ide.unitOfFile(file)
   if name.len == 0 and file.toLowerAscii.endsWith(".nfm") and ide.project != nil:
     # a line of a form file: the form of that unit (there is no text view of it)
@@ -669,6 +769,14 @@ proc jumpTo*(ide: IdeForm, file: string, line, col: int): bool =
         ide.say file.extractFilename & " line " & $line & ": the form of " & u.name
         return true
   if name.len == 0:
+    # outside the project (nimvcl, the standard library...): a read-only tab
+    let ext = file.splitFile.ext.toLowerAscii
+    if ext in [".nim", ".nims", ".nimble"] and fileExists(file):
+      let ed = ide.openExternalFile(file)
+      if ed == nil: return false
+      ed.gotoLine(line, col)
+      ide.activeControl = ed.code
+      return true
     ide.say "Not a unit of this project: " & file.extractFilename
     return false
   let ed = ide.openUnit(name)
@@ -693,3 +801,53 @@ proc nextMessage*(ide: IdeForm): bool =
   ## editor (after the last one it starts again at the first).
   result = ide.messages.jumpNext()
   if not result: ide.say "No more messages"
+
+# file manager ----------------------------------------------------------
+
+proc editorFilePath(ide: IdeForm, ed: UnitEditor): string =
+  if ed == nil: return ""
+  if ed.isExternal: return ed.externalPath
+  if ide.project == nil: return ""
+  if ide.isMainEditor(ed): return ide.project.mainPath
+  let i = ide.project.findUnit(ed.unitName)
+  if i >= 0: ide.project.nimPathOf(ide.project.units[i]) else: ""
+
+proc revealFile*(ide: IdeForm, path: string): bool {.discardable.} =
+  ## Opens the OS file manager on `path` through the `revealPath` hook.
+  if path.len == 0:
+    ide.say "Nothing to reveal"
+    return false
+  let res =
+    if ide.revealPath != nil: ide.revealPath(path)
+    else: revealInFileManager(path)
+  if not res.ok:
+    let msg = "Cannot reveal " & path & (if res.err.len > 0: ": " & res.err else: "")
+    ide.fail msg
+    return false
+  true
+
+proc revealActiveFile*(ide: IdeForm): bool {.discardable.} =
+  ## Reveals the active editor's file (external `[RO]` file, unit `.nim`, or
+  ## main program `.nim`), or the project folder if no editor is active.
+  let ed = ide.activeEditor
+  if ed != nil:
+    let path = ide.editorFilePath(ed)
+    if path.len > 0:
+      return ide.revealFile(path)
+  if ide.project != nil:
+    return ide.revealFile(ide.project.dir)
+  ide.say "Nothing to reveal"
+  false
+
+proc revealProjectSelection*(ide: IdeForm): bool {.discardable.} =
+  ## Reveals the selected unit's `.nim` in the Project Manager, or the project
+  ## folder when the project root (or nothing) is selected.
+  if ide.project == nil:
+    ide.say "No project is open"
+    return false
+  let unit = ide.projectTree.selectedUnit
+  if unit.len > 0:
+    let i = ide.project.findUnit(unit)
+    if i >= 0:
+      return ide.revealFile(ide.project.nimPathOf(ide.project.units[i]))
+  ide.revealFile(ide.project.dir)

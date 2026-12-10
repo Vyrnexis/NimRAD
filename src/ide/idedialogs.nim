@@ -50,6 +50,14 @@ proc askTextDefault*(caption, prompt: string, value: var string): bool =
 proc askOverwriteDefault*(text: string): bool =
   messageDlg(text, mtWarning, {mbYes, mbCancel}, mbCancel, "Save") == mrYes
 
+proc askLockedDefault*(projectName: string, pid: int): bool =
+  let msg =
+    if pid > 0:
+      projectName & " is already open in another NimRAD window (PID " & $pid & "). Open it anyway?"
+    else:
+      projectName & " is already open in another NimRAD window. Open it anyway?"
+  messageDlg(msg, mtWarning, {mbYes, mbCancel}, mbCancel, "Open Project") == mrYes
+
 proc showErrorDefault*(text: string) = messageDlg(text, mtError)
 
 proc pickFileDefault*(ide: IdeForm): proc(title: string, filters: seq[(string, string)]): string =

@@ -20,7 +20,7 @@ import std/[math, os, strutils]
 import nimvcl
 from sdl3 import Rect, getDisplayContentScale, getDisplayForRect,
                  getDisplayUsableBounds, getPrimaryDisplay
-import ./[project, ideconfig, icons, actions, palette, uniteditor]
+import ./[project, ideconfig, icons, actions, palette, uniteditor, projlock, osshell]
 from ./builder import shutdownBuilder
 import ./[ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, ideui]
 export ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, ideui
@@ -94,10 +94,14 @@ proc installErrorHandler*(ide: IdeForm) =
   ## Unhandled errors of event handlers are reported instead of ending the program.
   Application.onException = proc(e: ref Exception) = ide.reportUnhandled(e)
 
-proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860): IdeForm =
+proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
+                 diskCheckDelay = 2.0): IdeForm =
   ## Builds the window (no project yet; see `startup`). `Application.init()`
   ## must have run. The settings are read from (and saved to) `settingsFile`.
-  let ide = IdeForm(outlineDelay: 0.3)
+  ## `diskCheckDelay` is how often the idle hook looks for open files that
+  ## changed on disk (`checkDiskChanges`).
+  let ide = IdeForm(outlineDelay: 0.3, diskCheckDelay: diskCheckDelay,
+                    projectLockDir: defaultLockDir())
   ide.lsp.autoStart = defaultLspAutoStart()
   ide.initForm()
   ide.settingsFile = settingsFile
@@ -112,6 +116,8 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860): Ide
   if ws.maximized: ide.windowState = wsMaximized      # applied when the window is shown
   ide.askSave = askSaveDefault
   ide.askOverwrite = askOverwriteDefault
+  ide.askLocked = askLockedDefault
+  ide.revealPath = proc(path: string): RevealResult = revealInFileManager(path)
   ide.showError = showErrorDefault
   ide.askText = askTextDefault
   ide.pickItem = pickItemDefault
@@ -207,9 +213,11 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860): Ide
     ide.rememberOpenUnits()
     ide.rememberWindow()
     ide.saveLayout()
+    ide.projectLock.release()
   Application.addIdleHook("ide-sync", proc() = ide.flush())
   Application.addIdleHook("ide-outline", proc() = ide.flushOutline())
   Application.addIdleHook("ide-lsp", proc() = ide.lspFlushChanges())
+  Application.addIdleHook("ide-disk", proc() = discard ide.checkDiskChanges())
   Application.addIdleHook("ide-autocomplete", proc() = ide.flushAutoComplete())
   ide
 

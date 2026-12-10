@@ -41,8 +41,13 @@ proc defaultLspAutoStart*(): bool =
   not (getEnv("SDL_VIDEO_DRIVER") == "offscreen" and getEnv("NIMRAD_TEST_LSP") != "1")
 
 proc lspFileOf*(ed: UnitEditor): string =
-  ## The normalized `.nim` of an editor ("" when unknown).
-  if ed == nil or ed.project == nil: return ""
+  ## The normalized `.nim` of an editor ("" when unknown). A read-only editor
+  ## of a file outside the project (`UnitEditor.isExternal`) is opened in the
+  ## server, so hover and Go to Definition work there; it is never changed or
+  ## saved, so the server hears nothing more of it.
+  if ed == nil: return ""
+  if ed.isExternal: return ed.externalPath
+  if ed.project == nil: return ""
   let i = ed.project.findUnit(ed.unitName)
   if i >= 0: normalizedPath(absolutePath(ed.project.nimPathOf(ed.project.units[i]))) else: ""
 
@@ -139,6 +144,8 @@ proc publishLive(ide: IdeForm) =
 proc lspDiagnostics*(ide: IdeForm, file: string, diags: seq[LspDiag]) =
   ## What the server published for `file` (an empty list clears it).
   let f = normalizedPath(file)
+  let opened = ide.editorOfFile(f)
+  if opened != nil and opened.isExternal: return   # not part of the project: no rows, no marks
   if diags.len == 0:
     ide.lsp.diags.del f
     ide.lsp.live.del f

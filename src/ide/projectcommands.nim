@@ -5,7 +5,10 @@
 import nimvcl
 import std/[os, strutils, sequtils]
 import ./[cmdargs, project, ideconfig, messagespanel, uniteditor, mainfile,
-          ideform, ideeditors, lspcmds, codecmds]
+          ideform, ideeditors, lspcmds, codecmds, projlock]
+
+proc lockDir(ide: IdeForm): string =
+  if ide.projectLockDir.len > 0: ide.projectLockDir else: defaultLockDir()
 
 proc refuseWhileBusy(ide: IdeForm, what: string): bool =
   ## True (after saying so) while the compiler or the program runs: the build
@@ -19,9 +22,11 @@ proc rememberOpenUnits*(ide: IdeForm) =
   ## (not in the `.nimproj`), for the next time it is opened.
   if ide.project == nil: return
   var units: seq[string]
-  for e in ide.editors: units.add e.unitName
+  for e in ide.editors:
+    if not e.isExternal: units.add e.unitName     # read-only files outside the project are not remembered
   let a = ide.activeEditor
-  ide.settings.rememberSession(ide.project.filePath, units, if a != nil: a.unitName else: "")
+  ide.settings.rememberSession(ide.project.filePath, units,
+                               if a != nil and not a.isExternal: a.unitName else: "")
   ide.saveSettings()
 
 proc restoreOpenUnits*(ide: IdeForm): bool {.discardable.} =
@@ -48,6 +53,7 @@ proc closeProject*(ide: IdeForm): bool =
   ide.stopProjectLsp()
   if ide.project != nil:
     ide.project.unregisterFonts()
+  ide.projectLock.release()
   ide.project = nil
   ide.messages.clear()
   ide.refreshProject()
@@ -90,7 +96,29 @@ proc openProject*(ide: IdeForm, path: string): bool =
     ide.fail(if gone: "The project " & path & " no longer exists; it was removed from the Reopen list."
              else: "Cannot open " & path & ": " & e.msg)
     return false
-  if not ide.closeProject(): return false
+  let ldir = ide.lockDir
+  let sameHeld = ide.project != nil and ide.projectLock.isHeld and
+    lockFilePath(ide.project.filePath, ldir) == lockFilePath(p.filePath, ldir)
+  var newLock: ProjectLock
+  if not sameHeld:
+    var lockedByOther = false
+    try:
+      lockedByOther = not tryAcquire(p.filePath, newLock, ldir)
+    except CatchableError as e:
+      ide.say "Cannot lock project: " & e.msg
+    if lockedByOther:
+      let pid = lockOwnerPid(p.filePath, ldir)
+      if ide.askLocked == nil or not ide.askLocked(p.name, pid):
+        return false
+  if not ide.closeProject():
+    newLock.release()
+    return false
+  if sameHeld:
+    try:
+      discard tryAcquire(p.filePath, newLock, ldir)
+    except CatchableError as e:
+      ide.say "Cannot lock project: " & e.msg
+  ide.projectLock = newLock
   ide.project = p
   p.registerFonts()
   ide.startProjectLsp()          # the units opened below are sent to it
@@ -127,6 +155,10 @@ proc newApplication*(ide: IdeForm, dir = "", name = ""): bool =
     if previous.len > 0: discard ide.openProject(previous)   # the old project stays open
     ide.fail "Cannot create the project: " & e.msg
     return false
+  try:
+    discard tryAcquire(ide.project.filePath, ide.projectLock, ide.lockDir)
+  except CatchableError as e:
+    ide.say "Cannot lock project: " & e.msg
   ide.startProjectLsp()
   ide.messages.clear()
   ide.refreshProject()
@@ -444,6 +476,11 @@ proc renameProject*(ide: IdeForm, newName: string): bool =
     ide.fail "Cannot rename the project: " & e.msg
     if mainEd != nil: discard ide.openMain()
     return false
+  ide.projectLock.release()
+  try:
+    discard tryAcquire(ide.project.filePath, ide.projectLock, ide.lockDir)
+  except CatchableError as e:
+    ide.say "Cannot lock project: " & e.msg
   if lspState() != lsOff: ide.startProjectLsp()   # the main file has a new name
   ide.settings.removeRecent(oldPath)
   ide.rememberProject()
@@ -457,7 +494,7 @@ proc saveAs*(ide: IdeForm, newName = ""): bool =
   ## File > Save As: the active unit gets a new name (asked for when `newName`
   ## is empty); for the program file it is the same as Save Project As.
   let ed = ide.activeEditor
-  if ed == nil: return false
+  if ed == nil or ed.isExternal: return false
   var v = newName
   let isMain = ide.isMainEditor(ed)
   if v.len == 0:

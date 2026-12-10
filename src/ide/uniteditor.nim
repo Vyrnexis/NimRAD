@@ -41,6 +41,11 @@ type
     loadError*: string
       ## Why the form could not be loaded ("" when fine); the unit then only
       ## has its code view and `save` leaves the `.nfm` alone.
+    externalPath*: string
+      ## The absolute, normalized path of a file outside the project that this
+      ## editor shows read-only ("" for an editor of a project unit), see
+      ## `newExternalEditor`. Such an editor has no project, no designer, is
+      ## never modified and never saved.
     fUnit: ProjectUnit
     fView: Panel
     fScroll: ScrollBox
@@ -64,6 +69,7 @@ type
     fAncStamp: string              ## path, size and time of the file `fAnc` was read from
     fAncChecked: float             ## when the stamp was last compared with the file (`epochTime`)
     fNimStamp, fNfmStamp: string   ## size and time of the `.nim` / `.nfm` when read or last written
+    fDiskNotified: string          ## the disk stamps a conflict with unsaved edits was last reported for
     fBusy: bool                    ## ignore designer callbacks while rebuilding
 
   DesignTitle = ref object of Panel
@@ -139,8 +145,13 @@ proc isInherited*(e: UnitEditor): bool =
   ## The unit's form inherits from another form of the project.
   e.fUnit.isForm and e.fUnit.ancestor.len > 0
 
+proc isExternal*(e: UnitEditor): bool = e.externalPath.len > 0
+  ## A read-only view of a file outside the project (a unit of nimvcl, the
+  ## standard library...). Not a unit of the project: it is not saved, not
+  ## remembered in the session and `project` is nil.
+
 proc modified*(e: UnitEditor): bool =
-  e.fDesignDirty or e.fPendingNfm.len > 0 or e.fCode.modified
+  not e.isExternal and (e.fDesignDirty or e.fPendingNfm.len > 0 or e.fCode.modified)
 proc designModified*(e: UnitEditor): bool = e.fDesignDirty or e.fPendingNfm.len > 0
   ## The form has unsaved changes (the code may have too, see `modified`).
   ## Also true while the unsaved changes are only kept as text because the
@@ -270,6 +281,7 @@ proc isCont(s: string, i: int): bool = i in 0 ..< s.len and (ord(s[i]) and 0xC0)
 proc setCodeText(e: UnitEditor, newText: string) =
   ## Makes the editor hold `newText` by replacing only the span that differs
   ## (one undo step, the line ending of the file is kept).
+  if e.isExternal: return
   let old = e.fCode.text
   if old == newText: return
   let m = min(old.len, newText.len)
@@ -287,6 +299,7 @@ proc setCodeText(e: UnitEditor, newText: string) =
 proc editCode*(e: UnitEditor, change: proc(src: string): string): bool {.discardable.} =
   ## Applies `change` to the text of the code view (one undo step); true when
   ## the text changed. The editor is modified afterwards; save it to keep it.
+  if e.isExternal: return false
   let old = e.fCode.text
   let res = change(old)
   if res == old: return false
@@ -832,6 +845,9 @@ proc bindInspector*(e: UnitEditor, insp: ObjectInspector) =
   ## While bound, `insp` shows the selection of this editor and its edits
   ## apply to the designed form.
   if insp == nil: return
+  if e.isExternal:                # nothing to inspect in a read-only file
+    insp.inspect(newSeq[Obj]())
+    return
   e.fInsp = insp
   insp.isOverridden = proc(prop: string): bool = e.overridden(prop)
   insp.onPropertyChanging = proc(s: Control, t: Obj, prop: string, v: PropValue,
@@ -1086,7 +1102,9 @@ proc designNfmText*(e: UnitEditor): string =
 proc changedOnDisk*(e: UnitEditor): seq[string] =
   ## The names of the files `save` is about to write that were changed (or made)
   ## by someone else since this editor read or wrote them. A file that is gone is
-  ## not a change: saving makes it again.
+  ## not a change: saving makes it again. None for an external editor (it writes
+  ## nothing).
+  if e.isExternal: return
   if e.fDesigner != nil and e.fDesignDirty or e.fDesigner == nil and e.fPendingNfm.len > 0:
     let f = e.project.nfmPathOf(e.fUnit)
     let st = fileStamp(f)
@@ -1095,6 +1113,36 @@ proc changedOnDisk*(e: UnitEditor): seq[string] =
     let f = e.project.nimPathOf(e.fUnit)
     let st = fileStamp(f)
     if st.len > 0 and st != e.fNimStamp: result.add f.extractFilename
+
+proc diskChanged*(e: UnitEditor): tuple[nim, nfm: bool] =
+  ## Which of the files this editor read or wrote were changed (or made) by
+  ## someone else since: the `.nim` (the file itself for an external editor) and
+  ## the `.nfm`. Unlike `changedOnDisk` it does not care whether the editor is
+  ## modified. A file that is gone is not a change (there is nothing to read; a
+  ## save makes it again).
+  if e.isExternal:
+    let st = fileStamp(e.externalPath)
+    result.nim = st.len > 0 and st != e.fNimStamp
+    return
+  let n = fileStamp(e.project.nimPathOf(e.fUnit))
+  result.nim = n.len > 0 and n != e.fNimStamp
+  if e.fUnit.isForm and e.fUnit.nfmPath.len > 0:
+    let f = fileStamp(e.project.nfmPathOf(e.fUnit))
+    result.nfm = f.len > 0 and f != e.fNfmStamp
+
+proc diskConflict*(e: UnitEditor): bool =
+  ## A file changed on disk that this editor cannot take because it holds unsaved
+  ## edits of it (`.nim` with modified code, `.nfm` with a modified form). True
+  ## once per disk state: the idle poll reports it, the next polls stay quiet
+  ## until the file changes again (or the editor is saved or reloaded).
+  if e.isExternal: return false
+  let ch = e.diskChanged
+  var key = ""
+  if ch.nim and e.fCode.modified: key.add "n" & fileStamp(e.project.nimPathOf(e.fUnit)) & ";"
+  if ch.nfm and e.designModified: key.add "f" & fileStamp(e.project.nfmPathOf(e.fUnit)) & ";"
+  if key.len == 0 or key == e.fDiskNotified: return false
+  e.fDiskNotified = key
+  true
 
 proc bindsHandler(nfm, handler: string): bool =
   ## Whether a form file binds an event to `handler` (`onClick = handler`).
@@ -1155,7 +1203,8 @@ proc save*(e: UnitEditor) =
   ## Writes the `.nfm` (when the form changed) and the `.nim` (when the code
   ## changed); both are clean afterwards. The control imports between the
   ## `nimrad: imports` markers of the `.nim` follow the classes of the form
-  ## (see `unitimports`).
+  ## (see `unitimports`). A no-op for an external (read-only) editor.
+  if e.isExternal: return
   e.removeEmptyHandlers()
   # the unsaved form, or the changes kept when it could not be rebuilt
   let nfm =
@@ -1182,6 +1231,7 @@ proc save*(e: UnitEditor) =
     e.fCode.saveCopyTo(target)
     e.fNimStamp = fileStamp(path)
     e.fCode.modified = false
+  e.fDiskNotified = ""
   e.checkModified()
 
 proc loadCode(e: UnitEditor) =
@@ -1276,20 +1326,100 @@ proc rebuildDesign(e: UnitEditor, text: string, fromFile, tolerant: bool,
     if e.fScroll != nil: e.fScroll.visible = false   # nothing to show there
     e.fCode.visible = true
 
-proc reloadFromDisk*(e: UnitEditor) =
-  ## Re-reads the `.nim` and the `.nfm`, dropping every unsaved change.
+proc reloadCode(e: UnitEditor, path: string): bool =
+  ## Re-reads the code view from `path`; the caret, scroll position and
+  ## numbered bookmarks stay where they were, as far as the new text has them.
+  ## Undo history is cleared by the reload. False (nothing changed) when the
+  ## file cannot be read.
+  let pos = e.fCode.caretPos
+  let sx = e.fCode.scrollPosX
+  let sy = e.fCode.scrollPosY
+  var savedMarks: array[BookmarkSlots, int]
+  for s in 0 ..< BookmarkSlots:
+    savedMarks[s] = if e.bookmarks != nil: e.bookmarks.lineOf(s) else: -1
+  let stamp = fileStamp(path)             # before reading: a change meanwhile is noticed
+  try: e.fCode.loadFromFile(path)
+  except IOError, OSError: return false
+  e.fNimStamp = stamp
+  let maxLine = max(0, e.fCode.lineCount - 1)
+  if e.bookmarks != nil and e.fCode.lineCount > 0:
+    for s in 0 ..< BookmarkSlots:
+      if savedMarks[s] >= 0:
+        e.bookmarks.set(s, clamp(savedMarks[s], 0, maxLine))
+  let line = clamp(pos.line, 0, maxLine)
+  let text = e.fCode.lineAt(line)
+  var col = clamp(pos.col, 0, text.len)
+  while col > 0 and text.isCont(col): dec col
+  e.fCode.caretPos = (line, col)
+  e.fCode.scrollTo(sx, sy)
+  true
+
+proc reloadFromDisk*(e: UnitEditor, nim = true, nfm = true, safe = false): bool {.discardable.} =
+  ## Re-reads the `.nim` (when `nim`) and the `.nfm` (when `nfm`), dropping the
+  ## unsaved changes of what is read (an external editor re-reads its file, if it
+  ## is still there). The caret and the scroll position of the code stay. True
+  ## when something was read. A file that is gone or cannot be read leaves the
+  ## editor alone.
+  ##
+  ## A form is built again from the `.nfm` (selection and view kept, the design
+  ## generation changes, `onStructureChanged` fires). With `safe` the `.nfm` is
+  ## tried first: one that cannot be loaded (half written by another program)
+  ## leaves the form as it is, with a message, instead of dropping to the code
+  ## view with a `loadError`.
+  if e.isExternal:
+    if nim and fileExists(e.externalPath) and e.reloadCode(e.externalPath):
+      e.fDiskNotified = ""
+      result = true
+    return
   e.refreshUnit()
-  e.loadCode()
-  if e.fUnit.isForm and fileExists(e.project.nfmPathOf(e.fUnit)):
-    var dropped = false
-    discard e.rebuildDesign("", true, false, dropped)
-  e.syncLoadedImports()
-  e.fDesignDirty = false
-  e.fPendingNfm = ""
-  e.fExtra = nil
-  e.refreshInspector()
-  e.checkModified()
-  if e.onSelectionChanged != nil: e.onSelectionChanged(e)
+  if nim:
+    let path = e.project.nimPathOf(e.fUnit)
+    if fileExists(path):
+      if e.reloadCode(path): result = true
+  if nfm and e.fUnit.isForm and fileExists(e.project.nfmPathOf(e.fUnit)):
+    var ok = true
+    if safe:
+      let path = e.project.nfmPathOf(e.fUnit)
+      try:
+        let text = readFile(path)
+        releaseCopy(Obj(loadNfm(text, nil, newNfmOptions(strict = true), path)))
+      except CatchableError as ex:
+        ok = false
+        e.fNfmStamp = fileStamp(path)       # not tried again until it changes
+        e.say "cannot reload " & path.extractFilename & ": " & ex.msg
+    if ok:
+      var dropped = false
+      discard e.rebuildDesign("", true, false, dropped)
+      e.syncLoadedImports()
+      e.fDesignDirty = false
+      e.fPendingNfm = ""
+      e.fExtra = nil
+      e.refreshInspector()
+      if e.onStructureChanged != nil: e.onStructureChanged(e)
+      result = true
+  if result:
+    e.fDiskNotified = ""
+    e.checkModified()
+    if e.onSelectionChanged != nil: e.onSelectionChanged(e)
+
+proc reloadCleanFromDisk*(e: UnitEditor): tuple[nim, nfm: bool] =
+  ## Takes what changed on disk where no unsaved edit is lost: the `.nim` unless
+  ## its code is modified, the `.nfm` unless its form is. Gives what was
+  ## reloaded; what the editor holds unsaved stays (see `diskConflict`).
+  let ch = e.diskChanged
+  if e.isExternal:
+    result.nim = ch.nim and e.reloadFromDisk(nim = true, nfm = false)
+    return
+  let nimOk = ch.nim and not e.fCode.modified
+  let nfmOk = ch.nfm and not e.designModified
+  if not (nimOk or nfmOk): return
+  if nimOk and not nfmOk:
+    result.nim = e.reloadFromDisk(nim = true, nfm = false)
+  elif nfmOk and not nimOk:
+    result.nfm = e.reloadFromDisk(nim = false, nfm = true, safe = true)
+  else:
+    result.nim = e.reloadFromDisk(nim = true, nfm = false)
+    result.nfm = e.reloadFromDisk(nim = false, nfm = true, safe = true)
 
 proc pendingDesign*(e: UnitEditor): string =
   ## The `.nfm` text of the form's unsaved changes ("" when there are none), as
@@ -1374,3 +1504,37 @@ proc newUnitEditor*(project: Project, unitName: string, parent: Container): Unit
       e.fDesigner.select(Control(e.fBody))
     e.syncLoadedImports()
   e.fLastModified = e.modified       # the import sync may have changed the code
+
+proc newExternalEditor*(parent: Container, filePath: string, title = ""): UnitEditor =
+  ## A read-only code view (alClient in `parent`) of `filePath`, a file outside
+  ## the project (a nimvcl or standard library unit reached by Go to
+  ## Definition or a traceback). It is a `UnitEditor` without a project and
+  ## without a designer: never modified, `save` does nothing, and the code
+  ## cannot be typed into. `title` (default `<file> [RO]`) is its `unitName`,
+  ## the tab caption. Raises `IOError` when the file cannot be read.
+  let path = normalizedPath(absolutePath(filePath))
+  new result
+  let e = result
+  e.project = nil
+  e.externalPath = path
+  e.unitName = if title.len > 0: title else: path.extractFilename & " [RO]"
+  e.fNfmEol = "\n"
+  let view = newPanel(parent)
+  view.align = alClient
+  view.borderStyle = pbNone
+  e.fView = view
+  let ed = newCodeEdit(view)
+  ed.align = alClient
+  ed.tabWidth = DefaultTabWidth
+  e.fCode = ed
+  e.bookmarks = newBookmarks(ed)
+  e.fNimStamp = fileStamp(path)
+  try:
+    ed.loadFromFile(path)
+  except IOError, OSError:
+    view.free()
+    raise
+  ed.highlighter = newNimHighlighter()
+  ed.fileName = path
+  ed.readOnly = true
+  e.fLastModified = false

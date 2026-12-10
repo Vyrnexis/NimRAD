@@ -72,7 +72,12 @@ proc explorerJump*(ide: IdeForm, line: int) =
   ## the unit the Code Explorer shows.
   let ed = ide.outlineEd
   if ed == nil or ide.editors.find(ed) < 0: return
-  ide.openUnit(ed.unitName).gotoLine(line, 1)
+  if ed.isExternal:                          # a read-only tab: it is the editor itself
+    ide.pages.activePageIndex = ide.editors.find(ed)
+    ide.bindActive()
+    ed.gotoLine(line, 1)
+  else:
+    ide.openUnit(ed.unitName).gotoLine(line, 1)
   ide.activeControl = ed.code
 
 proc flushOutline*(ide: IdeForm) =

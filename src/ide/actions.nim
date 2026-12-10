@@ -10,7 +10,7 @@ import ./icons
 
 type
   ActId* = enum
-    aNewApp, aNewForm, aNewInheritedForm, aOpenProject, aSave, aSaveAs, aSaveProjectAs, aSaveAll, aClose, aExit,
+    aNewApp, aNewForm, aNewInheritedForm, aOpenProject, aSave, aSaveAs, aSaveProjectAs, aSaveAll, aRevealFile, aClose, aExit,
     aUndo, aRedo, aCut, aCopy, aPaste, aDelete, aSelectAll, aCodeComplete, aCodeTemplate, aParamHints, aRevertProp, aRevertComponent, aAlignDlg, aSizeDlg, aTabOrder,
     aFind, aReplace, aFindNext, aFindInFiles, aGotoLine, aGotoDef, aFindUnit, aQuickFix,
     aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewExplorer, aToggleView, aTheme,
@@ -38,6 +38,7 @@ const defs: array[ActId, ActDef] = [
   (aSaveAs, "Save &As...", "Save the current unit under another name", "", icSave),
   (aSaveProjectAs, "Save Project As&...", "Rename the project", "", -1),
   (aSaveAll, "Save &All", "Save every unit and the project", "Shift+Ctrl+S", icSaveAll),
+  (aRevealFile, "Re&veal in File Manager", "Show the current file in the system file manager", "", -1),
   (aClose, "&Close", "Close the current unit", "Ctrl+W", icClose),
   (aExit, "E&xit", "Quit the IDE", "Alt+F4", icExit),
   (aUndo, "&Undo", "Undo", "Ctrl+Z", icUndo),

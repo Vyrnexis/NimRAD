@@ -100,6 +100,7 @@ proc connectActions*(ide: IdeForm) =
   on aSaveAs: discard ide.saveAs()
   on aSaveProjectAs: discard ide.saveProjectAs()
   on aSaveAll: ide.saveAll()
+  on aRevealFile: discard ide.revealActiveFile()
   on aClose:
     let ed = ide.activeEditor
     if ed != nil: discard ide.closeEditor(ed)
@@ -200,6 +201,8 @@ proc buildMenu*(ide: IdeForm) =
   file.addAct a[aSaveAs]
   file.addAct a[aSaveProjectAs]
   file.addAct a[aSaveAll]
+  file.addSeparator()
+  file.addAct a[aRevealFile]
   file.addAct a[aClose]
   file.addSeparator()
   file.addAct a[aExit]
@@ -354,6 +357,12 @@ proc buildDocking*(ide: IdeForm) =
   ide.projectTree = newProjectTree(nil, ide.ideIcons)
   ide.projectTree.onOpenUnit = proc(name: string) = discard ide.openUnit(name)
   ide.projectTree.onOpenMain = proc() = discard ide.openMain()
+  let projPm = newPopupMenu(ide)
+  let projReveal = projPm.addItem(ide.acts[aRevealFile].caption,
+                                  proc(s: MenuItem) = discard ide.revealProjectSelection())
+  projPm.onPopup = proc(m: PopupMenu) =
+    projReveal.enabled = ide.project != nil
+  ide.projectTree.tree.popupMenu = projPm
   ide.messages = newMessagesPanel(nil, ide.ideIcons)
   ide.messages.onJump = proc(file: string, line, col: int) = discard ide.jumpTo(file, line, col)
   ide.messages.showHints = ide.settings.showHints

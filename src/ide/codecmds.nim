@@ -138,12 +138,14 @@ proc completeCode*(ide: IdeForm): bool {.discardable.} =
   if ed == nil: return false
   ide.openCompletion(ed, auto = false)
 
-proc jumpToLocation(ide: IdeForm, loc: LspLocation) =
-  ## Opens the unit of `loc` with the caret there; a place outside the
-  ## project is only named in the status bar.
+proc jumpToLocation*(ide: IdeForm, loc: LspLocation) =
+  ## Opens the unit of `loc` with the caret there; a file outside the project
+  ## (nimvcl, the standard library) opens as a read-only tab. Only when that
+  ## file is not there or cannot be opened is the place named in the status bar.
   let file = normalizedPath(loc.file)
   let name = ide.unitOfFile(file)
-  let ed = if name.len > 0: ide.openUnit(name) else: nil
+  var ed = if name.len > 0: ide.openUnit(name) else: nil
+  if ed == nil and name.len == 0 and fileExists(file): ed = ide.openExternalFile(file)
   if ed == nil:
     ide.say "Declared in " & file & " line " & $(loc.line + 1)
     return
