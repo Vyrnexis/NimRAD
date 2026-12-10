@@ -36,9 +36,9 @@ const
 
 proc defaultLspAutoStart*(): bool =
   ## Whether a new IDE starts the language server with its projects: not in
-  ## the headless test runs (SDL's `offscreen` driver), unless
+  ## the headless test runs (SDL's `offscreen` or `dummy` driver), unless
   ## `NIMRAD_TEST_LSP=1` asks for it.
-  not (getEnv("SDL_VIDEO_DRIVER") == "offscreen" and getEnv("NIMRAD_TEST_LSP") != "1")
+  not (getEnv("SDL_VIDEO_DRIVER") in ["offscreen", "dummy"] and getEnv("NIMRAD_TEST_LSP") != "1")
 
 proc lspFileOf*(ed: UnitEditor): string =
   ## The normalized `.nim` of an editor ("" when unknown). A read-only editor

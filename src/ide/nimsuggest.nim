@@ -608,8 +608,9 @@ var
 
 proc defaultSuggestAutoStart*(): bool =
   ## Whether nimsuggest may be started by itself: not in the headless test
-  ## runs (SDL's `offscreen` driver), unless `NIMRAD_TEST_SUGGEST=1` asks for it.
-  not (getEnv("SDL_VIDEO_DRIVER") == "offscreen" and getEnv("NIMRAD_TEST_SUGGEST") != "1")
+  ## runs (SDL's `offscreen` or `dummy` driver), unless `NIMRAD_TEST_SUGGEST=1` asks for it.
+  not (getEnv("SDL_VIDEO_DRIVER") in ["offscreen", "dummy"] and
+       getEnv("NIMRAD_TEST_SUGGEST") != "1")
 
 proc setSuggestDefaults*(opts: SuggestOptions) =
   ## The options `defaultSuggestOptions` gives (tests set `exe` to a fake).
