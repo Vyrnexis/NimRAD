@@ -53,6 +53,7 @@ type
     fTitle: Panel
     fForm: Form                    ## the model of the designed form
     fDesigner: FormDesigner
+    fDesignerMenu: PopupMenu
     fCode: CodeEdit
     fInsp: ObjectInspector
     fHost: PropEditorHost          ## where the "..." editors find pictures (see `propHost`)
@@ -138,6 +139,11 @@ proc hasDesigner*(e: UnitEditor): bool = e.fDesigner != nil
 proc designedForm*(e: UnitEditor): Container =
   ## The design root: the panel that holds the controls of the form.
   if e.fBody == nil: nil else: Container(e.fBody)
+proc setDesignerMenu*(e: UnitEditor, pm: PopupMenu) =
+  ## Attaches the Form Designer's right-click context menu to the design root
+  ## and remembers it so reloads and rebases re-attach it automatically.
+  e.fDesignerMenu = pm
+  if e.fBody != nil: e.fBody.popupMenu = pm
 proc designerVisible*(e: UnitEditor): bool =
   e.fDesigner != nil and e.fScroll != nil and e.fScroll.visible
 
@@ -495,6 +501,7 @@ proc buildDesign(e: UnitEditor, text: string, strict = true) =
   e.fFrame = frame
   e.fTitle = title
   e.fBody = body
+  if e.fDesignerMenu != nil: e.fBody.popupMenu = e.fDesignerMenu
   e.fForm = form
   e.syncGeometry()
   # the designer resizes the design root: the form and the frame follow
@@ -534,6 +541,7 @@ proc teardownDesign(e: UnitEditor) =
     e.fDesigner.detach()
     for t in e.tiles:
       if t.component of Timer: Timer(t.component).enabled = false
+  if e.fBody != nil: e.fBody.popupMenu = nil
   if e.fFrame != nil: e.fFrame.free()
   # the hidden model form owns the non-visual components (action lists, menus,
   # image lists): free it like `releaseCopy` does, it has no window of its own

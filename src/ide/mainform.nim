@@ -1,6 +1,6 @@
-## The IDE's main window: menu, toolbars, component palette and a docking
-## layout (Object TreeView and Object Inspector on the left, the unit editors
-## in the middle, the Project Manager on the right, Messages at the bottom).
+## The IDE's main window: menu, toolbar and a docking layout (Object TreeView
+## and Object Inspector on the left, the unit editors in the middle, the
+## Project Manager and the Tool Palette on the right, Messages at the bottom).
 ##
 ## Everything the user can do is a proc on `IdeForm` (`openProject`,
 ## `openUnit`, `compile`, `run`, ...), so the scripted session and the tests
@@ -140,20 +140,25 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
 
   ide.buildMenu()
 
-  # top: the main toolbar (one row) at the left, the component palette filling the rest
+  # top: the main toolbar, one clean full-width row (the Tool Palette is a dock panel)
   let top = newPanel(ide)
   top.align = alTop
   top.borderStyle = pbNone
-  top.height = 72 + filterHeight       # the palette's filter edit sits above its tabs
-  let bars = newPanel(top)
-  bars.align = alLeft
-  bars.borderStyle = pbNone
-  let bar = ide.buildToolbars(bars)
-  bars.width = ceil(bar.toolbarWidth) + 8
+  let bar = ide.buildToolbars(top)
+  bar.align = alClient
   let barH = max(bar.preferredSize.h, bar.height)
-  bars.padding = spacing(0, max(round((top.height - barH) / 2), 0), 0, 0)   # centred in the top
-  ide.palette = newComponentPalette(top, ide.ideIcons, ide.palIcons, ide.palIndex)
-  ide.palette.root.align = alClient
+  top.height = barH + 8
+  top.padding = spacing(0, 4, 0, 4)
+
+  ide.status = newStatusBar(ide)
+  discard ide.status.addPanel("Ready", 130)
+  discard ide.status.addPanel("", 190)
+  discard ide.status.addPanel("", 96, taCenter)
+  discard ide.status.addPanel("", 80, taCenter)
+  discard ide.status.addPanel("", 100)
+  ide.status.sizeGrip = true
+
+  ide.buildDocking()
   ide.palette.onPick = proc(cls: string) =
     let ed = ide.activeEditor
     if ed != nil and ed.isForm: ed.beginCreate(cls)
@@ -167,16 +172,6 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   ide.palette.onCancel = proc() =
     let ed = ide.activeEditor
     if ed != nil and ed.hasDesigner: ed.designer.cancelCreate()
-
-  ide.status = newStatusBar(ide)
-  discard ide.status.addPanel("Ready", 130)
-  discard ide.status.addPanel("", 190)
-  discard ide.status.addPanel("", 96, taCenter)
-  discard ide.status.addPanel("", 80, taCenter)
-  discard ide.status.addPanel("", 100)
-  ide.status.sizeGrip = true
-
-  ide.buildDocking()
   ide.connectActions()
   ide.refreshActions()
   ide.updateCaption()
@@ -191,6 +186,10 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
     # a layout saved before the To-Do List and the Code Explorer existed
     if "\"todo\"" notin ide.settings.layout: ide.pnlTodo.hide()
     if "\"explorer\"" notin ide.settings.layout: ide.pnlExplorer.hide()
+    # ... and before the Tool Palette: the site would make it a tab of the editors
+    if "\"palette\"" notin ide.settings.layout:
+      if ide.pnlProject.state != dpHidden: ide.site.dock(ide.pnlPalette, ide.pnlProject, dsBottom, 0.58)
+      else: ide.site.dock(ide.pnlPalette, nil, dsRight, 0.17)
 
   ide.onCodeEdit = proc(ed: UnitEditor) = ide.onCodeEdited(ed)
   ide.onCancelAutoComplete = proc() = cancelAutoComplete()
@@ -223,6 +222,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   Application.addIdleHook("ide-lsp", proc() = ide.lspFlushChanges())
   Application.addIdleHook("ide-disk", proc() = discard ide.checkDiskChanges())
   Application.addIdleHook("ide-autocomplete", proc() = ide.flushAutoComplete())
+  Application.addIdleHook("ide-checkonsave", proc() = discard ide.runCheckOnSave())
   ide
 
 proc projectArg*(args: openArray[string]): string =

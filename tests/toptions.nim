@@ -1,0 +1,334 @@
+## Tools > Options: color schemes and token overrides on open editors (and on a
+## theme switch), Edit > Format Unit, format/check on save, the `editorOptions`
+## hook, `styleCheck` in the build options and the dialog's live preview.
+import std/[unittest, os, strutils, tables]
+import nimvcl
+import ide/[mainform, session, project, ideconfig, uniteditor, actions, colorschemes,
+            formatter, builder]
+
+if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
+putEnv("SDL_RENDER_DRIVER", "software")
+
+let root = expandFilename(getTempDir()) / ("nimrad-options-" & $getCurrentProcessId())
+removeDir root
+createDir root
+let settingsFile = root / "settings.json"
+
+Application.init()
+let ide = newIdeForm(settingsFile = settingsFile)
+ide.showWindow(1000, 700)
+
+var errors: seq[string]
+ide.showError = proc(text: string) = errors.add text
+ide.askSave = proc(unitName: string): SaveChoice = scDiscard
+
+let hasNimpretty = findFormatterExe(fkNimpretty).len > 0
+
+proc typeIn(ed: UnitEditor, text: string) =
+  ## Replaces the code as an edit (`text=` would load it as unmodified).
+  check replaceAllCode(ed.code, text)
+
+proc noOverrides(): Table[string, TokenOverride] = initTable[string, TokenOverride]()
+
+proc useScheme(id: string, overrides = noOverrides()) =
+  ide.settings.colorScheme = id
+  ide.settings.tokenOverrides = overrides
+  ide.applyEditorFont()
+
+proc checkScheme(ed: UnitEditor, id: string) =
+  ## The editor shows scheme `id` (one with its own background) exactly.
+  let sc = findScheme(id)
+  check sc.id == id and not sc.useThemeBg
+  check ed.code.hasCustomSyntaxStyles
+  check not ed.code.parentColor
+  check ed.code.color == sc.background
+  for k in EditableTokenKinds:
+    check ed.code.syntaxStyles.table[k] == sc.styles.table[k]
+
+suite "options":
+  test "a project to work in":
+    check ide.newApplication(root / "Proj", "Proj")
+    check ide.project != nil
+
+  test "color schemes on an open editor: Catppuccin Mocha, One Dark, Delphi Classic, Default":
+    let ed = ide.openMain()
+    check ed != nil and not ed.isForm
+    # the defaults: the theme's styles and background
+    check not ed.code.hasCustomSyntaxStyles and ed.code.parentColor
+    for id in ["catppuccin-mocha", "one-dark", "delphi-classic"]:
+      useScheme(id)
+      checkScheme(ed, id)
+    useScheme("default")
+    check not ed.code.hasCustomSyntaxStyles
+    check ed.code.parentColor
+    check ed.code.syntaxStyles.table[tkKeyword] == syntaxStylesFor(currentTheme()).table[tkKeyword]
+
+  test "per-token overrides on top of a scheme and of Default":
+    let ed = ide.openMain()
+    var ov = noOverrides()
+    ov["keyword"] = TokenOverride(color: "#ff8800", hasBold: true, bold: false)
+    ov["comment"] = TokenOverride(hasItalic: true, italic: false)
+    useScheme("one-dark", ov)
+    let base = findScheme("one-dark")
+    let st = ed.code.syntaxStyles
+    check st.table[tkKeyword].color == hex"#ff8800"
+    check fsBold notin st.table[tkKeyword].style       # One Dark's keywords are bold
+    check fsItalic notin st.table[tkComment].style
+    check st.table[tkComment].color == base.styles.table[tkComment].color
+    check st.table[tkString] == base.styles.table[tkString]
+    check ed.code.color == base.background and not ed.code.parentColor
+    # Default with overrides: own styles, but the theme's background
+    useScheme("default", ov)
+    check ed.code.hasCustomSyntaxStyles
+    check ed.code.parentColor
+    check ed.code.syntaxStyles.table[tkKeyword].color == hex"#ff8800"
+    check ed.code.syntaxStyles.table[tkType] == syntaxStylesFor(currentTheme()).table[tkType]
+    # a new editor gets them too
+    check ide.closeAllEditors()
+    let ed2 = ide.openMain()
+    check ed2.code.syntaxStyles.table[tkKeyword].color == hex"#ff8800"
+    useScheme("default")
+    check not ed2.code.hasCustomSyntaxStyles
+
+  test "switching the theme applies the scheme again":
+    let ed = ide.openMain()
+    var ov = noOverrides()
+    ov["number"] = TokenOverride(color: "#123456")
+    useScheme("default", ov)
+    ide.setDark(true)
+    check ed.code.syntaxStyles.table[tkType] == syntaxStylesFor(currentTheme()).table[tkType]
+    check ed.code.syntaxStyles.table[tkNumber].color == hex"#123456"
+    useScheme("nord")
+    ide.setDark(false)
+    checkScheme(ed, "nord")              # a scheme with its own background ignores the theme
+    useScheme("default")
+    check not ed.code.hasCustomSyntaxStyles and ed.code.parentColor
+
+  test "display flags follow the settings":
+    let ed = ide.openMain()
+    check ed.code.showIndentGuides and not ed.code.showWhitespace
+    check ed.code.highlightCurrentLine and ed.code.highlightBrackets
+    check ed.code.folding and ed.code.ensureTrailingNewline
+    ide.settings.editorShowIndentGuides = false
+    ide.settings.editorShowWhitespace = true
+    ide.settings.editorHighlightCurrentLine = false
+    ide.settings.editorHighlightBrackets = false
+    ide.settings.editorCodeFolding = false
+    ide.settings.editorEnsureTrailingNewline = false
+    ide.applyEditorFont()
+    check not ed.code.showIndentGuides and ed.code.showWhitespace
+    check not ed.code.highlightCurrentLine and not ed.code.highlightBrackets
+    check not ed.code.folding and not ed.code.ensureTrailingNewline
+    let d = defaultSettings()
+    ide.settings.editorShowIndentGuides = d.editorShowIndentGuides
+    ide.settings.editorShowWhitespace = d.editorShowWhitespace
+    ide.settings.editorHighlightCurrentLine = d.editorHighlightCurrentLine
+    ide.settings.editorHighlightBrackets = d.editorHighlightBrackets
+    ide.settings.editorCodeFolding = d.editorCodeFolding
+    ide.settings.editorEnsureTrailingNewline = d.editorEnsureTrailingNewline
+    ide.applyEditorFont()
+    check ed.code.showIndentGuides and ed.code.folding
+
+  test "Format Unit formats the code in one undo step":
+    if not hasNimpretty:
+      echo "  (nimpretty not installed: skipped)"
+      skip()
+    else:
+      let ed = ide.openMain()
+      let src = "proc  add( a:int , b : int ):int=\n  a+b\n\necho   add(1,2)\n"
+      typeIn(ed, src)
+      ed.code.caretPos = (3, 6)
+      ide.settings.formatter = "nimpretty"
+      let expected = formatNimSource(src, fkNimpretty, ide.settings.editorTabWidth)
+      check expected.ok and expected.text != src
+      ide.refreshActions()
+      check ide.acts[aFormatUnit].enabled
+      errors.setLen 0
+      check ide.formatActiveUnit()
+      check errors.len == 0
+      check ed.code.text == expected.text
+      check ed.code.caretPos.line <= ed.code.lineCount - 1
+      check ed.code.caretPos.col <= ed.code.lineAt(ed.code.caretPos.line).len
+      check ed.modified
+      # one undo brings the old text back
+      check ed.code.undo()
+      check ed.code.text == src
+      check ed.code.redo()
+      check ed.code.text == expected.text
+      # formatting formatted code changes nothing
+      check ide.formatActiveUnit()
+      check ed.code.text == expected.text
+
+  test "Format Unit with no formatter says so":
+    let ed = ide.openMain()
+    let before = ed.code.text
+    ide.settings.formatter = "none"
+    errors.setLen 0
+    check not ide.formatActiveUnit()
+    check errors.len == 1 and "No formatter" in errors[0]
+    check ed.code.text == before
+    ide.settings.formatter = "nimpretty"
+
+  test "Format Unit refuses [RO] tabs":
+    let ext = root / "outside.nim"
+    let src = "proc  x( ) =  discard\n"
+    writeFile(ext, src)
+    let ro = ide.openExternalFile(ext)
+    check ro != nil and ro.isExternal
+    ide.refreshActions()
+    check not ide.acts[aFormatUnit].enabled
+    errors.setLen 0
+    check not ide.formatActiveUnit()
+    check ro.code.text == src
+    check readFile(ext) == src
+    check ide.closeEditor(ro)
+
+  test "format on save and check on save":
+    let ed = ide.openMain()
+    if hasNimpretty:
+      let src = "proc  add( a:int , b : int ):int=\n  a+b\n\necho   add(1,2)\n"
+      typeIn(ed, src)
+      ide.settings.formatOnSave = true
+      ide.settings.formatter = "nimpretty"
+      check ide.trySave(ed)
+      let expected = formatNimSource(src, fkNimpretty, ide.settings.editorTabWidth).text
+      check readFile(ide.project.mainPath) == expected
+      check ed.code.text == expected and not ed.modified
+    # a formatter that fails never blocks the save
+    ide.settings.formatOnSave = true
+    ide.settings.formatter = "nph"
+    typeIn(ed, ed.code.text & "\n# more\n")
+    if findFormatterExe(fkNph).len == 0:
+      check ide.trySave(ed)
+      check "# more" in readFile(ide.project.mainPath)
+    ide.settings.formatOnSave = false
+    ide.settings.formatter = "nimpretty"
+    # check on save: a modified save asks for a Syntax Check at the next idle
+    check not ide.checkOnSavePending
+    ide.settings.checkOnSave = true
+    typeIn(ed, ed.code.text & "# again\n")
+    check ide.trySave(ed)
+    check ide.checkOnSavePending
+    ide.checkOnSavePending = false
+    check ide.trySave(ed)                   # nothing changed: no check
+    check not ide.checkOnSavePending
+    ide.settings.checkOnSave = false
+    typeIn(ed, ed.code.text & "# off\n")
+    check ide.trySave(ed)
+    check not ide.checkOnSavePending
+    check not ide.runCheckOnSave()
+
+  test "the editorOptions hook updates the settings and the open editors at once":
+    let ed = ide.openMain()
+    var seen: EditorOptions
+    ide.askEditorOptions = proc(o: var EditorOptions): bool =
+      seen = o
+      o.showWhitespace = true
+      o.codeFolding = false
+      o.ensureTrailingNewline = false
+      o.colorScheme = "Dracula"
+      o.tokenOverrides["keyword"] = TokenOverride(color: "#abcdef", hasItalic: true, italic: true)
+      o.tokenOverrides["bogus"] = TokenOverride(color: "#000000")
+      o.autoCompleteDelayMs = 99999
+      o.lspTimeoutMs = 5
+      o.nimPath = "  "
+      o.styleCheck = true
+      o.checkOnSave = true
+      o.formatter = "NPH"
+      o.formatOnSave = true
+      true
+    check ide.editorOptions()
+    # the dialog starts with what the settings have
+    check seen.colorScheme == "default" and seen.formatter == "nimpretty"
+    check seen.showIndentGuides and not seen.showWhitespace and seen.lspEnabled
+    check seen.nimPath == "nim" and seen.fontSize == DefaultFontSize
+    let s = ide.settings
+    check s.editorShowWhitespace and not s.editorCodeFolding and not s.editorEnsureTrailingNewline
+    check s.colorScheme == "dracula"
+    check s.tokenOverrides.len == 1 and s.tokenOverrides["keyword"].color == "#abcdef"
+    check s.autoCompleteDelayMs == MaxAutoCompleteDelayMs and s.lspTimeoutMs == MinLspTimeoutMs
+    check s.nimPath == "nim"
+    check s.styleCheck and s.checkOnSave and s.formatter == "nph" and s.formatOnSave
+    # applied to the open editor at once
+    check ed.code.showWhitespace and not ed.code.folding and not ed.code.ensureTrailingNewline
+    check ed.code.hasCustomSyntaxStyles and not ed.code.parentColor
+    check ed.code.color == findScheme("dracula").background
+    check ed.code.syntaxStyles.table[tkKeyword].color == hex"#abcdef"
+    check fsItalic in ed.code.syntaxStyles.table[tkKeyword].style
+    # and written to settings.json
+    check loadSettings(settingsFile) == ide.settings
+    # cancel changes nothing
+    ide.askEditorOptions = proc(o: var EditorOptions): bool =
+      o.colorScheme = "monokai"
+      false
+    check not ide.editorOptions()
+    check ide.settings.colorScheme == "dracula"
+    # Reset Defaults in the dialog gives a fresh install's options
+    ide.askEditorOptions = proc(o: var EditorOptions): bool =
+      o = defaultEditorOptions()
+      true
+    check ide.editorOptions()
+    var fresh = defaultSettings()
+    let now = ide.settings
+    check now.colorScheme == fresh.colorScheme and now.tokenOverrides.len == 0
+    check now.formatter == fresh.formatter and not now.styleCheck and not now.formatOnSave
+    check now.editorShowIndentGuides and not now.editorShowWhitespace and now.lspEnabled
+    check not ed.code.hasCustomSyntaxStyles and ed.code.parentColor
+
+  test "styleCheck goes into the build options":
+    ide.settings.styleCheck = true
+    let on = ide.currentBuildOptions()
+    check on.styleCheck
+    check "--styleCheck:hint" in compileArgs(ide.project, on)
+    ide.settings.styleCheck = false
+    let off = ide.currentBuildOptions()
+    check not off.styleCheck
+    check "--styleCheck:hint" notin compileArgs(ide.project, off)
+
+  test "the Options dialog: four pages, a live preview, Reset Defaults":
+    var o = ide.currentEditorOptions()
+    o.colorScheme = "one-dark"
+    let d = newOptionsDialog(o)
+    check d.pages.pageCount == 4
+    check d.scheme.items.count == builtinSchemes().len and builtinSchemes().len == 14
+    check d.tokens.items.count == EditableTokenKinds.len
+    check d.preview.readOnly and d.preview.highlighter != nil
+    check d.selectedScheme == "one-dark"
+    check d.preview.color == findScheme("one-dark").background
+    # another scheme: the preview follows at once
+    d.scheme.itemIndex = builtinSchemes().len - 1
+    d.refreshPreview()
+    let last = builtinSchemes()[^1]
+    check d.selectedScheme == last.id
+    check d.preview.syntaxStyles.table[tkKeyword] == last.styles.table[tkKeyword]
+    # a token's color, bold and italic
+    d.tokens.itemIndex = EditableTokenKinds.find(tkString)
+    d.tokenColor.text = "#ff0000"
+    check d.overrides["string"].color == "#ff0000"
+    check d.preview.syntaxStyles.table[tkString].color == hex"#ff0000"
+    d.tokenBold.checked = true
+    check d.overrides["string"].hasBold and d.overrides["string"].bold
+    check fsBold in d.preview.syntaxStyles.table[tkString].style
+    check d.resetToken.enabled
+    d.resetToken.onClick(d.resetToken)
+    check not d.overrides.hasKey("string")
+    check d.preview.syntaxStyles.table[tkString] == last.styles.table[tkString]
+    # what OK gives
+    d.formatter.itemIndex = 1
+    d.styleCheck.checked = true
+    let got = d.collect()
+    check got.colorScheme == last.id and got.formatter == "nph" and got.styleCheck
+    check got.fontSize == o.fontSize and got.tabWidth == o.tabWidth
+    # Reset Defaults
+    d.resetDefaults.onClick(d.resetDefaults)
+    let back = d.collect()
+    check back.colorScheme == "default" and back.formatter == "nimpretty" and not back.styleCheck
+    check back.fontSize == DefaultFontSize and back.lspEnabled and back.nimPath == "nim"
+    check not d.preview.hasCustomSyntaxStyles
+    d.form.free()
+
+  test "cleanup":
+    check ide.closeAllEditors()
+    check errors.len == 0
+
+removeDir root

@@ -13,7 +13,7 @@ import nimvcl/controls/inspector
 import std/[os, tables, strutils]
 import ./[project, builder, ideconfig, actions, palette, projecttree,
           messagespanel, uniteditor, findinfiles, todopanel, codeexplorer,
-          projlock, osshell]
+          projlock, osshell, colorschemes]
 from ./lspproto import LspDiag
 from ./messages import Message
 
@@ -52,10 +52,36 @@ type
     width*, height*: int
 
   EditorOptions* = object
-    ## The Tools > Editor Options dialog (what `Settings` keeps for the editors).
+    ## The Tools > Options dialog (what `Settings` keeps for the editors, the
+    ## syntax colors, code insight and the toolchain). The fields after
+    ## `lineNumbers` default to the defaults of `Settings`, so an object made
+    ## with only the first five fields leaves the rest as a fresh install has them.
     fontFamily*: string        ## "" = the theme's monospace font
     fontSize*, tabWidth*: int
     insertSpaces*, lineNumbers*: bool
+    # editor
+    showIndentGuides*: bool = true
+    showWhitespace*: bool = false
+    highlightCurrentLine*: bool = true
+    highlightBrackets*: bool = true
+    codeFolding*: bool = true
+    ensureTrailingNewline*: bool = true
+    # syntax colors
+    colorScheme*: string = DefaultColorScheme
+    tokenOverrides*: Table[string, TokenOverride]
+    # code insight and the language server
+    autoComplete*: bool = true
+    autoCompleteDelayMs*: int = DefaultAutoCompleteDelayMs
+    autoCompleteMinChars*: int = DefaultAutoCompleteMinChars
+    lspEnabled*: bool = true
+    lspPath*: string = ""
+    lspTimeoutMs*: int = DefaultLspTimeoutMs
+    # toolchain and lint
+    nimPath*: string = "nim"
+    styleCheck*: bool = false
+    checkOnSave*: bool = false
+    formatter*: string = DefaultFormatter
+    formatOnSave*: bool = false
 
   WatchedState* = tuple[msgs, units: int, state: BuildState, prop: string]
 
@@ -92,6 +118,7 @@ type
     palIcons*: ImageList
     palIndex*: Table[string, int]
     menu*: MainMenu
+    designerMenu*: PopupMenu
     recentMenu*: MenuItem
     settingsFailed: bool       ## the last write of the settings file failed (said once)
     palette*: ComponentPalette
@@ -101,7 +128,7 @@ type
     onCodeEdit*: proc(ed: UnitEditor)    ## hook for auto-popup code completion
     onCancelAutoComplete*: proc()        ## cancels pending auto-completion on tab switch
     site*: DockSite
-    pnlTree*, pnlInspector*, pnlProject*, pnlMessages*, pnlEditors*, pnlTodo*, pnlExplorer*: DockPanel
+    pnlTree*, pnlInspector*, pnlProject*, pnlMessages*, pnlEditors*, pnlTodo*, pnlExplorer*, pnlPalette*: DockPanel
     objTree*: TreeView
     inspector*: ObjectInspector
     projectTree*: ProjectTree
@@ -140,6 +167,7 @@ type
     lastBuildInfo*: string
     buildCount*: int
     lsp*: LspIdeState           ## the language server's documents and diagnostics (`lspcmds`)
+    checkOnSavePending*: bool   ## a save asked for Syntax Check (`checkOnSave`; run at the next idle)
     # modal dialogs (replaced by tests)
     askSave*: proc(unitName: string): SaveChoice
     askOverwrite*: proc(text: string): bool
@@ -236,13 +264,43 @@ proc editorFont*(ide: IdeForm): FontSpec =
   if ide.settings.editorFontFamily.len > 0: result.family = ide.settings.editorFontFamily
   result.size = ide.settings.editorFontSize.float32
 
+proc defaultEditorOptions*(): EditorOptions =
+  ## What a fresh install has (the Options dialog's Reset Defaults).
+  EditorOptions(fontFamily: "", fontSize: DefaultFontSize, tabWidth: DefaultTabWidth,
+                insertSpaces: true, lineNumbers: true)
+
+proc applySyntaxColors*(code: CodeEdit, schemeId: string,
+                        overrides: Table[string, TokenOverride]) =
+  ## The color scheme `schemeId` (with `overrides`) for one code view; "default"
+  ## without overrides follows the theme (no own styles, the theme's background).
+  let r = resolveScheme(schemeId, currentTheme(), overrides)
+  if r.useThemeBg and overrides.len == 0:
+    code.clearSyntaxStyles()
+    code.parentColor = true
+  else:
+    code.setSyntaxStyles(r.styles)
+    if r.useThemeBg:
+      code.parentColor = true
+    else:
+      code.color = r.bg
+      code.parentColor = false
+
 proc applyEditorOptions*(ide: IdeForm, ed: UnitEditor) =
-  ## The font, tab width, tab key and gutter of the settings for one code editor.
+  ## The font, tab width, tab key, gutter, display flags and syntax colors of
+  ## the settings for one code editor.
   let s = ide.settings
-  ed.code.font = ide.editorFont
-  ed.code.tabWidth = s.editorTabWidth
-  ed.code.insertSpaces = s.editorInsertSpaces
-  ed.code.showLineNumbers = s.editorLineNumbers
+  let code = ed.code
+  code.font = ide.editorFont
+  code.tabWidth = s.editorTabWidth
+  code.insertSpaces = s.editorInsertSpaces
+  code.showLineNumbers = s.editorLineNumbers
+  code.showIndentGuides = s.editorShowIndentGuides
+  code.showWhitespace = s.editorShowWhitespace
+  code.highlightCurrentLine = s.editorHighlightCurrentLine
+  code.highlightBrackets = s.editorHighlightBrackets
+  code.folding = s.editorCodeFolding
+  code.ensureTrailingNewline = s.editorEnsureTrailingNewline
+  applySyntaxColors(code, s.colorScheme, s.tokenOverrides)
 
 proc applyEditorFont*(ide: IdeForm) =
   ## Applies the editor settings to every open editor and to the program Output.

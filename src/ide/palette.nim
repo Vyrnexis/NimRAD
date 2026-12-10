@@ -1,18 +1,19 @@
-## The component palette: a tabbed strip (Standard, Additional, Views, System)
-## with one tool button per component class, like Delphi's.
+## The Tool Palette: a vertical, searchable category tree (Standard, Additional,
+## Views, System) with one node per component class, like the Tool Palette of
+## RAD Studio. It sits in a dock panel (`root`: the filter edit and the tree).
 ##
 ## A click on a class selects it (`onPick(className)`: the main form calls the
-## active unit editor's `beginCreate`); a click on the arrow or on the selected
-## class again, or `reset`, goes back to the pointer (`onCancel`). Only classes
-## that the property registry knows are offered.
+## active unit editor's `beginCreate`); a click on the selected class again,
+## Esc in the tree, or `reset`, goes back to the pointer (`onCancel`). Only
+## classes that the property registry knows are offered.
 ##
-## A filter edit above the tabs searches every tab at once: while it holds
-## text a flat "Search results" group replaces the tabs (the tabs and the
-## selected one stay as they were and come back when the filter is cleared).
-## Down / Up move the highlight, Enter calls `onDrop(className)`, Esc clears
-## the filter and calls `onLeave`.
+## The filter edit above the tree searches every category at once: while it
+## holds text only the matching classes are shown (under their expanded
+## category) and the first one is highlighted. Down / Up move the highlight,
+## Enter calls `onDrop(className)` (`onPick` without one), Esc clears the
+## filter, which brings the whole tree back, and calls `onLeave`.
 
-import std/[tables, strutils, sequtils]
+import std/[tables, strutils]
 import nimvcl
 import nimvcl/dsl/[props, props_std]
 import ./icons
@@ -21,19 +22,18 @@ type
   PaletteTab* = tuple[name: string, classes: seq[string]]
 
   ComponentPalette* = ref object
-    holder*: Panel                       ## the filter edit and the tabs / results
+    root*: Panel                         ## the filter edit and the tree: the dock panel's content
     filter*: Edit
-    root*: PageControl                   ## the tabs
-    results*: Panel                      ## "Search results", shown instead of the tabs
-    onDrop*: proc(className: string)     ## Enter on the highlighted result
+    tree*: TreeView
+    onDrop*: proc(className: string)     ## Enter in the filter on the highlighted class
     onLeave*: proc()                     ## Esc: the filter was cleared, focus goes back
-    highlighted*: string                 ## the result Enter acts on
+    highlighted*: string                 ## the class Enter acts on
     onPick*: proc(className: string)
     onCancel*: proc()
     picked*: string                      ## the selected class, "" for the pointer
-    buttons: seq[(string, ToolButton)]   ## ("" for the pointers)
-    found: seq[(string, ToolButton)]     ## the buttons of the results group
-    resBar: ToolBar
+    nodes: seq[(string, TreeNode)]       ## the class nodes now in the tree, in tab order
+    iconIndex: Table[string, int]
+    building: bool                       ## the tree is being rebuilt: its events are ignored
 
 const paletteTabs*: array[4, PaletteTab] = [
   ("Standard", @["Label", "Edit", "Memo", "Button", "CheckBox", "RadioButton",
@@ -79,78 +79,102 @@ proc keywordsOf*(className: string): string =
 proc known*(className: string): bool = classByName(className) != nil
 
 proc classes*(p: ComponentPalette): seq[string] =
-  ## Every class that has a button (the pointers excluded).
-  for (n, b) in p.buttons:
-    if n.len > 0: result.add n
+  ## Every class the palette offers, in tab order.
+  for tab in paletteTabs:
+    for cls in tab.classes:
+      if cls.known: result.add cls
 
-const filterHeight* = 24'f32          ## the filter edit above the tabs
+const filterHeight* = 24'f32          ## the filter edit above the tree
 
-proc sync(p: ComponentPalette) =
-  for (n, b) in p.buttons:
-    b.down = n == p.picked
-  for (n, b) in p.found:
-    b.down = n == p.picked or n == p.highlighted
-
-func filtering*(p: ComponentPalette): bool = p.results != nil and p.results.visible
+func filtering*(p: ComponentPalette): bool = p.filter.text.strip.len > 0
 
 proc matches*(p: ComponentPalette): seq[string] =
-  ## The classes the filter shows, in tab order.
-  for (n, b) in p.found:
-    if b.visible: result.add n
+  ## The classes the tree shows now (all of them without a filter), in tab order.
+  for (n, node) in p.nodes: result.add n
+
+proc nodeOf(p: ComponentPalette, className: string): TreeNode =
+  for (n, node) in p.nodes:
+    if n == className: return node
+
+proc highlight(p: ComponentPalette, className: string) =
+  ## Moves the highlight (the tree's selection) to `className`.
+  p.highlighted = className
+  let node = p.nodeOf(className)
+  if node != nil and p.tree.selected != node:
+    p.tree.selected = node
+    discard p.tree.ensureVisible(node)
 
 proc reset*(p: ComponentPalette) =
   ## Back to the pointer (does not call `onCancel`).
+  if p.picked.len == 0: return
   p.picked = ""
-  p.sync()
+  if not p.filtering:
+    p.highlighted = ""
+    p.tree.clearSelection()
 
 proc pick*(p: ComponentPalette, className: string) =
-  ## What a click on the button of `className` does ("" = the pointer).
+  ## What a click on `className` does ("" = the pointer).
   if className.len == 0 or className == p.picked:
     let wasPicking = p.picked.len > 0
     p.reset()
     if wasPicking and p.onCancel != nil: p.onCancel()
   elif className.known:
     p.picked = className
-    p.sync()
+    p.highlight(className)
     if p.onPick != nil: p.onPick(className)
 
 proc buttonRect*(p: ComponentPalette, className: string): RectF =
-  ## Where the button is, in form coordinates (tests and screenshots).
-  for (n, b) in (if p.filtering: p.found else: p.buttons):
-    if n == className and b.visible:
-      let o = b.clientToForm(pointF(0, 0))
-      return rectF(o.x, o.y, b.width, b.height)
+  ## Where the class's row is, in form coordinates (tests and screenshots);
+  ## empty when the filter hides it.
+  let node = p.nodeOf(className)
+  if node == nil: return
+  discard p.tree.ensureVisible(node)
+  let r = p.tree.nodeRect(node)
+  let l = p.tree.labelRect(node)
+  let o = p.tree.clientToForm(pointF(l.x, r.y))
+  rectF(o.x, o.y, l.w, r.h)
 
-proc highlight(p: ComponentPalette, className: string) =
-  p.highlighted = className
-  p.sync()
+proc rebuild(p: ComponentPalette) =
+  ## Fills the tree with the categories and the classes that fit the filter.
+  let q = p.filter.text.strip.toLowerAscii
+  p.building = true
+  p.tree.beginUpdate()
+  p.tree.items.clear()
+  p.nodes.setLen 0
+  for tab in paletteTabs:
+    var cat: TreeNode = nil
+    for cls in tab.classes:
+      if not cls.known: continue
+      if q.len > 0 and q notin cls.toLowerAscii and q notin cls.keywordsOf: continue
+      if cat == nil:
+        cat = p.tree.items.addChild(nil, tab.name)
+        cat.tag = 1                                  # a category, not a class
+      let leaf = cat.addChild(cls)
+      leaf.imageIndex = p.iconIndex.iconOf(cls)
+      leaf.selectedIndex = leaf.imageIndex
+      p.nodes.add (cls, leaf)
+    if cat != nil: cat.expanded = true
+  p.tree.endUpdate()
+  p.building = false
 
 proc applyFilter*(p: ComponentPalette) =
   ## Shows the classes that contain the filter text (case-insensitive, in the
-  ## class name or its search words, see `classKeywords`), or the tabs again when the text is empty.
-  let q = p.filter.text.strip.toLowerAscii
-  if q.len == 0:
-    p.results.visible = false
-    p.root.visible = true
+  ## class name or its search words, see `classKeywords`), or the whole tree
+  ## again when the text is empty.
+  let before = p.highlighted
+  p.rebuild()
+  let m = p.matches
+  if p.filtering:
+    p.highlight(if before in m: before elif m.len > 0: m[0] else: "")
+  else:
     p.highlighted = ""
-    p.sync()
-    return
-  var first = ""
-  for (n, b) in p.found:
-    let hit = q in n.toLowerAscii or q in n.keywordsOf
-    b.visible = hit
-    if hit and first.len == 0: first = n
-  p.root.visible = false
-  p.results.visible = true
-  p.highlight(if p.highlighted.len > 0 and
-                  p.found.anyIt(it[0] == p.highlighted and it[1].visible): p.highlighted
-              else: first)
+    if p.picked.len > 0: p.highlight(p.picked)
 
 proc moveHighlight*(p: ComponentPalette, delta: int) =
   let m = p.matches
   if m.len == 0: return
   var i = m.find(p.highlighted)
-  i = if i < 0: 0 else: (i + delta + m.len) mod m.len
+  i = if i < 0: (if delta > 0: 0 else: m.len - 1) else: (i + delta + m.len) mod m.len
   p.highlight(m[i])
 
 proc clearFilter*(p: ComponentPalette) =
@@ -161,78 +185,56 @@ proc focusFilter*(p: ComponentPalette) =
   p.filter.setFocus()
   p.filter.selectAll()
 
-proc pickHandler(p: ComponentPalette, className: string): proc(sender: Control) =
-  ## A separate proc so that every button captures its own class name.
-  result = proc(sender: Control) = p.pick(className)
+proc classAt(p: ComponentPalette, node: TreeNode): string =
+  ## The class of a node ("" for a category or nil).
+  if node != nil and node.tag == 0: node.text else: ""
 
 proc newComponentPalette*(parent: Container, ide: ImageList, paletteImages: ImageList,
                           index: Table[string, int]): ComponentPalette =
-  ## `ide` supplies the pointer icon (`icPointer` of `makeIdeIcons`), the
-  ## class icons come from `makePaletteIcons`.
-  result = ComponentPalette()
+  ## `ide` is kept for the call's compatibility (the pointer is a key, no longer
+  ## a button); the class icons come from `makePaletteIcons`.
+  result = ComponentPalette(iconIndex: index)
   let p = result
-  p.holder = newPanel(parent)
-  p.holder.align = alClient
-  p.holder.borderStyle = pbNone
-  p.filter = newEdit(p.holder)
+  p.root = newPanel(parent)
+  p.root.borderStyle = pbNone
+  p.filter = newEdit(p.root)
   p.filter.align = alTop
   p.filter.height = filterHeight
-  p.filter.placeholder = "Search components"
-  p.root = newPageControl(p.holder)
-  p.root.align = alClient
-  p.results = newPanel(p.holder)
-  p.results.align = alClient
-  p.results.borderStyle = pbNone
-  p.results.visible = false
-  let cap = newLabel(p.results, "Search results")
-  cap.align = alLeft
-  cap.width = 96
-  p.resBar = newToolBar(p.results)
-  p.resBar.align = alClient
-  p.resBar.images = paletteImages
-  for tab in paletteTabs:
-    let sheet = newTabSheet(p.root, tab.name)
-    let bar = newToolBar(sheet)
-    bar.images = paletteImages
-    # the pointer first, as a button of the same list (its icon is the
-    # last one of the palette list: see below)
-    let ptr0 = newToolButton(bar, "", tbsCheck)
-    ptr0.hint = "Pointer"
-    ptr0.glyph = proc(c: Canvas, r: RectF, color: Color) =
-      let s = min(r.w, r.h) * 0.8
-      let x = r.x + (r.w - s) / 2
-      let y = r.y + (r.h - s) / 2
-      c.drawImage(ide.image(icPointer), rectF(x, y, s, s))
-    ptr0.down = true
-    ptr0.onClick = proc(sender: Control) = p.pick("")
-    p.buttons.add ("", ptr0)
-    newToolButton(bar, kind = tbsSeparator)
-    for cls in tab.classes:
-      if not cls.known: continue
-      let b = newToolButton(bar, cls, tbsCheck)
-      b.imageIndex = index.iconOf(cls)
-      b.showCaption = b.imageIndex < 0       # no icon: the name instead of a blank button
-      b.hint = cls
-      b.onClick = pickHandler(p, cls)
-      p.buttons.add (cls, b)
-
-  # the results group: one button per class, shown or hidden by the filter
-  for cls in p.classes:
-    let b = newToolButton(p.resBar, cls, tbsCheck)
-    b.imageIndex = index.iconOf(cls)
-    b.showCaption = b.imageIndex < 0
-    b.hint = cls
-    b.visible = false
-    b.onClick = pickHandler(p, cls)
-    p.found.add (cls, b)
+  p.filter.placeholder = "Filter components..."
+  p.tree = newTreeView(p.root)
+  p.tree.align = alClient
+  p.tree.readOnly = true
+  p.tree.images = paletteImages
+  p.tree.showLines = false
+  p.rebuild()
+  p.tree.onChange = proc(sender: Control, node: TreeNode) =
+    let cls = p.classAt(node)
+    if not p.building and cls.len > 0: p.highlighted = cls
+  p.tree.onMouseDown = proc(sender: Control, button: MouseButton, shift: ShiftState,
+                            x, y: float32) =
+    if button != mbLeft or ssDouble in shift: return    # the first click of a double click picked
+    let (node, part) = p.tree.hitTestAt(pointF(x, y))
+    let cls = p.classAt(node)
+    if cls.len > 0 and part in {thIcon, thLabel}: p.pick(cls)
+  p.tree.onKeyDown = proc(sender: Control, key: var Key, shift: ShiftState) =
+    if shift != {}: return
+    if key == keyEnter:
+      let cls = p.classAt(p.tree.selected)
+      if cls.len == 0: return
+      p.pick(cls)
+    elif key == keyEscape:
+      p.pick("")
+    else: return
+    key = Key(0)
   p.filter.onChange = proc(sender: Control) = p.applyFilter()
   p.filter.onKeyDown = proc(sender: Control, key: var Key, shift: ShiftState) =
     if shift != {}: return
-    if key == keyDown and p.filtering: p.moveHighlight(1)
-    elif key == keyUp and p.filtering: p.moveHighlight(-1)
+    if key == keyDown: p.moveHighlight(1)
+    elif key == keyUp: p.moveHighlight(-1)
     elif key == keyEnter:
-      if p.filtering and p.highlighted.len > 0 and p.onDrop != nil:
-        p.onDrop(p.highlighted)
+      if p.highlighted.len > 0:
+        if p.onDrop != nil: p.onDrop(p.highlighted)
+        elif p.onPick != nil: p.pick(p.highlighted)
     elif key == keyEscape:
       p.clearFilter()
       if p.onLeave != nil: p.onLeave()

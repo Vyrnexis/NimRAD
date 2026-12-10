@@ -12,6 +12,7 @@ import nimvcl
 import std/[os, strutils, times]
 import ./[nimvclpath, project, builder, messages, ideconfig, icons,
           messagespanel, uniteditor, ideform, ideeditors, quickfixes]
+from ./lspclient import lspReady
 
 proc buildOptions(ide: IdeForm): BuildOptions =
   result = defaultBuildOptions()
@@ -19,6 +20,11 @@ proc buildOptions(ide: IdeForm): BuildOptions =
   result.hints = ide.settings.showHints
   result.force = ide.buildForce
   result.check = ide.buildPhase == bpChecking
+  result.styleCheck = ide.settings.styleCheck
+
+proc currentBuildOptions*(ide: IdeForm): BuildOptions =
+  ## What the next compile passes to the compiler (for tests and the UI).
+  ide.buildOptions
 
 proc countLines(ide: IdeForm): int =
   if ide.project == nil: return 0
@@ -73,11 +79,12 @@ proc startProgram(ide: IdeForm) =
     ide.fail "Cannot start " & p.exePath
   ide.refreshActions()
 proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
-                force = false): bool =
-  ## Saves everything and starts the compiler; `phase` is where the controller
-  ## goes when it started.
+                force = false, saveFirst = true): bool =
+  ## Saves everything (unless `saveFirst` is false) and starts the compiler;
+  ## `phase` is where the controller goes when it started.
   if ide.project == nil or ide.busy: return false
-  if not ide.saveAll(): return false
+  if saveFirst and not ide.saveAll(): return false
+  ide.checkOnSavePending = false       # this build reports on the saved files already
   ide.messages.clear()
   ide.clearErrorMarkers()
   ide.messages.showMessages()
@@ -135,6 +142,15 @@ proc syntaxCheck*(ide: IdeForm): bool =
   ## Project > Syntax Check: `nim check` on the program file; the messages
   ## come like those of a compile, no program is made and nothing is recorded.
   ide.startBuild(bpChecking)
+
+proc runCheckOnSave*(ide: IdeForm): bool {.discardable.} =
+  ## The idle hook of `checkOnSave`: a save asked for a Syntax Check
+  ## (`IdeForm.checkOnSavePending`); it runs when nothing else is building and
+  ## the language server (which checks as you type) is not running.
+  if not ide.checkOnSavePending: return false
+  ide.checkOnSavePending = false
+  if not ide.settings.checkOnSave or lspReady() or ide.busy or ide.project == nil: return false
+  ide.startBuild(bpChecking, saveFirst = false)
 
 proc run*(ide: IdeForm): bool =
   ## Run > Run: builds, then starts the program. A program the last build made

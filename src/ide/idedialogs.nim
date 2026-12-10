@@ -1,9 +1,9 @@
 ## The real dialogs behind the hooks of `IdeForm` (`askSave`, `showError`,
 ## `askText`, `pickFile`, `pickItem`); tests replace the hooks.
 
-import std/[os, sequtils, strutils]
+import std/[os, sequtils, strutils, tables]
 import nimvcl
-import ./[project, ideform, findinfiles]
+import ./[project, ideform, findinfiles, ideconfig, colorschemes]
 
 proc askSaveDefault*(unitName: string): SaveChoice =
   let d = newForm(nil, 440, 150)
@@ -174,44 +174,300 @@ proc askOrderDefault*(title: string, items: seq[string]): seq[int] =
   withModal(d):
     if dlgResult == mrOk: result = order
 
-proc askEditorOptionsDefault*(o: var EditorOptions): bool =
-  let d = newForm(nil, 440, 290)
-  d.caption = "Editor Options"
-  d.borderStyle = bsSingle
-  d.position = poScreenCenter
-  newLabel(d, "Font:", 20, 24, 100)
-  let family = newComboBox(d, csDropDown, 130, 20, 290)
-  family.items.add "(default monospace)"
+const OptionsPreviewCode* = """## The color preview: a doc comment
+import std/strutils
+
+type
+  Shape* = object      # a plain comment
+    name: string
+    sides: int
+
+const Greeting = "Hello"
+proc describe*(s: Shape): string {.inline.} =
+  if s.sides > 2 and s.name.len != 0:
+    result = Greeting & ", " & s.name & '!' & $(s.sides * 0x10)
+  else:
+    result = "nothing"
+"""
+
+type
+  OptionsDialog* = ref object
+    ## The Tools > Options dialog, built but not shown (`newOptionsDialog`);
+    ## `askEditorOptionsDefault` shows it. Tests drive the controls directly.
+    form*: Form
+    pages*: PageControl
+    # editor
+    family*: ComboBox
+    fontSize*, tabWidth*: SpinEdit
+    insertSpaces*, lineNumbers*, indentGuides*, whitespace*, currentLine*,
+      brackets*, folding*, trailingNewline*: CheckBox
+    # syntax colors
+    scheme*: ComboBox
+    tokens*: ListBox
+    tokenColor*: Edit
+    swatch*: Panel
+    tokenBold*, tokenItalic*: CheckBox
+    resetToken*: Button
+    preview*: CodeEdit
+    schemeIds*: seq[string]
+    overrides*: Table[string, TokenOverride]
+    # code insight and the language server
+    autoComplete*: CheckBox
+    acDelay*, acMinChars*: SpinEdit
+    lspEnabled*: CheckBox
+    lspPath*: Edit
+    lspTimeout*: SpinEdit
+    # toolchain and lint
+    nimPath*: Edit
+    styleCheck*, checkOnSave*, formatOnSave*: CheckBox
+    formatter*: ComboBox
+    resetDefaults*: Button
+    loading: bool               ## controls are being filled by code (no events)
+
+const FormatterChoices = ["nimpretty", "nph", "none"]
+
+proc selectedToken*(d: OptionsDialog): TokenKind =
+  let i = clamp(d.tokens.itemIndex, 0, EditableTokenKinds.high)
+  EditableTokenKinds[i]
+
+proc selectedScheme*(d: OptionsDialog): string =
+  let i = d.scheme.itemIndex
+  if i >= 0 and i < d.schemeIds.len: d.schemeIds[i] else: DefaultColorScheme
+
+proc showToken(d: OptionsDialog, syncColorField = true) =
+  ## The color, bold and italic of the selected token as the scheme (with the
+  ## overrides) has them.
+  let k = d.selectedToken
+  let r = resolveScheme(d.selectedScheme, currentTheme(), d.overrides)
+  let st = r.styles.table[k]
+  d.loading = true
+  if syncColorField:
+    d.tokenColor.text = formatHexColor(st.color)
+  d.swatch.color = st.color
+  d.tokenBold.checked = fsBold in st.style
+  d.tokenItalic.checked = fsItalic in st.style
+  d.resetToken.enabled = d.overrides.hasKey(tokenKey(k))
+  d.loading = false
+
+proc refreshPreview*(d: OptionsDialog, syncColorField = true) =
+  ## The preview and the token fields follow the scheme and the overrides.
+  applySyntaxColors(d.preview, d.selectedScheme, d.overrides)
+  d.showToken(syncColorField)
+
+proc setOverride(d: OptionsDialog, change: proc(o: var TokenOverride),
+                 syncColorField = true) =
+  let key = tokenKey(d.selectedToken)
+  var o = d.overrides.getOrDefault(key)
+  change(o)
+  d.overrides[key] = o
+  d.overrides = cleanTokenOverrides(d.overrides)
+  d.refreshPreview(syncColorField)
+
+proc load*(d: OptionsDialog, o: EditorOptions) =
+  ## Fills every control from `o`.
+  d.loading = true
+  d.family.text = if o.fontFamily.len > 0: o.fontFamily else: d.family.items[0]
+  d.fontSize.value = o.fontSize
+  d.tabWidth.value = o.tabWidth
+  d.insertSpaces.checked = o.insertSpaces
+  d.lineNumbers.checked = o.lineNumbers
+  d.indentGuides.checked = o.showIndentGuides
+  d.whitespace.checked = o.showWhitespace
+  d.currentLine.checked = o.highlightCurrentLine
+  d.brackets.checked = o.highlightBrackets
+  d.folding.checked = o.codeFolding
+  d.trailingNewline.checked = o.ensureTrailingNewline
+  d.scheme.itemIndex = max(d.schemeIds.find(normalizeColorScheme(o.colorScheme)), 0)
+  d.overrides = cleanTokenOverrides(o.tokenOverrides)
+  d.autoComplete.checked = o.autoComplete
+  d.acDelay.value = o.autoCompleteDelayMs
+  d.acMinChars.value = o.autoCompleteMinChars
+  d.lspEnabled.checked = o.lspEnabled
+  d.lspPath.text = o.lspPath
+  d.lspTimeout.value = o.lspTimeoutMs
+  d.nimPath.text = o.nimPath
+  d.styleCheck.checked = o.styleCheck
+  d.checkOnSave.checked = o.checkOnSave
+  d.formatter.itemIndex = max(FormatterChoices.find(normalizeFormatter(o.formatter)), 0)
+  d.formatOnSave.checked = o.formatOnSave
+  d.loading = false
+  d.refreshPreview()
+
+proc collect*(d: OptionsDialog): EditorOptions =
+  ## The values of the controls.
+  let t = d.family.text.strip
+  result.fontFamily = if t == d.family.items[0] or t.len == 0: "" else: t
+  result.fontSize = d.fontSize.value
+  result.tabWidth = d.tabWidth.value
+  result.insertSpaces = d.insertSpaces.checked
+  result.lineNumbers = d.lineNumbers.checked
+  result.showIndentGuides = d.indentGuides.checked
+  result.showWhitespace = d.whitespace.checked
+  result.highlightCurrentLine = d.currentLine.checked
+  result.highlightBrackets = d.brackets.checked
+  result.codeFolding = d.folding.checked
+  result.ensureTrailingNewline = d.trailingNewline.checked
+  result.colorScheme = d.selectedScheme
+  result.tokenOverrides = cleanTokenOverrides(d.overrides)
+  result.autoComplete = d.autoComplete.checked
+  result.autoCompleteDelayMs = d.acDelay.value
+  result.autoCompleteMinChars = d.acMinChars.value
+  result.lspEnabled = d.lspEnabled.checked
+  result.lspPath = d.lspPath.text.strip
+  result.lspTimeoutMs = d.lspTimeout.value
+  result.nimPath = d.nimPath.text.strip
+  result.styleCheck = d.styleCheck.checked
+  result.checkOnSave = d.checkOnSave.checked
+  let fi = clamp(d.formatter.itemIndex, 0, FormatterChoices.high)
+  result.formatter = FormatterChoices[fi]
+  result.formatOnSave = d.formatOnSave.checked
+
+proc spin(parent: Container, value, lo, hi: int, left, top: float32, width = 96'f32): SpinEdit =
+  result = newSpinEdit(parent, value, left, top, width, 24)
+  result.minValue = lo
+  result.maxValue = hi
+
+proc newOptionsDialog*(o: EditorOptions): OptionsDialog =
+  ## Builds the Options dialog (640 x 480, four pages) with the values of `o`.
+  let d = OptionsDialog()
+  let f = newForm(nil, 640, 480)
+  d.form = f
+  f.caption = "Options"
+  f.borderStyle = bsSingle
+  f.position = poScreenCenter
+  let pc = newPageControl(f, 12, 12, 616, 404)
+  d.pages = pc
+
+  # ---------------------------------------------------------------- Editor
+  let ed = newTabSheet(pc, "Editor")
+  newLabel(ed, "Font:", 16, 20, 120)
+  d.family = newComboBox(ed, csDropDown, 150, 16, 300)
+  d.family.items.add "(default monospace)"
   var seen: seq[string]
-  for f in systemFontFamilies() & registeredFontFamilies():
-    if f notin seen:
-      seen.add f
-      family.items.add f
-  family.text = if o.fontFamily.len > 0: o.fontFamily else: family.items[0]
-  newLabel(d, "Font size (6 - 40):", 20, 66, 110)
-  let size = newSpinEdit(d, o.fontSize, 130, 62, 84, 24)
-  size.minValue = 6
-  size.maxValue = 40
-  newLabel(d, "Tab width (1 - 16):", 20, 106, 110)
-  let tab = newSpinEdit(d, o.tabWidth, 130, 102, 84, 24)
-  tab.minValue = 1
-  tab.maxValue = 16
-  let spaces = newCheckBox(d, "Insert spaces for Tab", o.insertSpaces, 20, 144, 380)
-  let nums = newCheckBox(d, "Show line numbers", o.lineNumbers, 20, 176, 380)
-  let ok = newButton(d, "OK", 244, 230, 84, 32)
+  for fam in systemFontFamilies() & registeredFontFamilies():
+    if fam notin seen:
+      seen.add fam
+      d.family.items.add fam
+  newLabel(ed, "Font size (6 - 40):", 16, 60, 130)
+  d.fontSize = spin(ed, o.fontSize, 6, 40, 150, 56)
+  newLabel(ed, "Tab width (1 - 16):", 16, 98, 130)
+  d.tabWidth = spin(ed, o.tabWidth, 1, 16, 150, 94)
+  let box = newGroupBox(ed, "Display", 16, 136, 580, 160)
+  d.insertSpaces = newCheckBox(box, "Insert spaces for Tab", false, 12, 8, 270)
+  d.lineNumbers = newCheckBox(box, "Show line numbers", false, 12, 38, 270)
+  d.indentGuides = newCheckBox(box, "Show indent guides", false, 12, 68, 270)
+  d.whitespace = newCheckBox(box, "Show whitespace", false, 12, 98, 270)
+  d.currentLine = newCheckBox(box, "Highlight the current line", false, 296, 8, 270)
+  d.brackets = newCheckBox(box, "Highlight matching brackets", false, 296, 38, 270)
+  d.folding = newCheckBox(box, "Code folding", false, 296, 68, 270)
+  d.trailingNewline = newCheckBox(box, "End files with a line break on save", false, 296, 98, 270)
+
+  # --------------------------------------------------------- Syntax Colors
+  let sc = newTabSheet(pc, "Syntax Colors")
+  newLabel(sc, "Color scheme:", 16, 18, 110)
+  d.scheme = newComboBox(sc, csDropDownList, 130, 14, 260)
+  for s in builtinSchemes():
+    d.schemeIds.add s.id
+    d.scheme.items.add s.name
+  d.tokens = newListBox(sc, 16, 50, 180, 140)
+  for k in EditableTokenKinds: d.tokens.items.add tokenDisplayName(k)
+  d.tokens.itemIndex = 0
+  newLabel(sc, "Color:", 212, 54, 60)
+  d.tokenColor = newEdit(sc, "", 272, 50, 110)
+  d.swatch = newPanel(sc, "", 390, 50, 28, 24)
+  d.tokenBold = newCheckBox(sc, "Bold", false, 212, 86, 90)
+  d.tokenItalic = newCheckBox(sc, "Italic", false, 308, 86, 90)
+  d.resetToken = newButton(sc, "Reset &Token", 212, 120, 120, 30)
+  let note = newLabel(sc, "Changes apply on top of the scheme; Reset Token goes back to it.",
+                      212, 160, 380)
+  note.muted = true
+  d.preview = newCodeEdit(sc, OptionsPreviewCode, 16, 200, 580, 158)
+  d.preview.highlighter = newNimHighlighter()
+  d.preview.readOnly = true
+
+  # ------------------------------------------------- Code Insight & LSP
+  let ci = newTabSheet(pc, "Code Insight & LSP")
+  d.autoComplete = newCheckBox(ci, "Open the completion list automatically while typing",
+                               false, 16, 16, 560)
+  newLabel(ci, "Delay (ms, 0 - 2000):", 36, 54, 200)
+  d.acDelay = spin(ci, o.autoCompleteDelayMs, MinAutoCompleteDelayMs, MaxAutoCompleteDelayMs, 250, 50)
+  newLabel(ci, "Characters typed first (1 - 8):", 36, 92, 200)
+  d.acMinChars = spin(ci, o.autoCompleteMinChars, MinAutoCompleteMinChars, MaxAutoCompleteMinChars, 250, 88)
+  let lsp = newGroupBox(ci, "Language server", 16, 134, 580, 160)
+  d.lspEnabled = newCheckBox(lsp, "Use nimlangserver (diagnostics, hover, Go to Definition)",
+                             false, 12, 8, 550)
+  newLabel(lsp, "Path:", 12, 46, 100)
+  d.lspPath = newEdit(lsp, "", 120, 42, 440)
+  let lspNote = newLabel(lsp, "Empty: nimlangserver is looked for in PATH and ~/.nimble/bin.",
+                         120, 72, 440)
+  lspNote.muted = true
+  newLabel(lsp, "Timeout (ms):", 12, 104, 100)
+  d.lspTimeout = spin(lsp, o.lspTimeoutMs, MinLspTimeoutMs, MaxLspTimeoutMs, 120, 100, 110)
+
+  # ------------------------------------------------- Toolchain & Lint
+  let tc = newTabSheet(pc, "Toolchain & Lint")
+  newLabel(tc, "Nim compiler:", 16, 20, 120)
+  d.nimPath = newEdit(tc, "", 140, 16, 456)
+  let nimNote = newLabel(tc, "\"nim\" runs the compiler found in PATH.", 140, 46, 456)
+  nimNote.muted = true
+  d.styleCheck = newCheckBox(tc, "Style check (--styleCheck:hint)", false, 16, 82, 560)
+  d.checkOnSave = newCheckBox(tc, "Syntax check on save (when LSP off)", false, 16, 114, 560)
+  newLabel(tc, "Formatter:", 16, 158, 120)
+  d.formatter = newComboBox(tc, csDropDownList, 140, 154, 180)
+  for n in ["nimpretty", "nph", "None"]: d.formatter.items.add n
+  d.formatOnSave = newCheckBox(tc, "Format unit on save", false, 16, 192, 560)
+  let fmtNote = newLabel(tc, "Edit > Format Unit (Shift+Alt+F) formats the current unit at any time.",
+                         16, 224, 560)
+  fmtNote.muted = true
+
+  # ----------------------------------------------------------- buttons
+  d.resetDefaults = newButton(f, "Reset &Defaults", 12, 432, 130, 32)
+  let ok = newButton(f, "OK", 436, 432, 90, 32)
   ok.modalResult = mrOk
   ok.isDefault = true
-  let cancel = newButton(d, "Cancel", 336, 230, 84, 32)
+  let cancel = newButton(f, "Cancel", 538, 432, 90, 32)
   cancel.modalResult = mrCancel
   cancel.isCancel = true
-  withModal(d):
+
+  # ------------------------------------------------------------ events
+  d.scheme.onChange = proc(s: Control) =
+    if not d.loading: d.refreshPreview()
+  d.tokens.onChange = proc(s: Control) =
+    if not d.loading: d.showToken()
+  d.tokenColor.onChange = proc(s: Control) =
+    if d.loading: return
+    var c: Color
+    let t = d.tokenColor.text.strip
+    if t.len in [4, 7] and parseHexColor(t, c):     # #rgb or #rrggbb, once complete
+      d.setOverride(proc(o: var TokenOverride) = o.color = formatHexColor(c),
+                    syncColorField = false)
+  d.tokenBold.onChange = proc(s: Control) =
+    if d.loading: return
+    let v = d.tokenBold.checked
+    d.setOverride(proc(o: var TokenOverride) =
+      o.hasBold = true
+      o.bold = v)
+  d.tokenItalic.onChange = proc(s: Control) =
+    if d.loading: return
+    let v = d.tokenItalic.checked
+    d.setOverride(proc(o: var TokenOverride) =
+      o.hasItalic = true
+      o.italic = v)
+  d.resetToken.onClick = proc(s: Control) =
+    d.overrides.del tokenKey(d.selectedToken)
+    d.refreshPreview()
+  d.resetDefaults.onClick = proc(s: Control) = d.load(defaultEditorOptions())
+
+  d.load(o)
+  d
+
+proc askEditorOptionsDefault*(o: var EditorOptions): bool =
+  ## Tools > Options: Editor, Syntax Colors, Code Insight & LSP, Toolchain & Lint.
+  let d = newOptionsDialog(o)
+  d.form.activeControl = d.family
+  withModal(d.form):
     if dlgResult == mrOk:
-      let t = family.text.strip
-      o.fontFamily = if t == family.items[0] or t.len == 0: "" else: t
-      o.fontSize = size.value
-      o.tabWidth = tab.value
-      o.insertSpaces = spaces.checked
-      o.lineNumbers = nums.checked
+      o = d.collect()
       result = true
 
 proc askFindInFilesDefault*(o: var FindOptions): bool =

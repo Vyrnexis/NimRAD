@@ -7,7 +7,7 @@ import nimvcl/dsl/[props, props_std]
 import ./[bookmarks, project, messages, ideconfig, icons, actions, palette,
           projecttree, messagespanel, todopanel, codeexplorer, uniteditor, quickfix,
           ideform, ideeditors, designcmds, projectcommands, buildcontroller,
-          quickfixes, findcmds, codecmds, outlinecmds]
+          quickfixes, findcmds, codecmds, outlinecmds, lspcmds]
 
 proc setDark*(ide: IdeForm, dark: bool) =
   ide.settings.theme = if dark: "dark" else: "light"
@@ -19,21 +19,63 @@ proc setDark*(ide: IdeForm, dark: bool) =
   ide.applyEditorFont()
   ide.refreshActions()
 
-proc editorOptions*(ide: IdeForm): bool {.discardable.} =
-  ## Tools > Editor Options: the dialog gives the new values, which are applied
-  ## to every editor and kept in the settings.
+proc currentEditorOptions*(ide: IdeForm): EditorOptions =
+  ## The settings as the Options dialog shows them.
   let s = ide.settings
-  var o = EditorOptions(fontFamily: s.editorFontFamily, fontSize: s.editorFontSize,
-                        tabWidth: s.editorTabWidth, insertSpaces: s.editorInsertSpaces,
-                        lineNumbers: s.editorLineNumbers)
+  EditorOptions(fontFamily: s.editorFontFamily, fontSize: s.editorFontSize,
+                tabWidth: s.editorTabWidth, insertSpaces: s.editorInsertSpaces,
+                lineNumbers: s.editorLineNumbers,
+                showIndentGuides: s.editorShowIndentGuides, showWhitespace: s.editorShowWhitespace,
+                highlightCurrentLine: s.editorHighlightCurrentLine,
+                highlightBrackets: s.editorHighlightBrackets, codeFolding: s.editorCodeFolding,
+                ensureTrailingNewline: s.editorEnsureTrailingNewline,
+                colorScheme: s.colorScheme, tokenOverrides: s.tokenOverrides,
+                autoComplete: s.autoComplete, autoCompleteDelayMs: s.autoCompleteDelayMs,
+                autoCompleteMinChars: s.autoCompleteMinChars,
+                lspEnabled: s.lspEnabled, lspPath: s.lspPath, lspTimeoutMs: s.lspTimeoutMs,
+                nimPath: s.nimPath, styleCheck: s.styleCheck, checkOnSave: s.checkOnSave,
+                formatter: s.formatter, formatOnSave: s.formatOnSave)
+
+proc editorOptions*(ide: IdeForm): bool {.discardable.} =
+  ## Tools > Options: the dialog gives the new values, which are kept in the
+  ## settings and applied at once to every editor (font, display, syntax
+  ## colors); a changed language server setting restarts (or stops) it.
+  var o = ide.currentEditorOptions()
   if ide.askEditorOptions == nil or not ide.askEditorOptions(o): return false
-  ide.settings.editorFontFamily = o.fontFamily.strip
-  ide.settings.editorFontSize = clamp(o.fontSize, 6, 40)
-  ide.settings.editorTabWidth = clamp(o.tabWidth, 1, 16)
-  ide.settings.editorInsertSpaces = o.insertSpaces
-  ide.settings.editorLineNumbers = o.lineNumbers
+  let before = ide.settings
+  var s = ide.settings
+  s.editorFontFamily = o.fontFamily.strip
+  s.editorFontSize = clamp(o.fontSize, 6, 40)
+  s.editorTabWidth = clamp(o.tabWidth, 1, 16)
+  s.editorInsertSpaces = o.insertSpaces
+  s.editorLineNumbers = o.lineNumbers
+  s.editorShowIndentGuides = o.showIndentGuides
+  s.editorShowWhitespace = o.showWhitespace
+  s.editorHighlightCurrentLine = o.highlightCurrentLine
+  s.editorHighlightBrackets = o.highlightBrackets
+  s.editorCodeFolding = o.codeFolding
+  s.editorEnsureTrailingNewline = o.ensureTrailingNewline
+  s.colorScheme = normalizeColorScheme(o.colorScheme)
+  s.tokenOverrides = cleanTokenOverrides(o.tokenOverrides)
+  s.autoComplete = o.autoComplete
+  s.autoCompleteDelayMs = clamp(o.autoCompleteDelayMs, MinAutoCompleteDelayMs, MaxAutoCompleteDelayMs)
+  s.autoCompleteMinChars = clamp(o.autoCompleteMinChars, MinAutoCompleteMinChars, MaxAutoCompleteMinChars)
+  s.lspEnabled = o.lspEnabled
+  s.lspPath = o.lspPath.strip
+  s.lspTimeoutMs = clamp(o.lspTimeoutMs, MinLspTimeoutMs, MaxLspTimeoutMs)
+  s.nimPath = if o.nimPath.strip.len > 0: o.nimPath.strip else: "nim"
+  s.styleCheck = o.styleCheck
+  s.checkOnSave = o.checkOnSave
+  s.formatter = normalizeFormatter(o.formatter)
+  s.formatOnSave = o.formatOnSave
+  ide.settings = s
   ide.applyEditorFont()
   ide.saveSettings()
+  if before.lspEnabled != s.lspEnabled or before.lspPath != s.lspPath or
+     before.lspTimeoutMs != s.lspTimeoutMs:
+    if not s.lspEnabled: ide.stopProjectLsp()
+    elif ide.project != nil: ide.startProjectLsp()
+  ide.actionsDirty = true
   true
 
 proc showProjectOptions*(ide: IdeForm) =
@@ -134,6 +176,7 @@ proc connectActions*(ide: IdeForm) =
   on aViewMessages: ide.toggleDockPanel(ide.pnlMessages)
   on aViewTodo: ide.toggleTodo()
   on aViewExplorer: ide.toggleExplorer()
+  on aViewPalette: ide.toggleDockPanel(ide.pnlPalette)
   on aToggleView: ide.toggleView()
   on aTheme:
     ide.setDark(not ide.isDark)
@@ -159,11 +202,14 @@ proc connectActions*(ide: IdeForm) =
   on aCompile: discard ide.compile()
   on aBuild: discard ide.build()
   on aSyntaxCheck: discard ide.syntaxCheck()
+  on aFormatUnit: discard ide.formatActiveUnit()
   on aRun: discard ide.run()
   on aReset: ide.programReset()
   on aPointer:
     ide.palette.pick("")
-  on aFindComponent: ide.palette.focusFilter()
+  on aFindComponent:
+    ide.showPanel(ide.pnlPalette)
+    ide.palette.focusFilter()
   on aBringToFront:
     ide.withDesigner(d): d.bringToFront()
   on aSendToBack:
@@ -215,6 +261,7 @@ proc buildMenu*(ide: IdeForm) =
   edit.addAct a[aSelectAll]
   edit.addSeparator()
   for id in [aCodeComplete, aCodeTemplate, aParamHints]: edit.addAct a[id]
+  edit.addAct a[aFormatUnit]
   edit.addSeparator()
   edit.addAct a[aRevertProp]
   edit.addAct a[aRevertComponent]
@@ -234,7 +281,7 @@ proc buildMenu*(ide: IdeForm) =
     toggles.addAct a[ActId(ord(aToggleBookmark0) + i)]
     gotos.addAct a[ActId(ord(aGotoBookmark0) + i)]
   let view = m.addItem("&View")
-  for id in [aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewExplorer]: view.addAct a[id]
+  for id in [aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewExplorer, aViewPalette]: view.addAct a[id]
   view.addSeparator()
   view.addAct a[aToggleView]
   view.addSeparator()
@@ -268,10 +315,27 @@ proc buildMenu*(ide: IdeForm) =
   let help = m.addItem("&Help")
   help.addAct a[aAbout]
   ide.rebuildRecentMenu()
+  # Form Designer right-click context menu (attached to each form's `fBody`)
+  let dm = newPopupMenu(ide)
+  dm.images = ide.ideIcons
+  for id in [aCut, aCopy, aPaste, aDelete]: dm.items.addAct a[id]
+  dm.addSeparator()
+  for id in [aBringToFront, aSendToBack]: dm.items.addAct a[id]
+  dm.addSeparator()
+  for id in [aAlignDlg, aSizeDlg, aTabOrder]: dm.items.addAct a[id]
+  dm.addSeparator()
+  dm.items.addAct a[aRevertComponent]
+  dm.addSeparator()
+  dm.items.addAct a[aToggleView]
+  dm.onPopup = proc(pm: PopupMenu) =
+    ide.refreshActions()
+  ide.designerMenu = dm
 
 proc buildToolbars*(ide: IdeForm, parent: Container): ToolBar {.discardable.} =
-  ## The main toolbar, one row: File | Edit | Build & Run | the `Design | Code`
-  ## switch. Everything else is in the menus (and their shortcuts).
+  ## The main toolbar, one full-width row: File | Edit | Search & Check |
+  ## Build & Run | the `Design | Code` switch | Theme and Options.
+  ## Everything else is in the menus (and their shortcuts); the Tool Palette is
+  ## a dock panel of its own.
   let a = ide.acts
   let bar = newToolBar(parent)
   bar.images = ide.ideIcons
@@ -285,6 +349,8 @@ proc buildToolbars*(ide: IdeForm, parent: Container): ToolBar {.discardable.} =
   for id in [aOpenProject, aSave, aSaveAll, aNewForm]: button(id)
   divider()
   for id in [aUndo, aRedo]: button(id)
+  divider()
+  for id in [aFind, aFindInFiles, aSyntaxCheck, aFormatUnit]: button(id)
   divider()
   button(aCompile, caption = true)
   button(aRun, caption = true)
@@ -304,6 +370,8 @@ proc buildToolbars*(ide: IdeForm, parent: Container): ToolBar {.discardable.} =
       ide.toggleView()
     ide.syncViewSwitch()           # back to the actual view when nothing changed
   ide.viewSwitch = sw
+  divider()
+  for id in [aTheme, aEditorOptions]: button(id)
   bar
 
 proc toolbarWidth*(bar: ToolBar): float32 =
@@ -389,10 +457,13 @@ proc buildDocking*(ide: IdeForm) =
   ide.pnlEditors = mk("editors", "Editor", ide.pages, icUnit, closable = false)
   ide.pnlProject = mk("project", "Project Manager", ide.projectTree.tree, icProjectMgr)
   ide.pnlMessages = mk("messages", "Messages", ide.messages.root, icMessagesIc)
+  ide.palette = newComponentPalette(nil, ide.ideIcons, ide.palIcons, ide.palIndex)
+  ide.pnlPalette = mk("palette", "Tool Palette", ide.palette.root, icPalette)
   site.dock(ide.pnlEditors)
   site.dock(ide.pnlTree, nil, dsLeft, 0.23)
   site.dock(ide.pnlInspector, ide.pnlTree, dsBottom, 0.62)
   site.dock(ide.pnlProject, nil, dsRight, 0.17)
+  site.dock(ide.pnlPalette, ide.pnlProject, dsBottom, 0.58)
   site.dock(ide.pnlMessages, ide.pnlEditors, dsBottom, 0.21)
   # the To-Do List is a tab of Messages, closed until View asks for it
   ide.pnlTodo = mk("todo", "To-Do List", ide.todo.root, icHint)

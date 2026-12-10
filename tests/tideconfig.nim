@@ -1,4 +1,4 @@
-import std/[unittest, os, strutils, sequtils]
+import std/[unittest, os, strutils, sequtils, tables, json]
 import ide/ideconfig
 
 let dir = getTempDir() / ("nimrad-cfg-" & $getCurrentProcessId())
@@ -144,6 +144,61 @@ suite "settings":
     writeFile(path, """{"autoComplete": "yes", "autoCompleteDelayMs": "slow", "autoCompleteMinChars": 2.5}""")
     let b = loadSettings(path)
     check b.autoComplete and b.autoCompleteDelayMs == 150 and b.autoCompleteMinChars == 2
+
+  test "options dialog settings: defaults, round trip, old files and bad values":
+    let d = defaultSettings()
+    check d.editorShowIndentGuides and not d.editorShowWhitespace
+    check d.editorHighlightCurrentLine and d.editorHighlightBrackets
+    check d.editorCodeFolding and d.editorEnsureTrailingNewline
+    check d.colorScheme == "default" and d.tokenOverrides.len == 0
+    check not d.styleCheck and not d.checkOnSave
+    check d.formatter == "nimpretty" and not d.formatOnSave
+    var s = defaultSettings()
+    s.editorShowIndentGuides = false
+    s.editorShowWhitespace = true
+    s.editorHighlightCurrentLine = false
+    s.editorHighlightBrackets = false
+    s.editorCodeFolding = false
+    s.editorEnsureTrailingNewline = false
+    s.colorScheme = "catppuccin-mocha"
+    s.tokenOverrides["keyword"] = TokenOverride(color: "#ff8800", hasBold: true, bold: true)
+    s.tokenOverrides["comment"] = TokenOverride(hasItalic: true, italic: false)
+    s.tokenOverrides["string"] = TokenOverride(color: "#00aa00")
+    s.styleCheck = true
+    s.checkOnSave = true
+    s.formatter = "nph"
+    s.formatOnSave = true
+    check saveSettings(s, path)
+    let q = loadSettings(path)
+    check q == s
+    # the overrides are a JSON object by token key, without empty fields
+    let j = parseFile(path)["tokenOverrides"]
+    check j.kind == JObject and j.len == 3
+    check j["keyword"] == %*{"color": "#ff8800", "bold": true}
+    check j["comment"] == %*{"italic": false}
+    check j["string"] == %*{"color": "#00aa00"}
+    # an old file keeps the defaults of everything new
+    writeFile(path, """{"theme": "dark", "editorFontSize": 15}""")
+    let o = loadSettings(path)
+    check o.editorFontSize == 15 and o.theme == "dark"
+    check o.editorShowIndentGuides and o.editorEnsureTrailingNewline and o.editorCodeFolding
+    check o.colorScheme == "default" and o.tokenOverrides.len == 0
+    check o.formatter == "nimpretty" and not o.styleCheck and not o.formatOnSave
+    # wrong types, unknown schemes, formatters and token keys, bad colors, empty entries
+    writeFile(path, """{"editorShowWhitespace": "yes", "editorCodeFolding": 0,
+      "colorScheme": "no-such-scheme", "formatter": "clang-format", "styleCheck": 1,
+      "tokenOverrides": {"nonsense": {"color": "#123456"}, "Keyword": {"color": "#ABC"},
+                         "number": {"color": "not a color"}, "type": {}, "pragma": 3,
+                         "doc_comment": {"bold": false}}}""")
+    let b = loadSettings(path)
+    check not b.editorShowWhitespace and b.editorCodeFolding and not b.styleCheck
+    check b.colorScheme == "default" and b.formatter == "none"
+    check b.tokenOverrides.len == 2
+    check b.tokenOverrides["keyword"].color == "#aabbcc"
+    check b.tokenOverrides["docComment"].hasBold and not b.tokenOverrides["docComment"].bold
+    writeFile(path, """{"colorScheme": "  One-Dark ", "formatter": " NPH ", "tokenOverrides": []}""")
+    let c = loadSettings(path)
+    check c.colorScheme == "one-dark" and c.formatter == "nph" and c.tokenOverrides.len == 0
 
   test "recent projects: front, no duplicates, max 10":
     var s = defaultSettings()

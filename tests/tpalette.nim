@@ -1,7 +1,7 @@
-## The component palette's search: the filter edit, the flat results group,
+## The Tool Palette: the dock panel with its category tree, the filter edit,
 ## the keyboard (Down / Up / Enter / Esc, the shortcut) and the drop onto the
 ## form.
-import std/[unittest, os, strutils]
+import std/[unittest, os, strutils, json, exitprocs]
 import nimvcl
 import ide/[mainform, session, palette, actions, uniteditor, project]
 
@@ -11,7 +11,7 @@ putEnv("SDL_RENDER_DRIVER", "software")
 let root = getTempDir() / ("nimrad-palette-" & $getCurrentProcessId())
 removeDir root
 createDir root
-addQuitProc(proc() {.noconv.} = removeDir root)   # also when a check fails or the run aborts
+addExitProc(proc() = removeDir root)   # also when a check fails or the run aborts
 
 Application.init()
 let ide = newIdeForm(settingsFile = root / "settings.json")
@@ -23,13 +23,37 @@ proc filterWith(text: string) =
   pal.applyFilter()
   ide.settle
 
-suite "palette search":
-  test "typing filters across all tabs, case-insensitive, as one group":
+proc topNames(): seq[string] =
+  for i in 0 ..< pal.tree.items.topCount: result.add pal.tree.items.top(i).text
+
+suite "tool palette":
+  test "it is a dock panel on the right, below the Project Manager":
+    check ide.pnlPalette != nil
+    check ide.pnlPalette.state != dpHidden
+    check ide.pnlPalette.group != nil
+    check ide.pnlPalette.group != ide.pnlEditors.group
+    check ide.acts[aViewPalette].checked
+    ide.acts[aViewPalette].execute()
+    check ide.pnlPalette.state == dpHidden
+    ide.sync
+    check not ide.acts[aViewPalette].checked
+    ide.acts[aViewPalette].execute()
+    check ide.pnlPalette.state != dpHidden
+
+  test "the whole tree is shown without a filter":
     check not pal.filtering
-    check pal.root.visible
+    check topNames() == @["Standard", "Additional", "Views", "System"]
+    check pal.tree.items.top(0).expanded
+    check pal.matches == pal.classes
+    check "Button" in pal.matches
+    check pal.tree.items.top(0).child(0).text == "Label"
+    check pal.tree.items.top(0).child(0).imageIndex >= 0     # the class icon
+
+  test "typing filters across all categories, case-insensitive":
     filterWith "BUT"
     check pal.filtering
-    check not pal.root.visible
+    check topNames() == @["Standard"]
+    check pal.tree.selected.text == "Button"                 # the first match is selected
     check pal.matches == @["Button", "RadioButton"]
     filterWith "grid"
     check pal.matches == @["StringGrid", "DrawGrid"]       # from the Additional tab
@@ -49,22 +73,21 @@ suite "palette search":
     check pal.matches == @["Edit", "Memo"]
     pal.clearFilter()
 
-  test "clearing restores the tabs as they were" :
-    pal.root.activePageIndex = 1
+  test "clearing brings the whole tree back":
     filterWith "label"
     check pal.matches == @["Label"]
-    check pal.root.activePageIndex == 1
+    check topNames() == @["Standard"]
     pal.clearFilter()
     ide.settle
     check not pal.filtering
-    check pal.root.visible
-    check pal.root.activePageIndex == 1
-    check pal.root.pageCount == 4
-    pal.root.activePageIndex = 0
+    check topNames().len == 4
+    check pal.matches == pal.classes
+    check pal.tree.items.top(1).expanded
 
   test "the highlight moves with Down and Up and wraps":
     filterWith "but"
     check pal.highlighted == "Button"
+    check pal.tree.selected.text == "Button"
     ide.activeControl = pal.filter
     ide.pressKey(keyDown)
     check pal.highlighted == "RadioButton"
@@ -84,6 +107,7 @@ suite "palette search":
     ide.pressKey(keyEscape)
     check pal.filter.text == ""
     check not pal.filtering
+    check topNames().len == 4
     check ide.activeControl == nil
 
   test "Enter drops the highlighted component onto the form; the .nfm has it":
@@ -101,6 +125,43 @@ suite "palette search":
     check pal.picked == ""
     ide.saveAll()
     check "object Button1: Button" in readFile(ide.project.dir / "unit1.nfm")
+
+  test "the shortcut shows a hidden palette and focuses its filter":
+    ide.pnlPalette.hide()
+    ide.activeControl = nil
+    ide.pressKey(Key(ord('c')), {ssCtrl, ssAlt})
+    check ide.pnlPalette.state != dpHidden
+    check ide.activeControl == Control(pal.filter)
+    ide.pressKey(keyEscape)
+
+  test "a layout saved before the palette existed keeps it on the right":
+    let f = root / "old-layout.json"
+    let layout = ide.site.saveLayout().replace("\"palette\"", "\"zz-gone\"")
+    writeFile(f, $(%*{"layout": layout}))
+    let other = newIdeForm(settingsFile = f)
+    check other.pnlPalette.state != dpHidden
+    check other.pnlPalette.group != other.pnlEditors.group
+    check other.pnlPalette.group != other.pnlTree.group
+
+  test "a click on a class picks it, a second one goes back to the pointer":
+    let ed = ide.activeEditor
+    ide.settle
+    let r = pal.buttonRect("Label")
+    check r.w > 0
+    ide.click r.center
+    check pal.picked == "Label"
+    check ed.designer.creating == "Label"
+    ide.click r.center
+    check pal.picked == ""
+    check ed.designer.creating.len == 0
+
+  test "a category row is no class":
+    ide.settle
+    let n = pal.tree.items.top(0)
+    pal.tree.selected = n
+    ide.activeControl = pal.tree
+    ide.pressKey(keyEnter)
+    check pal.picked == ""
 
   test "a selected container receives the component":
     let ed = ide.activeEditor

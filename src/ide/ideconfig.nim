@@ -7,6 +7,11 @@
 ##  "editorInsertSpaces": true, "editorLineNumbers": true, "nimPath": "nim", "layout": "", "showHints": false,
 ##  "lspEnabled": true, "lspPath": "", "lspTimeoutMs": 15000,
 ##  "autoComplete": true, "autoCompleteDelayMs": 150, "autoCompleteMinChars": 2,
+##  "editorShowIndentGuides": true, "editorShowWhitespace": false,
+##  "editorHighlightCurrentLine": true, "editorHighlightBrackets": true,
+##  "editorCodeFolding": true, "editorEnsureTrailingNewline": true,
+##  "colorScheme": "one-dark", "tokenOverrides": {"keyword": {"color": "#ff8800", "bold": true}},
+##  "styleCheck": false, "checkOnSave": false, "formatter": "nimpretty", "formatOnSave": false,
 ##  "window": {"x": 100, "y": 60, "w": 1360, "h": 860, "maximized": false},
 ##  "codeTemplates": [{"name": "log", "description": "echo a line", "code": "echo \"|\""}],
 ##  "sessions": [{"project": "/home/me/app/app.nimproj", "units": ["app", "unit1"], "active": "unit1"}]}
@@ -15,6 +20,11 @@
 ## `sessions` remember which units were open in a project when it was closed
 ## (most recent first, at most `MaxSessions`), so reopening it brings them back;
 ## the `.nimproj` itself stays free of editor state.
+##
+## `tokenOverrides` change single token kinds of the color scheme: the key is a
+## `colorschemes.tokenKey` and each entry only has the fields it changes
+## (`color` as `#rrggbb`, `bold`, `italic`); unknown keys and empty entries are
+## dropped.
 ##
 ## `codeTemplates` are the user's own Ctrl+J templates (`codeinsight`: `|` is
 ## where the caret goes); an entry without a name made of letters, digits and
@@ -26,8 +36,11 @@
 ## (`backupPath`), so saving the defaults later cannot wipe it. `saveSettings` writes through
 ## a temporary file so a crash cannot leave half a file.
 
-import std/[json, os, strutils, sequtils]
-import ./fileio
+import std/[json, os, strutils, sequtils, tables]
+import nimvcl/graphics/color
+from nimvcl/controls/highlight import TokenKind
+import ./[fileio, colorschemes]
+export TokenOverride
 
 const
   MaxRecent* = 10
@@ -44,6 +57,8 @@ const
   MinAutoCompleteDelayMs* = 0
   MaxAutoCompleteDelayMs* = 2000
   DefaultAutoCompleteMinChars* = 2
+  DefaultColorScheme* = "default"
+  DefaultFormatter* = "nimpretty"
   MinAutoCompleteMinChars* = 1
   MaxAutoCompleteMinChars* = 8
 
@@ -68,6 +83,18 @@ type
     window*: WindowState           ## where the main window was (w = 0: never saved)
     codeTemplates*: seq[UserTemplate]  ## the user's own code templates (Ctrl+J)
     sessions*: seq[Session]        ## the open units of closed projects, most recent first
+    editorShowIndentGuides*: bool  ## vertical lines at each indentation level
+    editorShowWhitespace*: bool    ## dots for spaces, arrows for tabs
+    editorHighlightCurrentLine*: bool
+    editorHighlightBrackets*: bool ## the bracket matching the one at the caret
+    editorCodeFolding*: bool       ## fold markers in the gutter
+    editorEnsureTrailingNewline*: bool  ## a saved file ends with a line break
+    colorScheme*: string           ## a `colorschemes` id ("default" follows the theme)
+    tokenOverrides*: Table[string, TokenOverride]  ## by `tokenKey`, on top of the scheme
+    styleCheck*: bool              ## builds pass `--styleCheck:hint`
+    checkOnSave*: bool             ## a save runs Syntax Check (when the language server is off)
+    formatter*: string             ## "nimpretty", "nph" or "none"
+    formatOnSave*: bool            ## a save formats the unit first
 
   Session* = tuple[project: string, units: seq[string], active: string]
     ## The units open in a project (tab order) and the one that was active.
@@ -82,7 +109,48 @@ proc defaultSettings*(): Settings =
            editorInsertSpaces: true, editorLineNumbers: true, nimPath: "nim",
            lspEnabled: true, lspPath: "", lspTimeoutMs: DefaultLspTimeoutMs,
            autoComplete: true, autoCompleteDelayMs: DefaultAutoCompleteDelayMs,
-           autoCompleteMinChars: DefaultAutoCompleteMinChars)
+           autoCompleteMinChars: DefaultAutoCompleteMinChars,
+           editorShowIndentGuides: true, editorShowWhitespace: false,
+           editorHighlightCurrentLine: true, editorHighlightBrackets: true,
+           editorCodeFolding: true, editorEnsureTrailingNewline: true,
+           colorScheme: DefaultColorScheme, styleCheck: false, checkOnSave: false,
+           formatter: DefaultFormatter, formatOnSave: false)
+
+proc normalizeFormatter*(s: string): string =
+  ## "nimpretty", "nph" or "none" (anything else).
+  case s.strip.toLowerAscii
+  of "nimpretty": "nimpretty"
+  of "nph": "nph"
+  else: "none"
+
+proc normalizeColorScheme*(id: string): string =
+  ## A known scheme id, or "default".
+  let needle = id.strip.toLowerAscii
+  for sc in builtinSchemes():
+    if sc.id == needle: return sc.id
+  DefaultColorScheme
+
+proc cleanTokenOverrides*(t: Table[string, TokenOverride]): Table[string, TokenOverride] =
+  ## Canonical keys (`tokenKey`), valid colors only, no empty entries.
+  for key, ov in t:
+    var k: TokenKind
+    if not parseTokenKey(key, k): continue
+    var o = ov
+    var c: Color
+    o.color = if o.color.strip.len > 0 and parseHexColor(o.color, c): formatHexColor(c) else: ""
+    if not o.hasBold: o.bold = false
+    if not o.hasItalic: o.italic = false
+    if o.color.len > 0 or o.hasBold or o.hasItalic:
+      result[tokenKey(k)] = o
+
+proc tokenOverridesJson(t: Table[string, TokenOverride]): JsonNode =
+  result = newJObject()
+  for key, ov in cleanTokenOverrides(t):
+    let e = newJObject()
+    if ov.color.len > 0: e["color"] = %ov.color
+    if ov.hasBold: e["bold"] = %ov.bold
+    if ov.hasItalic: e["italic"] = %ov.italic
+    result[key] = e
 
 const LegacySettingsDirName* = "nimvcl-ide"   ## the folder before the rename to NimRAD
 
@@ -183,6 +251,34 @@ proc loadSettings*(path = settingsPath()): Settings =
   if j.hasKey("autoCompleteMinChars") and j["autoCompleteMinChars"].kind == JInt:
     result.autoCompleteMinChars = j["autoCompleteMinChars"].getBiggestInt.clamp(
       MinAutoCompleteMinChars.BiggestInt, MaxAutoCompleteMinChars.BiggestInt).int
+  for (key, field) in [("editorShowIndentGuides", addr result.editorShowIndentGuides),
+                       ("editorShowWhitespace", addr result.editorShowWhitespace),
+                       ("editorHighlightCurrentLine", addr result.editorHighlightCurrentLine),
+                       ("editorHighlightBrackets", addr result.editorHighlightBrackets),
+                       ("editorCodeFolding", addr result.editorCodeFolding),
+                       ("editorEnsureTrailingNewline", addr result.editorEnsureTrailingNewline),
+                       ("styleCheck", addr result.styleCheck),
+                       ("checkOnSave", addr result.checkOnSave),
+                       ("formatOnSave", addr result.formatOnSave)]:
+    if j.hasKey(key) and j[key].kind == JBool: field[] = j[key].getBool
+  if j.hasKey("colorScheme") and j["colorScheme"].kind == JString:
+    result.colorScheme = normalizeColorScheme(j["colorScheme"].getStr)
+  if j.hasKey("formatter") and j["formatter"].kind == JString:
+    result.formatter = normalizeFormatter(j["formatter"].getStr)
+  if j.hasKey("tokenOverrides") and j["tokenOverrides"].kind == JObject:
+    var raw: Table[string, TokenOverride]
+    for key, e in j["tokenOverrides"]:
+      if e.kind != JObject: continue
+      var o: TokenOverride
+      if e.hasKey("color") and e["color"].kind == JString: o.color = e["color"].getStr
+      if e.hasKey("bold") and e["bold"].kind == JBool:
+        o.hasBold = true
+        o.bold = e["bold"].getBool
+      if e.hasKey("italic") and e["italic"].kind == JBool:
+        o.hasItalic = true
+        o.italic = e["italic"].getBool
+      raw[key] = o
+    result.tokenOverrides = cleanTokenOverrides(raw)
   if j.hasKey("codeTemplates") and j["codeTemplates"].kind == JArray:
     for e in j["codeTemplates"]:
       if e.kind != JObject: continue
@@ -227,6 +323,15 @@ proc saveSettings*(s: Settings, path = settingsPath()): bool =
                "lspEnabled": s.lspEnabled, "lspPath": s.lspPath, "lspTimeoutMs": s.lspTimeoutMs,
                "autoComplete": s.autoComplete, "autoCompleteDelayMs": s.autoCompleteDelayMs,
                "autoCompleteMinChars": s.autoCompleteMinChars,
+               "editorShowIndentGuides": s.editorShowIndentGuides,
+               "editorShowWhitespace": s.editorShowWhitespace,
+               "editorHighlightCurrentLine": s.editorHighlightCurrentLine,
+               "editorHighlightBrackets": s.editorHighlightBrackets,
+               "editorCodeFolding": s.editorCodeFolding,
+               "editorEnsureTrailingNewline": s.editorEnsureTrailingNewline,
+               "colorScheme": s.colorScheme, "tokenOverrides": tokenOverridesJson(s.tokenOverrides),
+               "styleCheck": s.styleCheck, "checkOnSave": s.checkOnSave,
+               "formatter": s.formatter, "formatOnSave": s.formatOnSave,
                "codeTemplates": s.codeTemplates.mapIt(%*{"name": it.name, "description": it.description, "code": it.code}),
                "sessions": s.sessions.mapIt(%*{"project": it.project, "units": it.units, "active": it.active}),
                "window": {"x": s.window.x, "y": s.window.y, "w": s.window.w, "h": s.window.h,

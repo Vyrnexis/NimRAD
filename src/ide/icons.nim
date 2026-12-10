@@ -59,7 +59,12 @@ const
   icClose* = 32
   icExit* = 33
   icHelp* = 34
-  icCount* = 35
+  icPalette* = 35
+  icFindFiles* = 36
+  icCheck* = 37
+  icTheme* = 38
+  icFormat* = 39
+  icCount* = 40
 
   StrokePx = 1.85        ## outline width in display pixels
   FillAlphaDark = 0.28   ## tint of the interior on a dark background
@@ -322,6 +327,28 @@ proc helpS(u, v: float): bool =
   circ(u, v, 0.5, 0.5, 0.4) or arc(u, v, 0.5, 0.39, 0.13, 180, 450) or
     ln(u, v, 0.5, 0.52, 0.5, 0.58) or disc(u, v, 0.5, 0.73, gW * 0.65)
 proc helpF(u, v: float): bool = disc(u, v, 0.5, 0.5, 0.4)
+proc paletteS(u, v: float): bool =
+  box(u, v, 0.1, 0.1, 0.45, 0.45, 0.08) or box(u, v, 0.55, 0.1, 0.9, 0.45, 0.08) or
+    box(u, v, 0.1, 0.55, 0.45, 0.9, 0.08) or box(u, v, 0.55, 0.55, 0.9, 0.9, 0.08)
+proc paletteF(u, v: float): bool =
+  rrect(u, v, 0.1, 0.1, 0.45, 0.45, 0.08) or rrect(u, v, 0.55, 0.1, 0.9, 0.45, 0.08) or
+    rrect(u, v, 0.1, 0.55, 0.45, 0.9, 0.08) or rrect(u, v, 0.55, 0.55, 0.9, 0.9, 0.08)
+proc findFilesS(u, v: float): bool =
+  box(u, v, 0.1, 0.08, 0.56, 0.6, 0.08) or ln(u, v, 0.22, 0.26, 0.44, 0.26) or
+    ln(u, v, 0.22, 0.42, 0.36, 0.42) or circ(u, v, 0.62, 0.62, 0.2) or
+    ln(u, v, 0.76, 0.76, 0.9, 0.9, 1.35)
+proc findFilesF(u, v: float): bool = disc(u, v, 0.62, 0.62, 0.2)
+proc checkS(u, v: float): bool =
+  box(u, v, 0.12, 0.12, 0.88, 0.88, 0.16) or path(u, v, [(0.3, 0.5), (0.44, 0.64), (0.7, 0.36)])
+proc checkF(u, v: float): bool = rrect(u, v, 0.12, 0.12, 0.88, 0.88, 0.16)
+proc themeS(u, v: float): bool = circ(u, v, 0.5, 0.5, 0.36) or ln(u, v, 0.5, 0.14, 0.5, 0.86)
+proc themeF(u, v: float): bool = disc(u, v, 0.5, 0.5, 0.36) and u >= 0.5
+proc formatS(u, v: float): bool =
+  # lines of code at tidy indents, and a sparkle for "made neat"
+  ln(u, v, 0.1, 0.2, 0.62, 0.2) or ln(u, v, 0.26, 0.4, 0.7, 0.4) or
+    ln(u, v, 0.26, 0.6, 0.52, 0.6) or ln(u, v, 0.1, 0.8, 0.5, 0.8) or
+    ln(u, v, 0.8, 0.56, 0.8, 0.92) or ln(u, v, 0.62, 0.74, 0.98, 0.74)
+proc formatF(u, v: float): bool = disc(u, v, 0.8, 0.74, 0.13)
 
 proc makeIdeIcons*(size = 16, dark = false): ImageList =
   ## Icons in the order of the `ic*` constants; `dark` picks the accents for a
@@ -363,7 +390,12 @@ proc makeIdeIcons*(size = 16, dark = false): ImageList =
     def(treeS, treeF, acNeutral),         # icTreeIc
     def(closeS, closeF, acNeutral),       # icClose
     def(exitS, exitF, acNeutral),         # icExit
-    def(helpS, helpF, acSky)]             # icHelp
+    def(helpS, helpF, acSky),             # icHelp
+    def(paletteS, paletteF, acViolet),    # icPalette
+    def(findFilesS, findFilesF, acSky),   # icFindFiles
+    def(checkS, checkF, acSuccess),       # icCheck
+    def(themeS, themeF, acIndigo),        # icTheme
+    def(formatS, formatF, acAmber)]       # icFormat
   for d in defs: result.add render(size, d, dark)
 
 # ------------------------------------------------------------------ palette

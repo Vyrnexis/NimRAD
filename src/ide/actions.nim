@@ -11,9 +11,9 @@ import ./icons
 type
   ActId* = enum
     aNewApp, aNewForm, aNewInheritedForm, aOpenProject, aSave, aSaveAs, aSaveProjectAs, aSaveAll, aRevealFile, aClose, aExit,
-    aUndo, aRedo, aCut, aCopy, aPaste, aDelete, aSelectAll, aCodeComplete, aCodeTemplate, aParamHints, aRevertProp, aRevertComponent, aAlignDlg, aSizeDlg, aTabOrder,
+    aUndo, aRedo, aCut, aCopy, aPaste, aDelete, aSelectAll, aCodeComplete, aCodeTemplate, aParamHints, aFormatUnit, aRevertProp, aRevertComponent, aAlignDlg, aSizeDlg, aTabOrder,
     aFind, aReplace, aFindNext, aFindInFiles, aGotoLine, aGotoDef, aFindUnit, aQuickFix,
-    aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewExplorer, aToggleView, aTheme,
+    aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewExplorer, aViewPalette, aToggleView, aTheme,
     aViewUnits, aViewForms,
     aAddToProject, aAddFont, aRemoveFont, aRemoveFromProject, aDeleteUnit, aViewSource, aProjectOptions,
     aCompile, aBuild, aSyntaxCheck, aRun, aReset, aRunParameters, aShowHints, aNextMessage,
@@ -51,6 +51,7 @@ const defs: array[ActId, ActDef] = [
   (aCodeComplete, "Complete Co&de", "Offer the names that fit the word at the caret (components, properties, events, unit and nimvcl names, keywords)", "Ctrl+Space", -1),
   (aCodeTemplate, "Insert &Template...", "Expand the code template named before the caret, or pick one from the list", "Ctrl+J", -1),
   (aParamHints, "Parameter &Hints", "Show the parameters of the procedure called at the caret", "Shift+Ctrl+Space", -1),
+  (aFormatUnit, "For&mat Unit", "Format the code of the current unit with nimpretty or nph (Tools > Options)", "Shift+Alt+F", icFormat),
   (aRevertProp, "Revert to &Inherited", "Put the selected property of an inherited component back to the ancestor form's value", "", -1),
   (aRevertComponent, "Revert Component to Inherited", "Put every property of the selected inherited component back to the ancestor form's values", "", -1),
   (aAlignDlg, "&Align...", "Align the selected controls: sides, centers, equal spacing, centered in the window", "", -1),
@@ -59,7 +60,7 @@ const defs: array[ActId, ActDef] = [
   (aFind, "&Find...", "Find text", "Ctrl+F", icFind),
   (aReplace, "&Replace...", "Find and replace text", "Ctrl+H", -1),
   (aFindNext, "Find &Next", "Find the next match", "F3", -1),
-  (aFindInFiles, "Find in &Files...", "Search the units of the project or its folder for text; the lines found are listed in Messages", "Shift+Ctrl+F", -1),
+  (aFindInFiles, "Find in &Files...", "Search the units of the project or its folder for text; the lines found are listed in Messages", "Shift+Ctrl+F", icFindFiles),
   (aGotoLine, "&Go to Line Number...", "Jump to a line", "Alt+G", -1),
   (aGotoDef, "Go to &Definition", "Jump to where the identifier at the caret is declared (language server)", "Ctrl+Alt+G", -1),
   (aFindUnit, "Find &Unit...", "Add the import of the nimvcl module that declares the identifier at the caret", "Shift+Ctrl+A", -1),
@@ -70,8 +71,9 @@ const defs: array[ActId, ActDef] = [
   (aViewMessages, "&Messages", "Show or hide the Messages window", "Alt+0", icMessagesIc),
   (aViewTodo, "&To-Do List", "Show or hide the To-Do List: the TODO, FIXME and NOTE comments of the project's units", "", icHint),
   (aViewExplorer, "Code E&xplorer", "Show or hide the Code Explorer: the types, procs, constants, variables and imports of the current unit", "", icUnit),
+  (aViewPalette, "Tool &Palette", "Show or hide the Tool Palette: the components to place on a form", "", icPalette),
   (aToggleView, "Toggle &Form/Unit", "Switch between the form and its code", "F12", icToggle),
-  (aTheme, "&Dark Theme", "Switch between the light and dark theme", "", -1),
+  (aTheme, "&Dark Theme", "Switch between the light and dark theme", "", icTheme),
   (aViewUnits, "&Units...", "Open a unit of the project", "Ctrl+F12", icUnit),
   (aViewForms, "Fo&rms...", "Open a form of the project", "Shift+F12", icFormUnit),
   (aAddToProject, "&Add to Project...", "Add an existing unit to the project", "Shift+F11", icAdd),
@@ -83,7 +85,7 @@ const defs: array[ActId, ActDef] = [
   (aProjectOptions, "&Options...", "Compiler flags and output folder", "Shift+Ctrl+F11", icOptions),
   (aCompile, "&Compile", "Compile the project", "Ctrl+F9", icCompile),
   (aBuild, "&Build", "Compile the project again from scratch (nim c -f), ignoring what is up to date", "Shift+F9", icCompile),
-  (aSyntaxCheck, "&Syntax Check", "Check the project for errors without making a program (nim check)", "", -1),
+  (aSyntaxCheck, "&Syntax Check", "Check the project for errors without making a program (nim check)", "", icCheck),
   (aRun, "&Run", "Compile (if needed) and run", "F9", icRun),
   (aReset, "Program Re&set", "Stop the running program", "Ctrl+F2", icReset),
   (aRunParameters, "&Parameters...", "Command line arguments of the program", "", icOptions),
@@ -117,7 +119,7 @@ const defs: array[ActId, ActDef] = [
   (aGotoBookmark7, "Bookmark &7", "Go to bookmark 7", "Ctrl+7", -1),
   (aGotoBookmark8, "Bookmark &8", "Go to bookmark 8", "Ctrl+8", -1),
   (aGotoBookmark9, "Bookmark &9", "Go to bookmark 9", "Ctrl+9", -1),
-  (aEditorOptions, "&Editor Options...", "Editor font, size, tab width, tab key and line numbers", "", -1),
+  (aEditorOptions, "&Options...", "Editor, syntax colors, code insight, language server, compiler and formatter options", "", icOptions),
   (aAbout, "&About NimRAD", "About", "", icHelp)]
 
 proc `[]`*(a: IdeActions, id: ActId): Action = a.acts[id]

@@ -8,7 +8,8 @@ import std/[os, strutils, algorithm, times]
 import nimvcl/dsl/[props, props_std]
 import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
           projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker,
-          lspcmds, osshell]
+          lspcmds, osshell, formatter]
+from ./lspclient import lspReady
 
 
 # object tree -----------------------------------------------------------
@@ -338,6 +339,11 @@ proc trashTargetUnit*(ide: IdeForm, unitName = ""): string =
     return ed.unitName
   ""
 
+proc canFormat*(ed: UnitEditor): bool =
+  ## A unit whose code can be formatted: open in the code view, not read-only.
+  ed != nil and not ed.isExternal and not ed.code.readOnly and
+    not (ed.isForm and ed.designerVisible)
+
 proc refreshActions*(ide: IdeForm) =
   let a = ide.acts
   let ed = ide.activeEditor
@@ -347,6 +353,12 @@ proc refreshActions*(ide: IdeForm) =
   let ro = ed != nil and ed.isExternal       # a read-only file outside the project
   let writable = ed != nil and not ro
   let hasSel = designer and ed.designer.selection.len > 0
+  var hasCompSel = false
+  if hasSel:
+    for c in ed.designer.selection:
+      if c != Control(ed.designedForm):
+        hasCompSel = true
+        break
   for id in [aNewApp, aOpenProject]: a[id].enabled = not busy     # the build belongs to this project
   a[aNewForm].enabled = hasProject
   a[aNewInheritedForm].enabled = hasProject and ide.project.formUnits.len > 0
@@ -358,12 +370,13 @@ proc refreshActions*(ide: IdeForm) =
   a[aClose].enabled = ed != nil
   a[aUndo].enabled = writable and (not designer or ed.designer.canUndo)
   a[aRedo].enabled = writable
-  a[aCut].enabled = writable and (not designer or hasSel)
-  a[aCopy].enabled = ed != nil and (not designer or hasSel)
+  a[aCut].enabled = writable and (not designer or hasCompSel)
+  a[aCopy].enabled = ed != nil and (not designer or hasCompSel)
   a[aPaste].enabled = writable
-  a[aDelete].enabled = writable and (not designer or hasSel)
+  a[aDelete].enabled = writable and (not designer or hasCompSel)
   a[aSelectAll].enabled = ed != nil
-  for id in [aAlignDlg, aSizeDlg, aTabOrder]: a[id].enabled = hasSel
+  for id in [aAlignDlg, aSizeDlg]: a[id].enabled = hasCompSel
+  a[aTabOrder].enabled = hasSel
   a[aRevertProp].enabled = designer and ide.canRevertProperty      # the Inspector's selected row differs
   a[aRevertComponent].enabled = designer and ide.canRevertComponent
   for id in [aFind, aReplace, aFindNext, aGotoLine]: a[id].enabled = ed != nil
@@ -390,17 +403,19 @@ proc refreshActions*(ide: IdeForm) =
   a[aProjectOptions].enabled = hasProject
   a[aCompile].enabled = hasProject and not busy
   for id in [aBuild, aSyntaxCheck]: a[id].enabled = hasProject and not busy
+  a[aFormatUnit].enabled = canFormat(ed)
   a[aRun].enabled = hasProject and not busy
   a[aReset].enabled = busy
   a[aPointer].enabled = designer
   for id in [aBringToFront, aSendToBack, aAlignLefts, aAlignTops, aCenterH, aCenterV]:
-    a[id].enabled = hasSel
+    a[id].enabled = hasCompSel
   a[aViewProjectMgr].checked = ide.pnlProject.state != dpHidden
   a[aViewInspector].checked = ide.pnlInspector.state != dpHidden
   a[aViewTree].checked = ide.pnlTree.state != dpHidden
   a[aViewMessages].checked = ide.pnlMessages.state != dpHidden
   a[aViewTodo].checked = ide.pnlTodo.state != dpHidden
   a[aViewExplorer].checked = ide.pnlExplorer.state != dpHidden
+  a[aViewPalette].checked = ide.pnlPalette.state != dpHidden
   a[aTheme].checked = ide.isDark
   ide.syncViewSwitch()
 
@@ -477,6 +492,7 @@ proc dropComponent*(ide: IdeForm, className: string): bool {.discardable.} =
 # units -----------------------------------------------------------------
 
 proc hookEditor(ide: IdeForm, ed: UnitEditor) =
+  ed.setDesignerMenu(ide.designerMenu)
   ed.onSelectionChanged = proc(e: UnitEditor) = ide.selectionChanged()
   ed.onModifiedChanged = proc(e: UnitEditor) =
     ide.actionsDirty = true
@@ -595,12 +611,63 @@ proc mainEditor*(ide: IdeForm): UnitEditor =
 proc afterMainEdit*(ide: IdeForm, ed: UnitEditor) =
   if ed != nil: ed.reloadFromDisk()
 
+proc replaceAllCode*(code: CodeEdit, text: string): bool =
+  ## Replaces the whole text with `text` as one undo step; the caret and the
+  ## scroll position stay where they were (clamped to the new text). False when
+  ## nothing changed (same text or read-only).
+  if code.readOnly or code.text == text: return false
+  let caret = code.caretPos
+  let sx = code.scrollPosX
+  let sy = code.scrollPosY
+  let last = max(code.lineCount - 1, 0)
+  code.beginUndoGroup()
+  try:
+    result = code.replaceRange((0, 0), (last, code.lineAt(last).len), text)
+  finally:
+    code.endUndoGroup()
+  let line = clamp(caret.line, 0, max(code.lineCount - 1, 0))
+  code.caretPos = (line, clamp(caret.col, 0, code.lineAt(line).len))
+  code.scrollTo(sx, sy)                # clamped by the control to the new extent
+
+proc formatEditor*(ide: IdeForm, ed: UnitEditor): tuple[ok: bool, changed: bool, error: string] =
+  ## Runs the formatter of the settings on the unit's code (one undo step).
+  if ed == nil or ed.isExternal or ed.code.readOnly:
+    return (false, false, "The unit is read-only")
+  let kind = parseFormatterKind(ide.settings.formatter)
+  if kind == fkNone:
+    return (false, false, "No formatter is selected (Tools > Options > Toolchain & Lint)")
+  let r = formatNimSource(ed.code.text, kind, ide.settings.editorTabWidth)
+  if not r.ok: return (false, false, r.error)
+  (true, replaceAllCode(ed.code, r.text), "")
+
+proc formatActiveUnit*(ide: IdeForm): bool =
+  ## Edit > Format Unit: the code of the active unit through `nimpretty` or
+  ## `nph` (Tools > Options), as one undo step. False (reported) when the tab is
+  ## read-only, no formatter is set or it fails.
+  let ed = ide.activeEditor
+  if ed == nil: return false
+  if ed.isExternal or ed.code.readOnly:
+    ide.say ed.unitName & " is read-only"
+    return false
+  let r = ide.formatEditor(ed)
+  if not r.ok:
+    ide.fail "Cannot format " & ed.unitName & ": " & r.error
+    return false
+  ide.say (if r.changed: "Formatted " & ed.unitName else: ed.unitName & " is already formatted")
+  ide.actionsDirty = true
+  true
+
 proc saveEditor*(ide: IdeForm, ed: UnitEditor) =
   ## Saves one unit. When its form file is about to change, the open forms that
   ## inherit from it are rebuilt on top of the new file afterwards (see
   ## `UnitEditor.rebaseOnAncestor`); their own unsaved form changes are taken
   ## before the file is written, so they are kept.
   if ed.isExternal: return      # read-only: nothing to write
+  if ide.settings.formatOnSave and canFormat(ed) and ed.code.modified and
+     parseFormatterKind(ide.settings.formatter) != fkNone:
+    let r = ide.formatEditor(ed)   # a failure never blocks the save
+    if not r.ok: ide.say "Not formatted: " & r.error.splitLines()[0]
+  let wasModified = ed.modified
   # pruning first: it can change the form, and the descendants' snapshots
   # below must be taken against what is written
   ed.removeEmptyHandlers()
@@ -615,6 +682,8 @@ proc saveEditor*(ide: IdeForm, ed: UnitEditor) =
   ed.save()
   ide.todoDirty = true
   ide.lspNotifySaved ed
+  if wasModified and ide.settings.checkOnSave and not lspReady() and not ide.busy:
+    ide.checkOnSavePending = true      # `runCheckOnSave` at the next idle
   for i, k in kids: k.rebaseOnAncestor(pending[i])
 
 proc checkDiskChanges*(ide: IdeForm, force = false): int =
