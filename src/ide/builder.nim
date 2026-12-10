@@ -33,6 +33,7 @@ type
     extraArgs*: seq[string]
     force*: bool           ## `-f`: compile everything again (`commandArgs`)
     check*: bool           ## `nim check` instead of `nim c`: no program, no stamp
+    styleCheck*: bool      ## true adds `--styleCheck:hint`
 
   CompileResult* = object
     ok*: bool
@@ -65,6 +66,7 @@ proc compileArgs*(p: Project, opts = defaultBuildOptions()): seq[string] =
   result.add "-d:nimBetterRun"
   result.add "--nimcache:" & (p.outputPath / "nimcache")
   if not opts.hints: result.add "--hints:off"
+  if opts.styleCheck: result.add "--styleCheck:hint"
   result.add "--errorMax:100"             # list all the errors, as Delphi does (nimFlags may override)
   result.add p.nimFlags
   for d in p.defines:
