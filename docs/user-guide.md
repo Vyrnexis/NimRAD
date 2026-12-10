@@ -553,6 +553,9 @@ settings apply immediately to every open editor and persist in `settings.json`:
   style linting, `nim check` on save (when LSP is off), formatter (`nimpretty`,
   `nph`, or `None`), and format on save.
 
+**Quick Open** (`Ctrl+P`, Search menu) and **Command Palette** (`Shift+Ctrl+P`, Tools menu).
+Type a file name or path fragment to jump straight to any project file, add `:line` (for example `unit1.nim:42`) to open at a specific line, prefix with `@` to jump to any top-level symbol across project units, or prefix with `>` (what `Shift+Ctrl+P` opens with) to search and run any enabled IDE command by caption, hint, or shortcut. `Up`/`Down` move the selection, `Enter` opens or runs the item, and `Esc` closes the dialog.
+
 **Find in Files** (`Shift+Ctrl+F`, Search menu) searches every unit of the project or the
 whole project folder (`.nim` and `.nfm` files; hidden folders, `nimcache`, the output
 folder, and anything ignored by `.gitignore` or `.git/info/exclude` are left out). The text starts as the selection or the word at the caret. Options:
@@ -565,14 +568,18 @@ over 2 MB are skipped.
 **Code completion** (`Ctrl+Space`, Edit menu, in the code view). The word before the caret is
 completed from a list under it: after `self.` (or the form's own name, e.g. `Form1.`) the
 components of the form and its own properties and events; after a component name (`Button1.`)
-the properties and events of its class, with their types; elsewhere the identifiers of the
-unit, the components, any `nimlangserver` (LSP) completions, the names nimvcl exports and the
-Nim keywords, in that order. Local candidates appear immediately and LSP completions merge into
-the open list as they arrive. Names match as in Nim: the first letter
-exactly, the rest ignoring case and underscores. `Up`, `Down`, `PageUp` and `PageDown` choose,
-`Enter` or `Tab` replace the typed word, `Esc` closes. Keep typing to narrow the list
-(`Backspace` widens it); any other key, a click elsewhere or leaving the window closes it. When
-only one candidate fits (and differs from what is already typed) it is inserted without a list.
+the properties and events of its class, with their types; after a typed variable or parameter
+(`order.`, `result.`) its object fields (including inherited `object of Base` fields) and UFCS
+routines across the project; elsewhere the parameters and locals in scope for the current
+routine, top-level declarations of the unit, exported declarations of other project units, the
+components, any `nimlangserver` (LSP) completions, the names nimvcl exports and the Nim
+keywords. Local candidates appear immediately and LSP completions merge into the open list as
+they arrive. Names match as in Nim (first letter exact, rest ignoring case and underscores) and
+also support camel-hump queries (for example `btnC` for `btnCancel`). `Up`, `Down`, `PageUp`
+and `PageDown` choose, `Enter` or `Tab` replace the typed word, `Esc` closes. Keep typing to
+narrow the list (`Backspace` widens it); any other key, a click elsewhere or leaving the window
+closes it. When only one prefix candidate fits (and differs from what is already typed) it is
+inserted without a list.
 
 **Code templates** (`Ctrl+J`, Edit menu). When the word before the caret is the name of a
 template the template replaces it, indented like the line (one level is the editor's tab
@@ -589,9 +596,10 @@ first one; none: the end), and each pair of leading spaces in `code` is one inde
 ```
 
 **Parameter hints** (`Shift+Ctrl+Space`, Edit menu). With the caret inside `name(` (on the
-same line), a hint over the line shows the declaration of `name` in the current unit, one per
-overload; it goes away when the caret leaves the call. When `nimlangserver` is running,
-parameter hints also resolve procedures from `nimvcl` and the standard library.
+same line), a hint over the line shows the declaration of `name` in the current unit and
+exported routines in other project units, one per overload; it goes away when the caret leaves
+the call. When `nimlangserver` is running, parameter hints also resolve procedures from
+`nimvcl` and the standard library.
 
 **Language server (`nimlangserver`, optional) & `nimsuggest` fallback.** When `nimlangserver`
 is installed on `PATH` (or in `~/.nimble/bin`), NimRAD starts it automatically for the open
