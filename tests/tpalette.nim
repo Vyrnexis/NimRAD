@@ -73,6 +73,17 @@ suite "tool palette":
     check pal.matches == @["Edit", "Memo"]
     pal.clearFilter()
 
+  test "camel-hump queries match component classes and rank cleanly":
+    filterWith "sg"
+    check pal.matches == @["StringGrid"]
+    filterWith "lv"
+    check pal.matches == @["ListView"]
+    filterWith "cb"
+    check pal.matches == @["CheckBox", "ComboBox"]
+    filterWith "box"
+    check pal.matches[0] == "CheckBox"         # substring in name ranks above keyword alias ("Edit")
+    pal.clearFilter()
+
   test "clearing brings the whole tree back":
     filterWith "label"
     check pal.matches == @["Label"]

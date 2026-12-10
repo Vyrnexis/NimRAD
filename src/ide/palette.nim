@@ -13,10 +13,10 @@
 ## Enter calls `onDrop(className)` (`onPick` without one), Esc clears the
 ## filter, which brings the whole tree back, and calls `onLeave`.
 
-import std/[tables, strutils]
+import std/[tables, strutils, algorithm]
 import nimvcl
 import nimvcl/dsl/[props, props_std]
-import ./icons
+import ./[icons, fuzzy]
 
 type
   PaletteTab* = tuple[name: string, classes: seq[string]]
@@ -134,33 +134,80 @@ proc buttonRect*(p: ComponentPalette, className: string): RectF =
   let o = p.tree.clientToForm(pointF(l.x, r.y))
   rectF(o.x, o.y, l.w, r.h)
 
+type
+  PaletteMatch = tuple[cls: string, tier: int, score: int, idx: int]
+  PaletteGroup = tuple[name: string, tabIdx: int, items: seq[PaletteMatch]]
+
+proc rankClass(rawQuery, qLower, cls: string): tuple[ok: bool, tier: int, score: int] =
+  ## Ranks a class against a non-empty filter query:
+  ## exact prefix (3) > substring (2) > camel-hump (1) > keyword alias (0).
+  let clsLower = cls.toLowerAscii
+  if clsLower.startsWith(qLower):
+    return (true, 3, if clsLower.len == qLower.len: 1 else: 0)
+  if qLower in clsLower:
+    return (true, 2, 0)
+  let fm = fuzzyMatch(rawQuery, cls, strict = true)
+  if fm.ok:
+    return (true, 1, fm.score)
+  if qLower in cls.keywordsOf:
+    return (true, 0, 0)
+  (false, -1, 0)
+
+proc addCategory(p: ComponentPalette, name: string, classes: openArray[string]) =
+  let cat = p.tree.items.addChild(nil, name)
+  cat.tag = 1                                  # a category, not a class
+  for cls in classes:
+    let leaf = cat.addChild(cls)
+    leaf.imageIndex = p.iconIndex.iconOf(cls)
+    leaf.selectedIndex = leaf.imageIndex
+    p.nodes.add (cls, leaf)
+  cat.expanded = true
+
 proc rebuild(p: ComponentPalette) =
   ## Fills the tree with the categories and the classes that fit the filter.
-  let q = p.filter.text.strip.toLowerAscii
+  let raw = p.filter.text.strip
+  let q = raw.toLowerAscii
   p.building = true
   p.tree.beginUpdate()
   p.tree.items.clear()
   p.nodes.setLen 0
-  for tab in paletteTabs:
-    var cat: TreeNode = nil
-    for cls in tab.classes:
-      if not cls.known: continue
-      if q.len > 0 and q notin cls.toLowerAscii and q notin cls.keywordsOf: continue
-      if cat == nil:
-        cat = p.tree.items.addChild(nil, tab.name)
-        cat.tag = 1                                  # a category, not a class
-      let leaf = cat.addChild(cls)
-      leaf.imageIndex = p.iconIndex.iconOf(cls)
-      leaf.selectedIndex = leaf.imageIndex
-      p.nodes.add (cls, leaf)
-    if cat != nil: cat.expanded = true
+  if q.len == 0:
+    for tab in paletteTabs:
+      var classes: seq[string]
+      for cls in tab.classes:
+        if cls.known: classes.add cls
+      if classes.len > 0:
+        p.addCategory(tab.name, classes)
+  else:
+    var groups: seq[PaletteGroup]
+    for tabIdx, tab in paletteTabs:
+      var items: seq[PaletteMatch]
+      for clsIdx, cls in tab.classes:
+        if not cls.known: continue
+        let r = rankClass(raw, q, cls)
+        if r.ok:
+          items.add (cls, r.tier, r.score, clsIdx)
+      if items.len > 0:
+        items.sort(proc(a, b: PaletteMatch): int =
+          result = cmp(b.tier, a.tier)
+          if result == 0: result = cmp(b.score, a.score)
+          if result == 0: result = cmp(a.idx, b.idx))
+        groups.add (tab.name, tabIdx, items)
+    groups.sort(proc(a, b: PaletteGroup): int =
+      result = cmp(b.items[0].tier, a.items[0].tier)
+      if result == 0: result = cmp(b.items[0].score, a.items[0].score)
+      if result == 0: result = cmp(a.tabIdx, b.tabIdx))
+    for g in groups:
+      var classes: seq[string]
+      for item in g.items: classes.add item.cls
+      p.addCategory(g.name, classes)
   p.tree.endUpdate()
   p.building = false
 
 proc applyFilter*(p: ComponentPalette) =
-  ## Shows the classes that contain the filter text (case-insensitive, in the
-  ## class name or its search words, see `classKeywords`), or the whole tree
-  ## again when the text is empty.
+  ## Shows the classes that match the filter text (ranked: exact prefix,
+  ## substring, camel-hump, keyword alias in `classKeywords`), or the whole
+  ## tree again when the text is empty.
   let before = p.highlighted
   p.rebuild()
   let m = p.matches
