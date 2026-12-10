@@ -33,7 +33,7 @@
 ## and, with neither the server nor nimsuggest at hand, Go to Definition
 ## work at once, without asking anything.
 
-import std/[os, strutils, sequtils, monotimes, times, tables, hashes]
+import std/[os, strutils, sequtils, monotimes, times, tables]
 import nimvcl
 import nimvcl/dsl/props
 import ./[ideconfig, nimsource, uniteditor, ideform, ideeditors, codeinsight, codepicker,
@@ -139,12 +139,11 @@ proc resetAutoComplete*() =
   lastSeen = (nil, 0, 0)
   projSymsCache.clear()
 
-proc cachedSyms(file, stamp, text: string, fromDisk: bool): FileSyms =
-  ## The declarations of `file` for `stamp`: cached, else read from `text`
-  ## (`fromDisk`: from the file).
+proc cachedDiskSyms(file, stamp: string): FileSyms =
+  ## The declarations of `file` for `stamp`: cached, else read from disk.
   projSymsCache.withValue(file, e):
     if e.stamp == stamp: return e.syms
-  result = extractNimSyms(if fromDisk: readFile(file) else: text)
+  result = extractNimSyms(readFile(file))
   projSymsCache[file] = (stamp, result)
 
 proc editorNimFile(ed: UnitEditor): string =
@@ -158,30 +157,39 @@ proc editorNimFile(ed: UnitEditor): string =
 proc projectUnitSyms*(ide: IdeForm, skip = ""): seq[(string, FileSyms)] =
   ## The declarations of every `.nim` of the project (the units and the
   ## program file; not `skip`), by normalized path: from the text of an open
-  ## editor (by its text version), else from the file (by its time and size).
-  ## Cached; a file that cannot be read is left out.
+  ## editor (by its model identity and text version), else from the file (by
+  ## its time and size). Cached; a file that cannot be read is left out.
   let p = ide.project
   if p == nil: return
+  var openByFile = initTable[string, UnitEditor]()
+  for e in ide.editors:
+    if not e.isExternal:
+      let f = editorNimFile(e)
+      if f.len > 0 and f notin openByFile:
+        openByFile[f] = e
   var files: seq[string]
   for u in p.units: files.add normalizedPath(absolutePath(p.nimPathOf(u)))
   files.add normalizedPath(absolutePath(p.mainPath))
   for file in files:
     if file == skip: continue
-    var ed: UnitEditor = nil
-    for e in ide.editors:
-      if not e.isExternal and editorNimFile(e) == file:
-        ed = e
-        break
+    let ed = openByFile.getOrDefault(file, nil)
     if ed != nil:
       let c = ed.code
-      let text = c.text
-      let stamp = "v" & $c.model.version & ":" & $hash(text)
-      result.add (file, cachedSyms(file, stamp, text, fromDisk = false))
+      let stamp = "m" & $cast[int](cast[pointer](c.model)) & ":" & $c.model.version
+      var hit = false
+      projSymsCache.withValue(file, e):
+        if e.stamp == stamp:
+          result.add (file, e.syms)
+          hit = true
+      if not hit:
+        let syms = extractNimSyms(c.text)
+        projSymsCache[file] = (stamp, syms)
+        result.add (file, syms)
     else:
       try:
         let info = getFileInfo(file)
         let stamp = $info.lastWriteTime.toUnixFloat & "|" & $info.size
-        result.add (file, cachedSyms(file, stamp, "", fromDisk = true))
+        result.add (file, cachedDiskSyms(file, stamp))
       except IOError, OSError:
         discard
 
@@ -560,12 +568,9 @@ proc openQuickOpen*(ide: IdeForm, initialQuery = ""): bool {.discardable.} =
   if ide.askQuickOpen == nil: return false
   ide.refreshActions()
   var files: seq[string]
-  var projectDir = ""
+  let projectDir = if ide.project != nil: ide.project.dir else: ""
   var syms: seq[(string, FileSyms)]
-  if ide.project != nil:
-    projectDir = ide.project.dir
-    files = projectFiles(ide.project, fsFolder)
-    syms = ide.projectUnitSyms()
+  var loadedProject = false
   var acts: seq[QuickActionInfo]
   for id, act in ide.acts:
     if id in {aQuickOpen, aCommandPalette}: continue
@@ -577,6 +582,10 @@ proc openQuickOpen*(ide: IdeForm, initialQuery = ""): bool {.discardable.} =
       enabled: act.enabled
     )
   let picked = ide.askQuickOpen(initialQuery, proc(q: string): seq[QuickOpenItem] =
+    if not loadedProject and ide.project != nil and parseQuickQuery(q).mode != qmActions:
+      loadedProject = true
+      files = projectFiles(ide.project, fsFolder)
+      syms = ide.projectUnitSyms()
     queryQuickOpen(q, files, projectDir, syms, acts))
   if not picked.ok: return false
   let item = picked.item

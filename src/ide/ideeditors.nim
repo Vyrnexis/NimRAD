@@ -18,6 +18,23 @@ proc classNameOfComp*(c: Component): string =
   let ci = classOf(Obj(c))
   if ci != nil: ci.name else: "?"
 
+proc syncTreeSelection*(ide: IdeForm): bool {.discardable.} =
+  ## Selects the Object TreeView node of the active form's selected component.
+  ## Returns false when the selected component is not in the cached tree yet.
+  let ed = ide.activeEditor
+  if ed != nil and ed.isForm:
+    let sel = ed.selection
+    if sel.len > 0:
+      let i = ide.treeComps.find(sel[0])
+      if i >= 0 and i < ide.treeNodes.len:
+        if ide.objTree.selected != ide.treeNodes[i]:
+          ide.syncingTree = true
+          ide.objTree.selected = ide.treeNodes[i]
+          ide.syncingTree = false
+        return true
+      return false
+  true
+
 proc refreshTree*(ide: IdeForm) =
   ## Rebuilds the Object TreeView when the form's components changed, and
   ## selects the node of the selected component.
@@ -69,15 +86,7 @@ proc refreshTree*(ide: IdeForm) =
     ide.objTree.endUpdate()
     if scrollY > 0: ide.objTree.scrollTo(ide.objTree.scrollPosX, scrollY)
     ide.syncingTree = false
-  # selection
-  if ed != nil and ed.isForm:
-    let sel = ed.selection
-    if sel.len > 0:
-      let i = ide.treeComps.find(sel[0])
-      if i >= 0 and i < ide.treeNodes.len and ide.objTree.selected != ide.treeNodes[i]:
-        ide.syncingTree = true
-        ide.objTree.selected = ide.treeNodes[i]
-        ide.syncingTree = false
+  ide.syncTreeSelection()
 
 # editing ---------------------------------------------------------------
 
@@ -154,11 +163,11 @@ proc canRevertProperty*(ide: IdeForm, prop = ""): bool =
   ## the ancestor form's.
   let c = ide.singleSelected
   let prop = if prop.len > 0: prop else: ide.inspector.selectedProp
-  c != nil and prop.len > 0 and ide.activeEditor.canRevert(c, prop)
+  c != nil and prop.len > 0 and ide.activeEditor.canRevert(c, prop, recheckAfter = 0.25)
 
 proc canRevertComponent*(ide: IdeForm): bool =
   let c = ide.singleSelected
-  c != nil and ide.activeEditor.canRevertComponent(c)
+  c != nil and ide.activeEditor.canRevertComponent(c, recheckAfter = 0.25)
 
 proc revertProperty*(ide: IdeForm, prop = ""): bool {.discardable.} =
   ## Edit > Revert to Inherited (the Object Inspector's menu passes the row that
@@ -267,7 +276,8 @@ proc saveLayout*(ide: IdeForm) =
 
 proc selectionChanged*(ide: IdeForm) =
   ide.actionsDirty = true
-  ide.refreshTree()
+  if not ide.syncTreeSelection():
+    ide.refreshTree()
   let ed = ide.activeEditor
   if ed != nil and ed.hasDesigner and ide.palette.picked.len > 0 and ed.designer.creating.len == 0:
     ide.palette.reset()      # the component was placed (or the placement was cancelled)
@@ -659,7 +669,7 @@ proc formatActiveUnit*(ide: IdeForm): bool =
   ide.actionsDirty = true
   true
 
-proc saveEditor*(ide: IdeForm, ed: UnitEditor) =
+proc saveEditor*(ide: IdeForm, ed: UnitEditor, prune = true) =
   ## Saves one unit. When its form file is about to change, the open forms that
   ## inherit from it are rebuilt on top of the new file afterwards (see
   ## `UnitEditor.rebaseOnAncestor`); their own unsaved form changes are taken
@@ -672,7 +682,7 @@ proc saveEditor*(ide: IdeForm, ed: UnitEditor) =
   let wasModified = ed.modified
   # pruning first: it can change the form, and the descendants' snapshots
   # below must be taken against what is written
-  ed.removeEmptyHandlers()
+  if prune: ed.removeEmptyHandlers()
   var kids: seq[UnitEditor]
   var pending: seq[string]
   if ed.isForm and ed.designModified and ide.project != nil:
@@ -681,7 +691,7 @@ proc saveEditor*(ide: IdeForm, ed: UnitEditor) =
       if k != nil and k.isForm and k != ed:
         kids.add k
         pending.add k.pendingDesign()
-  ed.save()
+  ed.save(prune = false)
   ide.todoDirty = true
   ide.lspNotifySaved ed
   if wasModified and ide.settings.checkOnSave and not lspReady() and not ide.busy:
@@ -752,7 +762,7 @@ proc trySave*(ide: IdeForm, ed: UnitEditor): bool =
     ide.say "Not saved: " & changed.join(" and ") & " changed on disk"
     return false
   try:
-    ide.saveEditor(ed)
+    ide.saveEditor(ed, prune = false)
     result = true
   except CatchableError as e:
     ide.fail "Cannot save " & ed.unitName & ": " & e.msg

@@ -226,9 +226,16 @@ proc nameTaken(e: UnitEditor, name: string, skip: Component = nil): bool =
 proc freshName(e: UnitEditor, className: string, extra: HashSet[string] = initHashSet[string]()): string =
   var base = className
   if base.len == 0: base = "Control"
+  var used = initHashSet[string]()
+  for name in e.fNames.values: used.incl name.styleKey
+  if e.fUnit.formType.len > 0: used.incl e.fUnit.formType.styleKey
   var n = 1
-  while e.nameTaken(base & $n) or (base & $n).styleKey in extra: inc n
-  base & $n
+  while true:
+    let cand = base & $n
+    let key = cand.styleKey
+    if key notin used and key notin extra and not isReservedFieldName(cand):
+      return cand
+    inc n
 
 proc treeRec(o: Obj, depth: int, res: var seq[(Component, int)]) =
   for k in kidsOf(o):
@@ -675,13 +682,15 @@ proc ancestorCopy(e: UnitEditor, recheckAfter = 0.0): Obj =
   ## Object Inspector asks once per row).
   if recheckAfter > 0 and e.fAnc != nil and epochTime() - e.fAncChecked < recheckAfter:
     return e.fAnc
-  if e.fForm == nil or e.fForm.ancestorPath.len == 0 or not fileExists(e.fForm.ancestorPath):
+  if e.fForm == nil or e.fForm.ancestorPath.len == 0:
     e.dropAncestor()
     return nil
   let path = e.fForm.ancestorPath
-  var stamp: string
-  try: stamp = path & "|" & $getFileSize(path) & "|" & $getLastModificationTime(path).toUnixFloat
-  except OSError: return nil
+  let fs = fileStamp(path)
+  if fs.len == 0:
+    e.dropAncestor()
+    return nil
+  let stamp = path & "|" & fs
   e.fAncChecked = epochTime()
   if e.fAnc != nil and stamp == e.fAncStamp: return e.fAnc
   e.dropAncestor()
@@ -806,10 +815,10 @@ proc revertComponent*(e: UnitEditor, c: Component): int =
     inc result
   if result > 0: e.refreshAfterRevert(c)
 
-proc canRevertComponent*(e: UnitEditor, c: Component): bool =
+proc canRevertComponent*(e: UnitEditor, c: Component, recheckAfter = 0.25): bool =
   ## Whether `c` is from the ancestor form and has something to put back.
   if c == nil or c != Component(e.fForm) and not c.inherited: return false
-  let anc = e.ancestorCopy
+  let anc = e.ancestorCopy(recheckAfter)
   if anc == nil: return false
   let o = e.counterpart(anc, c)
   let ci = classOf(Obj(c))
@@ -1216,13 +1225,13 @@ proc removeEmptyHandlers*(e: UnitEditor) =
     e.touchDesign()
     e.refreshInspector()
 
-proc save*(e: UnitEditor) =
+proc save*(e: UnitEditor, prune = true) =
   ## Writes the `.nfm` (when the form changed) and the `.nim` (when the code
   ## changed); both are clean afterwards. The control imports between the
   ## `nimrad: imports` markers of the `.nim` follow the classes of the form
   ## (see `unitimports`). A no-op for an external (read-only) editor.
   if e.isExternal: return
-  e.removeEmptyHandlers()
+  if prune: e.removeEmptyHandlers()
   # the unsaved form, or the changes kept when it could not be rebuilt
   let nfm =
     if e.fDesigner != nil and e.fDesignDirty: e.designNfm

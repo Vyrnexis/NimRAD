@@ -146,6 +146,8 @@ type
     todoDirty*: bool            ## the To-Do List is out of date (shown again at the next idle)
     pages*: PageControl
     status*: StatusBar
+    lastCaretEd: UnitEditor
+    lastCaretLine, lastCaretCol: int
     editors*: seq[UnitEditor]
     sheets*: seq[TabSheet]
     bound*: UnitEditor
@@ -337,8 +339,16 @@ proc updateStatus*(ide: IdeForm) =
   let ed = ide.activeEditor
   if ed != nil and not (ed.isForm and ed.designerVisible):
     let p = ed.code.caretPos
-    ide.setPart(spCaret, $(p.line + 1) & ": " & $(p.col + 1))
+    if ide.lastCaretEd != ed or ide.lastCaretLine != p.line or ide.lastCaretCol != p.col:
+      ide.lastCaretEd = ed
+      ide.lastCaretLine = p.line
+      ide.lastCaretCol = p.col
+      ide.setPart(spCaret, $(p.line + 1) & ": " & $(p.col + 1))
   else:
+    if ide.lastCaretEd != nil:
+      ide.lastCaretEd = nil
+      ide.lastCaretLine = -1
+      ide.lastCaretCol = -1
     ide.setPart(spCaret, "")
   ide.setPart(spModified, if ed != nil and ed.modified: "Modified" else: "")
 

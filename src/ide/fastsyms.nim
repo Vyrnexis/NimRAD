@@ -20,7 +20,7 @@
 ## that take it as their first parameter. Pure Nim: no regular expressions and
 ## no widgets.
 
-import std/strutils
+import std/[strutils, sets]
 import nimvcl/controls/nimlexer
 import ./nimsource
 
@@ -38,15 +38,16 @@ type
     signature*: string        ## a routine's header up to `=` (one line); the declaration of a field, variable, type
     doc*: string              ## the `##` lines right after the declaration
     exported*: bool           ## has the `*` marker
-    container*: string        ## the type of a field / enum member; the routine of a parameter or local
+    container*, containerNorm*: string ## the type of a field / enum member; the routine of a parameter or local
     baseType*: string         ## `object of Base`: Base; the target of a `ref` / `ptr` / `distinct` / alias
     fieldType*: string        ## declared type after `:`, or the type a constructor call gives (`newFoo()`, `Foo(...)`)
-    receiver*: string         ## a routine's first parameter type without `var` / `ref` / generics (UFCS)
+    receiver*, receiverNorm*: string ## a routine's first parameter type without `var` / `ref` / generics (UFCS)
 
   FileSyms* = object
     syms*: seq[FastSym]
     imports*: seq[string]
     exports*: seq[string]
+    idents*: seq[string]      ## unique `tkIdent` tokens (skipping `NimKeywords`), by first appearance
 
 const AllScope = high(int)
 
@@ -267,14 +268,15 @@ proc addDocText(doc: var string, d: string) =
   if doc.len > 0: doc.add "\n"
   doc.add d
 
-proc lexLines(src: string): seq[PLine] =
+proc lexLines(src: string, idents: var seq[string]): seq[PLine] =
   ## Per physical line: `text` (the line without comments), `scan` (the same
   ## with string / char literals reduced to quote characters, pragmas blanked
   ## and `backticked` names turned into `_`: only code structure is left) and the `##`
-  ## doc text.
+  ## doc text. Also collects unique `tkIdent` tokens (skipping `NimKeywords`) into `idents`.
   let h = newNimHighlighter()
   var state = 0
   var toks: seq[Token]
+  var seen = initHashSet[string]()
   for raw in src.split('\n'):
     var line = raw
     if line.len > 0 and line[^1] == '\r': line.setLen(line.len - 1)
@@ -301,8 +303,12 @@ proc lexLines(src: string): seq[PLine] =
       of tkPragma:
         for k in a ..< b: p.scan[k] = ' '
       of tkIdent:
-        if a < b and line[a] == '`':
-          for k in a ..< b: p.scan[k] = '_'
+        if a < b:
+          if line[a] == '`':
+            for k in a ..< b: p.scan[k] = '_'
+          let w = line[a ..< b]
+          if w notin NimKeywords and not seen.containsOrIncl(w):
+            idents.add w
       else: discard
     while p.indent < line.len and line[p.indent] in {' ', '\t'}: inc p.indent
     p.blank = p.scan.isBlankFrom(0)
@@ -374,7 +380,7 @@ proc buildLogical(pl: seq[PLine]): seq[LL] =
 
 type
   RCtx = object
-    name: string
+    name, nameNorm: string
     endLL, fromLine, toLine: int
 
   Ex = object
@@ -406,7 +412,9 @@ proc put(x: var Ex, s0: FastSym): int =
     let r = x.st[^1]
     s.scopeFrom = r.fromLine
     s.scopeTo = r.toLine
-    if s.container.len == 0: s.container = r.name
+    if s.container.len == 0:
+      s.container = r.name
+      s.containerNorm = r.nameNorm
   x.fs.syms.add s
   x.fs.syms.high
 
@@ -539,6 +547,7 @@ proc parseFieldDecl(x: var Ex, b: LL, o: int, container: string): int =
   let te = if eq < 0: b.scan.len else: eq
   let ft = collapse(cutPragma(b.text[p + 1 ..< te]))
   let sig = collapse(b.text[o .. ^1], 160)
+  let cNorm = styleKey(container)
   for n in names:
     var s = newSym(b, n.off, n.name, fskField)
     s.exported = n.exp
@@ -546,12 +555,14 @@ proc parseFieldDecl(x: var Ex, b: LL, o: int, container: string): int =
     s.signature = sig
     s.doc = b.doc
     s.container = container
+    s.containerNorm = cNorm
     s.endLine = b.lastLine
     result = x.put(s)
 
 proc parseEnumMembers(x: var Ex, b: LL, a: int, container: string): int =
   ## The members of an enum on the line `b` from `a`; the index of the last or -1.
   result = -1
+  let cNorm = styleKey(container)
   for (pa, pb) in splitTop(b.scan, a, b.scan.len, {','}):
     let s = skipWs(b.text, pa)
     if s >= pb: continue
@@ -560,6 +571,7 @@ proc parseEnumMembers(x: var Ex, b: LL, a: int, container: string): int =
     var sym = newSym(b, s, nm, fskEnumMember)
     sym.exported = e < b.text.len and b.text[e] == '*'
     sym.container = container
+    sym.containerNorm = cNorm
     sym.signature = collapse(b.text[s ..< pb], 160)
     sym.endLine = sym.line
     result = x.put(sym)
@@ -767,16 +779,20 @@ proc parseRoutine(x: var Ex, ll: seq[LL], i: int, kw: string): int =
         ps.scopeFrom = l.firstLine
         ps.scopeTo = scopeEnd
         ps.container = name
+        ps.containerNorm = s.norm
         params.add ps
   if params.len > 0:
     let r = normTypeName(params[0].fieldType)
     var isGeneric = false
     for g in generics:
       if sameIdent(g, r): isGeneric = true
-    if not isGeneric: s.receiver = r
+    if not isGeneric:
+      s.receiver = r
+      s.receiverNorm = styleKey(r)
+  let nameNorm = s.norm
   discard x.put(s)
   x.fs.syms.add params
-  x.st.add RCtx(name: name, endLL: lastLL, fromLine: l.firstLine, toLine: scopeEnd)
+  x.st.add RCtx(name: name, nameNorm: nameNorm, endLL: lastLL, fromLine: l.firstLine, toLine: scopeEnd)
   result = hdrLast + 1
 
 proc parseImportLike(x: var Ex, l: LL, kw: string) =
@@ -799,8 +815,8 @@ proc parseImportLike(x: var Ex, l: LL, kw: string) =
 proc extractNimSyms*(src: string): FileSyms =
   ## All the declarations of `src`: top-level ones with `scopeTo == high(int)`,
   ## the parameters and locals of routines scoped to the routine's lines.
-  let ll = buildLogical(lexLines(src))
   var x: Ex
+  let ll = buildLogical(lexLines(src, x.fs.idents))
   var i = 0
   while i < ll.len:
     let l = ll[i]
@@ -906,9 +922,12 @@ proc membersOfType*(typeName: string, files: openArray[FileSyms]): seq[FastSym] 
   for key in chain:
     for f in files:
       for s in f.syms:
-        if s.kind == fskField and s.container.styleKey == key: result.add s
+        if s.kind == fskField and s.container.len > 0:
+          let cn = if s.containerNorm.len > 0: s.containerNorm else: s.container.styleKey
+          if cn == key: result.add s
   for f in files:
     for s in f.syms:
-      if s.kind.isRoutine and s.scopeTo == AllScope and s.receiver.len > 0 and
-         s.receiver.styleKey in chain:
-        result.add s
+      if s.kind.isRoutine and s.scopeTo == AllScope and s.receiver.len > 0:
+        let rn = if s.receiverNorm.len > 0: s.receiverNorm else: s.receiver.styleKey
+        if rn in chain:
+          result.add s

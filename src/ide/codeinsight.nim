@@ -206,11 +206,10 @@ func humpSegments(prefix: string): seq[string] =
 func letterFits(want, got: char): bool =
   if want in {'A'..'Z'}: got == want else: got.toLowerAscii == want
 
-func humpMatch(prefix, text: string): bool =
+func humpMatch(segs: openArray[string], text: string): bool =
   ## Each segment of `prefix` (see `humpSegments`) starts a word of `text`,
   ## in order, the first one the first word; the rest of a segment are letters
   ## of that word in order (`btn` in `button`).
-  let segs = humpSegments(prefix)
   if segs.len == 0 or text.len == 0: return false
   var at = 0                      # where the next segment may start
   for si, seg in segs:
@@ -234,7 +233,7 @@ func humpMatch(prefix, text: string): bool =
     if not placed: return false
   true
 
-proc humpScore(prefix, text: string): tuple[ok: bool, score: int] =
+proc humpScore(prefix: string, segs: openArray[string], text: string): tuple[ok: bool, score: int] =
   ## A camel-hump match of `prefix` in `text` (the first letter the same) and
   ## how good it is (higher is better).
   if text.len == 0 or prefix.len == 0 or text[0].toLowerAscii != prefix[0].toLowerAscii:
@@ -242,7 +241,7 @@ proc humpScore(prefix, text: string): tuple[ok: bool, score: int] =
   let strict = fuzzyMatch(prefix, text, strict = true)
   if strict.ok and strict.hits.len > 0 and strict.hits[0] == 0:
     return (true, strict.score + 100)
-  if humpMatch(prefix, text):
+  if humpMatch(segs, text):
     let loose = fuzzyMatch(prefix, text)
     return (true, (if loose.ok: loose.score else: 0))
 
@@ -256,8 +255,9 @@ proc rank*(cands: seq[Candidate], prefix: string): seq[Candidate] =
   let loose = prefix.looseKey
   let exactKey = if prefix.len > 0: prefix.styleKey else: ""
   let humps = humpWanted(prefix)
+  let segs = if humps: humpSegments(prefix) else: @[]
   var seen = initHashSet[string]()
-  var keep: seq[Candidate]
+  var keep: seq[tuple[cand: Candidate, isExact: bool]]
   var hump: seq[(Candidate, int)]
   for c in cands:
     if c.text.len == 0: continue
@@ -265,27 +265,32 @@ proc rank*(cands: seq[Candidate], prefix: string): seq[Candidate] =
     if k in seen: continue
     if c.text.looseKey.startsWith(loose):
       seen.incl k
-      keep.add c
+      keep.add (c, exactKey.len > 0 and k == exactKey)
     elif humps:
-      let (ok, score) = humpScore(prefix, c.text)
+      let (ok, score) = humpScore(prefix, segs, c.text)
       if ok:
         seen.incl k
         hump.add (c, score)
-  keep.sort(proc(a, b: Candidate): int =
+  keep.sort(proc(a, b: tuple[cand: Candidate, isExact: bool]): int =
     if exactKey.len > 0:               # the word as typed is a name: it comes first
-      result = cmp(a.text.styleKey != exactKey, b.text.styleKey != exactKey)
-    if result == 0: result = cmp(ord(a.kind), ord(b.kind))
+      result = cmp(not a.isExact, not b.isExact)
+    if result == 0: result = cmp(ord(a.cand.kind), ord(b.cand.kind))
     if result == 0:                    # the prefix as typed (case included) first
-      result = cmp(not a.text.startsWith(prefix), not b.text.startsWith(prefix))
-    if result == 0: result = cmp(a.text.len, b.text.len)
-    if result == 0: result = cmp(a.text, b.text))
+      result = cmp(not a.cand.text.startsWith(prefix), not b.cand.text.startsWith(prefix))
+    if result == 0: result = cmp(a.cand.text.len, b.cand.text.len)
+    if result == 0: result = cmp(a.cand.text, b.cand.text))
   hump.sort(proc(a, b: (Candidate, int)): int =
     result = cmp(ord(a[0].kind), ord(b[0].kind))
     if result == 0: result = cmp(b[1], a[1])
     if result == 0: result = cmp(a[0].text.len, b[0].text.len)
     if result == 0: result = cmp(a[0].text, b[0].text))
-  for (c, _) in hump: keep.add c
-  result = if keep.len > MaxCandidates: keep[0 ..< MaxCandidates] else: keep
+  result = newSeqOfCap[Candidate](min(keep.len + hump.len, MaxCandidates))
+  for item in keep:
+    if result.len >= MaxCandidates: break
+    result.add item.cand
+  for (c, _) in hump:
+    if result.len >= MaxCandidates: break
+    result.add c
 
 proc candidatePool*(src: string, w: Word, comps: seq[ComponentInfo]): seq[Candidate] =
   ## Every candidate for the word at the caret, whatever its prefix, unranked.
@@ -330,7 +335,8 @@ iterator exportedDecls(f: FileSyms): FastSym =
   let types = exportedTypes(f)
   for s in f.syms:
     if s.scopeTo != TopScope or s.kind == fskField: continue
-    if s.exported or (s.kind == fskEnumMember and s.container.styleKey in types):
+    if s.exported or (s.kind == fskEnumMember and
+       (if s.containerNorm.len > 0: s.containerNorm else: s.container.styleKey) in types):
       yield s
 
 proc candidatePoolAt*(src: string, line: int, w: Word, comps: seq[ComponentInfo],
@@ -379,7 +385,7 @@ proc candidatePoolAt*(src: string, line: int, w: Word, comps: seq[ComponentInfo]
   for s in cur.syms:
     if s.isLocal and not s.localVisible(line): hidden.incl s.norm
     elif s.isLocal or s.scopeTo == TopScope: shown.incl s.norm
-  for n in unitIdents(src):
+  for n in cur.idents:
     let k = n.styleKey
     if k in hidden and k notin shown: continue
     result.add Candidate(text: n, kind: ckUnit)
