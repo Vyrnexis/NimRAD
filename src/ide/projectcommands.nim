@@ -121,6 +121,10 @@ proc openProject*(ide: IdeForm, path: string): bool =
       ide.say "Cannot lock project: " & e.msg
   ide.projectLock = newLock
   ide.project = p
+  try:
+    if p.syncNimCfg(): ide.say "Updated nim.cfg nimvcl path"
+  except CatchableError as e:
+    ide.say "Cannot update nim.cfg: " & e.msg
   p.registerFonts()
   ide.startProjectLsp()          # the units opened below are sent to it
   ide.messages.clear()

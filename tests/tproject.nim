@@ -453,4 +453,65 @@ suite "font files":
     else:
       skip()
 
+suite "syncNimCfg":
+  test "updates a stale nimvcl path while preserving @if macosx, flags and line endings":
+    let d = root / "sync1"
+    let vcl = root / "fake-nimvcl" / "src"
+    createDir d
+    createDir vcl
+    writeFile(vcl / "nimvcl.nim", "")
+    let p = Project(filePath: d / "s.nimproj", name: "s", nimvclPath: "../fake-nimvcl/src")
+    let cfg = "--path:\"../../.nimble/pkgs2/nimvcl-0.6.0-deadbeef\"\r\n" &
+              "--path:\"../mycustomlib\"\r\n" &
+              "# comment\r\n" &
+              "@if macosx:\r\n" &
+              "  --passL:\"-framework Cocoa\"\r\n" &
+              "@end\r\n"
+    writeFile(d / "nim.cfg", cfg)
+    check p.syncNimCfg()
+    let updated = readFile(d / "nim.cfg")
+    check updated == "--path:\"../fake-nimvcl/src\"\r\n" &
+                     "--path:\"../mycustomlib\"\r\n" &
+                     "# comment\r\n" &
+                     "@if macosx:\r\n" &
+                     "  --passL:\"-framework Cocoa\"\r\n" &
+                     "@end\r\n"
+
+  test "returns false and does not modify nim.cfg when already pointing to nimvclSrc":
+    let d = root / "sync2"
+    let vcl = root / "fake-nimvcl2" / "src"
+    createDir d
+    createDir vcl
+    writeFile(vcl / "nimvcl.nim", "")
+    let p = Project(filePath: d / "s.nimproj", name: "s", nimvclPath: "../fake-nimvcl2/src")
+    let cfg = "--path:\"../fake-nimvcl2/src\"\n--threads:on\n"
+    writeFile(d / "nim.cfg", cfg)
+    let t = getLastModificationTime(d / "nim.cfg")
+    sleep 1100
+    check not p.syncNimCfg()
+    check getLastModificationTime(d / "nim.cfg") == t
+    check readFile(d / "nim.cfg") == cfg
+
+  test "leaves unrelated --path entries untouched":
+    let d = root / "sync3"
+    let vcl = root / "fake-nimvcl3" / "src"
+    createDir d
+    createDir vcl
+    writeFile(vcl / "nimvcl.nim", "")
+    let p = Project(filePath: d / "s.nimproj", name: "s", nimvclPath: "../fake-nimvcl3/src")
+    let cfg = "--path:\"../mycustomlib\"\n"
+    writeFile(d / "nim.cfg", cfg)
+    check not p.syncNimCfg()
+    check readFile(d / "nim.cfg") == cfg
+
+  test "returns false when nim.cfg does not exist":
+    let d = root / "sync4"
+    let vcl = root / "fake-nimvcl4" / "src"
+    createDir d
+    createDir vcl
+    writeFile(vcl / "nimvcl.nim", "")
+    let p = Project(filePath: d / "s.nimproj", name: "s", nimvclPath: "../fake-nimvcl4/src")
+    check not p.syncNimCfg()
+    check not fileExists(d / "nim.cfg")
+
 removeDir root

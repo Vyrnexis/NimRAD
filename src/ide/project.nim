@@ -922,3 +922,50 @@ proc rewriteImportsTracked(p: Project, undo: var Undo): seq[string] =
     if res != src:
       undo.writeTracked(f, res)
       result.add f
+
+proc sameCanonicalPath(a, b: string): bool =
+  let ca = canonical(a)
+  let cb = canonical(b)
+  when defined(windows):
+    ca.toLowerAscii == cb.toLowerAscii
+  else:
+    ca == cb
+
+proc syncNimCfg*(p: Project): bool =
+  ## Refreshes a stale nimvcl `--path:` entry in `nim.cfg` to match `p.nimvclSrc`.
+  ## Unrelated `--path:` entries, comments, `@if` blocks, and line endings are preserved.
+  let desired = p.nimvclSrc
+  if desired.len == 0 or not isNimvclSrc(desired): return false
+  let cfgFile = p.dir / "nim.cfg"
+  if not fileExists(cfgFile): return false
+
+  var lines = readFile(cfgFile).split('\n')
+  var changed = false
+  for i in 0 ..< lines.len:
+    let line = lines[i]
+    let eol = if line.endsWith("\r"): "\r" else: ""
+    let body = if eol.len > 0: line[0 .. ^2] else: line
+    let stripped = body.strip()
+    if not stripped.startsWith("--path:"): continue
+
+    var indentLen = 0
+    while indentLen < body.len and body[indentLen] in {' ', '\t'}: inc indentLen
+    let indent = body[0 ..< indentLen]
+
+    var raw = stripped["--path:".len .. ^1].strip()
+    if raw.len >= 2 and raw[0] == '"' and raw[^1] == '"':
+      raw = raw[1 .. ^2]
+    if raw.len == 0: continue
+
+    let resolved = p.resolve(raw)
+    let isNimvcl = isNimvclSrc(resolved) or
+                   (not dirExists(resolved) and "nimvcl" in raw.toLowerAscii)
+    if not isNimvcl: continue
+    if sameCanonicalPath(resolved, desired): continue
+
+    lines[i] = indent & "--path:\"" & relPosix(desired, p.dir) & "\"" & eol
+    changed = true
+
+  if not changed: return false
+  writeFileAtomic(cfgFile, lines.join("\n"))
+  true
