@@ -488,7 +488,7 @@ proc askFindInFilesDefault*(o: var FindOptions): bool =
   let cancel = newButton(d, "Cancel", 356, 232, 84, 32)
   cancel.modalResult = mrCancel
   cancel.isCancel = true
-  d.activeControl = text
+  d.onShow = proc(s: Control) = d.activeControl = text
   withModal(d):
     if dlgResult == mrOk:
       o.text = text.text
@@ -555,7 +555,9 @@ proc askQuickOpenDefault*(initialQuery: string,
       key = Key(0)
 
   refilter()
-  d.activeControl = filter
+  d.onShow = proc(s: Control) =
+    d.activeControl = filter
+    filter.caretPos = filter.text.len
   withModal(d):
     if dlgResult == mrOk and lb.itemIndex in 0 ..< items.len:
       result = (true, items[lb.itemIndex])
