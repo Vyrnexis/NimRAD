@@ -43,12 +43,12 @@ title bar always reads `NimRAD - <project name>`.
 
 | Part | Where | What it does |
 |---|---|---|
-| Menu and toolbars | top | Every command; all of them share one set of actions, so a menu item, a toolbar button and a shortcut always agree |
-| Component palette | top right | Tabs Standard, Additional, Views, System. The arrow button is the pointer. The edit above the tabs searches all of them (see below) |
+| Menu and toolbar | top | Full-width single-row toolbar (File, Edit, Search/Check/Format, Compile/Run/Stop, `Design \| Code` switch, Theme, Options); menus, toolbar buttons and shortcuts share one set of actions |
+| Tool Palette | right, lower | Dockable vertical category tree (`Standard`, `Additional`, `Views`, `System`) below Project Manager, with a live filter edit at the top (**View > Tool Palette**, movable to any dock side) |
 | Object TreeView | left, upper | The components of the current form as a tree. Click a node to select that component |
 | Object Inspector | left, lower | Properties and events of the selection. Double click an empty event row to create its handler |
 | Editor | centre | One tab per open unit. A tab shows `*` after the name while the unit has unsaved changes. Every tab has a close button (the cross); a middle click on a tab closes it too. Both ask before they drop unsaved changes |
-| Project Manager | right | The project and its units (form units have a window icon). Double click opens a unit; double click on the project node opens the program file |
+| Project Manager | right, upper | The project and its units (form units have a window icon). Double click opens a unit; double click on the project node opens the program file; right click offers **Reveal in File Manager** and **Move Unit to Trash...** |
 | Messages | bottom | `Messages` lists compiler errors, warnings and hints; `Output` keeps the raw compiler text and, live, what the running program writes |
 | To-Do List | bottom, a tab of Messages, closed at first | **View > To-Do List**: the `# TODO`, `# FIXME`, `# NOTE`, `# HACK` and `# XXX` comments of the program file and the units, with priority, text, unit and line. A priority goes after the marker (`# TODO 1: soon`; 1 is the highest), an owner in brackets (`# FIXME(me): ...`); Delphi's `#[ TODO -oMe -cUI : text ]#` works too. Only real comments count, not text in strings. Units with unsaved changes are read from the editor. Double click (or Enter) opens the place; the list is refreshed by **Refresh**, when the window is shown and after a save |
 | Code Explorer | left, a tab of Object TreeView, closed at first | **View > Code Explorer**: what the current unit declares at its top level, in the groups Types, Procs (proc, func, method, iterator, template, macro, converter), Constants, Variables and Imports, in source order; `*` marks exported names. Double click or Enter jumps to the declaration. It follows the active tab and updates a moment after you stop typing |
@@ -59,21 +59,22 @@ drop it on a guide, or drag it out of the window to float it. The layout is
 saved when you quit and restored on the next start. **View** shows a panel you
 closed; **View > Reset Layout** brings back the default arrangement.
 
-### Searching the palette
+### Searching the Tool Palette
 
-Type in the **Search components** edit above the palette (or press
-`Ctrl+Alt+C`, **View > Find Component**, to jump to it). The tabs give way to
-one flat **Search results** group with every class whose name contains the
-text, anywhere in the name and in any case (`grid` finds `StringGrid` and
-`DrawGrid`). Clicking a result works like clicking on a tab.
+Type in the filter edit at the top of the **Tool Palette** (or press
+`Ctrl+Alt+C`, **View > Find Component**, which also reveals the panel if it is
+hidden). The tree narrows to matching components under their categories,
+matching anywhere in the class name and in any case (`grid` finds `StringGrid`
+and `DrawGrid`). Clicking a component picks it; clicking it again (or `Esc` in
+the tree) returns to the pointer.
 
 | Key (in the edit) | Effect |
 |---|---|
-| `Down` / `Up` | Move the highlight through the results |
+| `Down` / `Up` | Move the highlight through the matching components |
 | `Enter` | Drop the highlighted component onto the current form, at a default spot, without the mouse. If a container (Panel, GroupBox, ...) is selected it goes into it, else into the form. Non-visual components (Timer, ...) become tiles |
-| `Esc` | Clear the search and leave the edit |
+| `Esc` | Clear the filter and leave the edit |
 
-Clearing the text (or `Esc`) brings back the tabs exactly as they were.
+Clearing the text (or `Esc`) restores the full category tree.
 
 ![Searching the palette for "grid"](images/ide-palette-search.png)
 
@@ -122,6 +123,10 @@ Clearing the text (or `Esc`) brings back the tabs exactly as they were.
   work on the text.
 * **Component** has Bring to Front, Send to Back, alignment and centering for
   the selection.
+* **Right-click context menu** on any component or on the form surface gives
+  direct access to **Cut**, **Copy**, **Paste**, **Delete**, **Bring to Front**,
+  **Send to Back**, **Align...**, **Size...**, **Tab Order...**, **Revert to
+  Inherited** (on inherited components), and **View Code (`F12`)**.
 * **Edit > Align...** aligns the selected controls to the first one selected (left sides,
   centers, right sides, tops, bottoms), spaces three or more equally, or centers them in
   their parent. **Edit > Size...** shrinks them to the smallest, grows them to the largest,
@@ -526,11 +531,27 @@ Linux is what NimRAD is built and tested on. Windows and macOS are experimental
 
 ## Search and editing
 
-`Ctrl+F` find, `Ctrl+H` replace, `F3` next match, `Alt+G` go to line. The code
-editor has Nim highlighting, folding, bracket matching and auto indent.
-**Tools > Editor Options** sets the font family and size, the tab width (1 - 16), whether
-Tab inserts spaces, and whether the gutter shows line numbers; it applies to every open
-editor and to the ones you open later.
+`Ctrl+F` find, `Ctrl+H` replace, `F3` next match, `Alt+G` go to line,
+`Shift+Alt+F` (**Edit > Format Unit**) formats the active unit with `nimpretty`
+or `nph` in a single undo step. The code editor has Nim highlighting, folding,
+bracket matching, indent guides and auto indent.
+
+**Tools > Options...** opens a four-tab dialog (with **Reset Defaults**) whose
+settings apply immediately to every open editor and persist in `settings.json`:
+
+* **Editor:** font family and size, tab width (1–16), insert spaces for Tab,
+  line numbers, indent guides, visible whitespace, current-line highlight,
+  bracket matching, code folding, and ensure trailing newline on save.
+* **Syntax Colors:** pick from 14 built-in color schemes (*Default*, *One Dark*,
+  *Catppuccin Mocha / Macchiato / Latte*, *Dracula*, *Nord*, *Tokyo Night*,
+  *Gruvbox Dark*, *Monokai*, *Solarized Dark / Light*, *Delphi Classic*,
+  *GitHub Light*) and customize any token's hex color, **Bold**, or *Italic*
+  with a live Nim code preview.
+* **Code Insight & LSP:** toggle auto-popup code completion, its delay and
+  minimum characters, and configure `nimlangserver` (enabled, path, timeout).
+* **Toolchain & Lint:** configure the `nim` compiler path, `--styleCheck:hint`
+  style linting, `nim check` on save (when LSP is off), formatter (`nimpretty`,
+  `nph`, or `None`), and format on save.
 
 **Find in Files** (`Shift+Ctrl+F`, Search menu) searches every unit of the project or the
 whole project folder (`.nim` and `.nfm` files; hidden folders, `nimcache`, the output
@@ -641,6 +662,7 @@ close the project. The same commands are in **Search > Toggle Bookmarks** and
 | `Ctrl+Space` | Complete Code |
 | `Ctrl+J` | Insert Template |
 | `Shift+Ctrl+Space` | Parameter Hints |
+| `Shift+Alt+F` | Format Unit (`nimpretty` / `nph`) |
 | `Ctrl+F9` | Compile |
 | `Shift+F9` | Build (compile everything again) |
 | `F9` | Run |
