@@ -89,11 +89,14 @@ while true:
     publish(p["textDocument"]["uri"].getStr, "save " & p{"text"}.getStr)
   of "textDocument/completion":
     let line = p["position"]["line"].getInt
-    reply(id, %*{"isIncomplete": false, "items": [
-      {"label": "alpha@" & $line, "kind": 3, "detail": "proc ()"},
-      {"label": "beta", "insertText": "beta()"}]})
+    if line == 98: discard                             # never answers
+    else:
+      reply(id, %*{"isIncomplete": false, "items": [
+        {"label": "alpha@" & $line, "kind": 3, "detail": "proc ()"},
+        {"label": "beta", "insertText": "beta()"}]})
   of "textDocument/definition":
     let pos = p["position"]
+    if pos["line"].getInt == 97: quit 4                # crash while requests are in flight
     reply(id, %*[{"uri": p["textDocument"]["uri"],
                   "range": {"start": {"line": pos["line"].getInt + 10,
                                       "character": pos["character"].getInt + 1},
@@ -109,6 +112,7 @@ while true:
   of "textDocument/signatureHelp":
     let line = p["position"]["line"].getInt
     if line == 99: reply(id, newJNull())
+    elif line == 98: discard                           # never answers
     else:
       reply(id, %*{"signatures": [{"label": "proc sig@" & $line & "(a: int)"},
                                   {"label": "proc sig@" & $line & "(a: string)"}],
@@ -309,6 +313,36 @@ suite "lspclient":
     check processGone(pid1)
     check pumpUntil(() => lspReady())
     stopLsp()
+
+  test "pending callbacks drain with empty results and onReset runs on crash":
+    var resets = 0
+    var cfg = mockCfg("normal")
+    cfg.onReset = proc() = inc resets
+    check startLsp(cfg)
+    check pumpUntil(() => lspReady())
+    var
+      gotComp, gotDef, gotHover, gotSig = false
+      compItems: seq[LspCompletion] = @[LspCompletion(label: "stale")]
+      defLocs: seq[LspLocation] = @[LspLocation(file: "stale")]
+      hoverText = "stale"
+      sigItems: seq[string] = @["stale"]
+    check lspRequestCompletion(mainNim, 98, 0, proc(items: seq[LspCompletion]) =
+      gotComp = true; compItems = items)
+    check lspRequestHover(mainNim, 98, 0, proc(t: string) =
+      gotHover = true; hoverText = t)
+    check lspRequestSignatureHelp(mainNim, 98, 0, proc(s: seq[string]) =
+      gotSig = true; sigItems = s)
+    check lspRequestDefinition(mainNim, 97, 0, proc(ls: seq[LspLocation]) =
+      gotDef = true; defLocs = ls)
+    check pumpUntil(() => gotComp and gotDef and gotHover and gotSig and resets >= 1, 5.0)
+    check compItems.len == 0
+    check defLocs.len == 0
+    check hoverText == ""
+    check sigItems.len == 0
+    check resets == 1
+    check pumpUntil(() => lspReady(), 5.0)
+    stopLsp()
+    check lspState() == lsOff
 
   test "a server that keeps crashing ends in lsFailed":
     check startLsp(mockCfg("crash"))

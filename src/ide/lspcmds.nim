@@ -23,7 +23,7 @@
 ##
 ## Go to Definition is `codecmds.gotoDefinition` (it opens units).
 
-import std/[os, tables, sets, times, strutils, algorithm]
+import std/[os, tables, sets, monotimes, strutils, algorithm]
 import nimvcl
 import ./[lspclient, lspproto, messages, messagespanel, project, uniteditor, ideform,
           codepicker, nimsource]
@@ -40,16 +40,24 @@ proc defaultLspAutoStart*(): bool =
   ## `NIMRAD_TEST_LSP=1` asks for it.
   not (getEnv("SDL_VIDEO_DRIVER") in ["offscreen", "dummy"] and getEnv("NIMRAD_TEST_LSP") != "1")
 
+proc monoSeconds(): float =
+  ## Monotonic clock in seconds (unaffected by wall-clock jumps).
+  getMonoTime().ticks.float / 1e9
+
 proc lspFileOf*(ed: UnitEditor): string =
   ## The normalized `.nim` of an editor ("" when unknown). A read-only editor
   ## of a file outside the project (`UnitEditor.isExternal`) is opened in the
   ## server, so hover and Go to Definition work there; it is never changed or
   ## saved, so the server hears nothing more of it.
   if ed == nil: return ""
-  if ed.isExternal: return ed.externalPath
+  if ed.isExternal:
+    return if ed.externalPath.len > 0: normalizedPath(absolutePath(ed.externalPath)) else: ""
   if ed.project == nil: return ""
   let i = ed.project.findUnit(ed.unitName)
-  if i >= 0: normalizedPath(absolutePath(ed.project.nimPathOf(ed.project.units[i]))) else: ""
+  if i >= 0: return normalizedPath(absolutePath(ed.project.nimPathOf(ed.project.units[i])))
+  if sameIdent(ed.unitName, ed.project.name):
+    return normalizedPath(absolutePath(ed.project.mainPath))
+  ""
 
 proc docIndex(ide: IdeForm, ed: UnitEditor): int =
   for i, d in ide.lsp.docs:
@@ -188,7 +196,7 @@ proc lspOpenEditor*(ide: IdeForm, ed: UnitEditor) =
   if file.len == 0: return
   let v = ed.code.model.version
   lspDidOpen(file, ed.code.text, v)
-  let d = LspDoc(ed: ed, file: file, sent: v, seen: v, changedAt: epochTime())
+  let d = LspDoc(ed: ed, file: file, sent: v, seen: v, changedAt: monoSeconds())
   let i = ide.docIndex(ed)
   if i >= 0: ide.lsp.docs[i] = d else: ide.lsp.docs.add d
   if ide.lsp.live.hasKey(file): ide.markEditor(ed, file)
@@ -229,7 +237,7 @@ proc lspFlushChanges*(ide: IdeForm) =
   ## not changed for `LspChangeDelay` seconds since it was last sent.
   lspTick()
   if ide.lsp.docs.len == 0: return
-  let now = epochTime()
+  let now = monoSeconds()
   for i in 0 ..< ide.lsp.docs.len:
     let v = ide.lsp.docs[i].ed.code.model.version
     if v != ide.lsp.docs[i].seen:
@@ -274,6 +282,7 @@ proc lspHover*(ide: IdeForm, ed: UnitEditor, pos: CodePos, area: HoverArea) =
   ide.lspSyncEditorNow(ed)
   lspRequestHover(file, pos.line, utf8ColToUtf16(line, pos.col),
     proc(text: string) =
+      if ide.activeEditor != ed or (ed.isForm and ed.designerVisible): return
       if not code.isHovering() or code.hoverPos() != pos: return
       let all = if diagText.len > 0 and text.len > 0: diagText & "\n\n" & text
                 elif text.len > 0: text
@@ -287,18 +296,21 @@ proc lspHoverEnd*(ide: IdeForm, ed: UnitEditor) =
 
 # ---------------------------------------------------------------- life cycle
 
-proc stopProjectLsp*(ide: IdeForm) =
-  ## Stops the server and removes everything it showed.
-  stopLsp()
+proc clearLspDiagnostics(ide: IdeForm) =
   for e in ide.editors:
     e.code.clearMarkers(MarkerKind.mkUser0)
     e.code.clearDecorations(LspDecoLayer)
   closeTip()
-  ide.lsp.docs.setLen 0
   ide.lsp.diags.clear()
   ide.lsp.live.clear()
   ide.lsp.caretSaid = ""
   if ide.messages != nil: ide.messages.clearLiveDiagnostics()
+
+proc stopProjectLsp*(ide: IdeForm) =
+  ## Stops the server and removes everything it showed.
+  stopLsp()
+  ide.clearLspDiagnostics()
+  ide.lsp.docs.setLen 0
 
 proc startProjectLsp*(ide: IdeForm): bool {.discardable.} =
   ## (Re)starts the server for the current project and opens the editors in
@@ -311,7 +323,8 @@ proc startProjectLsp*(ide: IdeForm): bool {.discardable.} =
     proc(msg: string) = ide.say msg)
   let cfg = LspConfig(exe: ide.settings.lspPath, rootDir: ide.project.dir,
                       mainFile: ide.project.mainPath, timeoutMs: ide.settings.lspTimeoutMs,
-                      stderrLog: getTempDir() / "nimrad-lsp.log")
+                      stderrLog: getTempDir() / "nimrad-lsp.log",
+                      onReset: proc() = ide.clearLspDiagnostics())
   if not startLsp(cfg): return false
   for e in ide.editors: ide.lspOpenEditor(e)
   true

@@ -39,6 +39,7 @@ type
     configGraceMs*: int = 2000
       ## ready this long after `initialize` when the server never asks for its configuration
     stderrLog*: string      ## file for the server's stderr; "" = discarded
+    onReset*: proc()        ## called when the server crashes or fails and its state is cleared
 
   DiagProc* = proc(file: string, diags: seq[LspDiag])
   StatusProc* = proc(msg: string)
@@ -217,7 +218,19 @@ proc initializeParams(): JsonNode =
 
 # ------------------------------------------------------------- life cycle
 
-proc teardown(graceful: bool) =
+proc invokeEmpty(p: Pending) =
+  case p.kind
+  of rkCompletion:
+    if p.onCompletion != nil: p.onCompletion(@[])
+  of rkDefinition:
+    if p.onDefinition != nil: p.onDefinition(@[])
+  of rkHover:
+    if p.onHover != nil: p.onHover("")
+  of rkSignature:
+    if p.onSignature != nil: p.onSignature(@[])
+  else: discard
+
+proc teardown(graceful: bool, collectPending = false): seq[Pending] =
   ## Ends the server and its threads. `graceful` asks it to shut down first
   ## and gives it `StopGraceMs` to do so. Blocks only briefly: the tree is
   ## killed (SIGKILL after proctree's grace) whatever the server does.
@@ -237,6 +250,10 @@ proc teardown(graceful: bool) =
   discard waitChild(gChild)
   outbox.close()
   running = false
+  if collectPending:
+    for _, p in pending:
+      if p.kind in {rkCompletion, rkDefinition, rkHover, rkSignature}:
+        result.add p
   pending.clear()
   progressTitles.clear()
   compId = -1
@@ -284,8 +301,10 @@ proc launch(): bool =
   true
 
 proc fail(msg: string) =
-  teardown(graceful = false)
+  let drained = teardown(graceful = false, collectPending = true)
   gState = lsFailed
+  if gCfg.onReset != nil: gCfg.onReset()
+  for p in drained: invokeEmpty(p)
   status(msg)
 
 proc becomeReady() =
@@ -298,7 +317,7 @@ proc becomeReady() =
 proc stopLsp*() =
   ## Shuts the server down (politely, then by force), joins its threads and
   ## forgets the open documents and requests in flight. The state is `lsOff`.
-  teardown(graceful = gState in {lsStarting, lsReady})
+  discard teardown(graceful = gState in {lsStarting, lsReady})
   docs.clear()
   gState = lsOff
 
@@ -325,7 +344,7 @@ proc serverEnded() =
   ## The server's output ended without `stopLsp`: restart it, unless it keeps
   ## doing that.
   let wasActive = gState in {lsStarting, lsReady}
-  teardown(graceful = false)
+  let drained = teardown(graceful = false, collectPending = wasActive)
   if not wasActive: return
   let now = getMonoTime()
   var recent: seq[MonoTime]
@@ -335,10 +354,16 @@ proc serverEnded() =
   crashTimes = recent
   if crashTimes.len >= MaxCrashes:
     gState = lsFailed
+    if gCfg.onReset != nil: gCfg.onReset()
+    for p in drained: invokeEmpty(p)
     status("nimlangserver stopped unexpectedly " & $crashTimes.len & " times; giving up")
   else:
+    gState = lsStarting
+    if gCfg.onReset != nil: gCfg.onReset()
+    for p in drained: invokeEmpty(p)
     status("nimlangserver stopped unexpectedly; restarting")
-    discard launch()
+    if gState == lsStarting:
+      discard launch()
 
 # ---------------------------------------------------------------- messages
 
@@ -452,16 +477,7 @@ proc lspTick*() =
     if id == defId: defId = -1
     if id == hoverId: hoverId = -1
     if id == sigId: sigId = -1
-    case p.kind
-    of rkCompletion:
-      if p.onCompletion != nil: p.onCompletion(@[])
-    of rkDefinition:
-      if p.onDefinition != nil: p.onDefinition(@[])
-    of rkHover:
-      if p.onHover != nil: p.onHover("")
-    of rkSignature:
-      if p.onSignature != nil: p.onSignature(@[])
-    else: discard
+    invokeEmpty(p)
 
 # ------------------------------------------------------------ document sync
 

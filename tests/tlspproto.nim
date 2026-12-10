@@ -54,6 +54,19 @@ suite "framing":
     r.feed encodeMessage("ok")
     check r.drain == @["ok"]
 
+  test "oversized and malformed Content-Length headers are safely rejected":
+    check ($MaxMessageLen).len == 8
+    var r: FrameReader
+    r.feed "Content-Length: \r\n\r\n"
+    r.feed "Content-Length: +5\r\n\r\n"
+    r.feed "Content-Length: 100000000\r\n\r\n"      # 9 digits (> 8)
+    r.feed "Content-Length: 2147483648\r\n\r\n"     # 10 digits (overflows int32)
+    r.feed "Content-Length: 9999999999\r\n\r\n"     # 10 digits
+    r.feed "Content-Length: 000000001\r\n\r\n"      # 9 digits with leading zeros
+    r.feed "Content-Length: " & $(MaxMessageLen + 1) & "\r\n\r\n"
+    r.feed encodeMessage("after-bad")
+    check r.drain == @["after-bad"]
+
   test "buffer compaction keeps working over many messages":
     var r: FrameReader
     var got: seq[string]

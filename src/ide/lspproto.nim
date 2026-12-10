@@ -41,10 +41,13 @@ proc parseContentLength(header: string): int =
     if colon < 0: continue
     if line[0 ..< colon].strip.toLowerAscii == "content-length":
       let v = line[colon + 1 .. ^1].strip
-      if v.len == 0 or v.len > 10: return -1
+      if v.len == 0 or v.len > 8: return -1
       for c in v:
         if c notin Digits: return -1
-      return parseInt(v)
+      try:
+        return parseInt(v)
+      except ValueError:
+        return -1
 
 proc nextMessage*(r: var FrameReader, msg: var string): bool =
   ## Takes the next complete message body out of the buffer. Returns false
