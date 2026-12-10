@@ -26,12 +26,18 @@
 ## (picked or dismissed) not again for that word. Such a list inserts nothing
 ## by itself and does not take the Enter of the line (`codepicker` `autoMode`);
 ## a miss is silent.
+##
+## What the units of the project declare (`fastsyms`, cached per file by the
+## editor's text version or the file's time and size: `projectUnitSyms`) makes
+## completion after `value.`, the parameter hints of another unit's routines
+## and, with neither the server nor nimsuggest at hand, Go to Definition
+## work at once, without asking anything.
 
-import std/[os, strutils, sequtils, monotimes, times]
+import std/[os, strutils, sequtils, monotimes, times, tables, hashes]
 import nimvcl
 import nimvcl/dsl/props
 import ./[ideconfig, nimsource, uniteditor, ideform, ideeditors, codeinsight, codepicker,
-          lspproto, lspcmds, project, nimsuggest]
+          lspproto, lspcmds, project, nimsuggest, fastsyms]
 
 proc postSuggestReply(r: sink SuggestReply) {.nimcall, gcsafe.} =
   runOnUi(r, deliverSuggestReply)
@@ -121,11 +127,70 @@ proc cancelAutoComplete*() =
 proc autoCompletePending*(): bool = pending.ed != nil
   ## An auto-popup waits for the typing to pause (for tests).
 
+var projSymsCache: Table[string, tuple[stamp: string, syms: FileSyms]]
+  ## the declarations of a project file by its normalized path, and the stamp
+  ## of the text they were read from
+
 proc resetAutoComplete*() =
-  ## Forgets everything the auto-popup remembers (a project closed).
+  ## Forgets everything the auto-popup remembers (a project closed), and the
+  ## declarations of the project's files.
   cancelAutoComplete()
   shownFor = (nil, 0, 0)
   lastSeen = (nil, 0, 0)
+  projSymsCache.clear()
+
+proc cachedSyms(file, stamp, text: string, fromDisk: bool): FileSyms =
+  ## The declarations of `file` for `stamp`: cached, else read from `text`
+  ## (`fromDisk`: from the file).
+  projSymsCache.withValue(file, e):
+    if e.stamp == stamp: return e.syms
+  result = extractNimSyms(if fromDisk: readFile(file) else: text)
+  projSymsCache[file] = (stamp, result)
+
+proc editorNimFile(ed: UnitEditor): string =
+  ## The normalized `.nim` path of `ed`, including the project's main program file.
+  if ed == nil: return ""
+  result = lspFileOf(ed)
+  if result.len == 0 and ed.project != nil and not ed.isExternal and
+     sameIdent(ed.unitName, ed.project.name):
+    result = normalizedPath(absolutePath(ed.project.mainPath))
+
+proc projectUnitSyms*(ide: IdeForm, skip = ""): seq[(string, FileSyms)] =
+  ## The declarations of every `.nim` of the project (the units and the
+  ## program file; not `skip`), by normalized path: from the text of an open
+  ## editor (by its text version), else from the file (by its time and size).
+  ## Cached; a file that cannot be read is left out.
+  let p = ide.project
+  if p == nil: return
+  var files: seq[string]
+  for u in p.units: files.add normalizedPath(absolutePath(p.nimPathOf(u)))
+  files.add normalizedPath(absolutePath(p.mainPath))
+  for file in files:
+    if file == skip: continue
+    var ed: UnitEditor = nil
+    for e in ide.editors:
+      if not e.isExternal and editorNimFile(e) == file:
+        ed = e
+        break
+    if ed != nil:
+      let c = ed.code
+      let text = c.text
+      let stamp = "v" & $c.model.version & ":" & $hash(text)
+      result.add (file, cachedSyms(file, stamp, text, fromDisk = false))
+    else:
+      try:
+        let info = getFileInfo(file)
+        let stamp = $info.lastWriteTime.toUnixFloat & "|" & $info.size
+        result.add (file, cachedSyms(file, stamp, "", fromDisk = true))
+      except IOError, OSError:
+        discard
+
+proc otherUnitSyms(ide: IdeForm, ed: UnitEditor): seq[(string, FileSyms)] =
+  ## `projectUnitSyms` without the file of `ed`.
+  let own = editorNimFile(ed)
+  ide.projectUnitSyms(skip = if own.len > 0: own else: "\0")
+
+proc symsOnly(files: seq[(string, FileSyms)]): seq[FileSyms] = files.mapIt(it[1])
 
 proc openCompletion(ide: IdeForm, ed: UnitEditor, auto: bool): bool =
   ## The completion list for the word before the caret. Manual (`auto` false):
@@ -138,7 +203,8 @@ proc openCompletion(ide: IdeForm, ed: UnitEditor, auto: bool): bool =
   let start: CodePos = (pos.line, w.start)
   let src = withoutRange(c, start, pos)        # the word being typed is not a name of the unit
   let infos = componentInfos(ed, w.qualifier)
-  var pool = candidatePool(src, w, infos)       # built once; typing only re-ranks it
+  var pool = candidatePoolAt(src, pos.line, w, infos,   # built once; typing only re-ranks it
+                             ide.otherUnitSyms(ed).symsOnly)
   var cands = rank(pool, w.prefix)
   shownFor = (ed, start.line, start.col)        # whatever happens, not again by itself
   let viaSuggest = not auto and ide.suggestFallback()
@@ -188,10 +254,13 @@ proc openCompletion(ide: IdeForm, ed: UnitEditor, auto: bool): bool =
         return true
     if not auto: ide.say "No code completion for '" & w.prefix & "'"
     return false
-  if not auto and cands.len == 1 and cands[0].text != w.prefix:
+  # camel-hump matches (after the prefix ones) do not count against inserting
+  # the one prefix match at once
+  let direct = cands.countIt(it.text.startsWithStyle(w.prefix))
+  if not auto and direct == 1 and cands[0].text != w.prefix:
     c.replaceRange(start, pos, cands[0].text)
     return true
-  if auto and cands.len == 1 and w.prefix.len > 0 and cands[0].text.sameIdent(w.prefix):
+  if auto and direct == 1 and w.prefix.len > 0 and cands[0].text.sameIdent(w.prefix):
     return false                                # the word is complete already
   let shown = show()
   if shown and (lspReady() or viaSuggest):
@@ -285,8 +354,25 @@ proc gotoDefinition*(ide: IdeForm): bool {.discardable.} =
       ide.say suggestFailed("Cannot ask nimsuggest for this file")
       return false
   else:
-    ide.say "Language server is not ready"
-    return false
+    # neither can be asked: what the units of the project declare
+    let line = c.lineAt(pos.line)
+    var a = min(pos.col, line.len)
+    var b = a
+    while a > 0 and isIdentByte(line[a - 1]): dec a
+    while b < line.len and isIdentByte(line[b]): inc b
+    let w = wordBefore(line, b)
+    let file = lspFileOf(ed)
+    let loc = findLocalDefinition(file, extractNimSyms(c.text), line[a ..< b], pos.line,
+                                  (if w.dotted: w.qualifier else: ""), ide.otherUnitSyms(ed))
+    if not loc.found:
+      ide.say "Language server is not ready"
+      return false
+    if loc.file == file:
+      ed.gotoLine(loc.line + 1, loc.col + 1)
+      ide.activeControl = ed.code
+    else:
+      ide.jumpToFile(loc.file, loc.line, proc(text: string): int = min(loc.col, text.len))
+    return true
   if result: ide.say "Looking for the declaration..."
 
 proc userTemplates(ide: IdeForm): seq[CodeTemplate] =
@@ -356,7 +442,7 @@ proc hintsAt(ide: IdeForm, ed: UnitEditor, quiet: bool): bool =
     hideTip()
     ide.say "No call at the caret"
     return false
-  let sigs = signaturesOf(c.text, name).mapIt(it.text)
+  let sigs = signaturesOfAt(c.text, name, ide.otherUnitSyms(ed).symsOnly).mapIt(it.text)
   let remote = lspReady() or (not quiet and ide.suggestFallback())
   if sigs.len > 0:
     ide.showSignatures(c, pos, sigs, name)
@@ -463,3 +549,4 @@ proc flushAutoComplete*(ide: IdeForm) =
   let c = ed.code
   if c.model.version != p.version or c.caretPos != p.pos or not Control(c).focused: return
   discard ide.openCompletion(ed, auto = true)
+

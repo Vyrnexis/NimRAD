@@ -1656,16 +1656,16 @@ suite "Code insight":
     ide.typeText "\nzz"
     ctrl(keySpace)
     check codepicker.isOpen()
-    check pickerRows() == @["zzBeta", "zzAlpha", "zzFind2"]   # shorter first
+    check pickerRows() == @["zzBeta   int", "zzAlpha   ()", "zzFind2   int"]   # shorter first, with types
     ide.pressKey(keyDown)
     check pickerChoice() == 1
     ide.pressKey(keyUp)
     ide.typeText "A"                                      # typed into the editor, narrows the list
     check ed.lastLine == "zzA"
-    check pickerRows() == @["zzAlpha"]
+    check pickerRows() == @["zzAlpha   ()"]
     ide.pressKey(keyBackspace)                            # deleted in the editor, widens it
     check ed.lastLine == "zz"
-    check pickerRows() == @["zzBeta", "zzAlpha", "zzFind2"]
+    check pickerRows() == @["zzBeta   int", "zzAlpha   ()", "zzFind2   int"]
     ide.pressKey(keyEnter)                                # picks the chosen row, replaces the typed prefix
     check not codepicker.isOpen()
     check ed.lastLine == "zzBeta"

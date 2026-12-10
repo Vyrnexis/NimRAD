@@ -12,14 +12,22 @@
 ## identifiers of the unit, the form's components, the nimvcl symbols and the
 ## Nim keywords.
 ##
+## `candidatePoolAt` knows more of the unit (`fastsyms`): the parameters and
+## locals of the routine around the caret (never those of another routine),
+## the unit's declarations with their types, the exported declarations of the
+## other units of the project, and after `value.` the fields (inherited ones
+## too) and the routines that take the type of `value` first (UFCS). `rank`
+## also offers camel-hump matches (`btnC`: `button1Click`) after the prefix
+## matches when the word has an upper-case letter after its first one.
+##
 ## Templates: the code of a template is plain text, `|` marks where the caret
 ## goes (the first one; none: the end), the lines after the first are indented
 ## by the indent of the line the template starts on, and every group of two
 ## leading spaces in the template is one indent unit of the editor.
 
-import std/[strutils, sets, algorithm]
+import std/[strutils, sets, algorithm, os]
 import nimvcl/controls/nimlexer
-import ./[nimsource, symbolindex]
+import ./[nimsource, symbolindex, fuzzy, fastsyms]
 
 const
   MaxCandidates* = 400
@@ -170,21 +178,99 @@ proc nimvclSymbols*(): seq[string] =
           symbolNames.add n
   symbolNames
 
+func isHumpStart(s: string, i: int): bool =
+  ## Where a word starts in `s`: `fooBar`, `foo_bar`, `button1`.
+  if i == 0: return true
+  let p = s[i - 1]
+  let c = s[i]
+  (p == '_' and c != '_') or (c in {'A'..'Z'} and p in {'a'..'z', '0'..'9'}) or
+    (c in {'0'..'9'} and p notin {'0'..'9'})
+
+func humpWanted(prefix: string): bool =
+  ## Camel humps are tried for a word with an upper-case letter after the
+  ## first one (`btnC`, `sG`): a lower-case word only matches as a prefix.
+  for i in 1 ..< prefix.len:
+    if prefix[i] in {'A'..'Z'}: return true
+  false
+
+func humpSegments(prefix: string): seq[string] =
+  ## `btnC` -> `btn`, `C`; `str_gr` -> `str`, `gr`.
+  for i, ch in prefix:
+    if ch == '_':
+      if result.len == 0 or result[^1].len > 0: result.add ""
+      continue
+    if result.len == 0 or (i > 0 and ch in {'A'..'Z'} and result[^1].len > 0): result.add ""
+    result[^1].add ch
+  if result.len > 0 and result[^1].len == 0: result.setLen(result.len - 1)
+
+func letterFits(want, got: char): bool =
+  if want in {'A'..'Z'}: got == want else: got.toLowerAscii == want
+
+func humpMatch(prefix, text: string): bool =
+  ## Each segment of `prefix` (see `humpSegments`) starts a word of `text`,
+  ## in order, the first one the first word; the rest of a segment are letters
+  ## of that word in order (`btn` in `button`).
+  let segs = humpSegments(prefix)
+  if segs.len == 0 or text.len == 0: return false
+  var at = 0                      # where the next segment may start
+  for si, seg in segs:
+    var placed = false
+    var start = at
+    while start < text.len and not placed:
+      if text.isHumpStart(start) and
+         (if si == 0: seg[0].toLowerAscii == text[0].toLowerAscii else: letterFits(seg[0], text[start])):
+        var j = start + 1
+        var k = 1
+        while k < seg.len and j < text.len and not text.isHumpStart(j):
+          if letterFits(seg[k], text[j]): inc k
+          inc j
+        if k == seg.len:
+          placed = true
+          at = j
+          while at < text.len and not text.isHumpStart(at): inc at
+          break
+      if si == 0: break           # the first segment is the first word
+      inc start
+    if not placed: return false
+  true
+
+proc humpScore(prefix, text: string): tuple[ok: bool, score: int] =
+  ## A camel-hump match of `prefix` in `text` (the first letter the same) and
+  ## how good it is (higher is better).
+  if text.len == 0 or prefix.len == 0 or text[0].toLowerAscii != prefix[0].toLowerAscii:
+    return
+  let strict = fuzzyMatch(prefix, text, strict = true)
+  if strict.ok and strict.hits.len > 0 and strict.hits[0] == 0:
+    return (true, strict.score + 100)
+  if humpMatch(prefix, text):
+    let loose = fuzzyMatch(prefix, text)
+    return (true, (if loose.ok: loose.score else: 0))
+
 proc rank*(cands: seq[Candidate], prefix: string): seq[Candidate] =
   ## The candidates that match `prefix`: one that is the same identifier as the
   ## prefix first (so `Button1` stays offered next to `Button10`), then by kind,
   ## then the shorter name, then alphabetical; a name that is the same
-  ## identifier as an earlier one is left out.
+  ## identifier as an earlier one is left out. When `prefix` has an upper-case
+  ## letter after its first one, camel-hump matches (`btnC`: `button1Click`)
+  ## follow all the prefix matches, by kind, then by how well they match.
   let loose = prefix.looseKey
   let exactKey = if prefix.len > 0: prefix.styleKey else: ""
+  let humps = humpWanted(prefix)
   var seen = initHashSet[string]()
   var keep: seq[Candidate]
+  var hump: seq[(Candidate, int)]
   for c in cands:
-    if c.text.len == 0 or not c.text.looseKey.startsWith(loose): continue
+    if c.text.len == 0: continue
     let k = c.text.styleKey
     if k in seen: continue
-    seen.incl k
-    keep.add c
+    if c.text.looseKey.startsWith(loose):
+      seen.incl k
+      keep.add c
+    elif humps:
+      let (ok, score) = humpScore(prefix, c.text)
+      if ok:
+        seen.incl k
+        hump.add (c, score)
   keep.sort(proc(a, b: Candidate): int =
     if exactKey.len > 0:               # the word as typed is a name: it comes first
       result = cmp(a.text.styleKey != exactKey, b.text.styleKey != exactKey)
@@ -193,6 +279,12 @@ proc rank*(cands: seq[Candidate], prefix: string): seq[Candidate] =
       result = cmp(not a.text.startsWith(prefix), not b.text.startsWith(prefix))
     if result == 0: result = cmp(a.text.len, b.text.len)
     if result == 0: result = cmp(a.text, b.text))
+  hump.sort(proc(a, b: (Candidate, int)): int =
+    result = cmp(ord(a[0].kind), ord(b[0].kind))
+    if result == 0: result = cmp(b[1], a[1])
+    if result == 0: result = cmp(a[0].text.len, b[0].text.len)
+    if result == 0: result = cmp(a[0].text, b[0].text))
+  for (c, _) in hump: keep.add c
   result = if keep.len > MaxCandidates: keep[0 ..< MaxCandidates] else: keep
 
 proc candidatePool*(src: string, w: Word, comps: seq[ComponentInfo]): seq[Candidate] =
@@ -217,6 +309,88 @@ proc candidatePool*(src: string, w: Word, comps: seq[ComponentInfo]): seq[Candid
     for n in nimvclSymbols(): result.add Candidate(text: n, kind: ckSymbol)
     if not w.dotted:
       for k in NimKeywords: result.add Candidate(text: k, kind: ckKeyword)
+
+const TopScope = high(int)
+
+func isLocal(s: FastSym): bool =
+  s.kind in {fskParam, fskLet, fskVar, fskConst} and s.scopeTo != TopScope
+
+func localVisible(s: FastSym, line: int): bool =
+  ## A parameter or local of the routine around `line`, declared by then.
+  s.isLocal and line >= s.scopeFrom and line <= s.scopeTo and
+    (s.kind == fskParam or s.line <= line)
+
+proc exportedTypes(f: FileSyms): HashSet[string] =
+  for s in f.syms:
+    if s.kind.isTypeKind and s.scopeTo == TopScope and s.exported: result.incl s.norm
+
+iterator exportedDecls(f: FileSyms): FastSym =
+  ## The top-level declarations another unit sees: marked with `*`, and the
+  ## members of an exported enum.
+  let types = exportedTypes(f)
+  for s in f.syms:
+    if s.scopeTo != TopScope or s.kind == fskField: continue
+    if s.exported or (s.kind == fskEnumMember and s.container.styleKey in types):
+      yield s
+
+proc candidatePoolAt*(src: string, line: int, w: Word, comps: seq[ComponentInfo],
+                      projectFiles: openArray[FileSyms] = []): seq[Candidate] =
+  ## Like `candidatePool`, with what `fastsyms` knows of `src` at the 0-based
+  ## `line` of the caret and of the other units of the project
+  ## (`projectFiles`). After `value.`: the members of the component (or of
+  ## the form) it names, and the fields and UFCS routines of the type of
+  ## `value`. Anywhere else: the parameters and locals visible at the line
+  ## (never those of another routine), the unit's declarations (with their
+  ## types), the rest of the unit's identifiers, the form's components, the
+  ## exported names of the other units, the nimvcl symbols and the keywords.
+  let cur = extractNimSyms(src)
+  var allFiles = @[cur]
+  for f in projectFiles: allFiles.add f
+  var member = false
+  if w.dotted and w.qualifier.len > 0:
+    for c in comps:
+      let isSelf = c.isForm and (w.qualifier == "self" or c.name.sameIdent(w.qualifier))
+      if isSelf or (not c.isForm and c.name.sameIdent(w.qualifier)):
+        member = true
+        for (n, d) in c.members: result.add Candidate(text: n, kind: ckMember, detail: d)
+        if isSelf:
+          for o in comps:
+            if not o.isForm: result.add Candidate(text: o.name, kind: ckComponent)
+        break
+    let typ = resolveReceiverType(cur, w.qualifier, line, allFiles)
+    if typ.len > 0:
+      for s in membersOfType(typ, allFiles):
+        member = true
+        result.add Candidate(text: s.name, kind: ckMember, detail: typeDetail(s))
+  if member: return
+  if not w.dotted:
+    # the parameters and locals of this routine, the nearest declaration first
+    var locals: seq[FastSym]
+    for s in cur.syms:
+      if s.localVisible(line): locals.add s
+    locals.sort(proc(a, b: FastSym): int = cmp(b.line, a.line))
+    for s in locals: result.add Candidate(text: s.name, kind: ckUnit, detail: typeDetail(s))
+    for s in cur.syms:
+      if s.scopeTo == TopScope and s.kind != fskField:
+        result.add Candidate(text: s.name, kind: ckUnit, detail: typeDetail(s))
+  # the other identifiers of the unit, but not the locals of other routines
+  var hidden = initHashSet[string]()
+  var shown = initHashSet[string]()
+  for s in cur.syms:
+    if s.isLocal and not s.localVisible(line): hidden.incl s.norm
+    elif s.isLocal or s.scopeTo == TopScope: shown.incl s.norm
+  for n in unitIdents(src):
+    let k = n.styleKey
+    if k in hidden and k notin shown: continue
+    result.add Candidate(text: n, kind: ckUnit)
+  if not w.dotted:
+    for c in comps: result.add Candidate(text: c.name, kind: ckComponent)
+    for f in projectFiles:
+      for s in f.exportedDecls:
+        result.add Candidate(text: s.name, kind: ckUnit, detail: typeDetail(s))
+  for n in nimvclSymbols(): result.add Candidate(text: n, kind: ckSymbol)
+  if not w.dotted:
+    for k in NimKeywords: result.add Candidate(text: k, kind: ckKeyword)
 
 proc mergeLspCandidates*(localPool, lspItems: seq[Candidate]): seq[Candidate] =
   ## `localPool` followed by the items of the language server that name no
@@ -411,3 +585,121 @@ proc signaturesOf*(src, name: string): seq[Signature] =
       res = ": " & tail[1 ..< e].strip
     result.add Signature(text: kind & " " & s[a ..< p].strip(chars = {'*'}) & "(" & params.join(", ") & ")" & res,
                          params: params)
+
+func routineWord(k: FastSymKind): string =
+  case k
+  of fskProc: "proc"
+  of fskFunc: "func"
+  of fskMethod: "method"
+  of fskIterator: "iterator"
+  of fskConverter: "converter"
+  of fskTemplate: "template"
+  of fskMacro: "macro"
+  else: ""
+
+func signatureOfSym(s: FastSym): tuple[ok: bool, sig: Signature] =
+  ## `kind name(params): result` of a routine with a parameter list.
+  let pp = paramsPart(s.signature)
+  if not pp.startsWith("("): return
+  var depth = 0
+  var close = -1
+  for i, ch in pp:
+    if ch in {'(', '[', '{'}: inc depth
+    elif ch in {')', ']', '}'}:
+      dec depth
+      if depth == 0:
+        close = i
+        break
+  if close < 0: return
+  let params = splitParams(pp[1 ..< close])
+  (true, Signature(text: routineWord(s.kind) & " " & s.name & "(" & params.join(", ") & ")" &
+                         pp[close + 1 .. ^1], params: params))
+
+func sigKey(s: string): string =
+  var i = 0
+  while i < s.len:
+    if s[i] == '{' and i + 1 < s.len and s[i + 1] == '.':
+      i += 2
+      while i < s.len:
+        if s[i] == '.' and i + 1 < s.len and s[i + 1] == '}':
+          i += 2
+          break
+        inc i
+    else:
+      let ch = s[i]
+      if ch == ';': result.add ','
+      elif ch notin {' ', '\t'}: result.add ch
+      inc i
+
+proc signaturesOfAt*(src, name: string, projectFiles: openArray[FileSyms] = []): seq[Signature] =
+  ## The signatures of the routines called `name`: those of `src` (also what
+  ## `signaturesOf` reads there) first, then the exported ones of the other
+  ## units of the project. Each signature once.
+  if name.len == 0: return
+  let key = styleKey(name)
+  var seen = initHashSet[string]()
+  proc push(r: var seq[Signature], s: Signature) =
+    let k = sigKey(s.text)
+    if k notin seen:
+      seen.incl k
+      r.add s
+  for s in extractNimSyms(src).syms:
+    if s.kind.isRoutine and s.norm == key:
+      let (ok, sig) = signatureOfSym(s)
+      if ok: result.push sig
+  for s in signaturesOf(src, name): result.push s
+  for f in projectFiles:
+    for s in f.syms:
+      if s.kind.isRoutine and s.scopeTo == TopScope and s.exported and s.norm == key:
+        let (ok, sig) = signatureOfSym(s)
+        if ok: result.push sig
+
+proc findLocalDefinition*(curFile: string, curSyms: FileSyms, name: string, line: int,
+                          qualifier: string, projectFiles: openArray[(string, FileSyms)]):
+                         tuple[found: bool, file: string, line, col: int] =
+  ## Where `name` (used at the 0-based `line` of `curFile`, after `qualifier.`
+  ## when that is not "") is declared, from what `fastsyms` knows, without
+  ## asking a server: a parameter or local of the routine around the line
+  ## (without a qualifier), a field or UFCS routine of the type of
+  ## `qualifier`, an exported declaration of the unit `qualifier` names, a
+  ## declaration of the unit, an exported one of another unit. 0-based line
+  ## and byte column; `found` false when none.
+  let key = styleKey(name)
+  if key.len == 0 or not isValidIdent(name): return
+  proc at(file: string, s: FastSym): tuple[found: bool, file: string, line, col: int] =
+    (true, file, s.line, s.col)
+  if qualifier.len == 0:
+    var best = -1
+    for k, s in curSyms.syms:
+      if s.norm == key and s.localVisible(line) and
+         (best < 0 or s.line > curSyms.syms[best].line):
+        best = k
+    if best >= 0: return at(curFile, curSyms.syms[best])
+  else:
+    var allFiles = @[curSyms]
+    for (_, f) in projectFiles: allFiles.add f
+    let typ = resolveReceiverType(curSyms, qualifier, line, allFiles)
+    if typ.len > 0:
+      for m in membersOfType(typ, allFiles):
+        if m.norm != key: continue
+        for s in curSyms.syms:
+          if s == m: return at(curFile, s)
+        for (file, f) in projectFiles:
+          for s in f.syms:
+            if s == m: return at(file, s)
+    for (file, f) in projectFiles:              # `unit2.name`
+      if file.splitFile.name.sameIdent(qualifier):
+        for s in f.exportedDecls:
+          if s.norm == key: return at(file, s)
+    return                                      # unresolved qualifier: don't jump to unrelated decls
+  for fields in [false, true]:                  # declarations before fields
+    for s in curSyms.syms:
+      if s.scopeTo == TopScope and s.norm == key and (s.kind == fskField) == fields:
+        return at(curFile, s)
+    for (file, f) in projectFiles:
+      if fields:
+        for s in f.syms:
+          if s.kind == fskField and s.exported and s.norm == key: return at(file, s)
+      else:
+        for s in f.exportedDecls:
+          if s.norm == key: return at(file, s)

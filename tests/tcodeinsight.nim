@@ -1,7 +1,8 @@
 import std/[unittest, strutils, sequtils, algorithm]
-import ide/[codeinsight, nimsource]
+import ide/[codeinsight, nimsource, fastsyms]
 
 proc texts(c: seq[Candidate]): seq[string] = c.mapIt(it.text)
+proc texts(c: seq[Signature]): seq[string] = c.mapIt(it.text)
 
 let comps = @[
   ComponentInfo(name: "Form1", isForm: true, members: @[("caption", "string"), ("onShow", "NotifyEvent")]),
@@ -104,6 +105,92 @@ suite "candidates":
 
   test "unit identifiers skip comments, strings and keywords":
     check unitIdents("let a = \"b\" # c\nproc d() = discard\n") == @["a", "d"]
+
+suite "fast symbols (W2.1)":
+  let shapes = """
+type
+  Shape* = ref object of RootObj
+    name*: string
+  Circle* = ref object of Shape
+    radius*: float
+
+proc area*(c: Circle): float = 3.14 * c.radius * c.radius
+proc describe*(s: Shape, prefix: string; width = 10): string = prefix & s.name
+proc hidden(c: Circle) = discard
+"""
+  let other = extractNimSyms(shapes)
+
+  test "camel humps follow the prefix matches":
+    let pool = @[Candidate(text: "button1Click", kind: ckUnit),
+                 Candidate(text: "btnCancel", kind: ckUnit),
+                 Candidate(text: "btnCount", kind: ckSymbol),
+                 Candidate(text: "stringGrid", kind: ckUnit),
+                 Candidate(text: "bitClear", kind: ckUnit)]
+    let r = rank(pool, "btnC")
+    check r.texts == @["btnCancel", "btnCount", "button1Click"]   # prefix matches first
+    check rank(pool, "sG").texts == @["stringGrid"]
+    check rank(pool, "bc").texts.len == 0                        # lower case: prefix only
+    let c = candidatesFor("proc button1Click() = discard\n", wordBefore("btnC", 4), comps)
+    check "button1Click" in c.texts
+
+  test "locals of one routine do not leak into another":
+    let src = "proc a(alphaParam: int) =\n  let alphaLocal = 1\n  echo alphaLocal\n" &
+              "proc b() =\n  let betaLocal = 2\n  echo betaLocal\n"
+    let inA = rank(candidatePoolAt(src, 2, wordBefore("al", 2), @[]), "al")
+    check "alphaLocal" in inA.texts and "alphaParam" in inA.texts
+    check inA.anyIt(it.text == "alphaParam" and it.detail == "int")
+    let inB = rank(candidatePoolAt(src, 5, wordBefore("al", 2), @[]), "al")
+    check "alphaLocal" notin inB.texts and "alphaParam" notin inB.texts
+    check "betaLocal" in rank(candidatePoolAt(src, 5, wordBefore("be", 2), @[]), "be").texts
+    let early = rank(candidatePoolAt(src, 3, wordBefore("be", 2), @[]), "be")
+    check "betaLocal" notin early.texts                         # not declared yet
+
+  test "obj. offers fields, inherited fields and UFCS routines across units":
+    let src = "proc run() =\n  let c = Circle()\n  c.\n"
+    let pool = candidatePoolAt(src, 2, wordBefore("  c.", 4), @[], [other])
+    let t = rank(pool, "").texts
+    check "radius" in t and "name" in t and "area" in t and "describe" in t
+    check "run" notin t
+    check pool.anyIt(it.text == "area" and it.detail == "(c: Circle): float" and it.kind == ckMember)
+    check pool.anyIt(it.text == "radius" and it.detail == "float")
+    check rank(pool, "ra").texts == @["radius"]
+
+  test "plain words: the unit's declarations with types, other units' exports":
+    let src = "let counter: int = 0\nproc run() =\n  discard\n"
+    let pool = candidatePoolAt(src, 2, wordBefore("", 0), comps, [other])
+    check pool.anyIt(it.text == "counter" and it.detail == "int")
+    let t = pool.texts
+    check "Circle" in t and "area" in t and "hidden" notin t and "Button1" in t
+    check "while" in t
+
+  test "signatures across units":
+    let s = signaturesOfAt("proc area(x: int): int = x\n", "area", [other])
+    check s.texts == @["proc area(x: int): int", "proc area(c: Circle): float"]
+    let d = signaturesOfAt("", "describe", [other])
+    check d.len == 1 and d[0].params == @["s: Shape", "prefix: string", "width = 10"]
+    check signaturesOfAt("", "hidden", [other]).len == 0          # not exported
+    check signaturesOfAt("proc add(a, b: int): int =\n  a + b\n", "add").texts ==
+      @["proc add(a, b: int): int"]                                # one, not twice
+
+  test "definitions without a server":
+    let src = "proc run(count: int) =\n  let c = Circle()\n  echo c.radius, count\n  echo area(c)\nproc mine() = discard\n"
+    let cur = extractNimSyms(src)
+    let files = @[("/p/shapes.nim", other)]
+    var d = findLocalDefinition("/p/main.nim", cur, "count", 2, "", files)
+    check d == (true, "/p/main.nim", 0, 9)
+    d = findLocalDefinition("/p/main.nim", cur, "radius", 2, "c", files)
+    check d.found and d.file == "/p/shapes.nim" and d.line == 4
+    d = findLocalDefinition("/p/main.nim", cur, "name", 2, "c", files)
+    check d.found and d.file == "/p/shapes.nim" and d.line == 2        # inherited field
+    d = findLocalDefinition("/p/main.nim", cur, "area", 3, "", files)
+    check d.found and d.file == "/p/shapes.nim" and d.line == 6
+    d = findLocalDefinition("/p/main.nim", cur, "mine", 3, "", files)
+    check d == (true, "/p/main.nim", 4, 5)
+    d = findLocalDefinition("/p/main.nim", cur, "describe", 3, "shapes", files)
+    check d.found and d.line == 7
+    check not findLocalDefinition("/p/main.nim", cur, "hidden", 3, "", files).found
+    check not findLocalDefinition("/p/main.nim", cur, "count", 4, "", files).found   # other routine
+    check not findLocalDefinition("/p/main.nim", cur, "", 0, "", files).found
 
 suite "templates":
   let all = mergeTemplates(@[])
@@ -229,4 +316,28 @@ suite "auto-popup":
     check autoCompleteTrigger("abc", 99, 2) == (true, false)       # col clamped
     check autoCompleteTrigger("abc", 0, 1) == (false, false)
     check autoCompleteTrigger("ab", 2, 0) == (true, false)         # minChars at least 1
+
+suite "review regressions":
+  test "locals and params stay visible when typing at end or start of routine body":
+    let src1 = "proc foo(counter: int) =\n  let countMore = 1\n  echo countMore\n  "
+    let pool1 = candidatePoolAt(src1, 3, Word(prefix: "cou", start: 2), @[])
+    let names1 = rank(pool1, "cou").mapIt(it.text)
+    check "counter" in names1
+    check "countMore" in names1
+
+    let src2 = "proc foo(counter: int) =\n  "
+    let pool2 = candidatePoolAt(src2, 1, Word(prefix: "cou", start: 2), @[])
+    let names2 = rank(pool2, "cou").mapIt(it.text)
+    check "counter" in names2
+
+  test "signaturesOfAt deduplicates routines with pragmas":
+    let src = "proc bar*(a, b: int): bool {.discardable.} =\n  true\n"
+    let sigs = signaturesOfAt(src, "bar")
+    check sigs.len == 1
+
+  test "findLocalDefinition does not jump to unrelated decl on unresolved qualifier":
+    let src = "proc len*(s: string): int = 0\nproc test() =\n  discard unknownVar.len\n"
+    let cur = extractNimSyms(src)
+    let res = findLocalDefinition("a.nim", cur, "len", 2, "unknownVar", @[])
+    check not res.found
 
