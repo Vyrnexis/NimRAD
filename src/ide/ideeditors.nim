@@ -384,6 +384,8 @@ proc refreshActions*(ide: IdeForm) =
   for id in [aCodeComplete, aCodeTemplate]: a[id].enabled = writable and not designer
   a[aFindUnit].enabled = writable
   a[aFindInFiles].enabled = hasProject
+  a[aQuickOpen].enabled = hasProject
+  a[aCommandPalette].enabled = true
   for i in 0 ..< BookmarkSlots:
     a[ActId(ord(aToggleBookmark0) + i)].enabled = ed != nil
     a[ActId(ord(aGotoBookmark0) + i)].enabled = ide.editors.len > 0

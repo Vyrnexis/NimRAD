@@ -12,7 +12,7 @@ type
   ActId* = enum
     aNewApp, aNewForm, aNewInheritedForm, aOpenProject, aSave, aSaveAs, aSaveProjectAs, aSaveAll, aRevealFile, aClose, aExit,
     aUndo, aRedo, aCut, aCopy, aPaste, aDelete, aSelectAll, aCodeComplete, aCodeTemplate, aParamHints, aFormatUnit, aRevertProp, aRevertComponent, aAlignDlg, aSizeDlg, aTabOrder,
-    aFind, aReplace, aFindNext, aFindInFiles, aGotoLine, aGotoDef, aFindUnit, aQuickFix,
+    aFind, aReplace, aFindNext, aFindInFiles, aQuickOpen, aGotoLine, aGotoDef, aFindUnit, aQuickFix,
     aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewExplorer, aViewPalette, aToggleView, aTheme,
     aViewUnits, aViewForms,
     aAddToProject, aAddFont, aRemoveFont, aRemoveFromProject, aDeleteUnit, aViewSource, aProjectOptions,
@@ -20,7 +20,7 @@ type
     aPointer, aFindComponent, aBringToFront, aSendToBack, aAlignLefts, aAlignTops, aCenterH, aCenterV,
     aToggleBookmark0, aToggleBookmark1, aToggleBookmark2, aToggleBookmark3, aToggleBookmark4, aToggleBookmark5, aToggleBookmark6, aToggleBookmark7, aToggleBookmark8, aToggleBookmark9,
     aGotoBookmark0, aGotoBookmark1, aGotoBookmark2, aGotoBookmark3, aGotoBookmark4, aGotoBookmark5, aGotoBookmark6, aGotoBookmark7, aGotoBookmark8, aGotoBookmark9,
-    aEditorOptions, aAbout
+    aCommandPalette, aEditorOptions, aAbout
 
   IdeActions* = ref object
     list*: ActionList
@@ -61,6 +61,7 @@ const defs: array[ActId, ActDef] = [
   (aReplace, "&Replace...", "Find and replace text", "Ctrl+H", -1),
   (aFindNext, "Find &Next", "Find the next match", "F3", -1),
   (aFindInFiles, "Find in &Files...", "Search the units of the project or its folder for text; the lines found are listed in Messages", "Shift+Ctrl+F", icFindFiles),
+  (aQuickOpen, "&Quick Open...", "Jump to a project file, file:line, @symbol, or >command", "Ctrl+P", -1),
   (aGotoLine, "&Go to Line Number...", "Jump to a line", "Alt+G", -1),
   (aGotoDef, "Go to &Definition", "Jump to where the identifier at the caret is declared (language server)", "Ctrl+Alt+G", -1),
   (aFindUnit, "Find &Unit...", "Add the import of the nimvcl module that declares the identifier at the caret", "Shift+Ctrl+A", -1),
@@ -119,6 +120,7 @@ const defs: array[ActId, ActDef] = [
   (aGotoBookmark7, "Bookmark &7", "Go to bookmark 7", "Ctrl+7", -1),
   (aGotoBookmark8, "Bookmark &8", "Go to bookmark 8", "Ctrl+8", -1),
   (aGotoBookmark9, "Bookmark &9", "Go to bookmark 9", "Ctrl+9", -1),
+  (aCommandPalette, "Command &Palette...", "Search and run any IDE command", "Shift+Ctrl+P", -1),
   (aEditorOptions, "&Options...", "Editor, syntax colors, code insight, language server, compiler and formatter options", "", icOptions),
   (aAbout, "&About NimRAD", "About", "", icHelp)]
 

@@ -23,8 +23,8 @@ from sdl3 import Rect, getDisplayContentScale, getDisplayForRect,
 import ./[project, ideconfig, icons, actions, palette, uniteditor, projlock, osshell]
 from ./builder import shutdownBuilder
 from ./nimsuggest import stopSuggest
-import ./[ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, ideui]
-export ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, ideui
+import ./[ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, quickopen, ideui]
+export ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, quickopen, ideui
 
 proc rememberWindow*(ide: IdeForm) =
   ## Puts the window's position and size (and whether it is maximized) into the
@@ -128,6 +128,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   ide.askSize = askSizeDefault
   ide.askOrder = askOrderDefault
   ide.askFindInFiles = askFindInFilesDefault
+  ide.askQuickOpen = askQuickOpenDefault
   ide.askEditorOptions = askEditorOptionsDefault
   ide.pickFile = pickFileDefault(ide)
   Application.theme = if ide.isDark: themeDark() else: themeLight()

@@ -37,7 +37,7 @@ import std/[os, strutils, sequtils, monotimes, times, tables, hashes]
 import nimvcl
 import nimvcl/dsl/props
 import ./[ideconfig, nimsource, uniteditor, ideform, ideeditors, codeinsight, codepicker,
-          lspproto, lspcmds, project, nimsuggest, fastsyms]
+          lspproto, lspcmds, project, nimsuggest, fastsyms, findinfiles, actions, quickopen]
 
 proc postSuggestReply(r: sink SuggestReply) {.nimcall, gcsafe.} =
   runOnUi(r, deliverSuggestReply)
@@ -550,3 +550,40 @@ proc flushAutoComplete*(ide: IdeForm) =
   if c.model.version != p.version or c.caretPos != p.pos or not Control(c).focused: return
   discard ide.openCompletion(ed, auto = true)
 
+# ------------------------------------------------------- quick open & palette
+
+proc openQuickOpen*(ide: IdeForm, initialQuery = ""): bool {.discardable.} =
+  ## Ctrl+P (Quick Open) / Shift+Ctrl+P (Command Palette, `initialQuery = ">"`):
+  ## opens the quick-open dialog over the project's files, top-level symbols
+  ## and enabled IDE actions, and jumps to or runs the chosen item.
+  if ide.askQuickOpen == nil: return false
+  ide.refreshActions()
+  var files: seq[string]
+  var projectDir = ""
+  var syms: seq[(string, FileSyms)]
+  if ide.project != nil:
+    projectDir = ide.project.dir
+    files = projectFiles(ide.project, fsFolder)
+    syms = ide.projectUnitSyms()
+  var acts: seq[QuickActionInfo]
+  for id, act in ide.acts:
+    if id in {aQuickOpen, aCommandPalette}: continue
+    acts.add QuickActionInfo(
+      id: ord(id),
+      caption: act.caption,
+      hint: act.hint,
+      shortcut: if act.shortcut.isSet: $act.shortcut else: "",
+      enabled: act.enabled
+    )
+  let picked = ide.askQuickOpen(initialQuery, proc(q: string): seq[QuickOpenItem] =
+    queryQuickOpen(q, files, projectDir, syms, acts))
+  if not picked.ok: return false
+  let item = picked.item
+  case item.kind
+  of qkFile:
+    result = ide.jumpTo(item.file, max(item.line, 1), 1)
+  of qkSymbol:
+    result = ide.jumpTo(item.file, item.line + 1, item.col + 1)
+  of qkAction:
+    if item.actId >= ord(low(ActId)) and item.actId <= ord(high(ActId)):
+      result = ide.acts[ActId(item.actId)].execute()

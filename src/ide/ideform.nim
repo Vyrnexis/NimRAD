@@ -16,6 +16,7 @@ import ./[project, builder, ideconfig, actions, palette, projecttree,
           projlock, osshell, colorschemes]
 from ./lspproto import LspDiag
 from ./messages import Message
+from ./quickopen import QuickOpenItem
 
 proc versionOf(nimble: string): string {.compileTime.} =
   ## The `version = "..."` line of nimrad.nimble.
@@ -194,6 +195,9 @@ type
     askFindInFiles*: proc(o: var FindOptions): bool
       ## The Find in Files dialog (starts with the options in `o`); false when cancelled.
     findOptions*: FindOptions    ## what Find in Files was asked last
+    askQuickOpen*: proc(initialQuery: string,
+                        search: proc(q: string): seq[QuickOpenItem]): tuple[ok: bool, item: QuickOpenItem]
+      ## Quick Open (`Ctrl+P`) / Command Palette (`Shift+Ctrl+P`) modal dialog.
     askOrder*: proc(title: string, items: seq[string]): seq[int]
       ## A list the user puts in order (Move Up, Move Down): the indexes of
       ## `items` in the new order, or empty when cancelled.

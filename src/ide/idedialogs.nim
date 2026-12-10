@@ -3,7 +3,7 @@
 
 import std/[os, sequtils, strutils, tables]
 import nimvcl
-import ./[project, ideform, findinfiles, ideconfig, colorschemes]
+import ./[project, ideform, findinfiles, ideconfig, colorschemes, quickopen]
 
 proc askSaveDefault*(unitName: string): SaveChoice =
   let d = newForm(nil, 440, 150)
@@ -497,3 +497,65 @@ proc askFindInFilesDefault*(o: var FindOptions): bool =
       o.regex = rx.checked
       o.scope = if scope[1].checked: fsFolder else: fsUnits
       result = o.text.len > 0
+
+proc askQuickOpenDefault*(initialQuery: string,
+                          search: proc(q: string): seq[QuickOpenItem]): tuple[ok: bool, item: QuickOpenItem] =
+  ## Quick Open (`Ctrl+P`) and Command Palette (`Shift+Ctrl+P`) modal dialog.
+  let d = newForm(nil, 560, 380)
+  d.caption = if initialQuery.startsWith(">"): "Command Palette" else: "Quick Open"
+  d.borderStyle = bsSingle
+  d.position = poScreenCenter
+  let filter = newEdit(d, initialQuery, 12, 12, 536, 28)
+  filter.placeholder = "Type a file name, file:line, @symbol, or >command..."
+  filter.autoSelect = false
+  filter.caretPos = initialQuery.len
+  let lb = newListBox(d, 12, 48, 536, 320)
+  var items: seq[QuickOpenItem]
+
+  proc refilter() =
+    d.caption = if filter.text.strip.startsWith(">"): "Command Palette" else: "Quick Open"
+    items = if search != nil: search(filter.text) else: @[]
+    var rows = newSeqOfCap[string](items.len)
+    for it in items: rows.add formatQuickRow(it)
+    lb.items = rows
+    lb.itemIndex = if items.len > 0: 0 else: -1
+
+  proc accept() =
+    if lb.itemIndex in 0 ..< items.len:
+      d.modalResult = mrOk
+
+  filter.onChange = proc(s: Control) = refilter()
+  filter.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
+    if shift != {}: return
+    case key
+    of keyDown:
+      if items.len > 0:
+        lb.itemIndex = min(lb.itemIndex + 1, items.high)
+      key = Key(0)
+    of keyUp:
+      if items.len > 0:
+        lb.itemIndex = max(lb.itemIndex - 1, 0)
+      key = Key(0)
+    of keyEnter:
+      accept()
+      key = Key(0)
+    of keyEscape:
+      d.modalResult = mrCancel
+      key = Key(0)
+    else: discard
+
+  lb.onDblClick = proc(s: Control) = accept()
+  lb.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
+    if shift != {}: return
+    if key == keyEnter:
+      accept()
+      key = Key(0)
+    elif key == keyEscape:
+      d.modalResult = mrCancel
+      key = Key(0)
+
+  refilter()
+  d.activeControl = filter
+  withModal(d):
+    if dlgResult == mrOk and lb.itemIndex in 0 ..< items.len:
+      result = (true, items[lb.itemIndex])

@@ -168,6 +168,7 @@ proc connectActions*(ide: IdeForm) =
   on aQuickFix: ide.quickFix()
   on aFindNext: ide.findNext()
   on aFindInFiles: ide.findInFilesCommand()
+  on aQuickOpen: discard ide.openQuickOpen()
   on aGotoLine: ide.gotoLineDialog()
   on aGotoDef: ide.gotoDefinition()
   on aViewProjectMgr: ide.toggleDockPanel(ide.pnlProject)
@@ -223,6 +224,7 @@ proc connectActions*(ide: IdeForm) =
   on aCenterV:
     ide.withDesigner(d): d.centerInParent(false, true)
   for i in 0 ..< BookmarkSlots: ide.connectBookmark i
+  on aCommandPalette: discard ide.openQuickOpen(">")
   on aEditorOptions: ide.editorOptions()
   on aAbout:
     messageDlg(AppName & " " & AppVersion & "\n\nA Delphi-style IDE for building windowed\n" &
@@ -270,6 +272,7 @@ proc buildMenu*(ide: IdeForm) =
   let search = m.addItem("&Search")
   for id in [aFind, aReplace, aFindNext, aFindInFiles]: search.addAct a[id]
   search.addSeparator()
+  search.addAct a[aQuickOpen]
   search.addAct a[aGotoLine]
   search.addAct a[aGotoDef]
   search.addAct a[aFindUnit]
@@ -311,6 +314,8 @@ proc buildMenu*(ide: IdeForm) =
   comp.addSeparator()
   for id in [aAlignLefts, aAlignTops, aCenterH, aCenterV]: comp.addAct a[id]
   let tools = m.addItem("&Tools")
+  tools.addAct a[aCommandPalette]
+  tools.addSeparator()
   tools.addAct a[aEditorOptions]
   let help = m.addItem("&Help")
   help.addAct a[aAbout]
