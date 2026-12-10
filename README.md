@@ -101,17 +101,17 @@ Details are under [Platform support](#platform-support).
 With nimble (this also installs nimvcl):
 
 ```sh
-nimble install https://github.com/Vyrnexis/NimRAD
+nimble refresh
+nimble install nimrad
 nimrad
 ```
 
-To upgrade an existing nimble install (Nimble 0.26 treats an unversioned URL
-as already satisfied when an older version is installed):
+To upgrade an existing nimble install:
 
 ```sh
-nimble uninstall -y nimrad && nimble --refresh install -y https://github.com/Vyrnexis/NimRAD
-# or pin a release / head directly:
-nimble install -y "https://github.com/Vyrnexis/NimRAD@0.5.0"
+nimble refresh && nimble install -y nimrad@0.5.0
+# or latest development head:
+nimble refresh && nimble install -y "nimrad@#head"
 ```
 
 From source:

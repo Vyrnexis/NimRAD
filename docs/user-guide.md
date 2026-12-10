@@ -9,16 +9,14 @@ click a button to write its handler, press F9, and the program runs.
 ## Starting
 
 ```sh
-nimble install https://github.com/Vyrnexis/NimRAD    # or: nimble build -d:release in a clone
+nimble refresh && nimble install nimrad    # or: nimble build -d:release in a clone
 nimrad
 ```
 
-To upgrade an existing Nimble install, uninstall first or pin a version (Nimble
-0.26 treats an unversioned URL as satisfied when any version is already
-installed):
+To upgrade an existing Nimble install:
 
 ```sh
-nimble uninstall -y nimrad && nimble --refresh install -y https://github.com/Vyrnexis/NimRAD
+nimble refresh && nimble install -y nimrad@0.5.0
 ```
 
 See the [README](../README.md) for the requirements (Nim 2.2+, SDL3, SDL3_ttf,
