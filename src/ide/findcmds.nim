@@ -2,7 +2,7 @@
 ## is `findinfiles`, the result goes to the Messages window (one row per line
 ## found: file, line, text; a double click or F8 opens the place).
 
-import std/strutils
+import std/[os, strutils, tables]
 import nimvcl
 import ./[project, findinfiles, messagespanel, uniteditor, icons, ideform]
 
@@ -31,12 +31,34 @@ proc suggestedText(ide: IdeForm): string =
 
 proc editedText(ide: IdeForm): TextOf =
   ## The text of a unit that has unsaved edits is what is searched, not the file.
+  let p = ide.project
+  var edited = initTable[string, string]()
+  for ed in ide.editors:
+    if not ed.modified: continue
+    let i = p.findUnit(ed.unitName)
+    let path = if i >= 0: p.nimPathOf(p.units[i])
+               elif ed.unitName == p.name: p.mainPath
+               else: ""
+    if path.len > 0:
+      let txt = ed.code.text
+      edited[normalizedPath(absolutePath(path))] = txt
+      try:
+        let real = expandFilename(path)
+        if real notin edited: edited[real] = txt
+      except OSError: discard
+  if edited.len == 0: return nil
   result = proc(file: string, text: var string): bool =
-    let name = ide.unitOfFile(file)
-    let ed = if name.len > 0: ide.editorOf(name) else: nil
-    if ed != nil and ed.modified:
-      text = ed.code.text
+    if file.len == 0: return false
+    let norm = normalizedPath(absolutePath(file))
+    if norm in edited:
+      text = edited[norm]
       return true
+    try:
+      let real = expandFilename(file)
+      if real in edited:
+        text = edited[real]
+        return true
+    except OSError: discard
 
 proc findInFilesRun*(ide: IdeForm, o: FindOptions): FindResult =
   ## Searches and lists the lines found in Messages.

@@ -115,7 +115,7 @@ proc wildMatch(p, s: string): bool =
   while pi < p.len and p[pi] == '*': inc pi
   pi == p.len
 
-proc matchSegs(p: seq[string]; pi: int; s: seq[string]; si: int): bool =
+proc matchSegs(p: seq[string]; pi: int; s: openArray[string]; si: int): bool =
   ## Matches a path against an anchored pattern segment by segment.
   ## Trailing `**` requires at least one remaining segment ("inside", not the dir itself).
   if pi == p.len: return si == s.len
@@ -130,21 +130,20 @@ proc isIgnored*(ign: Ignores; key: string; isDir: bool): bool =
   ## Returns whether the file or folder at `key` is ignored.
   let key = fold(key)
   let name = key[key.rfind('/') + 1 .. ^1]
+  var parts: seq[string]
   for fi in countdown(ign.high, 0):
     let f = ign[fi]
-    var sub = key
-    if f.dir.len > 0:
-      if not (key.len > f.dir.len and key.startsWith(f.dir) and key[f.dir.len] == '/'):
-        continue
-      sub = key[f.dir.len + 1 .. ^1]
-    var parts: seq[string]
+    if f.dir.len > 0 and
+       not (key.len > f.dir.len and key.startsWith(f.dir) and key[f.dir.len] == '/'):
+      continue
+    let skipSegs = if f.dir.len == 0: 0 else: f.dir.count('/') + 1
     for ri in countdown(f.rules.high, 0):
       let r = f.rules[ri]
       if r.dirOnly and not isDir: continue
       let hit =
         if r.anchored:
-          if parts.len == 0: parts = sub.split('/')
-          matchSegs(r.segs, 0, parts, 0)
+          if parts.len == 0: parts = key.split('/')
+          matchSegs(r.segs, 0, parts.toOpenArray(skipSegs, parts.high), 0)
         else: wildMatch(r.segs[0], name)
       if hit: return not r.negated
   false

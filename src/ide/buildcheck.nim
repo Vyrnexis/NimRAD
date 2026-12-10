@@ -27,7 +27,7 @@
 ## as a change by the next check; files of the compiler's list that were
 ## modified since the build started are checked by hash only.
 
-import std/[os, json, times, strutils, sequtils, algorithm, tables]
+import std/[os, json, times, strutils, sequtils, algorithm, tables, sets]
 {.push warning[Deprecated]: off.}
 import std/sha1   # file content stamps; std/sha1 is deprecated in favour of the checksums package, kept to avoid a dependency
 {.pop.}
@@ -41,6 +41,9 @@ const
   MaxHashTotal = 64_000_000'i64 ## so are the files after this many bytes were hashed (UI thread)
 
 type
+  BuildPaths* = object
+    dir*, outputPath*, exePath*, filePath*: string
+
   FileStamp = object
     path: string
     size: int64
@@ -98,7 +101,10 @@ proc sameFile(f: FileStamp): bool =
 
 # ------------------------------------------------------------------ locations
 
-proc nimcacheDir*(p: Project, args: seq[string]): string =
+func buildPaths*(p: Project): BuildPaths =
+  BuildPaths(dir: p.dir, outputPath: p.outputPath, exePath: p.exePath, filePath: p.filePath)
+
+proc nimcacheDir*(p: BuildPaths, args: seq[string]): string =
   ## The compiler's `--nimcache` of this build (the last one given wins; "" when
   ## the arguments name none).
   for a in args:
@@ -108,11 +114,17 @@ proc nimcacheDir*(p: Project, args: seq[string]): string =
     if not result.isAbsolute: result = p.dir / result
     result = result.normalizedPath
 
-proc stampPath*(p: Project, args: seq[string]): string =
+proc nimcacheDir*(p: Project, args: seq[string]): string =
+  nimcacheDir(p.buildPaths, args)
+
+proc stampPath*(p: BuildPaths, args: seq[string]): string =
   let d = nimcacheDir(p, args)
   if d.len > 0: d / StampName else: ""
 
-proc compilerJson(p: Project, args: seq[string]): string =
+proc stampPath*(p: Project, args: seq[string]): string =
+  stampPath(p.buildPaths, args)
+
+proc compilerJson(p: BuildPaths, args: seq[string]): string =
   let d = nimcacheDir(p, args)
   if d.len > 0: d / p.exePath.splitFile.name & ".json" else: ""
 
@@ -131,7 +143,7 @@ proc compilerFile(nimExe: string): string =
 
 # ------------------------------------------------------------ project files
 
-proc projectFiles(p: Project, args: seq[string], tooMany: var bool): seq[string] =
+proc projectFiles(p: BuildPaths, args: seq[string], tooMany: var bool): seq[string] =
   ## Every file of the project folder except what the build writes (the output
   ## and nimcache folders, the program) and hidden folders.
   let pDir = p.dir.normalizedPath
@@ -151,31 +163,29 @@ proc projectFiles(p: Project, args: seq[string], tooMany: var bool): seq[string]
   # the walk does not enter hidden folders (.git), nimcache or the output folder;
   # it follows links to folders, each real folder once (a link may loop back).
   # A folder that cannot be read raises OSError: nothing can be told then.
-  var visited: seq[string]
+  var visited: HashSet[string]
   proc enter(dir: string): bool =
     let real = pathKey(try: expandFilename(dir) except OSError: dir.normalizedPath)
-    if real in visited: return false
-    visited.add real
-    true
-  proc walk(dir: string, tooMany: var bool): seq[string] =
+    not visited.containsOrIncl(real)
+  proc walk(dir: string, tooMany: var bool, acc: var seq[string]) =
     for kind, f in walkDir(dir, checkDir = true, skipSpecial = true):
       case kind
       of pcDir, pcLinkToDir:
         let name = f.extractFilename
         if (name.len > 1 and name[0] == '.') or containsPath(skip, f): continue
         if not enter(f): continue
-        result.add walk(f, tooMany)
+        walk(f, tooMany, acc)
       of pcFile, pcLinkToFile:
         # the `.nimproj` is not an input: what in it matters is in the arguments
         # (and the files it makes the IDE write), and Run > Parameters change it
         let nf = f.normalizedPath
         if samePath(nf, exe) or samePath(nf, projFile) or f.extractFilename.endsWith(".tmp"): continue
-        result.add f
-      if tooMany or result.len > MaxProjectFiles:
+        acc.add f
+      if tooMany or acc.len > MaxProjectFiles:
         tooMany = true
         return
   discard enter(pDir)
-  result = walk(pDir, tooMany)
+  walk(pDir, tooMany, result)
 
 func toJson(f: FileStamp): JsonNode =
   %*{"path": f.path, "size": f.size, "mtime": f.mtime, "hash": f.hash}
@@ -184,14 +194,14 @@ func fileStamp(j: JsonNode): FileStamp =
   FileStamp(path: j["path"].getStr, size: j["size"].getBiggestInt, mtime: j["mtime"].getBiggestInt,
             hash: j["hash"].getStr)
 
-proc takeSnapshot*(p: Project, args: seq[string], nimExe: string): Snapshot =
+proc takeSnapshot*(p: BuildPaths, args: seq[string], nimExe: string): Snapshot =
   ## Call just before the compiler starts.
   result = Snapshot(args: args, nimExe: nimExe, started: getTime())
   # a file whose size and time are those of the last stamp keeps its hash (the
   # stamp is older than the file's time by a margin, so it was not caught mid-edit)
   var prev = initTable[string, FileStamp]()
   var margin = fromUnix(0)
-  let sp = p.stampPath(args)
+  let sp = stampPath(p, args)
   try:
     if sp.len > 0 and fileExists(sp):
       margin = getLastModificationTime(sp) - initDuration(seconds = 2)
@@ -199,9 +209,10 @@ proc takeSnapshot*(p: Project, args: seq[string], nimExe: string): Snapshot =
         let st = f.fileStamp
         if st.hash.len > 0 and st.mtime != NoTime: prev[pathKey(st.path)] = st
   except CatchableError: prev.clear()
+  let marginNanos = nanos(margin)
   var hashed = 0'i64
   var files: seq[string]
-  try: files = p.projectFiles(args, result.tooMany)
+  try: files = projectFiles(p, args, result.tooMany)
   except OSError: result.tooMany = true       # an unreadable folder: always build
   for f in files:
     var st = stampOf(f)
@@ -209,7 +220,7 @@ proc takeSnapshot*(p: Project, args: seq[string], nimExe: string): Snapshot =
       if st.size >= 0 and st.size <= MaxHashSize:
         let old = prev.getOrDefault(pathKey(f))
         if old.hash.len > 0 and old.size == st.size and st.mtime != NoTime and
-           old.mtime == st.mtime and nanos(margin) != NoTime and st.mtime < nanos(margin):
+           old.mtime == st.mtime and marginNanos != NoTime and st.mtime < marginNanos:
           st.hash = old.hash
         elif hashed + st.size <= MaxHashTotal:
           st.hash = $secureHashFile(f)
@@ -217,13 +228,16 @@ proc takeSnapshot*(p: Project, args: seq[string], nimExe: string): Snapshot =
     except CatchableError: discard
     result.files.add st
 
+proc takeSnapshot*(p: Project, args: seq[string], nimExe: string): Snapshot =
+  takeSnapshot(p.buildPaths, args, nimExe)
+
 # ------------------------------------------------------------------- the stamp
 
-proc recordBuild*(p: Project, snap: Snapshot): bool {.discardable.} =
+proc recordBuild*(p: BuildPaths, snap: Snapshot): bool {.discardable.} =
   ## After a successful build: writes the stamp. False (and no stamp) when the
   ## compiler did not leave the list of the files it read.
-  let sp = p.stampPath(snap.args)
-  let cj = p.compilerJson(snap.args)
+  let sp = stampPath(p, snap.args)
+  let cj = compilerJson(p, snap.args)
   if sp.len == 0 or cj.len == 0: return false
   try: removeFile sp
   except OSError: discard
@@ -234,6 +248,7 @@ proc recordBuild*(p: Project, snap: Snapshot): bool {.discardable.} =
        j["depfiles"].len == 0: return false
     var deps = newJArray()
     var verified = 0'i64
+    let recentCut = nanos(snap.started - initDuration(seconds = 1))
     for d in j["depfiles"]:
       let path = d[0].getStr
       var st = stampOf(path, d[1].getStr)
@@ -245,10 +260,8 @@ proc recordBuild*(p: Project, snap: Snapshot): bool {.discardable.} =
         verified += st.size
       else:
         st.mtime = NoTime                                   # not verified: the hash decides later
-      try:
-        if getLastModificationTime(path) >= snap.started - initDuration(seconds = 1):
-          st.mtime = NoTime                                 # maybe changed since: use the hash
-      except OSError: return false
+      if st.mtime == NoTime or recentCut == NoTime or st.mtime >= recentCut:
+        st.mtime = NoTime                                   # maybe changed since: use the hash
       deps.add toJson(st)
     var files = newJArray()
     for f in snap.files: files.add toJson(f)
@@ -262,6 +275,9 @@ proc recordBuild*(p: Project, snap: Snapshot): bool {.discardable.} =
   except CatchableError:
     try: removeFile sp
     except OSError: discard
+
+proc recordBuild*(p: Project, snap: Snapshot): bool {.discardable.} =
+  recordBuild(p.buildPaths, snap)
 
 func movesProgram(flags: seq[string]): bool =
   ## `--out`, `-o` or `--outdir` among the user's flags: the program is not where
@@ -280,15 +296,16 @@ proc isUpToDate*(p: Project, args: seq[string], nimExe: string): bool =
     if j["version"].getInt != StampVersion: return false
     if j["args"].getElems.mapIt(it.getStr) != args or j["nimExe"].getStr != nimExe: return false
     let comp = compilerFile(nimExe)
-    if comp.len == 0 or not samePath(comp, j["compiler"].fileStamp.path) or
-       not j["compiler"].fileStamp.sameFile: return false
+    let compStamp = j["compiler"].fileStamp
+    if comp.len == 0 or not samePath(comp, compStamp.path) or
+       not compStamp.sameFile: return false
     let exe = j["exe"].fileStamp
     if not samePath(exe.path, p.exePath) or not exe.sameFile: return false
     for d in j["deps"]:
       if not d.fileStamp.sameFile: return false
     # the project folder: the same files, each unchanged
     var tooMany = false
-    let now = p.projectFiles(args, tooMany)
+    let now = projectFiles(p.buildPaths, args, tooMany)
     if tooMany: return false
     let recorded = j["files"].getElems.mapIt(it.fileStamp)
     if recorded.len != now.len: return false

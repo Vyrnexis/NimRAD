@@ -14,7 +14,7 @@
 ## `.gitignore` or `.git/info/exclude`. The folder scope follows symbolic links
 ## (each real folder once) and skips folders it cannot read.
 
-import std/[os, algorithm, strutils]
+import std/[os, algorithm, strutils, sets]
 import nimvcl/controls/[codemodel, search]
 import ./[project, gitignore]
 
@@ -69,7 +69,7 @@ proc projectFiles*(p: Project, scope: FindScope): seq[string] =
       if not containsPath(result, f) and fileExists(f): result.add f
   of fsFolder:
     let skipDir = normalizedPath(p.outputPath)
-    var visited: seq[string]               # the real folders walked (symlink loops)
+    var visited: HashSet[string]               # the real folders walked (symlink loops)
     proc canonical(path: string): string =
       try: expandFilename(path) except OSError: normalizedPath(path)
     let top = canonical(if p.dir.len == 0: "." else: p.dir)
@@ -78,17 +78,15 @@ proc projectFiles*(p: Project, scope: FindScope): seq[string] =
       if lead.len == 0: rel elif rel.len == 0: lead else: lead & "/" & rel
     proc walk(dir, rel: string, outer: Ignores, acc: var seq[string]) =
       let real = pathKey(canonical(dir))
-      if real in visited: return
-      visited.add real
-      var entries: seq[(PathComponent, string)]
+      if visited.containsOrIncl(real): return
+      var entries: seq[(PathComponent, string, string)]
       try:
-        for kind, path in walkDir(dir): entries.add (kind, path)
+        for kind, path in walkDir(dir): entries.add (kind, path, path.extractFilename)
       except OSError:
         return                             # an unreadable folder is skipped
-      entries.sort(proc(a, b: (PathComponent, string)): int = cmp(a[1], b[1]))
+      entries.sort(proc(a, b: (PathComponent, string, string)): int = cmp(a[1], b[1]))
       var hasGitignore, isRepo = false
-      for (kind, path) in entries:
-        let name = path.extractFilename
+      for (kind, path, name) in entries:
         if name == ".gitignore" and kind in {pcFile, pcLinkToFile}:
           hasGitignore = true
         elif name == ".git":
@@ -96,9 +94,8 @@ proc projectFiles*(p: Project, scope: FindScope): seq[string] =
       var ign = if isRepo and rel.len > 0: repoIgnores(dir, keyOf(rel)) else: outer
       if hasGitignore:
         ign = withIgnoreFile(ign, dir / ".gitignore", keyOf(rel))
-      for (kind, path) in entries:
+      for (kind, path, name) in entries:
         if acc.len >= MaxFiles: return
-        let name = path.extractFilename
         let childRel = if rel.len == 0: name else: rel & "/" & name
         case kind
         of pcDir, pcLinkToDir:
@@ -141,7 +138,8 @@ proc findInFiles*(files: seq[string], o: FindOptions, textOf: TextOf = nil): Fin
       except CatchableError:
         inc result.skipped
         continue
-    if text.len > MaxFileSize or '\0' in text[0 ..< min(text.len, 4096)]:
+    let prefixLen = min(text.len, 4096)
+    if text.len > MaxFileSize or (prefixLen > 0 and text.find('\0', 0, prefixLen - 1) >= 0):
       inc result.skipped
       continue
     inc result.scanned

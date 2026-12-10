@@ -164,6 +164,7 @@ proc `showHints=`*(p: MessagesPanel, v: bool) =
 
 proc setLiveDiagnostics*(p: MessagesPanel, diags: seq[Message]) =
   ## Replaces the live (language server) diagnostics; the build messages stay.
+  if diags == p.liveDiags: return
   p.liveDiags = diags
   p.rebuildList()
 
@@ -257,7 +258,7 @@ proc addOutputLines*(p: MessagesPanel, lines: openArray[string]) =
   let o = p.output
   o.lines.addStrings(lines)
   if o.lines.count > MaxOutputLines + OutputTrimStep:
-    var kept: seq[string]
+    var kept = newSeqOfCap[string](MaxOutputLines)
     for i in o.lines.count - MaxOutputLines ..< o.lines.count: kept.add o.lines[i]
     o.text = kept.join("\n")
   o.caretPos = (o.lines.count - 1, 0)
@@ -269,11 +270,18 @@ proc addOutput*(p: MessagesPanel, line: string) =
 proc feedLines*(p: MessagesPanel, lines: openArray[string]) =
   ## Lines of compiler output: to the Output tab and to the parser.
   p.addOutputLines lines
-  p.bulk:
-    for line in lines:
-      p.parser.feed line
-      for m in p.parser.take():
-        if m.wanted: p.addRow m
+  for line in lines: p.parser.feed line
+  let taken = p.parser.take()
+  var inBulk = false
+  try:
+    for m in taken:
+      if m.wanted:
+        if not inBulk:
+          p.list.beginUpdate()
+          inBulk = true
+        p.addRow m
+  finally:
+    if inBulk: p.list.endUpdate()
 
 proc feed*(p: MessagesPanel, line: string) =
   ## One line of compiler output: to the Output tab and to the parser.
@@ -284,11 +292,17 @@ proc feedRuntimeLines*(p: MessagesPanel, lines: openArray[string]) =
   ## traceback (frames, the unhandled exception) also as messages, so a double
   ## click or F8 opens the place in the project.
   p.addOutputLines lines
-  p.bulk:
+  var inBulk = false
+  try:
     for line in lines:
       for m in p.runtime.feedRuntime(line, p.isOwnFile):
+        if not inBulk:
+          p.list.beginUpdate()
+          inBulk = true
         p.addRow m
         if m.kind == MessageKind.mkError: inc p.runtimeErrors
+  finally:
+    if inBulk: p.list.endUpdate()
 
 proc finish*(p: MessagesPanel) =
   ## The output ended: completes the message that was still open.

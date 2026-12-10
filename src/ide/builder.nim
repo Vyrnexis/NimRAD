@@ -80,13 +80,16 @@ proc compileArgs*(p: Project, opts = defaultBuildOptions()): seq[string] =
   result.add opts.extraArgs
   result.add p.mainPath
 
+proc applyCommandOpts(args: seq[string], opts: BuildOptions): seq[string] =
+  result = args
+  if opts.check: result[0] = "check"
+  if opts.force: result.insert("-f", 1)
+
 proc commandArgs*(p: Project, opts = defaultBuildOptions()): seq[string] =
   ## What is really run: `compileArgs` with `check` and `force` applied. These
   ## two are not part of `compileArgs`, so the record of a build (`buildcheck`)
   ## stays the same for a forced build.
-  result = p.compileArgs(opts)
-  if opts.check: result[0] = "check"
-  if opts.force: result.insert("-f", 1)
+  applyCommandOpts(p.compileArgs(opts), opts)
 
 # ----------------------------------------------------------- process streams
 
@@ -96,10 +99,6 @@ type JobCtl = object
   job: int               # Windows job object of the process
   live: bool             # a job was started and has not reached its end
   stop: Atomic[bool]
-
-proc killTree(ctl: ptr JobCtl) =
-  withLock ctl.lock:
-    killTree(ctl.pid, ctl.job)
 
 proc publish(ctl: ptr JobCtl, child: Child) =
   withLock ctl.lock:
@@ -149,7 +148,7 @@ proc streamProcess(exe: string, args: seq[string], workDir: string,
     var acc = ""
     var scanStart = 0
     while true:
-      if acc.len > 0 and not child.readable(200):
+      if acc.len > 0 and acc[^1] != '\r' and not child.readable(200):
         emit @[acc]                      # a partial line (a prompt) must not wait for its newline
         acc.setLen 0
         scanStart = 0
@@ -215,7 +214,7 @@ proc compileProjectSync*(p: Project, onLine: LineProc = nil,
   let args = p.compileArgs(opts)
   let nimExe = resolveNimExe(opts.nimExe)
   let snap = takeSnapshot(p, args, nimExe)
-  let code = streamProcess(nimExe, p.commandArgs(opts), p.dir, collectLines(lines, onLine), nil)
+  let code = streamProcess(nimExe, applyCommandOpts(args, opts), p.dir, collectLines(lines, onLine), nil)
   if code == 0 and not opts.check: recordBuild(p, snap)
   result = CompileResult(ok: code == 0, exitCode: code, lines: lines[],
                          exe: if code == 0 and not opts.check: p.exePath else: "")
@@ -239,6 +238,9 @@ type
     gen: int
     exe: string
     args: seq[string]
+    compileArgs: seq[string]
+    paths: BuildPaths
+    recordStamp: bool
     dir: string
     outExe: string
 
@@ -261,8 +263,6 @@ var
   backlog: Atomic[int]                  # batches sent and not yet delivered
   gState = bsIdle
   gCancelled = false
-  gProject: Project                     # the project being compiled (for the stamp)
-  gSnapshot: Snapshot
   gOnLines: array[JobKind, LinesProc]
   gOnCompileDone: DoneProc
   gOnExit: ExitProc
@@ -285,11 +285,10 @@ proc deliverLines(m: LinesMsg) =
 proc deliverDone(m: DoneMsg) =
   if m.gen != curGen[m.kind]: return
   gState = bsIdle
+  gOnLines[m.kind] = nil
   case m.kind
   of jkCompile:
     let ok = m.code == 0 and not gCancelled
-    if ok and gProject != nil: recordBuild(gProject, gSnapshot)
-    gProject = nil
     let cb = gOnCompileDone
     gOnCompileDone = nil
     if cb != nil: cb(ok, if ok: m.exe else: "")
@@ -313,7 +312,15 @@ proc worker(a: JobArgs) {.thread.} =
     runOnUi(LinesMsg(kind: kind, gen: gen, lines: ls), deliverLines)
   try:
     {.cast(gcsafe).}:
-      code = streamProcess(a.exe, a.args, a.dir, emit, addr ctls[kind])
+      var snap: Snapshot
+      if kind == jkCompile and a.recordStamp:
+        snap = takeSnapshot(a.paths, a.compileArgs, a.exe)
+      if ctls[kind].stop.load:
+        addr(ctls[kind]).release()
+      else:
+        code = streamProcess(a.exe, a.args, a.dir, emit, addr ctls[kind])
+        if kind == jkCompile and a.recordStamp and code == 0 and not ctls[kind].stop.load:
+          recordBuild(a.paths, snap)
   except CatchableError as e:
     code = -1
     try: emit @["internal error: " & e.msg]
@@ -355,19 +362,18 @@ proc compileProject*(p: Project, onLines: LinesProc, onDone: DoneProc,
   if gState != bsIdle: return false
   gState = bsCompiling
   gOnCompileDone = onDone
-  gProject = nil                        # `nim check` leaves no stamp
   try:
     createDir p.outputPath
     let nimExe = resolveNimExe(opts.nimExe)
-    if not opts.check:
-      gProject = p
-      gSnapshot = takeSnapshot(p, p.compileArgs(opts), nimExe)
-    startJob(jkCompile, JobArgs(kind: jkCompile, exe: nimExe, args: p.commandArgs(opts),
+    let cArgs = p.compileArgs(opts)
+    startJob(jkCompile, JobArgs(kind: jkCompile, exe: nimExe, args: applyCommandOpts(cArgs, opts),
+                                compileArgs: if opts.check: @[] else: cArgs,
+                                paths: if opts.check: BuildPaths() else: p.buildPaths,
+                                recordStamp: not opts.check,
                                 dir: p.dir, outExe: p.exePath), onLines)
     true
   except CatchableError:
     gState = bsIdle
-    gProject = nil
     gOnCompileDone = nil
     raise
 
@@ -416,7 +422,6 @@ proc shutdownBuilder*() =
     inc curGen[k]
     gOnLines[k] = nil
   gState = bsIdle
-  gProject = nil
   gOnCompileDone = nil
   gOnExit = nil
   for k in JobKind:
