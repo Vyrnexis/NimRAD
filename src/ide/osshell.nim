@@ -44,7 +44,7 @@ proc fileUri*(path: string): string =
 proc fallbackRevealDir(absPath: string; isDir: bool): string =
   if isDir:
     return absPath
-  result = absPath.parentDir
+  result = absPath.parentDir.replace('\\', '/')
   if result.len == 0:
     result = "/"
 
