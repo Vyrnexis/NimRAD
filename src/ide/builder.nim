@@ -21,7 +21,7 @@
 
 import std/[os, strutils, atomics, locks]
 import nimvcl
-import ./[project, proctree, buildcheck]
+import ./[project, proctree, buildcheck, toolchain]
 when defined(macosx): import ./sdllink
 
 type
@@ -194,7 +194,7 @@ proc streamProcess(exe: string, args: seq[string], workDir: string,
 proc isUpToDate*(p: Project, opts = defaultBuildOptions()): bool =
   ## Whether the program of the last successful build is still what building
   ## now would give (see `buildcheck`); false at any doubt.
-  fileExists(p.exePath) and buildcheck.isUpToDate(p, p.compileArgs(opts), opts.nimExe)
+  fileExists(p.exePath) and buildcheck.isUpToDate(p, p.compileArgs(opts), resolveNimExe(opts.nimExe))
 
 proc collectLines(lines: ref seq[string], onLine: LineProc): proc(ls: seq[string]) {.gcsafe.} =
   ## The `emit` of `streamProcess` that keeps every line and passes it on.
@@ -211,8 +211,9 @@ proc compileProjectSync*(p: Project, onLine: LineProc = nil,
   createDir p.outputPath
   let lines = new seq[string]
   let args = p.compileArgs(opts)
-  let snap = takeSnapshot(p, args, opts.nimExe)
-  let code = streamProcess(opts.nimExe, p.commandArgs(opts), p.dir, collectLines(lines, onLine), nil)
+  let nimExe = resolveNimExe(opts.nimExe)
+  let snap = takeSnapshot(p, args, nimExe)
+  let code = streamProcess(nimExe, p.commandArgs(opts), p.dir, collectLines(lines, onLine), nil)
   if code == 0 and not opts.check: recordBuild(p, snap)
   result = CompileResult(ok: code == 0, exitCode: code, lines: lines[],
                          exe: if code == 0 and not opts.check: p.exePath else: "")
@@ -355,10 +356,11 @@ proc compileProject*(p: Project, onLines: LinesProc, onDone: DoneProc,
   gProject = nil                        # `nim check` leaves no stamp
   try:
     createDir p.outputPath
+    let nimExe = resolveNimExe(opts.nimExe)
     if not opts.check:
       gProject = p
-      gSnapshot = takeSnapshot(p, p.compileArgs(opts), opts.nimExe)
-    startJob(jkCompile, JobArgs(kind: jkCompile, exe: opts.nimExe, args: p.commandArgs(opts),
+      gSnapshot = takeSnapshot(p, p.compileArgs(opts), nimExe)
+    startJob(jkCompile, JobArgs(kind: jkCompile, exe: nimExe, args: p.commandArgs(opts),
                                 dir: p.dir, outExe: p.exePath), onLines)
     true
   except CatchableError:
