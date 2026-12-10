@@ -164,6 +164,7 @@ instead of the nimble package (see `config.nims`).
 | `Ctrl+Alt+C` | Search the palette | `Ctrl+.` | Quick Fix |
 | `Ctrl+F` / `Ctrl+H` | Find / Replace | `Alt+0` | Messages |
 | `F3` | Find Next | `Shift+F11` | Add to Project |
+| `Ctrl+P` | Quick Open (`file:line`, `@sym`, `>cmd`) | `Shift+Ctrl+P` | Command Palette |
 | `Alt+G` | Go to Line | `Shift+Ctrl+F11` | Project Options |
 | `Ctrl+F12` | View Units | `F8` / `Ctrl+Alt+Down` | Next compiler message |
 | `Shift+F12` | View Forms | `Alt+F4` | Exit |
