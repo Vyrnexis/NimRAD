@@ -305,15 +305,15 @@ suite "parsers":
     check parseSignatureHelp(%*{"signatures": nil}).len == 0
 
 suite "filterFormDiagnostics":
-  proc d(msg: string): LspDiag = LspDiag(message: msg, severity: 1)
+  proc d(msg: string, line = 0): LspDiag = LspDiag(message: msg, severity: 1, line: line)
 
   let diags = @[
-    d"undeclared field: 'Button1' for type unit1.TForm1 [type declared in unit1.nim(5, 3)]",
-    d"undeclared identifier: 'edit_Name'",
-    d"undeclared identifier: 'other'",
-    d"undeclared field: 'label1' for type unit1.TForm1",
-    d"type mismatch: got 'Button1'",
-    d"undeclared field: ''"]
+    d("undeclared field: 'Button1' for type unit1.TForm1 [type declared in unit1.nim(5, 3)]", 0),
+    d("undeclared identifier: 'edit_Name'", 1),
+    d("undeclared identifier: 'other'", 2),
+    d("undeclared field: 'label1' for type unit1.TForm1", 3),
+    d("type mismatch: got 'Button1'", 4),
+    d("undeclared field: ''", 5)]
 
   test "drops undeclared designer components, keeps the rest":
     let names = toHashSet(["Button1", "editName", "Label1"])
@@ -332,3 +332,29 @@ suite "filterFormDiagnostics":
   test "no designer names keeps everything":
     check filterFormDiagnostics(diags, initHashSet[string]()) == diags
     check filterFormDiagnostics(@[], toHashSet(["x"])).len == 0
+
+  test "cascading errors on the same line go too":
+    let ds = @[d("undeclared field: 'Edit1'", 3), d("expression '' has no type", 3),
+               d("undeclared field: 'text'", 3), d("undeclared identifier: 'zzz'", 7),
+               d("type mismatch: got 'int'", 9)]
+    let kept = filterFormDiagnostics(ds, toHashSet(["Edit1"]))
+    check kept.len == 2
+    check kept[0].message == "undeclared identifier: 'zzz'"
+    check kept[1].message == "type mismatch: got 'int'"
+
+suite "filterTransientDiagnostics":
+  proc d(msg: string, line: int): LspDiag = LspDiag(message: msg, severity: 1, line: line)
+
+  let ds = @[d("undeclared field: ''", 2), d("expression '' has no type", 2),
+             d("identifier expected", 2), d("undeclared identifier: 'x'", 2),
+             d("identifier expected", 5)]
+
+  test "drops incomplete-expression artifacts on the caret line":
+    let kept = filterTransientDiagnostics(ds, 2, true)
+    check kept.len == 2
+    check kept[0].message == "undeclared identifier: 'x'"
+    check kept[1].line == 5
+
+  test "keeps everything when not suppressing or on other lines":
+    check filterTransientDiagnostics(ds, 2, false) == ds
+    check filterTransientDiagnostics(ds, 9, true) == ds

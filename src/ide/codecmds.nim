@@ -503,6 +503,7 @@ proc onCodeEdited*(ide: IdeForm, ed: UnitEditor) =
   if pos.line < 0 or pos.line >= c.lineCount:
     cancelAutoComplete()
     return
+  ide.lspOnEditorModified(ed, pos.line)
   let line = c.lineAt(pos.line)
   let deleted = lastSeen.ed == ed and lastSeen.line == pos.line and line.len < lastSeen.len
   lastSeen = (ed, pos.line, line.len)

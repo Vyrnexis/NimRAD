@@ -30,7 +30,7 @@ import ./[lspclient, lspproto, messages, messagespanel, project, uniteditor, ide
 export lspclient
 
 const
-  LspChangeDelay* = 0.3     ## seconds without edits before the text goes to the server
+  LspChangeDelay* = 0.55    ## seconds without edits before the text goes to the server
   MaxDiagFileSize = 4 * 1024 * 1024
   LspDecoLayer* = "lsp"     ## the decoration layer of the live diagnostics
 
@@ -78,21 +78,22 @@ proc kindOfSeverity(severity: int): MessageKind =
   of 2: MessageKind.mkWarning
   else: MessageKind.mkHint
 
-proc shownDiags(ed: UnitEditor, diags: seq[LspDiag]): seq[LspDiag] =
-  ## `diags` without the "undeclared" ones about components the designer of
-  ## `ed` has but the saved `.nfm` not yet.
-  result = diags
-  if ed != nil and ed.isForm and ed.designModified:
-    var names = initHashSet[string]()
-    for (c, _) in ed.componentTree:
-      if c.name.len > 0: names.incl c.name
-    result = filterFormDiagnostics(diags, names)
+proc caretAfterDot(ed: UnitEditor): bool =
+  ## The caret line of `ed` up to the caret ends with `.` (a half-typed `self.`).
+  if ed == nil: return false
+  let pos = ed.code.caretPos
+  if pos.line < 0 or pos.line >= ed.code.lineCount: return false
+  let line = ed.code.lineAt(pos.line)
+  let col = min(pos.col, line.len)
+  col > 0 and line[col - 1] == '.'
 
-proc toMessages(ide: IdeForm, file: string, diags: seq[LspDiag]): seq[Message] =
-  ## `diags` as Messages rows: without the "undeclared" ones about components
-  ## the designer has but the saved `.nfm` not yet, columns 1-based in bytes.
+proc typingDot(ide: IdeForm, ed: UnitEditor): bool =
+  ## `ed` is the active editor with a popup open or a trailing `.` at the caret.
+  ed != nil and ed == ide.activeEditor and (codepicker.isOpen() or caretAfterDot(ed))
+
+proc toMessages(ide: IdeForm, file: string, shown: seq[LspDiag]): seq[Message] =
+  ## `shown` as Messages rows, columns 1-based in bytes.
   let ed = ide.editorOfFile(file)
-  let shown = shownDiags(ed, diags)
   var fileLines: seq[string]
   var loaded = false
   for d in shown:
@@ -135,7 +136,7 @@ proc markEditor(ide: IdeForm, ed: UnitEditor, file: string) =
   for m in ide.lsp.live.getOrDefault(file):
     if m.kind in {MessageKind.mkError, MessageKind.mkWarning}:
       ed.code.addMarker(m.line - 1, MarkerKind.mkUser0)
-  let decs = lspDecorations(ed.code, shownDiags(ed, ide.lsp.diags.getOrDefault(file)))
+  let decs = lspDecorations(ed.code, ide.lsp.diags.getOrDefault(file))
   if decs.len == 0: ed.code.clearDecorations(LspDecoLayer)
   else: ed.code.setDecorations(LspDecoLayer, decs)
 
@@ -154,12 +155,23 @@ proc lspDiagnostics*(ide: IdeForm, file: string, diags: seq[LspDiag]) =
   let f = normalizedPath(file)
   let opened = ide.editorOfFile(f)
   if opened != nil and opened.isExternal: return   # not part of the project: no rows, no marks
-  if diags.len == 0:
+  var shown = diags
+  if shown.len > 0:
+    var names = initHashSet[string]()
+    for e in ide.editors:
+      if e.isForm and e.designModified:
+        for (c, _) in e.componentTree:
+          if c.name.len > 0: names.incl c.name
+    shown = filterFormDiagnostics(shown, names)
+    let act = ide.activeEditor
+    if ide.typingDot(act) and lspFileOf(act) == f:
+      shown = filterTransientDiagnostics(shown, act.code.caretPos.line, true)
+  if shown.len == 0:
     ide.lsp.diags.del f
     ide.lsp.live.del f
   else:
-    ide.lsp.diags[f] = diags
-    ide.lsp.live[f] = ide.toMessages(f, diags)
+    ide.lsp.diags[f] = shown
+    ide.lsp.live[f] = ide.toMessages(f, shown)
   let ed = ide.editorOfFile(f)
   if ed != nil: ide.markEditor(ed, f)
   ide.lsp.caretSaid = ""
@@ -232,13 +244,28 @@ proc lspSyncEditorNow*(ide: IdeForm, ed: UnitEditor) =
   if i >= 0: ide.syncDoc(i)
   else: ide.lspOpenEditor(ed)
 
+proc lspOnEditorModified*(ide: IdeForm, ed: UnitEditor, line: int) =
+  ## `line` of `ed` is being edited: its stale squiggles go at once, until the
+  ## server has checked the new text.
+  if ed == nil: return
+  let old = ed.code.decorations(LspDecoLayer)
+  if old.len == 0: return
+  var keep: seq[Decoration]
+  for d in old:
+    if line < d.startPos.line or line > d.endPos.line: keep.add d
+  if keep.len == old.len: return
+  if keep.len == 0: ed.code.clearDecorations(LspDecoLayer)
+  else: ed.code.setDecorations(LspDecoLayer, keep)
+
 proc lspFlushChanges*(ide: IdeForm) =
   ## The idle hook: the client's timers, and the text of every editor that has
   ## not changed for `LspChangeDelay` seconds since it was last sent.
   lspTick()
   if ide.lsp.docs.len == 0: return
   let now = monoSeconds()
+  let typing = codepicker.isOpen() or caretAfterDot(ide.activeEditor)
   for i in 0 ..< ide.lsp.docs.len:
+    if typing and ide.lsp.docs[i].ed == ide.activeEditor: continue
     let v = ide.lsp.docs[i].ed.code.model.version
     if v != ide.lsp.docs[i].seen:
       ide.lsp.docs[i].seen = v               # edits restart the delay

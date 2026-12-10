@@ -358,10 +358,35 @@ proc filterFormDiagnostics*(diags: seq[LspDiag],
                             designerNames: HashSet[string]): seq[LspDiag] =
   ## Drops "undeclared" diagnostics about components that exist in the
   ## designer but not yet in the saved `.nfm`, which the server cannot know.
+  ## Cascading secondary errors on the same lines go with them.
   if designerNames.len == 0: return diags
   var keys = initHashSet[string]()
   for n in designerNames: keys.incl n.styleKey
+  var filteredLines = initHashSet[int]()
+  for d in diags:
+    let name = undeclaredName(d.message)
+    if name.len > 0 and name.styleKey in keys: filteredLines.incl d.line
+  if filteredLines.len == 0: return diags
   for d in diags:
     let name = undeclaredName(d.message)
     if name.len > 0 and name.styleKey in keys: continue
+    if d.line in filteredLines:
+      var cascade = false
+      for s in ["has no type", "type mismatch", "undeclared field:",
+                "attempting to call", "cannot be assigned"]:
+        if s in d.message:
+          cascade = true
+          break
+      if cascade: continue
+    result.add d
+
+proc filterTransientDiagnostics*(diags: seq[LspDiag], caretLine: int,
+                                 suppressIncomplete: bool): seq[LspDiag] =
+  ## Drops the artifacts of a half-typed expression (`self.`) on the caret line.
+  if not suppressIncomplete: return diags
+  for d in diags:
+    if d.line == caretLine:
+      let m = d.message
+      if "undeclared field: ''" in m or "expression '' has no type" in m or
+         "identifier expected" in m: continue
     result.add d
