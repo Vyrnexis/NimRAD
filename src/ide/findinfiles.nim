@@ -49,6 +49,16 @@ type
     ## Gives the text of a file that is not the one on disk (an edited unit);
     ## false = read the file.
 
+func pathKey(p: string): string =
+  when defined(windows): p.toLowerAscii else: p
+
+func samePath(a, b: string): bool =
+  cmpPaths(a, b) == 0
+
+func containsPath(paths: seq[string], target: string): bool =
+  for p in paths:
+    if samePath(p, target): return true
+
 proc projectFiles*(p: Project, scope: FindScope): seq[string] =
   ## The files `findInFiles` reads, in a stable order.
   case scope
@@ -56,7 +66,7 @@ proc projectFiles*(p: Project, scope: FindScope): seq[string] =
     var l = @[p.mainPath]
     for u in p.units: l.add p.nimPathOf(u)
     for f in l:
-      if f notin result and fileExists(f): result.add f
+      if not containsPath(result, f) and fileExists(f): result.add f
   of fsFolder:
     let skipDir = normalizedPath(p.outputPath)
     var visited: seq[string]               # the real folders walked (symlink loops)
@@ -67,7 +77,7 @@ proc projectFiles*(p: Project, scope: FindScope): seq[string] =
     proc keyOf(rel: string): string =
       if lead.len == 0: rel elif rel.len == 0: lead else: lead & "/" & rel
     proc walk(dir, rel: string, outer: Ignores, acc: var seq[string]) =
-      let real = canonical(dir)
+      let real = pathKey(canonical(dir))
       if real in visited: return
       visited.add real
       var entries: seq[(PathComponent, string)]
@@ -92,7 +102,7 @@ proc projectFiles*(p: Project, scope: FindScope): seq[string] =
         let childRel = if rel.len == 0: name else: rel & "/" & name
         case kind
         of pcDir, pcLinkToDir:
-          if name.startsWith(".") or name == "nimcache" or normalizedPath(path) == skipDir: continue
+          if name.startsWith(".") or name == "nimcache" or samePath(path, skipDir): continue
           if ign.len > 0 and isIgnored(ign, keyOf(childRel), isDir = true): continue
           walk(path, childRel, ign, acc)
         of pcFile, pcLinkToFile:

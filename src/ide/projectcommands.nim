@@ -10,6 +10,13 @@ import ./[cmdargs, project, ideconfig, messagespanel, uniteditor, mainfile,
 proc lockDir(ide: IdeForm): string =
   if ide.projectLockDir.len > 0: ide.projectLockDir else: defaultLockDir()
 
+proc acquireLock(ide: IdeForm, path: string, lock: var ProjectLock) =
+  try:
+    if not tryAcquire(path, lock, ide.lockDir):
+      ide.say "Cannot lock project: another instance holds the lock"
+  except CatchableError as e:
+    ide.say "Cannot lock project: " & e.msg
+
 proc refuseWhileBusy(ide: IdeForm, what: string): bool =
   ## True (after saying so) while the compiler or the program runs: the build
   ## belongs to the current project, so it must end first (Run > Program Reset).
@@ -115,10 +122,7 @@ proc openProject*(ide: IdeForm, path: string): bool =
     newLock.release()
     return false
   if sameHeld:
-    try:
-      discard tryAcquire(p.filePath, newLock, ldir)
-    except CatchableError as e:
-      ide.say "Cannot lock project: " & e.msg
+    ide.acquireLock(p.filePath, newLock)
   ide.projectLock = newLock
   ide.project = p
   try:
@@ -160,10 +164,7 @@ proc newApplication*(ide: IdeForm, dir = "", name = ""): bool =
     if previous.len > 0: discard ide.openProject(previous)   # the old project stays open
     ide.fail "Cannot create the project: " & e.msg
     return false
-  try:
-    discard tryAcquire(ide.project.filePath, ide.projectLock, ide.lockDir)
-  except CatchableError as e:
-    ide.say "Cannot lock project: " & e.msg
+  ide.acquireLock(ide.project.filePath, ide.projectLock)
   ide.startProjectLsp()
   ide.messages.clear()
   ide.refreshProject()
@@ -390,28 +391,48 @@ proc applyOptions*(ide: IdeForm, o: ProjectOptions) =
   ## Project > Options, after OK: stores the options and saves the project.
   if ide.project == nil: return
   let p = ide.project
+  let modeChanged = p.importAll != o.importAll
+  if modeChanged:
+    if not ide.saveAll(): return       # unsaved edits go to disk before the files are rewritten
+  let prevOutputDir = p.outputDir
+  let prevNimFlags = p.nimFlags
+  let prevDefines = p.defines
+  let prevTitle = p.title
+  let prevVersion = p.version
+  let prevAutoImports = p.autoImports
+  let prevImportAll = p.importAll
+  proc restoreOptions() =
+    p.outputDir = prevOutputDir
+    p.nimFlags = prevNimFlags
+    p.defines = prevDefines
+    p.title = prevTitle
+    p.version = prevVersion
+    p.autoImports = prevAutoImports
+    p.importAll = prevImportAll
   p.outputDir = if o.outputDir.strip.len > 0: o.outputDir.strip else: "build"
   p.nimFlags = splitArgs(o.flags)       # a quoted flag keeps its spaces
   p.defines = splitDefines(o.defines)
   p.title = o.title.strip
   p.version = o.version.strip
   p.autoImports = o.autoImports
-  let modeChanged = p.importAll != o.importAll
+  var changed: seq[string]
   if modeChanged:
-    if not ide.saveAll(): return       # unsaved edits go to disk before the files are rewritten
     p.importAll = o.importAll
-    var changed: seq[string]
     try:
       changed = p.rewriteImports()      # all or nothing
     except CatchableError as e:
-      p.importAll = not o.importAll
+      restoreOptions()
       ide.fail "Cannot change the import mode: " & e.msg
       return
     for e in ide.editors: e.reloadFromDisk()
+  if not ide.trySaveProject():
+    restoreOptions()
+    return
+  if modeChanged:
     ide.say(if p.importAll: "All units import nimvcl (" & $changed.len & " files changed)"
             else: "Units import the prelude and their controls (" & $changed.len & " files changed)")
-  if not ide.trySaveProject(): return
-  if not modeChanged: ide.say "Project options saved"
+  else:
+    ide.say "Project options saved"
 
 proc runParameters*(ide: IdeForm): string =
   ## The program arguments as one line (as shown by Run > Parameters).
@@ -539,10 +560,7 @@ proc renameProject*(ide: IdeForm, newName: string): bool =
     if mainEd != nil: discard ide.openMain()
     return false
   ide.projectLock.release()
-  try:
-    discard tryAcquire(ide.project.filePath, ide.projectLock, ide.lockDir)
-  except CatchableError as e:
-    ide.say "Cannot lock project: " & e.msg
+  ide.acquireLock(ide.project.filePath, ide.projectLock)
   if lspState() != lsOff: ide.startProjectLsp()   # the main file has a new name
   ide.settings.removeRecent(oldPath)
   ide.rememberProject()

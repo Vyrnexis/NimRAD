@@ -165,7 +165,7 @@ proc relativeTo(p: Project, path: string): string =
   ## `path` as stored in the project: relative to its folder, both sides
   ## canonical (a file named through a symlink still gets the right path).
   let abs = canonical(if path.isAbsolute: path else: p.dir / path)
-  relPosix(abs, p.dir)
+  relPosix(abs, canonical(p.dir))
 
 proc detectNimvclPath*(): string =
   ## The nimvcl `src` folder, or "" when none is found (see `nimvclpath`).
@@ -209,7 +209,8 @@ proc unitOfFile*(p: Project, file: string): string =
     for u in p.units:
       if p.nimPathOf(u) == f: return u.name
     if p.mainPath == f: return p.name
-  result = find(normalizedPath(file))
+  if file.len == 0: return ""
+  result = find(normalizedPath(absolutePath(file)))
   if result.len == 0:
     try: result = find(expandFilename(file))
     except OSError: discard
@@ -664,6 +665,9 @@ proc mkdirTracked*(undo: var Undo, dir: string) =
     for _ in walkDir(dir): return
     removeDir dir
 
+proc isAlias(caseOnly: bool, old, new: string): bool =
+  caseOnly and old.len > 0 and fileExists(old) and fileExists(new) and sameFile(old, new)
+
 proc renameUnit*(p: Project, oldName, newName: string) =
   ## Renames the unit and its files (same folder), then updates the `import` in
   ## the main file and the other units, and the .nfm path of its `loadForm`.
@@ -683,10 +687,8 @@ proc renameUnit*(p: Project, oldName, newName: string) =
   let newNfm = if oldNfm.len > 0: oldNfm.parentDir / newName & ".nfm" else: ""
   # a change of case only: where file names ignore case the new name is the old file
   let caseOnly = cmpIgnoreCase(oldName, newName) == 0
-  proc isAlias(old, new: string): bool =
-    caseOnly and old.len > 0 and fileExists(old) and fileExists(new) and sameFile(old, new)
   for (old, f) in [(oldNim, newNim), (oldNfm, newNfm)]:
-    if f.len > 0 and fileExists(f) and not isAlias(old, f):
+    if f.len > 0 and fileExists(f) and not isAlias(caseOnly, old, f):
       raise newException(ProjectError, f & " already exists")
   # the new contents first, in memory: a file that cannot be read stops us before any change
   var rewrites: seq[(string, string)]            # (file to write, content)
@@ -717,7 +719,7 @@ proc renameUnit*(p: Project, oldName, newName: string) =
   try:
     for (old, new) in [(oldNim, newNim), (oldNfm, newNfm)]:
       if old.len == 0 or not fileExists(old): continue
-      if isAlias(old, new): undo.renameAlias(old, new)
+      if isAlias(caseOnly, old, new): undo.renameAlias(old, new)
       else: undo.moveTracked(old, new)
     for (f, content) in rewrites:
       undo.writeTracked(f, content)
@@ -745,15 +747,22 @@ proc renameProject*(p: Project, newName: string) =
   let newProj = p.dir / newName & ProjectExt
   let renameMain = p.mainFile == p.name & ".nim"
   let newMain = p.dir / newName & ".nim"
-  if fileExists(newProj): raise newException(ProjectError, newProj & " already exists")
-  if renameMain and fileExists(newMain):
+  let caseOnly = cmpIgnoreCase(p.name, newName) == 0
+  let projAlias = isAlias(caseOnly, p.filePath, newProj)
+  if fileExists(newProj) and not projAlias:
+    raise newException(ProjectError, newProj & " already exists")
+  if renameMain and fileExists(newMain) and not isAlias(caseOnly, p.mainPath, newMain):
     raise newException(ProjectError, newMain & " already exists")
   let (oldProj, oldName, oldMainFile) = (p.filePath, p.name, p.mainFile)
   var undo: Undo
   try:
     if renameMain:
-      if fileExists(p.mainPath): undo.moveTracked(p.mainPath, newMain)
+      if fileExists(p.mainPath):
+        if isAlias(caseOnly, p.mainPath, newMain): undo.renameAlias(p.mainPath, newMain)
+        else: undo.moveTracked(p.mainPath, newMain)
       p.mainFile = newName & ".nim"
+    if projAlias:
+      undo.renameAlias(oldProj, newProj)
     p.name = newName
     p.filePath = newProj
     p.save()                                  # the new file exists before the old one goes
@@ -762,10 +771,11 @@ proc renameProject*(p: Project, newName: string) =
     p.filePath = oldProj
     p.mainFile = oldMainFile
     rollback undo
-    try: removeFile newProj
-    except OSError: discard
+    if not projAlias:
+      try: removeFile newProj
+      except OSError: discard
     raise
-  if fileExists(oldProj):
+  if fileExists(oldProj) and not (fileExists(newProj) and sameFile(oldProj, newProj)):
     try: removeFile oldProj
     except OSError: discard      # renamed already: a leftover file is no failure
 

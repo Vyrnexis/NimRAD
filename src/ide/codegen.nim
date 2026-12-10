@@ -164,7 +164,7 @@ proc parseProcs(s: Src): seq[ProcInfo] =
       else: break
     info.last = last
     # a one-line proc `proc f() = body` has its body on the header line
-    info.bodyLine = i + 1
+    info.bodyLine = j + 1
     result.add info
     i = max(last, i) + 1
 
@@ -417,7 +417,7 @@ proc renameImport*(src, oldUnit, newUnit: string, dir = ""): string =
           prefixes.add folder
           path = ""
         of ']':
-          dec depth
+          if depth > 0: dec depth
           if prefixes.len > 0: discard prefixes.pop()
           path = ""
         of ',': path = ""

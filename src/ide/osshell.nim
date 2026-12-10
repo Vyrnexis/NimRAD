@@ -123,12 +123,14 @@ proc revealInFileManager*(path: string; runner: RevealRunner = nil): RevealResul
     return (false, lastErr)
 
   when defined(windows):
-    # Explorer parses `/select,"<path>"` itself and exits with code 1 even on
+    # Explorer parses `/select,<path>` itself and exits with code 1 even on
     # success, so start detached without waiting.
     try:
+      let exe = findExe("explorer.exe")
       let p = startProcess(
-        "explorer.exe /select,\"" & absPath & "\"",
-        options = {poEvalCommand, poParentStreams}
+        if exe.len > 0: exe else: "explorer.exe",
+        args = ["/select," & absPath],
+        options = {poParentStreams}
       )
       p.close()
       (true, "")
@@ -222,27 +224,37 @@ elif defined(macosx):
   proc objc_getClass(name: cstring): pointer {.importc, header: "<objc/runtime.h>".}
   proc sel_registerName(name: cstring): pointer {.importc, header: "<objc/runtime.h>".}
   proc objc_msgSend() {.importc, header: "<objc/message.h>".}
+  proc objc_autoreleasePoolPush(): pointer {.importc, cdecl.}
+  proc objc_autoreleasePoolPop(pool: pointer) {.importc, cdecl.}
 
   proc trashMac(absPath: string): bool =
     type
       Msg0 = proc (obj, sel: pointer): pointer {.cdecl, gcsafe.}
       Msg1 = proc (obj, sel, arg: pointer): pointer {.cdecl, gcsafe.}
       Trash = proc (fm, sel, url, resultUrl, error: pointer): int8 {.cdecl, gcsafe.}
-    let
-      str = cast[Msg1](objc_msgSend)(
-        objc_getClass("NSString"),
-        sel_registerName("stringWithUTF8String:"),
-        absPath.cstring
-      )
-      url = cast[Msg1](objc_msgSend)(
-        objc_getClass("NSURL"),
-        sel_registerName("fileURLWithPath:"),
-        str
-      )
-      fm = cast[Msg0](objc_msgSend)(
-        objc_getClass("NSFileManager"),
-        sel_registerName("defaultManager")
-      )
+    let pool = objc_autoreleasePoolPush()
+    defer: objc_autoreleasePoolPop(pool)
+    let str = cast[Msg1](objc_msgSend)(
+      objc_getClass("NSString"),
+      sel_registerName("stringWithUTF8String:"),
+      absPath.cstring
+    )
+    let url =
+      if str == nil: nil
+      else:
+        cast[Msg1](objc_msgSend)(
+          objc_getClass("NSURL"),
+          sel_registerName("fileURLWithPath:"),
+          str
+        )
+    if str == nil or url == nil:
+      return false
+    let fm = cast[Msg0](objc_msgSend)(
+      objc_getClass("NSFileManager"),
+      sel_registerName("defaultManager")
+    )
+    if fm == nil:
+      return false
     cast[Trash](objc_msgSend)(
       fm,
       sel_registerName("trashItemAtURL:resultingItemURL:error:"),
@@ -363,12 +375,22 @@ elif defined(linux):
     let uid = getuid()
     let parent = if absPath.parentDir.len > 0: absPath.parentDir else: "/"
     let dev = devOf(parent)
+    proc ensureDir700(path: string) =
+      let p = path.parentDir
+      if p.len > 0 and not dirExists(p):
+        createDir(p)
+      if mkdir(path.cstring, 0o700) != 0:
+        let err = osLastError()
+        if err.cint != EEXIST or not dirExists(path):
+          raiseOSError(err, path)
+
     let home = homeTrashDir()
     var homeErr = ""
     var sameDev = false
     try:
-      createDir(home / "files")
-      createDir(home / "info")
+      ensureDir700(home)
+      ensureDir700(home / "files")
+      ensureDir700(home / "info")
       sameDev = devOf(home) == dev
     except OSError as e:
       homeErr = e.msg

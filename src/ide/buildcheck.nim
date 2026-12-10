@@ -58,6 +58,16 @@ type
 
 const NoTime = low(int64)      ## an unknown file time
 
+func pathKey(p: string): string =
+  when defined(windows): p.toLowerAscii else: p
+
+func samePath(a, b: string): bool =
+  cmpPaths(a, b) == 0
+
+func containsPath(paths: seq[string], target: string): bool =
+  for p in paths:
+    if samePath(p, target): return true
+
 func nanos(t: Time): int64 =
   ## `t` in nanoseconds since the epoch; `NoTime` when that does not fit an
   ## int64 (before 1677 or after 2262, e.g. the zero FILETIME of 1601).
@@ -133,7 +143,7 @@ proc projectFiles(p: Project, args: seq[string], tooMany: var bool): seq[string]
     # the project lives inside the output (or nimcache) folder: every project
     # file would be left out, so nothing could be told about them
     let prefix = if d.endsWith(DirSep): d else: d & DirSep
-    if pDir == d or pDir.startsWith(prefix):
+    if samePath(pDir, d) or pathKey(pDir).startsWith(pathKey(prefix)):
       tooMany = true
       return
   let exe = p.exePath.normalizedPath
@@ -143,7 +153,7 @@ proc projectFiles(p: Project, args: seq[string], tooMany: var bool): seq[string]
   # A folder that cannot be read raises OSError: nothing can be told then.
   var visited: seq[string]
   proc enter(dir: string): bool =
-    let real = try: expandFilename(dir) except OSError: dir.normalizedPath
+    let real = pathKey(try: expandFilename(dir) except OSError: dir.normalizedPath)
     if real in visited: return false
     visited.add real
     true
@@ -152,14 +162,14 @@ proc projectFiles(p: Project, args: seq[string], tooMany: var bool): seq[string]
       case kind
       of pcDir, pcLinkToDir:
         let name = f.extractFilename
-        if (name.len > 1 and name[0] == '.') or f.normalizedPath in skip: continue
+        if (name.len > 1 and name[0] == '.') or containsPath(skip, f): continue
         if not enter(f): continue
         result.add walk(f, tooMany)
       of pcFile, pcLinkToFile:
         # the `.nimproj` is not an input: what in it matters is in the arguments
         # (and the files it makes the IDE write), and Run > Parameters change it
         let nf = f.normalizedPath
-        if nf == exe or nf == projFile or f.extractFilename.endsWith(".tmp"): continue
+        if samePath(nf, exe) or samePath(nf, projFile) or f.extractFilename.endsWith(".tmp"): continue
         result.add f
       if tooMany or result.len > MaxProjectFiles:
         tooMany = true
@@ -187,7 +197,7 @@ proc takeSnapshot*(p: Project, args: seq[string], nimExe: string): Snapshot =
       margin = getLastModificationTime(sp) - initDuration(seconds = 2)
       for f in parseFile(sp)["files"]:
         let st = f.fileStamp
-        if st.hash.len > 0 and st.mtime != NoTime: prev[st.path] = st
+        if st.hash.len > 0 and st.mtime != NoTime: prev[pathKey(st.path)] = st
   except CatchableError: prev.clear()
   var hashed = 0'i64
   var files: seq[string]
@@ -197,7 +207,7 @@ proc takeSnapshot*(p: Project, args: seq[string], nimExe: string): Snapshot =
     var st = stampOf(f)
     try:
       if st.size >= 0 and st.size <= MaxHashSize:
-        let old = prev.getOrDefault(f)
+        let old = prev.getOrDefault(pathKey(f))
         if old.hash.len > 0 and old.size == st.size and st.mtime != NoTime and
            old.mtime == st.mtime and nanos(margin) != NoTime and st.mtime < nanos(margin):
           st.hash = old.hash
@@ -270,10 +280,10 @@ proc isUpToDate*(p: Project, args: seq[string], nimExe: string): bool =
     if j["version"].getInt != StampVersion: return false
     if j["args"].getElems.mapIt(it.getStr) != args or j["nimExe"].getStr != nimExe: return false
     let comp = compilerFile(nimExe)
-    if comp.len == 0 or comp != j["compiler"].fileStamp.path or
+    if comp.len == 0 or not samePath(comp, j["compiler"].fileStamp.path) or
        not j["compiler"].fileStamp.sameFile: return false
     let exe = j["exe"].fileStamp
-    if exe.path != p.exePath or not exe.sameFile: return false
+    if not samePath(exe.path, p.exePath) or not exe.sameFile: return false
     for d in j["deps"]:
       if not d.fileStamp.sameFile: return false
     # the project folder: the same files, each unchanged
@@ -282,9 +292,9 @@ proc isUpToDate*(p: Project, args: seq[string], nimExe: string): bool =
     if tooMany: return false
     let recorded = j["files"].getElems.mapIt(it.fileStamp)
     if recorded.len != now.len: return false
-    var names = now
+    var names = now.map(pathKey)
     names.sort()
-    var known = recorded.mapIt(it.path)
+    var known = recorded.mapIt(pathKey(it.path))
     known.sort()
     if names != known: return false
     for f in recorded:

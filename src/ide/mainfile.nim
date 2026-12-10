@@ -79,6 +79,12 @@ proc hasBlock*(src, name: string): bool =
 
 func isIdentCh(c: char): bool = c in IdentChars
 
+func definesMainForm(line: string): bool =
+  ## Whether `line` starts with `let mainForm` at an identifier boundary.
+  const Prefix = "let " & MainFormVar
+  let s = line.strip
+  s.startsWith(Prefix) and (s.len == Prefix.len or not s[Prefix.len].isIdentCh)
+
 func callsCtor(line, formType: string): bool =
   ## `new<formType>(` as a whole word, outside a comment.
   let hash = line.find('#')
@@ -141,7 +147,7 @@ proc addForm*(src, formType: string): string =
   let r = findBlock(lines, FormsBlock)
   if r.b < 0: return src
   if lines.blockHas(r, proc(l: string): bool = l.callsCtor(formType)): return src
-  let hasMain = lines.blockHas(r, proc(l: string): bool = l.strip.startsWith("let " & MainFormVar))
+  let hasMain = lines.blockHas(r, definesMainForm)
   let line =
     if hasMain: "let " & formVar(formType) & " {.used.} = new" & formType & "()"
     else: "let " & MainFormVar & " = new" & formType & "()"
@@ -163,7 +169,7 @@ proc isMainForm*(src, formType: string): bool =
   ## Whether `formType` is the form `Application.run` shows (the `mainForm`
   ## line), wherever in the file that line is.
   for l in src.split('\n'):
-    if l.callsCtor(formType) and l.strip.startsWith("let " & MainFormVar): return true
+    if l.callsCtor(formType) and l.definesMainForm: return true
 
 proc addUnit*(src, unit, formType: string): string =
   ## The import, and for a form (`formType` not empty) its create line.
