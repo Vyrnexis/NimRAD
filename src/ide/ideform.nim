@@ -326,10 +326,6 @@ proc tabCaption*(ide: IdeForm, ed: UnitEditor): string =
   (if ide.isMainEditor(ed): ed.unitName & ".nim" else: ed.unitName) &
     (if ed.modified: "*" else: "")
 
-proc modifiedUnits*(ide: IdeForm): seq[string] =
-  for e in ide.editors:
-    if e.modified: result.add e.unitName
-
 proc updateTabs*(ide: IdeForm) =
   for i, e in ide.editors:
     let cap = ide.tabCaption(e)

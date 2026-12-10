@@ -124,9 +124,6 @@ proc cancelAutoComplete*() =
   ## Forgets a pending auto-popup (tab switch, project closed, Ctrl+Space).
   pending.ed = nil
 
-proc autoCompletePending*(): bool = pending.ed != nil
-  ## An auto-popup waits for the typing to pause (for tests).
-
 var projSymsCache: Table[string, tuple[stamp: string, syms: FileSyms]]
   ## the declarations of a project file by its normalized path, and the stamp
   ## of the text they were read from

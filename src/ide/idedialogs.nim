@@ -5,6 +5,14 @@ import std/[os, sequtils, strutils, tables]
 import nimvcl
 import ./[project, ideform, findinfiles, ideconfig, colorschemes, quickopen]
 
+proc addOkCancel(d: Form, x, y: float32, w = 84'f32, gap = 8'f32) =
+  let ok = newButton(d, "OK", x, y, w, 32)
+  ok.modalResult = mrOk
+  ok.isDefault = true
+  let cancel = newButton(d, "Cancel", x + w + gap, y, w, 32)
+  cancel.modalResult = mrCancel
+  cancel.isCancel = true
+
 proc askSaveDefault*(unitName: string): SaveChoice =
   let d = newForm(nil, 440, 150)
   d.caption = "Save changes"
@@ -34,12 +42,7 @@ proc pickItemDefault*(title: string, items: seq[string], selected: int): int =
   for it in items: lb.items.add it
   lb.itemIndex = clamp(selected, 0, max(items.len - 1, 0))
   lb.onDblClick = proc(sender: Control) = d.modalResult = mrOk
-  let ok = newButton(d, "OK", 188, 306, 84, 32)
-  ok.modalResult = mrOk
-  ok.isDefault = true
-  let cancel = newButton(d, "Cancel", 280, 306, 84, 32)
-  cancel.modalResult = mrCancel
-  cancel.isCancel = true
+  addOkCancel(d, 188, 306)
   d.activeControl = lb
   withModal(d):
     result = if dlgResult == mrOk: lb.itemIndex else: -1
@@ -97,12 +100,7 @@ proc askAlignDefault*(o: var AlignOptions): bool =
   let vs = radioColumn(d, "Vertical", ["No change", "Tops", "Centers", "Bottoms",
                                        "Space equally", "Center in window"],
                        224, 12, 200, ord o.vertical)
-  let ok = newButton(d, "OK", 244, 252, 84, 32)
-  ok.modalResult = mrOk
-  ok.isDefault = true
-  let cancel = newButton(d, "Cancel", 336, 252, 84, 32)
-  cancel.modalResult = mrCancel
-  cancel.isCancel = true
+  addOkCancel(d, 244, 252)
   withModal(d):
     if dlgResult == mrOk:
       for i, b in hs:
@@ -128,12 +126,7 @@ proc askSizeDefault*(o: var SizeOptions): bool =
   hv.minValue = 1
   hv.maxValue = 10000
   hv.onChange = proc(s: Control) = hs[3].checked = true
-  let ok = newButton(d, "OK", 244, 200, 84, 32)
-  ok.modalResult = mrOk
-  ok.isDefault = true
-  let cancel = newButton(d, "Cancel", 336, 200, 84, 32)
-  cancel.modalResult = mrCancel
-  cancel.isCancel = true
+  addOkCancel(d, 244, 200)
   withModal(d):
     if dlgResult == mrOk:
       for i, b in ws:
@@ -166,12 +159,7 @@ proc askOrderDefault*(title: string, items: seq[string]): seq[int] =
   up.onClick = proc(sender: Control) = move(-1)
   let down = newButton(d, "Move &Down", 276, 56, 90, 32)
   down.onClick = proc(sender: Control) = move(1)
-  let ok = newButton(d, "OK", 188, 306, 84, 32)
-  ok.modalResult = mrOk
-  ok.isDefault = true
-  let cancel = newButton(d, "Cancel", 280, 306, 84, 32)
-  cancel.modalResult = mrCancel
-  cancel.isCancel = true
+  addOkCancel(d, 188, 306)
   d.activeControl = lb
   withModal(d):
     if dlgResult == mrOk: result = order
@@ -424,12 +412,7 @@ proc newOptionsDialog*(o: EditorOptions): OptionsDialog =
 
   # ----------------------------------------------------------- buttons
   d.resetDefaults = newButton(f, "Reset &Defaults", 12, 432, 130, 32)
-  let ok = newButton(f, "OK", 436, 432, 90, 32)
-  ok.modalResult = mrOk
-  ok.isDefault = true
-  let cancel = newButton(f, "Cancel", 538, 432, 90, 32)
-  cancel.modalResult = mrCancel
-  cancel.isCancel = true
+  addOkCancel(f, 436, 432, 90, 12)
 
   # ------------------------------------------------------------ events
   d.scheme.onChange = proc(s: Control) =
@@ -484,12 +467,7 @@ proc askFindInFilesDefault*(o: var FindOptions): bool =
   let rx = newCheckBox(d, "Regular expression", o.regex, 20, 122, 200)
   let scope = radioColumn(d, "Where", ["All units of the project", "The project folder"],
                           236, 56, 204, ord o.scope)
-  let ok = newButton(d, "OK", 264, 232, 84, 32)
-  ok.modalResult = mrOk
-  ok.isDefault = true
-  let cancel = newButton(d, "Cancel", 356, 232, 84, 32)
-  cancel.modalResult = mrCancel
-  cancel.isCancel = true
+  addOkCancel(d, 264, 232)
   d.onShow = proc(s: Control) = d.activeControl = text
   withModal(d):
     if dlgResult == mrOk:

@@ -190,10 +190,6 @@ proc textWidth(owner: Form, s: string): float32 =
     ctx.measureDevice(s, Control(owner).font)[0] / ctx.scale
   else: float32(s.len) * 8
 
-proc pickerAutoMode*(): bool =
-  ## The open list was opened by itself (`autoMode`).
-  isOpen() and current.auto
-
 proc showPicker*(owner: Form, code: CodeEdit, start: CodePos, items: seq[string],
                  refilter: Refilter, accept: Accept,
                  autoMode = false): bool {.discardable.} =
@@ -268,10 +264,6 @@ proc tipText*(): string =
 
 proc hoverTipOpen*(): bool = tipOpen() and tipOf == HoverTipKey
   ## The open tooltip is the hover tip.
-
-proc tipLines*(): seq[string] =
-  ## The wrapped lines of the open hover tip (for tests).
-  if tipOpen(): TipPanel(tip.content).lines else: @[]
 
 proc hideTip*() =
   tipOf = ""

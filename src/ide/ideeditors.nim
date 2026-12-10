@@ -254,8 +254,6 @@ proc gotoBookmark*(ide: IdeForm, slot: int): bool {.discardable.} =
 
 # panels ----------------------------------------------------------------
 
-proc panelShown(p: DockPanel): bool = p.state != dpHidden
-
 proc toggleDockPanel*(ide: IdeForm, p: DockPanel) =
   if p.state == dpHidden: p.show() else: p.hide()
 
@@ -488,13 +486,7 @@ proc dropComponent*(ide: IdeForm, className: string): bool {.discardable.} =
   if c == nil:                           # not a control: a tile, added at once
     ed.beginCreate(className)
     return true
-  var target = Container(ed.designedForm)
-  var x = d.primary
-  while x != nil and x != Control(ed.designedForm):
-    if x of Container and (d.acceptsChildren == nil or d.acceptsChildren(Container(x))):
-      target = Container(x)
-      break
-    x = x.parent
+  let target = ed.targetContainer
   let step = max(d.grid, 8'f32)
   let off = 2 * step + step * float32(target.controlCount mod 10)
   c.setBounds(off, off, c.width, c.height)
@@ -531,6 +523,16 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
   ed.code.onChange = proc(s: Control) =
     if ide.onCodeEdit != nil: ide.onCodeEdit(ed)
 
+proc attachEditor(ide: IdeForm, ed: UnitEditor, sheet: TabSheet) =
+  ed.view.align = alClient
+  ide.editors.add ed
+  ide.sheets.add sheet
+  ide.hookEditor ed
+  ide.applyEditorOptions ed
+  ide.lspOpenEditor ed
+  ide.pages.activePage = sheet
+  ide.bindActive()
+
 proc openUnit*(ide: IdeForm, unitName: string): UnitEditor =
   ## Opens (or activates) the editor tab of a unit; nil when there is no such unit.
   if ide.project == nil: return nil
@@ -556,14 +558,7 @@ proc openUnit*(ide: IdeForm, unitName: string): UnitEditor =
     sheet.free()
     ide.fail "Cannot open " & unitName & ": " & e.msg
     return nil
-  ed.view.align = alClient
-  ide.editors.add ed
-  ide.sheets.add sheet
-  ide.hookEditor ed
-  ide.applyEditorOptions ed
-  ide.lspOpenEditor ed
-  ide.pages.activePage = sheet
-  ide.bindActive()
+  ide.attachEditor(ed, sheet)
   ide.say "Opened " & unitName
   ed
 
@@ -601,14 +596,7 @@ proc openExternalFile*(ide: IdeForm, filePath: string): UnitEditor =
     sheet.free()
     ide.fail "Cannot open " & path & ": " & e.msg
     return nil
-  ed.view.align = alClient
-  ide.editors.add ed
-  ide.sheets.add sheet
-  ide.hookEditor ed
-  ide.applyEditorOptions ed
-  ide.lspOpenEditor ed
-  ide.pages.activePage = sheet
-  ide.bindActive()
+  ide.attachEditor(ed, sheet)
   ide.say "Opened " & path & " (read-only)"
   ed
 
@@ -669,6 +657,13 @@ proc formatActiveUnit*(ide: IdeForm): bool =
   ide.actionsDirty = true
   true
 
+proc openDescendants(ide: IdeForm, unitName: string): seq[tuple[ed: UnitEditor, pending: string]] =
+  if ide.project == nil: return
+  for name in ide.project.descendantsOf(unitName):
+    let k = ide.editorOf(name)
+    if k != nil and k.isForm and k.unitName != unitName:
+      result.add (k, k.pendingDesign())
+
 proc saveEditor*(ide: IdeForm, ed: UnitEditor, prune = true) =
   ## Saves one unit. When its form file is about to change, the open forms that
   ## inherit from it are rebuilt on top of the new file afterwards (see
@@ -683,20 +678,13 @@ proc saveEditor*(ide: IdeForm, ed: UnitEditor, prune = true) =
   # pruning first: it can change the form, and the descendants' snapshots
   # below must be taken against what is written
   if prune: ed.removeEmptyHandlers()
-  var kids: seq[UnitEditor]
-  var pending: seq[string]
-  if ed.isForm and ed.designModified and ide.project != nil:
-    for name in ide.project.descendantsOf(ed.unitName):
-      let k = ide.editorOf(name)
-      if k != nil and k.isForm and k != ed:
-        kids.add k
-        pending.add k.pendingDesign()
+  let kids = if ed.isForm and ed.designModified: ide.openDescendants(ed.unitName) else: @[]
   ed.save(prune = false)
   ide.todoDirty = true
   ide.lspNotifySaved ed
   if wasModified and ide.settings.checkOnSave and not lspReady() and not ide.busy:
     ide.checkOnSavePending = true      # `runCheckOnSave` at the next idle
-  for i, k in kids: k.rebaseOnAncestor(pending[i])
+  for (k, pending) in kids: k.rebaseOnAncestor(pending)
 
 proc checkDiskChanges*(ide: IdeForm, force = false): int =
   ## The idle hook: looks (at most every `diskCheckDelay` seconds, never while
@@ -718,19 +706,12 @@ proc checkDiskChanges*(ide: IdeForm, force = false): int =
     let ch = ed.diskChanged
     if not (ch.nim or ch.nfm): continue
     # unsaved form changes of a descendant are taken before the ancestor is read
-    var kids: seq[UnitEditor]
-    var pending: seq[string]
-    if ch.nfm and ed.isForm and not ed.designModified and ide.project != nil:
-      for name in ide.project.descendantsOf(ed.unitName):
-        let k = ide.editorOf(name)
-        if k != nil and k.isForm and k != ed:
-          kids.add k
-          pending.add k.pendingDesign()
+    let kids = if ch.nfm and ed.isForm and not ed.designModified: ide.openDescendants(ed.unitName) else: @[]
     let r = ed.reloadCleanFromDisk()
     if r.nim or r.nfm:
       inc result
-      for i, k in kids:
-        if r.nfm: k.rebaseOnAncestor(pending[i])
+      if r.nfm:
+        for (k, pending) in kids: k.rebaseOnAncestor(pending)
       if ed.isExternal:
         ide.lspSyncEditorNow ed
       else:

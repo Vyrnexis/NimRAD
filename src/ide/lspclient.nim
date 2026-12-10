@@ -53,14 +53,14 @@ const
   CrashWindowSec = 60
   StopGraceMs = 150         ## how long `stopLsp` lets the server end by itself
 
-proc findNimLangServer*(configuredPath = ""): string =
+proc findNimLangServer*(configuredPath = "", fallback = true): string =
   ## The `nimlangserver` to run: `configuredPath` when it exists (a path or a
-  ## name in PATH), else `nimlangserver` in PATH, else the one in nimble's
-  ## `bin` directory. "" when there is none.
+  ## name in PATH), else (when `fallback`) `nimlangserver` in PATH, else the one
+  ## in nimble's `bin` directory. "" when there is none.
   if configuredPath.len > 0:
     if fileExists(configuredPath): return absolutePath(configuredPath)
     result = findExe(configuredPath)
-    if result.len > 0: return
+    if result.len > 0 or not fallback: return
   result = findExe("nimlangserver")
   if result.len > 0: return
   var dirs: seq[string]
@@ -330,10 +330,7 @@ proc startLsp*(cfg: LspConfig): bool =
   gCfg = cfg
   if gCfg.timeoutMs <= 0: gCfg.timeoutMs = 15000
   if gCfg.configGraceMs <= 0: gCfg.configGraceMs = 2000
-  gExe =
-    if cfg.exe.len == 0: findNimLangServer()
-    elif fileExists(cfg.exe): absolutePath(cfg.exe)
-    else: findExe(cfg.exe)
+  gExe = findNimLangServer(cfg.exe, fallback = false)
   if gExe.len == 0:
     gState = lsOff
     return false
@@ -520,62 +517,48 @@ proc lspDidClose*(file: string) =
 
 # ---------------------------------------------------------------- requests
 
+proc sendPosRequest(slot: var int, meth, file: string, line0, utf16Col: int,
+                    entry: Pending): bool =
+  if gState != lsReady: return false
+  if slot >= 0 and pending.hasKey(slot):
+    pending.del slot
+    send makeCancel(slot)
+  let id = newId()
+  var p = entry
+  p.at = getMonoTime()
+  pending[id] = p
+  slot = id
+  send makeRequest(id, meth, posParams(file, line0, utf16Col))
+  true
+
 proc lspRequestCompletion*(file: string, line0, utf16Col: int,
                            cb: CompletionProc): bool {.discardable.} =
   ## Asks for completions at a 0-based line and UTF-16 column. `cb` runs on
   ## the UI thread with the items; it is never called when a newer completion
   ## request replaces this one (that one is cancelled). False (and nothing
   ## sent) while the server is not ready.
-  if gState != lsReady: return false
-  if compId >= 0 and pending.hasKey(compId):
-    pending.del compId
-    send makeCancel(compId)
-  let id = newId()
-  pending[id] = Pending(kind: rkCompletion, at: getMonoTime(), onCompletion: cb)
-  compId = id
-  send makeRequest(id, "textDocument/completion", posParams(file, line0, utf16Col))
-  true
+  sendPosRequest(compId, "textDocument/completion", file, line0, utf16Col,
+                 Pending(kind: rkCompletion, onCompletion: cb))
 
 proc lspRequestDefinition*(file: string, line0, utf16Col: int,
                            cb: DefinitionProc): bool {.discardable.} =
   ## Asks where the symbol at a 0-based line and UTF-16 column is defined;
   ## like `lspRequestCompletion`, a newer request replaces this one.
-  if gState != lsReady: return false
-  if defId >= 0 and pending.hasKey(defId):
-    pending.del defId
-    send makeCancel(defId)
-  let id = newId()
-  pending[id] = Pending(kind: rkDefinition, at: getMonoTime(), onDefinition: cb)
-  defId = id
-  send makeRequest(id, "textDocument/definition", posParams(file, line0, utf16Col))
-  true
+  sendPosRequest(defId, "textDocument/definition", file, line0, utf16Col,
+                 Pending(kind: rkDefinition, onDefinition: cb))
 
 proc lspRequestHover*(file: string, line0, utf16Col: int,
                       cb: HoverProc): bool {.discardable.} =
   ## Asks for the hover text (type, signature, docs) of the symbol at a 0-based
   ## line and UTF-16 column. `cb` gets it as plain text ("" when there is
   ## none or the request timed out); a newer hover request replaces this one.
-  if gState != lsReady: return false
-  if hoverId >= 0 and pending.hasKey(hoverId):
-    pending.del hoverId
-    send makeCancel(hoverId)
-  let id = newId()
-  pending[id] = Pending(kind: rkHover, at: getMonoTime(), onHover: cb)
-  hoverId = id
-  send makeRequest(id, "textDocument/hover", posParams(file, line0, utf16Col))
-  true
+  sendPosRequest(hoverId, "textDocument/hover", file, line0, utf16Col,
+                 Pending(kind: rkHover, onHover: cb))
 
 proc lspRequestSignatureHelp*(file: string, line0, utf16Col: int,
                               cb: SignatureProc): bool {.discardable.} =
   ## Asks for the signatures of the call at a 0-based line and UTF-16 column.
   ## `cb` gets their labels (empty when there are none or on a timeout); a
   ## newer request replaces this one.
-  if gState != lsReady: return false
-  if sigId >= 0 and pending.hasKey(sigId):
-    pending.del sigId
-    send makeCancel(sigId)
-  let id = newId()
-  pending[id] = Pending(kind: rkSignature, at: getMonoTime(), onSignature: cb)
-  sigId = id
-  send makeRequest(id, "textDocument/signatureHelp", posParams(file, line0, utf16Col))
-  true
+  sendPosRequest(sigId, "textDocument/signatureHelp", file, line0, utf16Col,
+                 Pending(kind: rkSignature, onSignature: cb))

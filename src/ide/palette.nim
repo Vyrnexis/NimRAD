@@ -62,19 +62,16 @@ const classKeywords* = [
   ("Splitter", "resize divider"), ("StatusBar", "status panels bottom"),
   ("ToolBar", "tool strip icons"), ("PageControl", "tabs pages notebook tab sheet"),
   ("StringGrid", "table grid cells rows columns"), ("DrawGrid", "table grid custom cells"),
-  ("TreeView", "tree nodes hierarchy"), ("ListView", "list report icons columns")]
+  ("TreeView", "tree nodes hierarchy"), ("ListView", "list report icons columns"),
+  ("CodeEdit", "code editor source syntax"),
+  ("RichView", "rich document markdown text links viewer"),
+  ("Timer", "interval tick"), ("ImageList", "images icons pictures"),
+  ("ActionList", "actions commands")]
 
 proc keywordsOf*(className: string): string =
   ## The extra search words of a class ("" when it has none).
   for (n, k) in classKeywords:
     if n == className: return k
-  case className
-  of "CodeEdit": "code editor source syntax"
-  of "RichView": "rich document markdown text links viewer"
-  of "Timer": "interval tick"
-  of "ImageList": "images icons pictures"
-  of "ActionList": "actions commands"
-  else: ""
 
 proc known*(className: string): bool = classByName(className) != nil
 

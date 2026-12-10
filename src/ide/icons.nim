@@ -190,10 +190,6 @@ proc makeDuotoneIcon*(size: int, strokeColor, fillColor: Color,
         int(round((strokeColor.f.float * wS + fillColor.f.float * wF) / a))
       result.setPixel(x, y, rgba(ch(r), ch(g), ch(b), int(round(a * 255))))
 
-proc makeIcon*(size: int, color: Color, inside: IconShape): Image =
-  ## A single-layer icon (the outline layer only).
-  makeDuotoneIcon(size, color, color, inside)
-
 proc render(size: int, d: IconDef, dark: bool): Image =
   let c = accentColor(d.accent, dark)
   makeDuotoneIcon(size, c, c, d.stroke, d.fill,

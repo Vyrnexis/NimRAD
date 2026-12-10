@@ -379,14 +379,6 @@ proc buildToolbars*(ide: IdeForm, parent: Container): ToolBar {.discardable.} =
   for id in [aTheme, aEditorOptions]: button(id)
   bar
 
-proc toolbarWidth*(bar: ToolBar): float32 =
-  ## The width the bar needs to show all its items without the overflow menu.
-  result = bar.padding.horizontal
-  for c in bar.children:
-    if c.visible and c.align == alCustom:
-      let w = if c of ToolButton: c.preferredSize.w else: c.width
-      result += c.margins.horizontal + w
-
 proc buildDocking*(ide: IdeForm) =
   let site = newDockSite(ide)
   site.align = alClient

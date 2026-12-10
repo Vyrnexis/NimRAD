@@ -1033,16 +1033,16 @@ proc deleteSelection*(e: UnitEditor): bool {.discardable.} =
 proc cutSelection*(e: UnitEditor): bool {.discardable.} =
   if e.copySelection(): e.deleteSelection() else: false
 
-proc pasteTarget(e: UnitEditor): Container =
-  var c: Container = Container(e.fBody)
-  let p = e.fDesigner.primary
-  if p != nil and p != Control(e.fBody) and not (p of NonVisualTile):
-    var x: Control = p
+proc targetContainer*(e: UnitEditor): Container =
+  ## The selected container (walking up from the primary selection), else the form.
+  if e.fDesigner == nil or e.fBody == nil: return nil
+  var x = e.fDesigner.primary
+  if x != nil and not (x of NonVisualTile):
     while x != nil and x != Control(e.fBody):
-      if x of Container and e.fDesigner.acceptsChildren(Container(x)):
+      if x of Container and (e.fDesigner.acceptsChildren == nil or e.fDesigner.acceptsChildren(Container(x))):
         return Container(x)
       x = x.parent
-  c
+  Container(e.fBody)
 
 proc paste*(e: UnitEditor): bool {.discardable.} =
   ## Pastes the clipboard's controls into the selected container (else the
@@ -1081,7 +1081,7 @@ proc paste*(e: UnitEditor): bool {.discardable.} =
     if tmp of Component: Component(e.fForm).removeComponent(Component(tmp))
     if tmp of Control: Control(tmp).free()
   if not (tmp of Container): return false
-  let target = e.pasteTarget
+  let target = e.targetContainer
   inc e.fPasteCount
   let off = max(e.fDesigner.grid, 8) * float32(e.fPasteCount)
   var added: seq[Control]
