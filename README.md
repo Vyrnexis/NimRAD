@@ -21,7 +21,7 @@ runtime. (NimRAD was called nimvcl-ide before 0.2.0; see
 <img src="docs/images/ide-dark.png" width="32%" alt="The dark theme">
 </p>
 
-**Status:** version 0.5.0, built on nimvcl 0.6.2 (`nimrad.nimble` requires
+**Status:** version 0.5.1, built on nimvcl 0.6.2 (`nimrad.nimble` requires
 `>= 0.6.2`), with optional `nimlangserver` LSP integration (and on-demand `nimsuggest` fallback). Linux is the supported platform; Windows and macOS are
 experimental. New to it? Start with the [tutorial](docs/tutorial.md); the
 [user guide](docs/user-guide.md) covers the rest. Source:
@@ -109,7 +109,7 @@ nimrad
 To upgrade an existing nimble install:
 
 ```sh
-nimble refresh && nimble install -y nimrad@0.5.0
+nimble refresh && nimble install -y nimrad@0.5.1
 # or latest development head:
 nimble refresh && nimble install -y "nimrad@#head"
 ```

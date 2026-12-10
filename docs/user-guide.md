@@ -16,7 +16,7 @@ nimrad
 To upgrade an existing Nimble install:
 
 ```sh
-nimble refresh && nimble install -y nimrad@0.5.0
+nimble refresh && nimble install -y nimrad@0.5.1
 ```
 
 See the [README](../README.md) for the requirements (Nim 2.2+, SDL3, SDL3_ttf,

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.5.1 - 2026-12-10
+
+Requires nimvcl 0.6.2 (`>= 0.6.2`, now installed from the official Nimble package list).
+
 - **Camel-hump fuzzy matching & Tool Palette search:** added an IntelliJ-style camel-hump / word-start fuzzy matcher (`fuzzy.nim`) and upgraded Tool Palette filtering (`palette.nim`) so queries like `SG` or `cb` find `StringGrid`, `CheckBox`, and `ComboBox` ranked cleanly by prefix, substring, camel-hump, and keyword alias.
 - **Fast scoped & UFCS Tier-1 Code Insight:** added `fastsyms.nim` (scoped locals/parameters, object fields, `object of Base` inheritance, enum members, UFCS receivers, multi-line signatures, and `##` doc comments) and upgraded `codeinsight.nim` / `codecmds.nim` for instant 0 ms local completion (with camel-hump matching, scoped locals, UFCS dot-completion, and cached cross-unit exports), cross-unit parameter hints, and instant local Go to Definition (`Ctrl+Alt+G`) before falling back to LSP / `nimsuggest`.
 - **Quick Open (`Ctrl+P`) & Command Palette (`Shift+Ctrl+P`):** added a unified Quick Open dialog (`quickopen.nim`, **Search > Quick Open...**, **Tools > Command Palette...**) supporting fuzzy file jumping, `file:line`, `@symbol` across project units, and `>command` for all enabled IDE actions.
