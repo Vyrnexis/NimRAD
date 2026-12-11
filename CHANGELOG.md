@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-11
+
+Requires nimvcl 0.6.3 (`>= 0.6.3`).
+
 - **Navigate Back / Forward (`Alt+Left` / `Alt+Right`):** added a bounded jump-history stack (`navhistory.nim`, **Search > Navigate Back / Forward**) recorded on Go to Definition, Quick Open, File Symbols, Next Message, Bookmarks, Code Explorer, Go to Line, and tab switches.
 - **Highlight Occurrences Under Caret:** softly highlights all lexer-aware occurrences of the identifier under the caret in the active code view (`occurrences.nim` + `CodeEdit.setDecorations("occurrences", ..., dkBackground)`), skipping comments, strings, and keywords.
 - **Find Usages / References (`Shift+F7` / `Alt+F7`):** project-wide references via `nimlangserver` (`textDocument/references`) or `nimsuggest use`, with instant lexer-aware local fallback (`occurrences.nim`), listed in **Messages** for one-click / `F8` jumping.
