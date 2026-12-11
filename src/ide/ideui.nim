@@ -184,6 +184,7 @@ proc connectActions*(ide: IdeForm) =
   on aViewExplorer: ide.toggleExplorer()
   on aViewPalette: ide.toggleDockPanel(ide.pnlPalette)
   on aMaximizeEditor: ide.toggleMaximizeEditor()
+  on aResetLayout: ide.resetLayout()
   on aToggleView: ide.toggleView()
   on aTheme:
     ide.setDark(not ide.isDark)
@@ -307,7 +308,7 @@ proc buildMenu*(ide: IdeForm) =
   view.addAct a[aFindComponent]
   view.addSeparator()
   view.addAct a[aTheme]
-  view.addItem("Reset &Layout", proc(s: MenuItem) = ide.resetLayout())
+  view.addAct a[aResetLayout]
   let proj = m.addItem("&Project")
   for id in [aAddToProject, aAddFont, aRemoveFont, aRemoveFromProject, aDeleteUnit, aViewSource]: proj.addAct a[id]
   proj.addSeparator()

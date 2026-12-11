@@ -176,7 +176,8 @@ type
     navHistory*: NavHistory     ## Navigate Back / Forward (`Alt+Left` / `Alt+Right`)
     navSuppress*: bool          ## true while jumping via Back / Forward (do not re-record)
     focusMode*: bool            ## Maximize Editor / Focus Mode (`Shift+Ctrl+F12`)
-    focusSavedPanels*: seq[DockPanel]  ## panels hidden by Focus Mode, to restore on exit
+    focusSavedPanels*: seq[DockPanel]  ## panels hidden by Focus Mode, fallback if layout restore fails
+    focusSavedLayout*: string   ## exact DockSite layout snapshot before entering Focus Mode
     gitBranch*: string          ## current git branch of the open project ("" outside git)
     gitDiffs*: Table[UnitEditor, Table[int, GitLineKind]]
     colorSwatches*: Table[UnitEditor, Table[int, Color]]

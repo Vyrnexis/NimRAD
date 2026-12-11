@@ -319,10 +319,11 @@ proc showPanel*(ide: IdeForm, p: DockPanel) =
 
 proc toggleMaximizeEditor*(ide: IdeForm) =
   ## Shift+Ctrl+F12: hides every docked panel (Focus Mode); again restores the
-  ## ones that were hidden by it.
+  ## exact prior docking layout (splits, proportions, and visibility).
   let panels = [ide.pnlProject, ide.pnlPalette, ide.pnlInspector, ide.pnlTree,
                 ide.pnlMessages, ide.pnlTodo, ide.pnlExplorer]
   if not ide.focusMode:
+    ide.focusSavedLayout = ide.site.saveLayout()
     ide.focusSavedPanels.setLen(0)
     for p in panels:
       if p != nil and p.state != dpHidden:
@@ -331,8 +332,12 @@ proc toggleMaximizeEditor*(ide: IdeForm) =
     ide.focusMode = true
     ide.say "Focus mode on (Shift+Ctrl+F12 to restore panels)"
   else:
-    for p in ide.focusSavedPanels:
-      if p != nil and p.state == dpHidden: p.show()
+    let restored = ide.focusSavedLayout.len > 0 and
+                   ide.site.loadLayoutEx(ide.focusSavedLayout).ok
+    if not restored:
+      for p in ide.focusSavedPanels:
+        if p != nil and p.state == dpHidden: p.show()
+    ide.focusSavedLayout = ""
     ide.focusSavedPanels.setLen(0)
     ide.focusMode = false
     ide.say "Focus mode off"
@@ -340,6 +345,7 @@ proc toggleMaximizeEditor*(ide: IdeForm) =
 
 proc resetLayout*(ide: IdeForm) =
   ide.focusMode = false
+  ide.focusSavedLayout = ""
   ide.focusSavedPanels.setLen(0)
   discard ide.site.loadLayoutEx(ide.defaultLayout)
   for p in ide.site.panels:
@@ -561,6 +567,7 @@ proc refreshActions*(ide: IdeForm) =
   a[aRenameSymbol].enabled = writable and not designer
   a[aMaximizeEditor].checked = ide.focusMode
   a[aMaximizeEditor].enabled = true
+  a[aResetLayout].enabled = true
   for id in [aParamHints, aGotoDef]: a[id].enabled = ed != nil and not designer
   for id in [aCodeComplete, aCodeTemplate]: a[id].enabled = writable and not designer
   a[aFindUnit].enabled = writable
