@@ -172,6 +172,27 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   discard ide.status.addPanel("", 420)
   discard ide.status.addPanel("", 120, taCenter)
   ide.status.sizeGrip = true
+  ide.status.onMouseMove = proc(s: Control, sh: ShiftState, x, y: float32) =
+    let idx = ide.status.panelAt(x)
+    let ed = ide.activeEditor
+    if idx == ord(spCaret) and ed != nil and not (ed.isForm and ed.designerVisible and not ed.splitView):
+      ide.status.cursor = crHand
+      ide.status.hint = "Click to go to line (Ctrl+G)"
+    elif idx == ord(spGit) and ide.status.panels[ord(spGit)].text.len > 0:
+      ide.status.cursor = crHand
+      ide.status.hint = "Click to refresh Git branch"
+    else:
+      ide.status.cursor = crDefault
+      ide.status.hint = ""
+  ide.status.onMouseDown = proc(s: Control, b: MouseButton, sh: ShiftState, x, y: float32) =
+    if b != mbLeft: return
+    let idx = ide.status.panelAt(x)
+    if idx == ord(spCaret):
+      ide.refreshActions()
+      if ide.acts[aGotoLine] != nil and ide.acts[aGotoLine].enabled:
+        ide.acts[aGotoLine].execute()
+    elif idx == ord(spGit):
+      ide.refreshGitBranch()
 
   ide.buildDocking()
   ide.palette.onPick = proc(cls: string) =

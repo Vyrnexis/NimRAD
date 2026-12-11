@@ -366,6 +366,19 @@ proc buildMenu*(ide: IdeForm) =
   dm.onPopup = proc(pm: PopupMenu) =
     ide.refreshActions()
   ide.designerMenu = dm
+  # Code Editor right-click context menu
+  let cm = newPopupMenu(ide)
+  cm.images = ide.ideIcons
+  for id in [aGotoDef, aFindUsages, aRenameSymbol, aQuickFix]: cm.items.addAct a[id]
+  cm.addSeparator()
+  for id in [aIntroduceVar, aExtractProc]: cm.items.addAct a[id]
+  cm.addSeparator()
+  for id in [aCut, aCopy, aPaste, aSelectAll]: cm.items.addAct a[id]
+  cm.addSeparator()
+  cm.items.addAct a[aFormatUnit]  # no comment/breakpoint actions exist yet
+  cm.onPopup = proc(pm: PopupMenu) =
+    ide.refreshActions()
+  ide.codeMenu = cm
 
 proc buildToolbars*(ide: IdeForm, parent: Container): ToolBar {.discardable.} =
   ## The main toolbar, one full-width row: File | Edit | Search & Check |
@@ -392,18 +405,39 @@ proc buildToolbars*(ide: IdeForm, parent: Container): ToolBar {.discardable.} =
   button(aRun, caption = true)
   button(aReset)
   divider()
-  let sw = newSegmentedControl(bar, @["Design", "Code"], itemIndex = 1)
+  let sw = newSegmentedControl(bar, @["Design", "Split", "Code"], itemIndex = 2)
   sw.align = alCustom
   sw.margins = spacing(3, 0, 0, 0)
-  sw.hint = "Switch between Form Designer and Code Editor (F12)"
+  sw.hint = "Switch between Form Designer, Split View (Ctrl+\\), and Code Editor (F12)"
   let ps = sw.preferredSize
   sw.setBounds(0, 0, ps.w, ps.h)
   sw.enabled = false               # until a form unit is active (`syncViewSwitch`)
   sw.onChange = proc(s: Control) =
     if ide.viewSwitchSyncing: return
     let ed = ide.activeEditor
-    if ed != nil and ed.isForm and ed.designerVisible != (sw.itemIndex == 0):
-      ide.toggleView()
+    case sw.itemIndex
+    of 0:
+      if ed != nil and ed.isForm:
+        dismissPopups()
+        ed.showDesigner()
+        ide.updateBreadcrumbs()
+        ide.sync()
+        ide.actionsDirty = true
+    of 1:
+      if ed != nil and ed.isForm and ed.hasDesigner:
+        dismissPopups()
+        discard ed.showSplitView()
+        ide.updateBreadcrumbs()
+        ide.sync()
+        ide.actionsDirty = true
+    of 2:
+      if ed != nil and ed.isForm:
+        dismissPopups()
+        ed.showCode()
+        ide.updateBreadcrumbs()
+        ide.sync()
+        ide.actionsDirty = true
+    else: discard
     ide.syncViewSwitch()           # back to the actual view when nothing changed
   ide.viewSwitch = sw
   divider()
@@ -448,6 +482,69 @@ proc buildDocking*(ide: IdeForm) =
   ide.pages.onTabClose = proc(s: Control, i: int, allow: var bool) =
     allow = false                  # the IDE closes the unit (asking to save first)
     if i >= 0 and i < ide.editors.len: discard ide.closeEditor(ide.editors[i])
+  # Editor tabs context menu: acts on the tab that was right-clicked
+  var clickedTab = -1
+  var popupTarget: UnitEditor = nil
+  ide.pages.onMouseDown = proc(s: Control, b: MouseButton, sh: ShiftState, x, y: float32) =
+    if b == mbRight: clickedTab = ide.pages.tabAt(x, y)
+  let tabPm = newPopupMenu(ide)
+  tabPm.images = ide.ideIcons
+  let tabClose = tabPm.addItem("Close", proc(s: MenuItem) =
+    if popupTarget != nil: discard ide.closeEditor(popupTarget))
+  let tabOthers = tabPm.addItem("Close Others", proc(s: MenuItem) =
+    if popupTarget != nil: ide.closeOtherEditors(popupTarget))
+  let tabSaved = tabPm.addItem("Close Saved", proc(s: MenuItem) = ide.closeSavedEditors())
+  let tabAll = tabPm.addItem("Close All", proc(s: MenuItem) = discard ide.closeAllEditors())
+  tabPm.addSeparator()
+  let tabSave = tabPm.addItem("Save", proc(s: MenuItem) =
+    if popupTarget != nil: ide.saveEditor(popupTarget))
+  let tabCopyPath = tabPm.addItem("Copy File Path", proc(s: MenuItem) =
+    let f = if popupTarget != nil: ide.editorFilePath(popupTarget) else: ""
+    if f.len > 0: Application.clipboard = f)
+  tabPm.addSeparator()
+  tabPm.items.addAct ide.acts[aToggleView]
+  tabPm.items.addAct ide.acts[aSplitView]
+  tabPm.onPopup = proc(m: PopupMenu) =
+    let idx = clickedTab
+    clickedTab = -1
+    if idx >= 0 and idx < ide.editors.len:
+      if ide.pages.activePageIndex != idx:
+        ide.pages.activePageIndex = idx
+      popupTarget = ide.editors[idx]
+    else:
+      popupTarget = ide.activeEditor
+    ide.refreshActions()
+    let t = popupTarget
+    tabClose.enabled = t != nil
+    tabOthers.enabled = t != nil and ide.editors.len > 1
+    tabSaved.enabled = ide.editors.len > 0
+    tabAll.enabled = ide.editors.len > 0
+    tabSave.enabled = t != nil and t.modified
+    tabCopyPath.enabled = t != nil and ide.editorFilePath(t).len > 0
+  ide.pages.popupMenu = tabPm
+  # Object TreeView context menu
+  let treePm = newPopupMenu(ide)
+  treePm.images = ide.ideIcons
+  proc treeDefaultTarget(): Control =
+    let ed = ide.activeEditor
+    if ed != nil and ed.isForm and ed.hasDesigner and
+       ed.designer.onDoubleClick != nil: ed.designer.primary
+    else: nil
+  let treeDefEvent = treePm.addItem("View Default Event", proc(s: MenuItem) =
+    let c = treeDefaultTarget()
+    if c != nil:
+      let d = ide.activeEditor.designer
+      d.onDoubleClick(d, c))
+  treePm.addSeparator()
+  for id in [aCut, aCopy, aPaste, aDelete]: treePm.items.addAct ide.acts[id]
+  treePm.addSeparator()
+  for id in [aBringToFront, aSendToBack]: treePm.items.addAct ide.acts[id]
+  treePm.addSeparator()
+  treePm.items.addAct ide.acts[aRevertComponent]
+  treePm.onPopup = proc(m: PopupMenu) =
+    ide.refreshActions()
+    treeDefEvent.enabled = treeDefaultTarget() != nil
+  ide.objTree.popupMenu = treePm
   ide.pages.onChange = proc(sender: Control) =
     if ide.bound != nil and ide.bound != ide.activeEditor:
       # record the editor we just left for Navigate Back (Alt+Left)
@@ -465,11 +562,30 @@ proc buildDocking*(ide: IdeForm) =
   ide.projectTree.tree.onChange = proc(sender: Control, node: TreeNode) =
     ide.actionsDirty = true
   let projPm = newPopupMenu(ide)
+  projPm.images = ide.ideIcons
+  proc projSelPath(): string =
+    ## The selected unit's `.nim`, else the project's main file.
+    if ide.project == nil: return ""
+    let sel = ide.projectTree.selectedUnit
+    let i = if sel.len > 0: ide.project.findUnit(sel) else: -1
+    if i >= 0: ide.project.nimPathOf(ide.project.units[i]) else: ide.project.mainPath
+  let projOpen = projPm.addItem("Open", proc(s: MenuItem) =
+    let sel = ide.projectTree.selectedUnit
+    if sel.len > 0: discard ide.openUnit(sel) else: discard ide.openMain())
+  projPm.addSeparator()
+  for id in [aNewForm, aAddToProject]: projPm.items.addAct ide.acts[id]
+  projPm.addSeparator()
+  let projCopyPath = projPm.addItem("Copy Path", proc(s: MenuItem) =
+    let f = projSelPath()
+    if f.len > 0: Application.clipboard = f)
   let projReveal = projPm.addItem(ide.acts[aRevealFile].caption,
                                   proc(s: MenuItem) = discard ide.revealProjectSelection())
   let projTrash = projPm.addItem(ide.acts[aDeleteUnit].caption,
                                  proc(s: MenuItem) = discard ide.deleteUnitToTrash(ide.projectTree.selectedUnit))
   projPm.onPopup = proc(m: PopupMenu) =
+    ide.refreshActions()
+    projOpen.enabled = ide.project != nil
+    projCopyPath.enabled = projSelPath().len > 0
     projReveal.enabled = ide.project != nil
     let sel = ide.projectTree.selectedUnit
     projTrash.enabled = ide.project != nil and not ide.busy and sel.len > 0 and
@@ -492,6 +608,7 @@ proc buildDocking*(ide: IdeForm) =
 
   ide.explorer = newCodeExplorer(nil, ide.ideIcons)
   ide.explorer.onJump = proc(line: int) = ide.explorerJump(line)
+  ide.explorer.onRefresh = proc() = ide.refreshExplorer()
 
   let editorsHost = newPanel(nil)
   editorsHost.borderStyle = pbNone
@@ -505,7 +622,12 @@ proc buildDocking*(ide: IdeForm) =
   bcLbl.align = alClient
   bcLbl.muted = true
   bcLbl.hint = "Click to jump to a symbol in this file (Shift+Ctrl+O)"
-  bcLbl.onClick = proc(s: Control) = discard ide.openQuickOpen("#")
+  bcLbl.onClick = proc(s: Control) =
+    let ed = ide.activeEditor
+    if ed != nil and ed.isForm and ed.designerVisible and not ed.splitView:
+      ide.toggleView()
+    else:
+      discard ide.openQuickOpen("#")
   ide.breadcrumbsBar = bcBar
   ide.breadcrumbsLabel = bcLbl
   ide.pages.parent = editorsHost

@@ -148,15 +148,39 @@ proc editSelectAll*(ide: IdeForm) =
 
 proc editorFilePath*(ide: IdeForm, ed: UnitEditor): string
 
+proc designCrumb(ide: IdeForm, ed: UnitEditor): string =
+  ## `unit.nfm › Form1 › Button1`: the trail shown while the designer is the
+  ## only view (the bar keeps its height, so the editor area does not jump).
+  let fp = ide.editorFilePath(ed)
+  result = (if fp.len > 0: extractFilename(fp).changeFileExt("nfm") else: ed.unitName & ".nfm")
+  let root = ed.designedForm
+  if root != nil and root.name.len > 0: result.add "  ›  " & root.name
+  if ed.hasDesigner:
+    let c = ed.designer.primary
+    if c != nil and c != Control(root):
+      result.add "  ›  " & (if c.name.len > 0: c.name else: classNameOfComp(c))
+
 proc updateBreadcrumbs*(ide: IdeForm) =
   ## The breadcrumbs bar above the editors: `file › symbol` of the caret line of
-  ## the active code view; hidden while the designer (or nothing) is shown.
+  ## the active code view, `file.nfm › Form › Control` while the designer is the
+  ## only view. The bar stays visible with an editor open (no layout jump when
+  ## switching Design <-> Code); hidden with none.
   if ide.breadcrumbsBar == nil or ide.breadcrumbsLabel == nil: return
   let ed = ide.activeEditor
-  if ed == nil or (ed.isForm and ed.designerVisible):
+  if ed == nil:
     ide.breadcrumbsBar.visible = false
     ide.bcEd = nil
     return
+  const codeHint = "Click to jump to a symbol in this file (Shift+Ctrl+O)"
+  const designHint = "Form Designer — click or press F12 to switch to Code"
+  if ed.isForm and ed.designerVisible and not ed.splitView:
+    ide.bcEd = nil                       # the code trail is recomputed when it is back
+    let text = ide.designCrumb(ed)
+    if ide.breadcrumbsLabel.caption != text: ide.breadcrumbsLabel.caption = text
+    if ide.breadcrumbsLabel.hint != designHint: ide.breadcrumbsLabel.hint = designHint
+    ide.breadcrumbsBar.visible = true
+    return
+  if ide.breadcrumbsLabel.hint != codeHint: ide.breadcrumbsLabel.hint = codeHint
   let p = ed.code.caretPos
   let ver = ed.code.model.version
   if ide.bcEd == ed and ide.bcLine == p.line and ide.bcVersion == ver and
@@ -170,7 +194,8 @@ proc updateBreadcrumbs*(ide: IdeForm) =
   let fp = ide.editorFilePath(ed)
   let fileName = if fp.len > 0: extractFilename(fp) else: ed.unitName & ".nim"
   let items = breadcrumbsAt(fileName, ide.bcSyms, p.line)
-  ide.breadcrumbsLabel.caption = formatBreadcrumbs(items)
+  let text = formatBreadcrumbs(items)
+  if ide.breadcrumbsLabel.caption != text: ide.breadcrumbsLabel.caption = text
   ide.breadcrumbsBar.visible = true
 
 proc toggleView*(ide: IdeForm) =
@@ -535,6 +560,7 @@ proc selectionChanged*(ide: IdeForm) =
     let sel = ed.selection
     if sel.len == 1: ide.say sel[0].name & ": " & classNameOfComp(sel[0])
     elif sel.len > 1: ide.say $sel.len & " components selected"
+  ide.updateBreadcrumbs()        # the Design trail shows the selected control
 
 proc bindActive*(ide: IdeForm) =
   ## Makes the active editor the one the Object Inspector and TreeView show.
@@ -564,13 +590,16 @@ proc bindActive*(ide: IdeForm) =
 
 proc syncViewSwitch*(ide: IdeForm) =
   ## The toolbar's `Design | Code` switch shows the view of the active editor:
-  ## enabled for a form unit only, 0 = Form Designer, 1 = code. Setting it here
+  ## enabled for a form unit only, 0 = Form Designer, 1 = Split, 2 = code. Setting it here
   ## does not run its `onChange` (`viewSwitchSyncing`).
   let sw = ide.viewSwitch
   if sw == nil: return
   let ed = ide.activeEditor
   let isForm = ed != nil and ed.isForm
-  let want = if isForm and ed.designerVisible: 0 else: 1
+  let want =
+    if isForm and ed.splitView: 1
+    elif isForm and ed.designerVisible: 0
+    else: 2
   if sw.enabled != isForm: sw.enabled = isForm
   if sw.itemIndex != want:
     ide.viewSwitchSyncing = true
@@ -731,6 +760,7 @@ proc flush*(ide: IdeForm) =
     ide.actionsDirty = true
   ide.updateStatus()
   ide.syncViewSwitch()          # the view can change without an event of ours (F12, a jump)
+  ide.updateBreadcrumbs()       # ... and so does the trail that goes with it
   if ide.treeDirty:
     ide.treeDirty = false
     ide.refreshTree()
@@ -792,6 +822,12 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
     ide.lspShowLineDiag(ed)
     if tipOpen() and (line >= ed.code.lineCount or callAt(ed.code.lineAt(line), col).name != tipKey()):
       hideTip()                  # the caret left the call the parameter hint is about
+  if ide.codeMenu != nil: ed.code.popupMenu = ide.codeMenu
+  ed.code.onCtrlClick = proc(c: CodeEdit, line, col: int) =
+    # the click moved the caret already; Go to Definition acts on it
+    ide.refreshActions()
+    let a = ide.acts[aGotoDef]
+    if a != nil and a.enabled: a.execute()
   ed.code.onHover = proc(e: CodeEdit, pos: CodePos, area: HoverArea, pt: PointF) =
     ide.lspHover(ed, pos, area)
   ed.code.onHoverEnd = proc(e: CodeEdit) = ide.lspHoverEnd(ed)
@@ -1118,11 +1154,23 @@ proc closeEditor*(ide: IdeForm, ed: UnitEditor, promptSave = true): bool =
   ide.bindActive()
   true
 
-proc closeAllEditors*(ide: IdeForm): bool =
+proc closeAllEditors*(ide: IdeForm): bool {.discardable.} =
   ## Closes every unit (prompting for the modified ones); false on cancel.
   while ide.editors.len > 0:
     if not ide.closeEditor(ide.editors[^1]): return false
   true
+
+proc closeOtherEditors*(ide: IdeForm, keep: UnitEditor) =
+  ## Tab menu > Close Others: every tab but `keep`; stops at a cancelled prompt.
+  let snapshot = ide.editors             # `closeEditor` edits the list
+  for e in snapshot:
+    if e != keep and not ide.closeEditor(e): return
+
+proc closeSavedEditors*(ide: IdeForm) =
+  ## Tab menu > Close Saved: every tab without unsaved changes.
+  let snapshot = ide.editors
+  for e in snapshot:
+    if not e.modified: discard ide.closeEditor(e)
 
 proc saveActive*(ide: IdeForm) =
   let ed = ide.activeEditor

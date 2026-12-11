@@ -126,6 +126,7 @@ type
     palIndex*: Table[string, int]
     menu*: MainMenu
     designerMenu*: PopupMenu
+    codeMenu*: PopupMenu
     recentMenu*: MenuItem
     settingsFailed: bool       ## the last write of the settings file failed (said once)
     palette*: ComponentPalette

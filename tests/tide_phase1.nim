@@ -127,7 +127,8 @@ suite "3. Editor Breadcrumbs Bar":
 
     if e1.isForm:
       ide.toggleView()
-      check not ide.breadcrumbsBar.visible
+      check ide.breadcrumbsBar.visible
+      check ide.breadcrumbsLabel.caption.startsWith("unit1.nfm")
       ide.toggleView()
       check ide.breadcrumbsBar.visible
 
