@@ -13,7 +13,7 @@ that makes the documentation pictures (`src/ide/session.nim`, used by
 `mainform` builds the window and re-exports the parts. Everything the user can
 do is a proc on `IdeForm`, so the menu, the scripted session and the tests drive
 the same code. The few modal dialogs are hooks (`askSave`, `askOverwrite`, `askLocked`, `showError`,
-`askText`, `pickFile`, `pickItem`, `askAlign`, `askSize`, `askOrder`, `askEditorOptions`, `askFindInFiles`, `askQuickOpen`, `askRename`) that tests replace; `revealPath` is the hook for opening the OS file manager.
+`askText`, `pickFile`, `pickItem`, `askAlign`, `askSize`, `askOrder`, `askEditorOptions`, `askFindInFiles`, `askQuickOpen`, `askRename`, `askColor`) that tests replace; `revealPath` is the hook for opening the OS file manager.
 
 | Module | Holds |
 |---|---|
@@ -27,6 +27,8 @@ the same code. The few modal dialogs are hooks (`askSave`, `askOverwrite`, `askL
 | `fuzzy`, `fastsyms` | Pure-Nim IntelliJ-style camel-hump / path fuzzy matcher (`fuzzy`) and fast lexer-based Nim symbol extractor (`fastsyms`: scoped locals and parameters, object fields, `object of Base` inheritance, enum members, UFCS receivers, multi-line signatures, `##` doc comments, `resolveReceiverType`, `membersOfType`) |
 | `quickopen` | Pure query parsing, fuzzy ranking and row formatting for Quick Open (`Ctrl+P`: files, `file:line`, `@symbol`), Current-File Symbol Jump (`Shift+Ctrl+O`: `#symbol`), and Command Palette (`Shift+Ctrl+P`: `>command`) |
 | `navhistory` | Pure bounded `(file, line, col)` jump-history stack for Navigate Back / Forward (`Alt+Left` / `Alt+Right`) |
+| `recentfiles` | Pure bounded MRU file list for Recent Files Switcher (`Ctrl+E`) |
+| `breadcrumbs` | Pure `file › enclosing symbol` trail computation (`fastsyms`) for the editor breadcrumbs bar |
 | `occurrences` | Pure lexer-aware identifier occurrence finder (Highlight Occurrences Under Caret), project-wide fallback references, scoped local/project rename planner (`fastsyms`), and reverse-order text edit applicator |
 | `colorswatch` | Pure comment/string-aware scanner for `hex"#rgb"` / `hex"#rrggbb"` / `hex"#rrggbbaa"` literals driving gutter color swatches |
 | `gitdiff` | Pure `git diff --unified=0` hunk parser and lightweight background worker (`proctree.runChildCapture`) for gutter diff stripes and current branch in the status bar |

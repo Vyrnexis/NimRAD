@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Clickable `hex"#rrggbb"` color swatches:** clicking a gutter color swatch opens a compact color picker dialog (RGB channels, `#rrggbb` input, preset swatches, live preview; replaceable `askColor` hook) and replaces the literal in one undo step (preserving alpha on 8-digit `#rrggbbaa` literals).
+- **Recent Files Switcher (`Ctrl+E`):** MRU file switcher (`recentfiles.nim`, **Search > Recent Files...**) showing previously visited files first with fuzzy path filtering and caret preservation on open tabs.
+- **Editor Breadcrumbs Bar:** thin clickable bar above the code editor (`breadcrumbs.nim`) showing `file › enclosing symbol` for the caret line (clicking jumps to symbols in the active file via `Shift+Ctrl+O`).
+- **Messages / Problems Filter Bar:** compact **All | Errors | Warnings | Live** segmented filter + case-insensitive text filter at the top of the Messages tab (`messagespanel.nim`).
+- **Focus Mode & Reset Layout polish:** Focus Mode (`Shift+Ctrl+F12`) now snapshots and restores the exact `DockSite` layout, and **Reset Layout** (`aResetLayout`) is searchable in the Command Palette.
+- **Windows CI & Git diff polish:** added pure-Nim `hasGitDir` check before spawning `git` so non-git projects never spawn subprocesses.
+
 ## 0.6.0 - 2026-12-11
 
 Requires nimvcl 0.6.3 (`>= 0.6.3`).

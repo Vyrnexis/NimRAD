@@ -669,6 +669,7 @@ close the project. The same commands are in **Search > Toggle Bookmarks** and
 | `Ctrl+A` | Select All |
 | `Ctrl+F` / `Ctrl+H` / `F3` | Find / Replace / Find Next |
 | `Ctrl+P` / `Shift+Ctrl+P` | Quick Open / Command Palette |
+| `Ctrl+E` | Recent Files |
 | `Shift+Ctrl+O` | Go to Symbol in File (`#`) |
 | `Alt+G` | Go to Line |
 | `Ctrl+Alt+G` | Go to Definition (LSP / nimsuggest / local) |
