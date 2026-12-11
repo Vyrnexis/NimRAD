@@ -1,0 +1,119 @@
+## The Terminal panel: layout, running a real command, history, stop, shutdown.
+import std/[unittest, os, strutils, times]
+import nimvcl
+import ide/terminalpanel
+
+if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
+putEnv("SDL_RENDER_DRIVER", "software")
+
+Application.init()
+let host = newForm(nil, 700, 400)
+host.show()
+let term = newTerminalPanel(host)
+term.workDir = proc(): string = getTempDir()
+host.syncMetrics()
+
+proc pumpUntil(cond: proc(): bool, seconds = 20.0): bool =
+  let t0 = epochTime()
+  while not cond():
+    if epochTime() - t0 > seconds: return false
+    Application.processMessages(20)
+  true
+
+proc logText(): string = term.output.lines.text
+
+when defined(windows):
+  const longCmd = "ping -n 30 127.0.0.1"
+else:
+  const longCmd = "sleep 30"
+
+suite "Terminal panel":
+  test "construction and layout":
+    check term.output != nil and term.cmdEdit != nil
+    check term.runBtn.caption == "Run"
+    check term.stopBtn.caption == "Stop"
+    check term.clearBtn.caption == "Clear"
+    check term.inputBar.align == alBottom
+    check term.output.align == alClient
+    check term.cmdEdit.align == alClient
+    check term.output.readOnly
+    check not term.isRunning
+    check term.runBtn.enabled
+    check not term.stopBtn.enabled
+
+  test "empty commands are ignored":
+    check not term.runCommand("   ")
+    check term.history.len == 0
+
+  test "runs a real command and reports its end":
+    check term.runCommand("echo hello_nimrad")
+    check term.isRunning
+    check not term.runBtn.enabled
+    check term.stopBtn.enabled
+    check not term.cmdEdit.enabled
+    # refused while running
+    check not term.runCommand("echo second")
+    check pumpUntil(proc(): bool = not term.isRunning)
+    let t = logText()
+    check "> echo hello_nimrad" in t
+    check "hello_nimrad" in t
+    check "[done (0)]" in t
+    check term.runBtn.enabled
+    check term.cmdEdit.enabled
+    check not term.stopBtn.enabled
+
+  test "a failing command shows its exit code":
+    check term.runCommand("exit 3")
+    check pumpUntil(proc(): bool = not term.isRunning)
+    check "[exited 3]" in logText()
+
+  test "history is recorded, deduped and walked with Up/Down":
+    term.history.setLen 0
+    for c in ["echo a", "echo a", "echo b"]:
+      check term.runCommand(c)
+      check pumpUntil(proc(): bool = not term.isRunning)
+    check term.history == @["echo a", "echo b"]
+    term.cmdEdit.text = "draft"
+    term.historyPrev()
+    check term.cmdEdit.text == "echo b"
+    term.historyPrev()
+    check term.cmdEdit.text == "echo a"
+    term.historyPrev()
+    check term.cmdEdit.text == "echo a"
+    term.historyNext()
+    check term.cmdEdit.text == "echo b"
+    term.historyNext()
+    check term.cmdEdit.text == "draft"
+
+  test "history is bounded":
+    for i in 0 ..< MaxHistory + 5:
+      check term.runCommand("echo n" & $i)
+      check pumpUntil(proc(): bool = not term.isRunning)
+    check term.history.len == MaxHistory
+    check term.history[^1] == "echo n" & $(MaxHistory + 4)
+
+  test "clear empties the log":
+    term.clear()
+    check term.output.lines.count <= 1 and logText().strip.len == 0
+
+  test "stop kills a running command":
+    check term.runCommand(longCmd)
+    check term.isRunning
+    let t0 = epochTime()
+    term.stop()
+    check not term.isRunning
+    check term.runBtn.enabled
+    check not term.stopBtn.enabled
+    check "[stopped]" in logText()
+    # a new command works once the old reader is gone
+    check term.runCommand("echo after_stop")
+    check pumpUntil(proc(): bool = not term.isRunning)
+    check "after_stop" in logText()
+    check epochTime() - t0 < 15.0
+
+  test "shutdown kills a running command and joins cleanly":
+    check term.runCommand(longCmd)
+    term.shutdown()
+    check not term.isRunning
+    term.shutdown()          # idempotent
+    Application.processMessages(0)
