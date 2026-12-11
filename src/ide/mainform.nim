@@ -184,6 +184,9 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
     else:
       ide.status.cursor = crDefault
       ide.status.hint = ""
+  ide.status.onMouseLeave = proc(s: Control) =
+    ide.status.cursor = crDefault
+    ide.status.hint = ""
   ide.status.onMouseDown = proc(s: Control, b: MouseButton, sh: ShiftState, x, y: float32) =
     if b != mbLeft: return
     let idx = ide.status.panelAt(x)
