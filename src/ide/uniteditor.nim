@@ -1103,15 +1103,24 @@ proc paste*(e: UnitEditor): bool {.discardable.} =
   except CatchableError: return false
   # new names for everything that collides, references follow
   var renamed = initTable[string, string]()
+  var dupNodes = initHashSet[string]()   # new names of duplicated (not cut-and-pasted) controls
   var taken = initHashSet[string]()
   for top in root.children:
     for n in walk(top):
       if n.name.len > 0 and (e.nameTaken(n.name) or n.name.styleKey in taken):
-        renamed[n.name] = e.freshName(n.className, taken)
-        n.name = renamed[n.name]
+        let fresh = e.freshName(n.className, taken)
+        renamed[n.name] = fresh
+        n.name = fresh
+        dupNodes.incl fresh
       if n.name.len > 0: taken.incl n.name.styleKey
   for top in root.children:
     for n in walk(top):
+      if n.name in dupNodes:
+        # A duplicated copy gets fresh event handlers instead of hijacking the original's.
+        var kept: seq[NfmProp]
+        for p in n.props:
+          if not isEvent(n.className, p.name): kept.add p
+        n.props = kept
       for p in n.props.mitems:
         if p.value.kind == nvIdent and not isEvent(n.className, p.name) and
            p.value.text in renamed:

@@ -269,6 +269,35 @@ suite "unit editor":
     check r.ed.undo()
     check r.ed.find("Button1") != nil
 
+  test "copy-paste clears event handlers on duplicate while cut-paste preserves them":
+    let r = rig("copypasteev")
+    let b1 = r.dropButton()
+    r.host.click(b1.center, 2)
+    check r.ed.code.text.contains("proc Button1Click(self: Form1, sender: Control) =")
+    r.keepHandler()
+    r.ed.showDesigner()
+    r.ed.selectComponent(b1)
+    check handlerNameOf(Obj(b1), "onClick") == "Button1Click"
+    # Copy & paste creates Button2 with cleared onClick so double-click generates Button2Click
+    check r.ed.copySelection()
+    check r.ed.paste()
+    let b2 = r.ed.find("Button2")
+    check b2 != nil
+    check handlerNameOf(Obj(b2), "onClick") == ""
+    r.host.click(b2.center, 2)
+    check r.ed.code.text.contains("proc Button2Click(self: Form1, sender: Control) =")
+    check handlerNameOf(Obj(b2), "onClick") == "Button2Click"
+    r.keepHandler()
+    r.ed.showDesigner()
+    # Cut & paste of Button1 keeps its name and preserves its onClick handler
+    r.ed.selectComponent(b1)
+    check r.ed.cutSelection()
+    check r.ed.find("Button1") == nil
+    check r.ed.paste()
+    let b1Back = r.ed.find("Button1")
+    check b1Back != nil
+    check handlerNameOf(Obj(b1Back), "onClick") == "Button1Click"
+
   test "non-visual components are tiles and survive a save":
     let r = rig("app4")
     r.ed.beginCreate "Timer"
