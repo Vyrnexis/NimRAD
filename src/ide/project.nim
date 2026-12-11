@@ -203,8 +203,10 @@ proc unitOfFile*(p: Project, file: string): string =
   if file.len == 0: return ""
   result = find(normalizedPath(absolutePath(file)))
   if result.len == 0:
-    try: result = find(expandFilename(file))
-    except OSError: discard
+    let cf = canonicalPath(file)
+    for u in p.units:
+      if canonicalPath(p.nimPathOf(u)) == cf: return u.name
+    if canonicalPath(p.mainPath) == cf: return p.name
 
 # --------------------------------------------------------------- load / save
 

@@ -41,3 +41,14 @@ suite "writeFileAtomic":
 
   test "relPosix uses slashes":
     check relPosix(dir / "sub" / "x.nim", dir) == "sub/x.nim"
+
+  when defined(posix):
+    test "canonicalPath resolves symlinked parent even for non-existent child":
+      let realDir = dir / "real_parent"
+      let linkDir = dir / "link_parent"
+      createDir(realDir)
+      createSymlink(realDir, linkDir)
+      let missingViaLink = canonicalPath(linkDir / "fonts" / "test.ttf")
+      let missingViaReal = canonicalPath(realDir / "fonts" / "test.ttf")
+      check missingViaLink == missingViaReal
+      check relPosix(missingViaLink, canonicalPath(linkDir)) == "fonts/test.ttf"

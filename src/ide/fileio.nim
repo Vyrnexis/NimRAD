@@ -12,10 +12,24 @@ proc relPosix*(path, base: string): string =
   relativePath(path, base).toPosixPath
 
 proc canonicalPath*(path: string): string =
-  ## Absolute path with symlinks resolved; falls back to normalised absolute path
-  ## when `path` does not exist.
-  let abs = absolutePath(path)
-  try: expandFilename(abs) except OSError: normalizedPath(abs)
+  ## Absolute path with symlinks resolved; when `path` itself does not exist yet,
+  ## resolves symlinks on its deepest existing parent directory.
+  var cur = normalizedPath(absolutePath(path))
+  try: return expandFilename(cur)
+  except OSError: discard
+  var tail: seq[string]
+  while cur.len > 0:
+    let parent = parentDir(cur)
+    let leaf = extractFilename(cur)
+    if parent == cur or leaf.len == 0: break
+    tail.add leaf
+    cur = parent
+    try:
+      var res = expandFilename(cur)
+      for i in countdown(tail.high, 0): res = res / tail[i]
+      return normalizedPath(res)
+    except OSError: discard
+  normalizedPath(absolutePath(path))
 
 proc writeFileAtomic*(path, content: string) =
   ## Writes to a temporary file next to `path` and renames it over `path`. The
