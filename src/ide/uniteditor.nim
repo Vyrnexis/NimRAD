@@ -55,6 +55,8 @@ type
     fDesigner: FormDesigner
     fDesignerMenu: PopupMenu
     fCode: CodeEdit
+    fSplit: bool                   ## form and code are shown side by side (see `showSplitView`)
+    fSplitter: Splitter            ## the divider between them, made on first use
     fInsp: ObjectInspector
     fHost: PropEditorHost          ## where the "..." editors find pictures (see `propHost`)
     fNfmEol: string
@@ -144,8 +146,14 @@ proc setDesignerMenu*(e: UnitEditor, pm: PopupMenu) =
   ## and remembers it so reloads and rebases re-attach it automatically.
   e.fDesignerMenu = pm
   if e.fBody != nil: e.fBody.popupMenu = pm
+func splitView*(e: UnitEditor): bool = e.fSplit
+  ## The form and the code are shown side by side (see `showSplitView`).
 proc designerVisible*(e: UnitEditor): bool =
-  e.fDesigner != nil and e.fScroll != nil and e.fScroll.visible
+  ## The designer is the active view. In split view both are on screen and the
+  ## one that has the keyboard focus is the active one: the code when its
+  ## editor is focused, the designer otherwise.
+  e.fDesigner != nil and e.fScroll != nil and e.fScroll.visible and
+    not (e.fSplit and Control(e.fCode).focused)
 
 proc isInherited*(e: UnitEditor): bool =
   ## The unit's form inherits from another form of the project.
@@ -319,15 +327,54 @@ proc editCode*(e: UnitEditor, change: proc(src: string): string): bool {.discard
   e.setCodeText res
   true
 
+proc leaveSplit(e: UnitEditor) =
+  ## Back to the single-view layout: both views fill the editor again.
+  if not e.fSplit: return
+  e.fSplit = false
+  if e.fSplitter != nil: e.fSplitter.visible = false
+  if e.fScroll != nil: e.fScroll.align = alClient
+  e.fCode.align = alClient
+
 proc showCode*(e: UnitEditor) =
+  e.leaveSplit()
   if e.fScroll != nil: e.fScroll.visible = false
   e.fCode.visible = true
   e.fCode.setFocus()
 
 proc showDesigner*(e: UnitEditor) =
   if e.fDesigner == nil: return
+  e.leaveSplit()
   e.fCode.visible = false
   e.fScroll.visible = true
+
+proc showSplitView*(e: UnitEditor): bool {.discardable.} =
+  ## Shows the form (left) and the code (right) side by side with a splitter
+  ## between them. Only a form unit with a loaded designer has both: false
+  ## (nothing changes) for any other unit.
+  if e.isExternal or not (e.fUnit.isForm and e.fDesigner != nil and e.fScroll != nil):
+    return false
+  if e.fSplitter == nil:
+    e.fSplitter = newSplitter(e.fView, alLeft)
+  e.fScroll.align = alLeft
+  let half = e.fView.width * 0.5'f32
+  e.fScroll.width = if e.fView.width > 320'f32: clamp(half, 160'f32, e.fView.width - 160'f32)
+                    else: max(half, 120'f32)
+  e.fScroll.visible = true
+  e.fSplitter.align = alLeft
+  e.fSplitter.visible = true
+  e.fCode.align = alClient
+  e.fCode.visible = true
+  e.fSplit = true
+  e.fView.invalidate()
+  true
+
+proc toggleSplitView*(e: UnitEditor): bool {.discardable.} =
+  ## Enters split view, or leaves it for the view that had the focus.
+  if e.isExternal or not (e.fUnit.isForm and e.fDesigner != nil): return false
+  if e.fSplit:
+    if Control(e.fCode).focused: e.showCode() else: e.showDesigner()
+    return true
+  e.showSplitView()
 
 proc toggleView*(e: UnitEditor) =
   if e.designerVisible: e.showCode() else: e.showDesigner()
@@ -1346,9 +1393,10 @@ proc rebuildDesign(e: UnitEditor, text: string, fromFile, tolerant: bool,
       for (c, _) in e.componentTree:
         if c.name == selName: target = c
     if target != nil: e.selectComponent(target) else: e.fDesigner.select(Control(e.fBody))
-    e.fScroll.visible = wasDesigner
-    e.fCode.visible = not wasDesigner
+    e.fScroll.visible = wasDesigner or e.fSplit
+    e.fCode.visible = not wasDesigner or e.fSplit
   else:
+    e.leaveSplit()
     if e.fScroll != nil: e.fScroll.visible = false   # nothing to show there
     e.fCode.visible = true
 

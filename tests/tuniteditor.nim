@@ -3,7 +3,7 @@ import headless
 import nimvcl
 import nimvcl/dsl/[props, props_std]
 import nimvcl/controls/inspector
-import ide/[project, builder, uniteditor, codegen]
+import ide/[project, builder, uniteditor]
 
 let root = getTempDir() / ("nimrad-unitedit-" & $getCurrentProcessId())
 removeDir root
@@ -120,6 +120,39 @@ suite "unit editor":
     check u.code.text.contains("twice")
     u.showDesigner()
     check not u.designerVisible
+
+  test "split view shows form and code side by side":
+    let r = rig("split")
+    check not r.ed.splitView
+    check r.ed.showSplitView()
+    check r.ed.splitView
+    check r.ed.code.visible
+    check r.ed.designerVisible            # the designer is active until the code is focused
+    r.ed.code.setFocus()
+    check not r.ed.designerVisible        # the code editor has the focus: it is the active view
+    check r.ed.toggleSplitView()          # leaves split view for the focused view
+    check not r.ed.splitView
+    check r.ed.code.visible
+    check not r.ed.designerVisible
+    check r.ed.toggleSplitView()
+    check r.ed.splitView
+    r.ed.showDesigner()
+    check not r.ed.splitView
+    check r.ed.designerVisible
+    check not r.ed.code.visible
+    check r.ed.showSplitView()
+    r.ed.showCode()
+    check not r.ed.splitView
+    check r.ed.code.visible
+    check not r.ed.designerVisible
+    # a plain unit has no form to put beside the code
+    writeFile(r.proj.dir / "util.nim", "proc twice*(x: int): int = x * 2\n")
+    discard r.proj.addUnit("util", "util.nim")
+    let u = newUnitEditor(r.proj, "util", r.host)
+    check not u.showSplitView()
+    check not u.toggleSplitView()
+    check not u.splitView
+    check u.code.visible
 
   test "drop a button, edit, double click, save, compile and run":
     let r = rig("app1")
