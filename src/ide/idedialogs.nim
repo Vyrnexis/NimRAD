@@ -632,15 +632,17 @@ proc askColorDefault*(initial: Color, chosen: var Color): bool =
     except ValueError:
       discard
 
+  proc makePresetClick(col: Color): NotifyEvent =
+    result = proc(s: Control) = applyColor(col)
+
   newLabel(d, "Presets:", 16, 118, 80)
   for i, preset in SwatchPresets:
-    let col = preset
     let sw = newPanel(d)
     sw.setBounds(16'f32 + float32(i) * 28'f32, 142, 24, 24)
     sw.borderStyle = pbSingle
     sw.parentColor = false
-    sw.color = col
-    sw.onClick = proc(s: Control) = applyColor(col)
+    sw.color = preset
+    sw.onClick = makePresetClick(preset)
 
   addOkCancel(d, 180, 212)
   d.onShow = proc(s: Control) =
