@@ -21,6 +21,14 @@ suite "parseQuickQuery":
     let q2 = parseQuickQuery(" @ calcTotal ")
     check q2.mode == qmSymbols and q2.text == "calcTotal" and q2.line == 0
 
+  test "file symbol mode (#)":
+    let q1 = parseQuickQuery("#foo")
+    check q1.mode == qmFileSymbols and q1.text == "foo" and q1.line == 0
+    let q2 = parseQuickQuery("#")
+    check q2.mode == qmFileSymbols and q2.text == "" and q2.line == 0
+    let q3 = parseQuickQuery("  # bar ")
+    check q3.mode == qmFileSymbols and q3.text == "bar" and q3.line == 0
+
   test "file:line and plain text":
     let q1 = parseQuickQuery("unit1.nim:42")
     check q1.mode == qmAll and q1.text == "unit1.nim" and q1.line == 42
@@ -113,6 +121,79 @@ proc helperSub(a: int): int = a - 1
   test "limit caps results":
     let res = queryQuickOpen("", files, projDir, syms, acts, limit = 2)
     check res.len == 2
+
+  let activeFile = projDir / "src/unit1.nim"
+  let activeSrc = """
+const magicFlag = 42
+
+type
+  ZebraBox* = object
+    width*, height*: int
+
+proc zebraRun*(n: int): int =
+  let localVar = n * 2
+  proc innerHelper(k: int): int = k + 1
+  result = innerHelper(localVar)
+
+proc alpha*() = discard
+proc bareProc* = discard
+proc fooB*() = discard
+proc fooA*() = discard
+"""
+  let activeSyms = extractNimSyms(activeSrc)
+
+  test "# empty query returns active file symbols in declaration order":
+    let res = queryQuickOpen("#", files, projDir, syms, acts,
+                             activeFile = activeFile, activeSyms = activeSyms)
+    let names = res.mapIt(it.label)
+    check names == @["magicFlag", "ZebraBox", "width", "height", "zebraRun", "innerHelper", "alpha", "bareProc", "fooB", "fooA"]
+    check "localVar" notin names
+    check "computeSum" notin names
+    check res.allIt(it.kind == qkSymbol and it.file == activeFile)
+    # Empty typeDetail uses plain "L<line>" while typed symbols use "<detail> · L<line>"
+    let magic = res.filterIt(it.label == "magicFlag")[0]
+    check magic.detail == "int · L1"
+    check magic.line == 0
+    let bare = res.filterIt(it.label == "bareProc")[0]
+    check bare.detail == "L13"
+    check bare.line == 12
+    let zrun = res.filterIt(it.label == "zebraRun")[0]
+    check zrun.detail == "(n: int): int · L7"
+    check zrun.line == 6
+    let zbox = res.filterIt(it.label == "ZebraBox")[0]
+    check zbox.detail == "object · L4"
+    check formatQuickRow(zrun).startsWith("[Sym] zebraRun   (n: int): int · L7")
+
+  test "# fuzzy query is scoped strictly to activeFile":
+    # Symbols from other project files in `syms` must not leak into `#` mode.
+    let miss = queryQuickOpen("#compute", files, projDir, syms, acts,
+                              activeFile = activeFile, activeSyms = activeSyms)
+    check miss.len == 0
+
+    let hit = queryQuickOpen("#zeb", files, projDir, syms, acts,
+                             activeFile = activeFile, activeSyms = activeSyms)
+    let hitNames = hit.mapIt(it.label)
+    check "ZebraBox" in hitNames
+    check "zebraRun" in hitNames
+    check hit.allIt(it.kind == qkSymbol and it.file == activeFile)
+
+    let innerHit = queryQuickOpen("#INNER", files, projDir, syms, acts,
+                                  activeFile = activeFile, activeSyms = activeSyms)
+    check innerHit.len == 1
+    check innerHit[0].label == "innerHelper"
+    check innerHit[0].file == activeFile
+
+    # Tied score & label length break by declaration line (`fooB` before `fooA`).
+    let tied = queryQuickOpen("#foo", files, projDir, syms, acts,
+                              activeFile = activeFile, activeSyms = activeSyms)
+    check tied.mapIt(it.label) == @["fooB", "fooA"]
+
+  test "# with empty activeFile returns empty cleanly":
+    let res = queryQuickOpen("#", files, projDir, syms, acts,
+                             activeFile = "", activeSyms = activeSyms)
+    check res.len == 0
+    let res2 = queryQuickOpen("#zebra", files, projDir, syms, acts)
+    check res2.len == 0
 
 suite "IDE openQuickOpen integration":
   let root = expandFilename(getTempDir()) / ("nimrad-quickopen-" & $getCurrentProcessId())
