@@ -89,11 +89,26 @@ proc gitAvailable*(): bool =
   ## Returns true when the `git` executable is available on PATH.
   findExe("git").len > 0
 
+proc hasGitDir*(startDir: string): bool =
+  ## Fast pure-Nim check for whether `startDir` lies inside a git working tree
+  ## (a `.git` directory or worktree/submodule `.git` file in `startDir` or any
+  ## ancestor). Avoids spawning `git` for projects outside git repos.
+  if startDir.len == 0: return false
+  var cur = normalizedPath(absolutePath(startDir))
+  while cur.len > 0:
+    let dotGit = cur / ".git"
+    if dirExists(dotGit) or fileExists(dotGit):
+      return true
+    let parent = parentDir(cur)
+    if parent == cur or parent.len == 0: break
+    cur = parent
+  false
+
 proc queryGitBranchSync*(dir: string, timeoutMs = 2000): tuple[inRepo: bool, branch: string] =
   ## Queries the current git branch for `dir` (or `@<short-sha>` when detached).
   ## Never raises.
   result = (false, "")
-  if dir.len == 0 or not dirExists(dir) or not gitAvailable():
+  if dir.len == 0 or not dirExists(dir) or not hasGitDir(dir) or not gitAvailable():
     return
   try:
     let r = runChildCapture("git", ["rev-parse", "--abbrev-ref", "HEAD"],
@@ -113,10 +128,10 @@ proc queryGitBranchSync*(dir: string, timeoutMs = 2000): tuple[inRepo: bool, bra
     discard
 
 proc queryGitDiffSync*(file: string, timeoutMs = 3000): tuple[inRepo: bool, diffs: Table[int, GitLineKind]] =
-  ## Queries unstaged working-tree line diffs for `file` against `HEAD`/index.
+  ## Queries working-tree line diffs for `file` against `HEAD`/index.
   ## Never raises.
   result = (false, initTable[int, GitLineKind]())
-  if file.len == 0 or not fileExists(file) or not gitAvailable():
+  if file.len == 0 or not fileExists(file) or not hasGitDir(parentDir(file)) or not gitAvailable():
     return
   try:
     let dir = parentDir(file)
@@ -286,6 +301,9 @@ proc requestGitDiff*(file: string, cb: GitDiffCallback) =
   if file.len == 0 or cb == nil: return
   let key = normKey(file)
   if key.len == 0: return
+  if not hasGitDir(parentDir(key)):
+    cb(key, false, initTable[int, GitLineKind]())
+    return
   diffCallbacks[key] = cb
   var queued = false
   withLock workLock:
@@ -299,6 +317,9 @@ proc requestGitBranch*(dir: string, cb: GitBranchCallback) =
   if dir.len == 0 or cb == nil: return
   let key = normKey(dir)
   if key.len == 0: return
+  if not hasGitDir(key):
+    cb(key, false, "")
+    return
   branchCallbacks[key] = cb
   var queued = false
   withLock workLock:

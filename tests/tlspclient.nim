@@ -326,7 +326,7 @@ suite "lspclient":
     check refsThreadOk
     check refs[0].len == 2
     check refs[0][0] == LspLocation(file: mainNim, line: 21, col: 5)
-    check refs[0][1] == LspLocation(file: "/other dir/b.nim", line: 22, col: 3)
+    check refs[0][1] == LspLocation(file: uriToPath("file:///other%20dir/b.nim"), line: 22, col: 3)
     refs.setLen 0
     check lspRequestReferences(mainNim, 30, 1, true, rcb)   # includeDeclaration
     check pumpUntil(() => refs.len >= 1)
@@ -358,7 +358,7 @@ suite "lspclient":
     check renames[0].files[0].edits == @[
       LspTextEdit(line: 20, col: 1, endLine: 20, endCol: 4, newText: "better"),
       LspTextEdit(line: 21, col: 2, endLine: 21, endCol: 5, newText: "better")]
-    check renames[0].files[1].file == "/other dir/b.nim"
+    check renames[0].files[1].file == uriToPath("file:///other%20dir/b.nim")
     check renames[0].files[1].edits ==
       @[LspTextEdit(line: 0, col: 0, endLine: 0, endCol: 3, newText: "better")]
     renames.setLen 0
