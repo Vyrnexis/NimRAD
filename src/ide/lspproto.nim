@@ -210,6 +210,17 @@ type
     file*: string
     line*, col*: int                     ## 0-based; column in UTF-16 units
 
+  LspTextEdit* = object
+    line*, col*, endLine*, endCol*: int  ## 0-based lines; 0-based UTF-16 columns
+    newText*: string
+
+  LspFileEdits* = object
+    file*: string
+    edits*: seq[LspTextEdit]
+
+  LspWorkspaceEdit* = object
+    files*: seq[LspFileEdits]            ## in the order the server sent them
+
 proc intOf(n: JsonNode, key: string, default = 0): int =
   let v = n{key}
   if v != nil and v.kind == JInt: v.getInt else: default
@@ -284,6 +295,49 @@ proc parseLocations*(res: JsonNode): seq[LspLocation] =
       let (ok, l) = parseLocation(n)
       if ok: result.add l
   else: discard
+
+proc parseTextEdit(n: JsonNode): (bool, LspTextEdit) =
+  if n == nil or n.kind != JObject: return
+  let s = n{"range", "start"}
+  let e = n{"range", "end"}
+  if s == nil or s.kind != JObject or e == nil or e.kind != JObject: return
+  var x = LspTextEdit(newText: n.strOf("newText"))
+  x.line = s.intOf("line"); x.col = s.intOf("character")
+  x.endLine = e.intOf("line", x.line); x.endCol = e.intOf("character", x.col)
+  (true, x)
+
+proc addEdits(we: var LspWorkspaceEdit, file: string, edits: JsonNode) =
+  ## Appends the `TextEdit[]` `edits` to the entry of `file` (made when new).
+  if edits == nil or edits.kind != JArray: return
+  var parsed: seq[LspTextEdit]
+  for n in edits:
+    let (ok, x) = parseTextEdit(n)
+    if ok: parsed.add x
+  if parsed.len == 0: return
+  for fe in we.files.mitems:
+    if fe.file == file:
+      fe.edits.add parsed
+      return
+  we.files.add LspFileEdits(file: file, edits: parsed)
+
+proc parseWorkspaceEdit*(res: JsonNode): LspWorkspaceEdit =
+  ## The text edits of a `WorkspaceEdit`, grouped by file in the order the
+  ## server sent them. `documentChanges` (without its `create`/`rename`/
+  ## `delete` operations) wins over `changes` when it holds any edit, as the
+  ## protocol asks. Empty for `null` or anything that is not a `WorkspaceEdit`.
+  if res == nil or res.kind != JObject: return
+  let dc = res{"documentChanges"}
+  if dc != nil and dc.kind == JArray:
+    for n in dc:
+      if n.kind != JObject: continue
+      let uri = n{"textDocument", "uri"}
+      if uri == nil or uri.kind != JString: continue   # a resource operation
+      result.addEdits(uriToPath(uri.getStr), n{"edits"})
+    if result.files.len > 0: return
+  let ch = res{"changes"}
+  if ch != nil and ch.kind == JObject:
+    for uri, edits in ch:
+      result.addEdits(uriToPath(uri), edits)
 
 proc stripFences(s: string): string =
   ## Markdown code fences (```nim ... ```) out of `s`: the fence lines go,

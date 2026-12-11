@@ -304,6 +304,97 @@ suite "parsers":
     check parseSignatureHelp(newJNull()).len == 0
     check parseSignatureHelp(%*{"signatures": nil}).len == 0
 
+suite "workspace edit":
+  proc te(l, c, el, ec: int, t: string): LspTextEdit =
+    LspTextEdit(line: l, col: c, endLine: el, endCol: ec, newText: t)
+
+  test "changes: several files and edits, in order":
+    let we = parseWorkspaceEdit(%*{"changes": {
+      "file:///p/b.nim": [
+        {"range": {"start": {"line": 1, "character": 2}, "end": {"line": 1, "character": 5}},
+         "newText": "foo"},
+        {"range": {"start": {"line": 7, "character": 0}, "end": {"line": 8, "character": 3}},
+         "newText": ""}],
+      "file:///p/a.nim": [
+        {"range": {"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 6}},
+         "newText": "foo"}]}})
+    check we.files.len == 2
+    when not defined(windows):
+      check we.files[0].file == "/p/b.nim"
+      check we.files[1].file == "/p/a.nim"
+    check we.files[0].edits == @[te(1, 2, 1, 5, "foo"), te(7, 0, 8, 3, "")]
+    check we.files[1].edits == @[te(0, 4, 0, 6, "foo")]
+
+  test "changes: percent-encoded URIs":
+    let we = parseWorkspaceEdit(%*{"changes": {
+      "file:///my%20dir/%C3%BC.nim": [
+        {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}},
+         "newText": "x"}]}})
+    check we.files.len == 1
+    when not defined(windows): check we.files[0].file == "/my dir/ü.nim"
+
+  test "documentChanges: edits kept, resource operations skipped":
+    let we = parseWorkspaceEdit(%*{"documentChanges": [
+      {"kind": "create", "uri": "file:///p/new.nim"},
+      {"textDocument": {"uri": "file:///p/a%20b.nim", "version": 3}, "edits": [
+        {"range": {"start": {"line": 2, "character": 1}, "end": {"line": 2, "character": 4}},
+         "newText": "bar"},
+        {"range": {"start": {"line": 3, "character": 0}, "end": {"line": 3, "character": 0}},
+         "newText": "baz"}]},
+      {"kind": "rename", "oldUri": "file:///p/a.nim", "newUri": "file:///p/c.nim"},
+      {"kind": "delete", "uri": "file:///p/old.nim"},
+      "junk",
+      {"textDocument": {"uri": "file:///p/z.nim", "version": nil}, "edits": [
+        {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 2}},
+         "newText": "q"}]}]})
+    check we.files.len == 2
+    when not defined(windows):
+      check we.files[0].file == "/p/a b.nim"
+      check we.files[1].file == "/p/z.nim"
+    check we.files[0].edits == @[te(2, 1, 2, 4, "bar"), te(3, 0, 3, 0, "baz")]
+    check we.files[1].edits == @[te(0, 0, 0, 2, "q")]
+
+  test "documentChanges wins over changes; repeated files merge":
+    let we = parseWorkspaceEdit(%*{
+      "changes": {"file:///p/other.nim": [
+        {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}},
+         "newText": "no"}]},
+      "documentChanges": [
+        {"textDocument": {"uri": "file:///p/a.nim"}, "edits": [
+          {"range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 1}},
+           "newText": "x"}]},
+        {"textDocument": {"uri": "file:///p/a.nim"}, "edits": [
+          {"range": {"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 1}},
+           "newText": "y"}]}]})
+    check we.files.len == 1
+    check we.files[0].edits == @[te(1, 0, 1, 1, "x"), te(2, 0, 2, 1, "y")]
+    # no usable documentChanges: fall back to changes
+    let fb = parseWorkspaceEdit(%*{"documentChanges": [{"kind": "create", "uri": "file:///n"}],
+      "changes": {"file:///p/c.nim": [
+        {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}},
+         "newText": "z"}]}})
+    check fb.files.len == 1 and fb.files[0].edits == @[te(0, 0, 0, 1, "z")]
+
+  test "null, empty and malformed":
+    check parseWorkspaceEdit(nil).files.len == 0
+    check parseWorkspaceEdit(newJNull()).files.len == 0
+    check parseWorkspaceEdit(%*[1]).files.len == 0
+    check parseWorkspaceEdit(%*"x").files.len == 0
+    check parseWorkspaceEdit(%*{}).files.len == 0
+    check parseWorkspaceEdit(%*{"changes": {}}).files.len == 0
+    check parseWorkspaceEdit(%*{"changes": []}).files.len == 0
+    check parseWorkspaceEdit(%*{"changes": {"file:///a.nim": []}}).files.len == 0
+    check parseWorkspaceEdit(%*{"changes": {"file:///a.nim": 3}}).files.len == 0
+    check parseWorkspaceEdit(%*{"changes": {"file:///a.nim": [3, {"newText": "x"},
+                                {"range": {}, "newText": "x"}]}}).files.len == 0
+    check parseWorkspaceEdit(%*{"documentChanges": {}}).files.len == 0
+    check parseWorkspaceEdit(%*{"documentChanges": [{"textDocument": {}, "edits": []}]}).files.len == 0
+
+  test "edit without end keeps a zero-width range":
+    let we = parseWorkspaceEdit(%*{"changes": {"file:///a.nim": [
+      {"range": {"start": {"line": 4, "character": 2}, "end": {"line": 4}}, "newText": "i"}]}})
+    check we.files[0].edits == @[te(4, 2, 4, 2, "i")]
+
 suite "filterFormDiagnostics":
   proc d(msg: string, line = 0): LspDiag = LspDiag(message: msg, severity: 1, line: line)
 

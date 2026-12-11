@@ -117,6 +117,43 @@ while true:
       reply(id, %*{"signatures": [{"label": "proc sig@" & $line & "(a: int)"},
                                   {"label": "proc sig@" & $line & "(a: string)"}],
                    "activeSignature": 0})
+  of "textDocument/references":
+    let pos = p["position"]
+    let line = pos["line"].getInt
+    if line == 98: discard                             # never answers
+    elif line == 96:
+      send %*{"jsonrpc": "2.0", "id": id, "error": {"code": -32603, "message": "boom"}}
+    elif line == 99: reply(id, newJNull())
+    else:
+      let uri = p["textDocument"]["uri"]
+      var arr = %*[{"uri": uri, "range": {"start": {"line": line + 1, "character": pos["character"].getInt},
+                                          "end": {"line": line + 1, "character": 9}}},
+                   {"uri": "file:///other%20dir/b.nim",
+                    "range": {"start": {"line": line + 2, "character": 3},
+                              "end": {"line": line + 2, "character": 9}}}]
+      if p["context"]["includeDeclaration"].getBool:
+        arr.add %*{"uri": uri, "range": {"start": {"line": 0, "character": 0},
+                                         "end": {"line": 0, "character": 1}}}
+      reply(id, arr)
+  of "textDocument/rename":
+    let pos = p["position"]
+    let line = pos["line"].getInt
+    let newName = p["newName"].getStr
+    if line == 98: discard                             # never answers
+    elif line == 96:
+      send %*{"jsonrpc": "2.0", "id": id, "error": {"code": -32803, "message": "cannot rename"}}
+    elif line == 99: reply(id, newJNull())
+    else:
+      var changes = newJObject()
+      changes[p["textDocument"]["uri"].getStr] = %*[
+        {"range": {"start": {"line": line, "character": 1}, "end": {"line": line, "character": 4}},
+         "newText": newName},
+        {"range": {"start": {"line": line + 1, "character": 2}, "end": {"line": line + 1, "character": 5}},
+         "newText": newName}]
+      changes["file:///other%20dir/b.nim"] = %*[
+        {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 3}},
+         "newText": newName}]
+      reply(id, %*{"changes": changes})
   of "shutdown": reply(id, newJNull())
   of "exit": quit 0
   else: discard
@@ -187,6 +224,8 @@ suite "lspclient":
     check not lspRequestCompletion(mainNim, 0, 0, proc(items: seq[LspCompletion]) = discard)
     check not lspRequestHover(mainNim, 0, 0, proc(t: string) = discard)
     check not lspRequestSignatureHelp(mainNim, 0, 0, proc(s: seq[string]) = discard)
+    check not lspRequestReferences(mainNim, 0, 0, true, proc(ls: seq[LspLocation]) = discard)
+    check not lspRequestRename(mainNim, 0, 0, "x", proc(e: LspWorkspaceEdit) = discard)
     lspTick()
     stopLsp()
     check lspState() == lsOff
@@ -273,6 +312,64 @@ suite "lspclient":
     check pumpUntil(() => sigs.len >= 1)
     check sigs == @[newSeq[string]()]
 
+    # references: a newer request replaces the first (which is cancelled)
+    var refs: seq[seq[LspLocation]]
+    var refsThreadOk = true
+    let rcb = proc(ls: seq[LspLocation]) =
+      if getThreadId() != uiThread: refsThreadOk = false
+      refs.add ls
+    check lspRequestReferences(mainNim, 10, 2, false, rcb)
+    check lspRequestReferences(mainNim, 20, 5, false, rcb)
+    check pumpUntil(() => refs.len >= 1)
+    discard pumpUntil(() => false, 0.3)
+    check refs.len == 1
+    check refsThreadOk
+    check refs[0].len == 2
+    check refs[0][0] == LspLocation(file: mainNim, line: 21, col: 5)
+    check refs[0][1] == LspLocation(file: "/other dir/b.nim", line: 22, col: 3)
+    refs.setLen 0
+    check lspRequestReferences(mainNim, 30, 1, true, rcb)   # includeDeclaration
+    check pumpUntil(() => refs.len >= 1)
+    check refs[0].len == 3
+    check refs[0][2] == LspLocation(file: mainNim, line: 0, col: 0)
+    refs.setLen 0
+    check lspRequestReferences(mainNim, 99, 0, true, rcb)   # null result
+    check pumpUntil(() => refs.len >= 1)
+    check refs == @[newSeq[LspLocation]()]
+    refs.setLen 0
+    check lspRequestReferences(mainNim, 96, 0, true, rcb)   # error response
+    check pumpUntil(() => refs.len >= 1)
+    check refs == @[newSeq[LspLocation]()]
+
+    # rename: same replacement rule; the edits are grouped per file
+    var renames: seq[LspWorkspaceEdit]
+    var renameThreadOk = true
+    let ncb = proc(e: LspWorkspaceEdit) =
+      if getThreadId() != uiThread: renameThreadOk = false
+      renames.add e
+    check lspRequestRename(mainNim, 10, 2, "first", ncb)
+    check lspRequestRename(mainNim, 20, 5, "better", ncb)
+    check pumpUntil(() => renames.len >= 1)
+    discard pumpUntil(() => false, 0.3)
+    check renames.len == 1
+    check renameThreadOk
+    check renames[0].files.len == 2
+    check renames[0].files[0].file == mainNim
+    check renames[0].files[0].edits == @[
+      LspTextEdit(line: 20, col: 1, endLine: 20, endCol: 4, newText: "better"),
+      LspTextEdit(line: 21, col: 2, endLine: 21, endCol: 5, newText: "better")]
+    check renames[0].files[1].file == "/other dir/b.nim"
+    check renames[0].files[1].edits ==
+      @[LspTextEdit(line: 0, col: 0, endLine: 0, endCol: 3, newText: "better")]
+    renames.setLen 0
+    check lspRequestRename(mainNim, 99, 0, "x", ncb)        # null result
+    check pumpUntil(() => renames.len >= 1)
+    check renames[0].files.len == 0
+    renames.setLen 0
+    check lspRequestRename(mainNim, 96, 0, "x", ncb)        # error response
+    check pumpUntil(() => renames.len >= 1)
+    check renames[0].files.len == 0
+
     lspDidClose(mainNim)
     check not offThread
 
@@ -304,6 +401,23 @@ suite "lspclient":
     check got == @[""]
     stopLsp()
 
+  test "references and rename that are not answered time out with empty results":
+    var cfg = mockCfg("normal")
+    cfg.timeoutMs = 300
+    check startLsp(cfg)
+    check pumpUntil(() => lspReady())
+    var gotRefs, gotRename = false
+    var refLocs = @[LspLocation(file: "stale")]
+    var edit = LspWorkspaceEdit(files: @[LspFileEdits(file: "stale")])
+    check lspRequestReferences(mainNim, 98, 0, true, proc(ls: seq[LspLocation]) =
+      gotRefs = true; refLocs = ls)
+    check lspRequestRename(mainNim, 98, 0, "x", proc(e: LspWorkspaceEdit) =
+      gotRename = true; edit = e)
+    check pumpUntil(() => gotRefs and gotRename, 5.0)
+    check refLocs.len == 0
+    check edit.files.len == 0
+    stopLsp()
+
   test "restarting stops the old server":
     check startLsp(mockCfg("normal"))
     let pid1 = lspPid()
@@ -321,7 +435,9 @@ suite "lspclient":
     check startLsp(cfg)
     check pumpUntil(() => lspReady())
     var
-      gotComp, gotDef, gotHover, gotSig = false
+      gotComp, gotDef, gotHover, gotSig, gotRefs, gotRename = false
+      refLocs: seq[LspLocation] = @[LspLocation(file: "stale")]
+      renameEdit = LspWorkspaceEdit(files: @[LspFileEdits(file: "stale")])
       compItems: seq[LspCompletion] = @[LspCompletion(label: "stale")]
       defLocs: seq[LspLocation] = @[LspLocation(file: "stale")]
       hoverText = "stale"
@@ -332,9 +448,16 @@ suite "lspclient":
       gotHover = true; hoverText = t)
     check lspRequestSignatureHelp(mainNim, 98, 0, proc(s: seq[string]) =
       gotSig = true; sigItems = s)
+    check lspRequestReferences(mainNim, 98, 0, true, proc(ls: seq[LspLocation]) =
+      gotRefs = true; refLocs = ls)
+    check lspRequestRename(mainNim, 98, 0, "x", proc(e: LspWorkspaceEdit) =
+      gotRename = true; renameEdit = e)
     check lspRequestDefinition(mainNim, 97, 0, proc(ls: seq[LspLocation]) =
       gotDef = true; defLocs = ls)
-    check pumpUntil(() => gotComp and gotDef and gotHover and gotSig and resets >= 1, 5.0)
+    check pumpUntil(() => gotComp and gotDef and gotHover and gotSig and gotRefs and
+                          gotRename and resets >= 1, 5.0)
+    check refLocs.len == 0
+    check renameEdit.files.len == 0
     check compItems.len == 0
     check defLocs.len == 0
     check hoverText == ""

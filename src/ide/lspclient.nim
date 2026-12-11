@@ -47,9 +47,11 @@ type
   DefinitionProc* = proc(locs: seq[LspLocation])
   HoverProc* = proc(text: string)
   SignatureProc* = proc(sigs: seq[string])
+  ReferencesProc* = proc(locs: seq[LspLocation])
+  RenameProc* = proc(edit: LspWorkspaceEdit)
 
 const
-  MaxCrashes* = 3           ## unexpected ends within `CrashWindowSec` before giving up
+  MaxCrashes* = 3          ## unexpected ends within `CrashWindowSec` before giving up
   CrashWindowSec = 60
   StopGraceMs = 150         ## how long `stopLsp` lets the server end by itself
 
@@ -118,7 +120,8 @@ proc writerLoop(c: ptr PipedChild) {.thread.} =
 # ---------------------------------------------------------------- UI state
 
 type
-  ReqKind = enum rkInitialize, rkShutdown, rkCompletion, rkDefinition, rkHover, rkSignature
+  ReqKind = enum rkInitialize, rkShutdown, rkCompletion, rkDefinition, rkHover, rkSignature,
+                 rkReferences, rkRename
 
   Pending = object
     kind: ReqKind
@@ -127,10 +130,16 @@ type
     onDefinition: DefinitionProc
     onHover: HoverProc
     onSignature: SignatureProc
+    onReferences: ReferencesProc
+    onRename: RenameProc
 
   Doc = object
     text: string
     version: int
+
+const
+  RequestKinds = {rkCompletion, rkDefinition, rkHover, rkSignature, rkReferences, rkRename}
+    ## the requests that time out and drain with an empty result
 
 var
   running = false          # threads and child exist
@@ -145,6 +154,8 @@ var
   defId = -1
   hoverId = -1
   sigId = -1
+  refsId = -1
+  renameId = -1
   docs: OrderedTable[string, Doc]  # open documents: held back while starting, sent once ready
   startedAt, initAt: MonoTime
   gotInit = false
@@ -152,9 +163,11 @@ var
   progressTitles: Table[string, string]
   gOnDiag: DiagProc
   gOnStatus: StatusProc
+  gLastRenameError: string
 
 proc lspState*(): LspState = gState
 proc lspReady*(): bool = gState == lsReady
+proc lspLastRenameError*(): string = gLastRenameError
 proc lspPid*(): int =
   ## The pid of the running server (0 when none); for diagnostics and tests.
   if running: gChild.pid else: 0
@@ -209,6 +222,8 @@ proc initializeParams(): JsonNode =
       "hover": {"dynamicRegistration": false, "contentFormat": ["markdown", "plaintext"]},
       "signatureHelp": {"dynamicRegistration": false,
                         "signatureInformation": {"documentationFormat": ["plaintext"]}},
+      "references": {"dynamicRegistration": false},
+      "rename": {"dynamicRegistration": false, "prepareSupport": false},
       "publishDiagnostics": {"relatedInformation": false}},
     "window": {"workDoneProgress": true, "showMessage": {}}}
   %*{"processId": getCurrentProcessId(), "clientInfo": {"name": "NimRAD"},
@@ -228,6 +243,11 @@ proc invokeEmpty(p: Pending) =
     if p.onHover != nil: p.onHover("")
   of rkSignature:
     if p.onSignature != nil: p.onSignature(@[])
+  of rkReferences:
+    if p.onReferences != nil: p.onReferences(@[])
+  of rkRename:
+    gLastRenameError = ""
+    if p.onRename != nil: p.onRename(LspWorkspaceEdit())
   else: discard
 
 proc teardown(graceful: bool, collectPending = false): seq[Pending] =
@@ -252,7 +272,7 @@ proc teardown(graceful: bool, collectPending = false): seq[Pending] =
   running = false
   if collectPending:
     for _, p in pending:
-      if p.kind in {rkCompletion, rkDefinition, rkHover, rkSignature}:
+      if p.kind in RequestKinds:
         result.add p
   pending.clear()
   progressTitles.clear()
@@ -260,6 +280,8 @@ proc teardown(graceful: bool, collectPending = false): seq[Pending] =
   defId = -1
   hoverId = -1
   sigId = -1
+  refsId = -1
+  renameId = -1
   gotInit = false
 
 proc launch(): bool =
@@ -389,6 +411,19 @@ proc handleResponse(id: int, n: JsonNode) =
   of rkSignature:
     if id == sigId: sigId = -1
     if p.onSignature != nil: p.onSignature(parseSignatureHelp(res))
+  of rkReferences:
+    if id == refsId: refsId = -1
+    if p.onReferences != nil:
+      p.onReferences(if n.hasKey("error"): @[] else: parseLocations(res))
+  of rkRename:
+    if id == renameId: renameId = -1
+    if n.hasKey("error"):
+      let msg = n{"error", "message"}.getStr.strip
+      gLastRenameError = if msg.len > 0: msg else: "server rejected rename"
+      if p.onRename != nil: p.onRename(LspWorkspaceEdit())
+    else:
+      gLastRenameError = ""
+      if p.onRename != nil: p.onRename(parseWorkspaceEdit(res))
 
 proc handleServerRequest(id: JsonNode, meth: string, params: JsonNode) =
   if meth == "workspace/configuration":
@@ -463,7 +498,7 @@ proc lspTick*() =
       return
   var expired: seq[int]
   for id, p in pending:
-    if p.kind in {rkCompletion, rkDefinition, rkHover, rkSignature} and
+    if p.kind in RequestKinds and
        now - p.at >= initDuration(milliseconds = gCfg.timeoutMs):
       expired.add id
   for id in expired:
@@ -474,6 +509,8 @@ proc lspTick*() =
     if id == defId: defId = -1
     if id == hoverId: hoverId = -1
     if id == sigId: sigId = -1
+    if id == refsId: refsId = -1
+    if id == renameId: renameId = -1
     invokeEmpty(p)
 
 # ------------------------------------------------------------ document sync
@@ -517,8 +554,8 @@ proc lspDidClose*(file: string) =
 
 # ---------------------------------------------------------------- requests
 
-proc sendPosRequest(slot: var int, meth, file: string, line0, utf16Col: int,
-                    entry: Pending): bool =
+proc sendSlotRequest(slot: var int, meth: string, params: JsonNode,
+                     entry: Pending): bool =
   if gState != lsReady: return false
   if slot >= 0 and pending.hasKey(slot):
     pending.del slot
@@ -528,8 +565,12 @@ proc sendPosRequest(slot: var int, meth, file: string, line0, utf16Col: int,
   p.at = getMonoTime()
   pending[id] = p
   slot = id
-  send makeRequest(id, meth, posParams(file, line0, utf16Col))
+  send makeRequest(id, meth, params)
   true
+
+proc sendPosRequest(slot: var int, meth, file: string, line0, utf16Col: int,
+                    entry: Pending): bool =
+  sendSlotRequest(slot, meth, posParams(file, line0, utf16Col), entry)
 
 proc lspRequestCompletion*(file: string, line0, utf16Col: int,
                            cb: CompletionProc): bool {.discardable.} =
@@ -562,3 +603,24 @@ proc lspRequestSignatureHelp*(file: string, line0, utf16Col: int,
   ## newer request replaces this one.
   sendPosRequest(sigId, "textDocument/signatureHelp", file, line0, utf16Col,
                  Pending(kind: rkSignature, onSignature: cb))
+
+proc lspRequestReferences*(file: string, line0, utf16Col: int,
+                           includeDeclaration: bool,
+                           cb: ReferencesProc): bool {.discardable.} =
+  ## Asks for every reference to the symbol at a 0-based line and UTF-16
+  ## column. `cb` gets the locations (empty when there are none, on an error
+  ## or on a timeout); a newer references request replaces this one.
+  var params = posParams(file, line0, utf16Col)
+  params["context"] = %*{"includeDeclaration": includeDeclaration}
+  sendSlotRequest(refsId, "textDocument/references", params,
+                  Pending(kind: rkReferences, onReferences: cb))
+
+proc lspRequestRename*(file: string, line0, utf16Col: int, newName: string,
+                       cb: RenameProc): bool {.discardable.} =
+  ## Asks for the edits that rename the symbol at a 0-based line and UTF-16
+  ## column to `newName`. `cb` gets them (no files on an error, `null` or a
+  ## timeout); a newer rename request replaces this one. Nothing is applied.
+  var params = posParams(file, line0, utf16Col)
+  params["newName"] = %newName
+  sendSlotRequest(renameId, "textDocument/rename", params,
+                  Pending(kind: rkRename, onRename: cb))
