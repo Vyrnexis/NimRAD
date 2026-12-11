@@ -12,6 +12,8 @@ type
   CodeExplorer* = ref object
     tree*: TreeView
     onJump*: proc(line: int)
+    onRefresh*: proc()            ## the context menu's Refresh (nil: the entry is disabled)
+    menu*: PopupMenu              ## the tree's context menu
     items*: seq[OutlineItem]      ## what the tree shows (node.tag = index, -1 for a group)
     collapsed: HashSet[string]    ## group names the user closed
 
@@ -28,6 +30,10 @@ proc groupName(n: TreeNode): string =
   let c = n.text.rfind(" (")
   if c > 0: n.text[0 ..< c] else: n.text
 
+proc symbolOf*(x: CodeExplorer, n: TreeNode): int =
+  ## Index into `items` of a symbol node; -1 for a group, nil or a stale node.
+  if n != nil and n.tag >= 0 and n.tag < x.items.len: n.tag else: -1
+
 proc newCodeExplorer*(parent: Container, images: ImageList): CodeExplorer =
   result = CodeExplorer()
   let x = result
@@ -37,14 +43,30 @@ proc newCodeExplorer*(parent: Container, images: ImageList): CodeExplorer =
   x.tree.readOnly = true
   x.tree.showLines = false
   let open = proc() =
-    let n = x.tree.selected
-    if n != nil and n.tag >= 0 and n.tag < x.items.len and x.onJump != nil:
-      x.onJump(x.items[n.tag].line)
+    let i = x.symbolOf(x.tree.selected)
+    if i >= 0 and x.onJump != nil:
+      x.onJump(x.items[i].line)
   x.tree.onDblClick = proc(sender: Control) = open()
   x.tree.onKeyDown = proc(sender: Control, key: var Key, shift: ShiftState) =
     if key == keyEnter and shift == {}:
       open()
       key = Key(0)
+  # context menu: the tree selects the right-clicked node before it opens
+  let menu = newPopupMenu(x.tree)
+  x.menu = menu
+  let jump = menu.addItem("Jump to Symbol", proc(m: MenuItem) = open())
+  let copy = menu.addItem("Copy Symbol Name", proc(m: MenuItem) =
+    let i = x.symbolOf(x.tree.selected)
+    if i >= 0: Application.clipboard = x.items[i].name)
+  menu.addSeparator()
+  let refresh = menu.addItem("Refresh", proc(m: MenuItem) =
+    if x.onRefresh != nil: x.onRefresh())
+  menu.onPopup = proc(m: PopupMenu) =
+    let i = x.symbolOf(x.tree.selected)
+    jump.enabled = i >= 0 and x.items[i].line > 0 and x.onJump != nil
+    copy.enabled = i >= 0
+    refresh.enabled = x.onRefresh != nil
+  x.tree.popupMenu = menu
 
 proc setItems*(x: CodeExplorer, items: seq[OutlineItem]) =
   ## Rebuilds the tree.

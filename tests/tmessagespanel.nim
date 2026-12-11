@@ -390,3 +390,115 @@ suite "Messages filter bar":
     check tags() == @[1]
     panel.setFilterKind(mfErrors)
     check panel.list.items.count == 0
+
+# ---------------------------------------------------------------------------
+# The context menus (Messages list and Output log)
+
+proc popupOf(c: Control): PopupMenu =
+  let pm = c.popupMenu
+  doAssert pm != nil
+  if pm.onPopup != nil: pm.onPopup(pm)
+  pm
+
+suite "Messages context menus":
+  setup:
+    panel.clear()
+    resetPanel()
+
+  test "list menu has Quick Fix, Jump, Copy, separator, Clear":
+    let pm = panel.list.popupMenu
+    check pm != nil
+    check pm.items.count == 5
+    check pm.items[0].caption.startsWith("&Quick Fix")
+    check pm.items[1].caption == "&Jump to Source"
+    check pm.items[2].caption == "&Copy Message"
+    check pm.items[3].isSeparator
+    check pm.items[4].caption == "C&lear Messages"
+
+  test "nothing selected: Quick Fix, Jump and Copy are disabled":
+    let pm = popupOf(panel.list)
+    check not pm.items[0].enabled
+    check not pm.items[1].enabled
+    check not pm.items[2].enabled
+    check pm.items[4].enabled
+
+  test "a located message enables Jump and Copy; Jump and Copy act on it":
+    panel.feedLines(@["/p/unit1.nim(3, 5) Error: undeclared identifier: 'a'"])
+    panel.finish()
+    var got: seq[string]
+    panel.onJump = proc(file: string, line, col: int) = got.add file.extractFilename & ":" & $line
+    panel.select 0
+    let pm = popupOf(panel.list)
+    check pm.items[1].enabled
+    check pm.items[2].enabled
+    check not pm.items[0].enabled                 # no fix provided
+    pm.items[1].click()
+    check got == @["unit1.nim:3"]
+    check panel.cursor == 0
+    pm.items[2].click()
+    check Application.clipboard == panel.msgs[0].text
+    panel.onJump = nil
+    discard popupOf(panel.list)
+    check not pm.items[1].enabled                 # no jump callback
+
+  test "a live diagnostic can be jumped to and copied":
+    panel.setLiveDiagnostics(@[liveMsg(MessageKind.mkError, "/p/live.nim", "live problem")])
+    var got: seq[string]
+    panel.onJump = proc(file: string, line, col: int) = got.add file.extractFilename & ":" & $line
+    panel.list.itemIndex = 0
+    let pm = popupOf(panel.list)
+    check pm.items[1].enabled
+    pm.items[1].click()
+    check got == @["live.nim:7"]
+    pm.items[2].click()
+    check Application.clipboard == "live problem"
+    panel.onJump = nil
+
+  test "a note can be copied but not jumped to":
+    panel.addNote("Build succeeded")
+    panel.list.itemIndex = 0
+    let pm = popupOf(panel.list)
+    check not pm.items[1].enabled
+    check pm.items[2].enabled
+    pm.items[2].click()
+    check Application.clipboard == "Build succeeded"
+
+  test "Clear Messages empties the list and the output":
+    panel.feedLines(@["/p/unit1.nim(3, 5) Error: undeclared identifier: 'a'"])
+    panel.finish()
+    check panel.list.items.count == 1
+    let pm = popupOf(panel.list)
+    pm.items[4].click()
+    check panel.list.items.count == 0
+    check panel.msgs.len == 0
+    check panel.output.lines.text.len == 0
+
+  test "Output menu: Copy needs a selection, Copy All needs text":
+    let om = popupOf(panel.output)
+    check om.items.count == 4
+    check om.items[0].caption == "&Copy"
+    check om.items[1].caption == "Copy &All"
+    check om.items[2].isSeparator
+    check om.items[3].caption == "C&lear Output"
+    check not om.items[0].enabled
+    check not om.items[1].enabled
+    panel.addOutputLines(@["alpha", "beta"])
+    discard popupOf(panel.output)
+    check not om.items[0].enabled
+    check om.items[1].enabled
+    panel.output.select(0, 5)
+    discard popupOf(panel.output)
+    check om.items[0].enabled
+    om.items[0].click()
+    check Application.clipboard == "alpha"
+    om.items[1].click()
+    check Application.clipboard == panel.output.lines.text
+    check "beta" in Application.clipboard
+
+  test "Clear Output empties only the output":
+    panel.feedLines(@["/p/unit1.nim(3, 5) Error: undeclared identifier: 'a'"])
+    panel.finish()
+    let om = popupOf(panel.output)
+    om.items[3].click()
+    check panel.output.lines.text.len == 0
+    check panel.list.items.count == 1

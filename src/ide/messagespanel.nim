@@ -261,6 +261,35 @@ proc wanted(m: Message): bool =
   ## Plain output lines (`CC: x.nim`, config hints) stay in the Output tab only.
   m.hasLocation or m.isTrace or m.isTraceHead or m.kind in {MessageKind.mkError, MessageKind.mkWarning}
 
+proc jump*(p: MessagesPanel, msgIndex: int)
+proc clear*(p: MessagesPanel)
+
+proc selectedText(p: MessagesPanel): string =
+  ## The full text of the selected row ("" when none).
+  let i = p.list.itemIndex
+  if i < 0 or i >= p.list.items.count: return ""
+  let k = p.list.items[i].tag
+  let li = liveIndexOfTag(k)
+  if li >= 0 and li < p.liveDiags.len: p.liveDiags[li].text
+  elif k >= 0 and k < p.msgs.len: p.msgs[k].text
+  else: p.list.items[i].caption
+
+proc canJumpSelected(p: MessagesPanel): bool =
+  ## Whether the selected row has a location to jump to.
+  if p.onJump == nil: return false
+  let k = p.selectedMessage
+  if k >= 0 and k < p.msgs.len: return p.msgs[k].hasLocation
+  let li = p.selectedLive
+  li >= 0 and li < p.liveDiags.len and p.liveDiags[li].hasLocation
+
+proc jumpSelected(p: MessagesPanel) =
+  ## "Jump to Source": what a double click on the selected row does.
+  let k = p.selectedMessage
+  if k >= 0:
+    p.jump k
+  else:
+    p.jumpLive p.selectedLive
+
 proc newMessagesPanel*(parent: Container, images: ImageList): MessagesPanel =
   ## `images` is the IDE icon list (`makeIdeIcons`).
   result = MessagesPanel(cursor: -1, fShowHints: true)
@@ -316,17 +345,36 @@ proc newMessagesPanel*(parent: Container, images: ImageList): MessagesPanel =
   let fixItem = pm.addItem("&Quick Fix", proc(s: MenuItem) =
     let k = p.selectedMessage
     if p.onQuickFix != nil: p.onQuickFix(k))
+  let jumpItem = pm.addItem("&Jump to Source", proc(s: MenuItem) =
+    p.jumpSelected())
+  let copyItem = pm.addItem("&Copy Message", proc(s: MenuItem) =
+    Application.clipboard = p.selectedText())
+  pm.addSeparator()
+  pm.addItem("C&lear Messages", proc(s: MenuItem) = p.clear())
   pm.onPopup = proc(m: PopupMenu) =
     let k = p.selectedMessage
     let fx = p.fixesOf(k)
     fixItem.enabled = fx.len > 0
     fixItem.caption = if fx.len > 0: "&Quick Fix: " & fx[0].title else: "&Quick Fix"
+    jumpItem.enabled = p.canJumpSelected()
+    copyItem.enabled = p.list.itemIndex >= 0 and p.list.itemIndex < p.list.items.count
   p.list.popupMenu = pm
 
   p.output = newMemo(t2)
   p.output.align = alClient
   p.output.readOnly = true
   p.output.font = currentTheme().monoFont
+
+  let om = newPopupMenu(p.root)
+  let ocopy = om.addItem("&Copy", proc(s: MenuItem) = p.output.copyToClipboard())
+  let ocopyAll = om.addItem("Copy &All", proc(s: MenuItem) =
+    Application.clipboard = p.output.lines.text)
+  om.addSeparator()
+  om.addItem("C&lear Output", proc(s: MenuItem) = p.output.clear())
+  om.onPopup = proc(m: PopupMenu) =
+    ocopy.enabled = p.output.selLength > 0
+    ocopyAll.enabled = p.output.lines.text.len > 0
+  p.output.popupMenu = om
 
 proc clear*(p: MessagesPanel) =
   ## Clears the build messages and the output; the live diagnostics stay.

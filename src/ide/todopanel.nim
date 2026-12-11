@@ -26,6 +26,13 @@ proc captionOf(e: TodoEntry): string =
   if e.item.category.len > 0: t.add "  [" & e.item.category & "]"
   t
 
+proc selectedEntry(p: TodoPanel): int =
+  ## Index into `entries` of the selected row, -1 when none.
+  let i = p.list.itemIndex
+  if i < 0 or i >= p.list.items.count: return -1
+  let k = p.list.items[i].tag
+  if k >= 0 and k < p.entries.len: k else: -1
+
 proc newTodoPanel*(parent: Container): TodoPanel =
   result = TodoPanel()
   let p = result
@@ -55,6 +62,24 @@ proc newTodoPanel*(parent: Container): TodoPanel =
     if key == keyEnter and shift == {}:
       open(p.list.itemIndex)
       key = Key(0)
+
+  # a right click selects the row under the mouse first
+  p.list.onMouseDown = proc(s: Control, b: MouseButton, sh: ShiftState, x, y: float32) =
+    if b == mbRight: p.list.itemIndex = p.list.itemAt(pointF(x, y))
+  let pm = newPopupMenu(p.root)
+  let jumpItem = pm.addItem("&Jump to Item", proc(s: MenuItem) = open(p.list.itemIndex))
+  let copyItem = pm.addItem("&Copy Item", proc(s: MenuItem) =
+    let k = p.selectedEntry
+    if k >= 0: Application.clipboard = p.entries[k].captionOf)
+  pm.addSeparator()
+  let refreshItem = pm.addItem("&Refresh", proc(s: MenuItem) =
+    if p.onRefresh != nil: p.onRefresh())
+  pm.onPopup = proc(m: PopupMenu) =
+    let k = p.selectedEntry
+    jumpItem.enabled = k >= 0 and p.onJump != nil
+    copyItem.enabled = k >= 0
+    refreshItem.enabled = p.onRefresh != nil
+  p.list.popupMenu = pm
 
 proc setEntries*(p: TodoPanel, entries: seq[TodoEntry]) =
   ## Replaces the rows (the selected entry stays selected when it is still there).

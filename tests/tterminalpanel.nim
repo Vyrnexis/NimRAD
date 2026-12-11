@@ -111,6 +111,46 @@ suite "Terminal panel":
     check "after_stop" in logText()
     check epochTime() - t0 < 15.0
 
+  test "context menu: Copy, Copy All, Stop Command, Clear Terminal":
+    let pm = term.output.popupMenu
+    check pm != nil
+    check pm.items.count == 5
+    check pm.items[0].caption == "&Copy"
+    check pm.items[1].caption == "Copy &All"
+    check pm.items[2].isSeparator
+    check pm.items[3].caption == "&Stop Command"
+    check pm.items[4].caption == "C&lear Terminal"
+    term.clear()
+    pm.onPopup(pm)
+    check not pm.items[0].enabled
+    check not pm.items[1].enabled
+    check not pm.items[3].enabled
+    check term.runCommand("echo menu_probe")
+    pm.onPopup(pm)
+    check pm.items[3].enabled                      # running
+    check pumpUntil(proc(): bool = not term.isRunning)
+    pm.onPopup(pm)
+    check not pm.items[3].enabled
+    check pm.items[1].enabled
+    check not pm.items[0].enabled                  # nothing selected
+    term.output.select(0, 2)
+    pm.onPopup(pm)
+    check pm.items[0].enabled
+    pm.items[0].click()
+    check Application.clipboard == "> "
+    pm.items[1].click()
+    check Application.clipboard == logText()
+    check "menu_probe" in Application.clipboard
+    # Stop Command stops a running command
+    check term.runCommand(longCmd)
+    pm.onPopup(pm)
+    check pm.items[3].enabled
+    pm.items[3].click()
+    check not term.isRunning
+    check "[stopped]" in logText()
+    pm.items[4].click()
+    check logText().len == 0
+
   test "shutdown kills a running command and joins cleanly":
     check term.runCommand(longCmd)
     term.shutdown()

@@ -315,6 +315,19 @@ proc newTerminalPanel*(parent: Container): TerminalPanel =
   p.output.readOnly = true
   p.output.font = currentTheme().monoFont
 
+  let pm = newPopupMenu(p.root)
+  let copyItem = pm.addItem("&Copy", proc(s: MenuItem) = p.output.copyToClipboard())
+  let copyAllItem = pm.addItem("Copy &All", proc(s: MenuItem) =
+    Application.clipboard = p.output.lines.text)
+  pm.addSeparator()
+  let stopItem = pm.addItem("&Stop Command", proc(s: MenuItem) = p.stop())
+  pm.addItem("C&lear Terminal", proc(s: MenuItem) = p.clear())
+  pm.onPopup = proc(m: PopupMenu) =
+    copyItem.enabled = p.output.selLength > 0
+    copyAllItem.enabled = p.output.lines.text.len > 0
+    stopItem.enabled = p.running
+  p.output.popupMenu = pm
+
   p.runBtn.onClick = proc(s: Control) = p.runCommand(p.cmdEdit.text)
   p.stopBtn.onClick = proc(s: Control) = p.stop()
   p.clearBtn.onClick = proc(s: Control) = p.clear()
