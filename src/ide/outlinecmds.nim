@@ -77,10 +77,12 @@ proc explorerJump*(ide: IdeForm, line: int) =
   if ed == nil: return
   let idx = ide.editors.find(ed)
   if idx < 0: return
+  ide.recordNav()
   ide.pages.activePageIndex = idx
   ide.bindActive()
   ed.gotoLine(line, 1)
   ide.activeControl = ed.code
+  ide.recordNav()
 
 proc flushOutline*(ide: IdeForm) =
   ## The idle hook: brings the To-Do List and the Code Explorer up to date when

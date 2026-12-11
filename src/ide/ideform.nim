@@ -17,6 +17,8 @@ import ./[project, builder, ideconfig, actions, palette, projecttree,
 from ./lspproto import LspDiag
 from ./messages import Message
 from ./quickopen import QuickOpenItem
+from ./navhistory import NavHistory
+from ./gitdiff import GitLineKind
 
 proc versionOf(nimble: string): string {.compileTime.} =
   ## The `version = "..."` line of nimrad.nimble.
@@ -171,6 +173,15 @@ type
     buildCount*: int
     lsp*: LspIdeState           ## the language server's documents and diagnostics (`lspcmds`)
     checkOnSavePending*: bool   ## a save asked for Syntax Check (`checkOnSave`; run at the next idle)
+    navHistory*: NavHistory     ## Navigate Back / Forward (`Alt+Left` / `Alt+Right`)
+    navSuppress*: bool          ## true while jumping via Back / Forward (do not re-record)
+    focusMode*: bool            ## Maximize Editor / Focus Mode (`Shift+Ctrl+F12`)
+    focusSavedPanels*: seq[DockPanel]  ## panels hidden by Focus Mode, to restore on exit
+    gitBranch*: string          ## current git branch of the open project ("" outside git)
+    gitDiffs*: Table[UnitEditor, Table[int, GitLineKind]]
+    colorSwatches*: Table[UnitEditor, Table[int, Color]]
+    occEd*: UnitEditor          ## editor whose occurrences layer was last computed
+    occLine*, occCol*, occVersion*: int
     # modal dialogs (replaced by tests)
     askSave*: proc(unitName: string): SaveChoice
     askOverwrite*: proc(text: string): bool
@@ -199,7 +210,9 @@ type
     findOptions*: FindOptions    ## what Find in Files was asked last
     askQuickOpen*: proc(initialQuery: string,
                         search: proc(q: string): seq[QuickOpenItem]): tuple[ok: bool, item: QuickOpenItem]
-      ## Quick Open (`Ctrl+P`) / Command Palette (`Shift+Ctrl+P`) modal dialog.
+      ## Quick Open (`Ctrl+P`) / Command Palette (`Shift+Ctrl+P`) / File Symbols (`Shift+Ctrl+O`).
+    askRename*: proc(oldName: string, newName: var string): bool
+      ## Rename Symbol (`F2`) modal dialog; false when cancelled.
     askOrder*: proc(title: string, items: seq[string]): seq[int]
       ## A list the user puts in order (Move Up, Move Down): the indexes of
       ## `items` in the new order, or empty when cancelled.
@@ -209,7 +222,7 @@ type
     outputDir*, flags*, defines*, title*, version*: string
     autoImports*, importAll*: bool
 
-  StatusPart* = enum spState, spBuild, spCaret, spModified, spMessage
+  StatusPart* = enum spState, spBuild, spCaret, spModified, spMessage, spGit
 
 # ------------------------------------------------------------------ helpers
 

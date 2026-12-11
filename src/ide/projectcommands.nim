@@ -5,7 +5,7 @@
 import nimvcl
 import std/[os, strutils, sequtils]
 import ./[cmdargs, project, ideconfig, messagespanel, uniteditor, mainfile,
-          ideform, ideeditors, lspcmds, codecmds, projlock, nimsuggest, osshell]
+          ideform, ideeditors, lspcmds, codecmds, projlock, nimsuggest, osshell, navhistory]
 
 proc lockDir(ide: IdeForm): string =
   if ide.projectLockDir.len > 0: ide.projectLockDir else: defaultLockDir()
@@ -59,6 +59,8 @@ proc closeProject*(ide: IdeForm): bool =
   resetAutoComplete()
   ide.stopProjectLsp()
   stopSuggest()                # no nimsuggest outlives its project
+  ide.clearGitState()
+  ide.navHistory.clear()
   if ide.project != nil:
     ide.project.unregisterFonts()
   ide.projectLock.release()
@@ -96,6 +98,7 @@ proc activateProject(ide: IdeForm) =
   ide.rebuildRecentMenu()
   if not ide.restoreOpenUnits() and ide.project.units.len > 0:
     discard ide.openUnit(ide.project.units[0].name)
+  ide.refreshGitBranch()
 
 proc openProject*(ide: IdeForm, path: string): bool =
   ## Opens a `.nimproj` (the current project is closed first). Refused while a

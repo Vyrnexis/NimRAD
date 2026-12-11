@@ -33,11 +33,13 @@
 ## and, with neither the server nor nimsuggest at hand, Go to Definition
 ## work at once, without asking anything.
 
-import std/[os, strutils, sequtils, monotimes, times, tables]
+import std/[os, strutils, sequtils, monotimes, times, tables, algorithm]
 import nimvcl
 import nimvcl/dsl/props
 import ./[ideconfig, nimsource, uniteditor, ideform, ideeditors, codeinsight, codepicker,
-          lspproto, lspcmds, project, nimsuggest, fastsyms, findinfiles, actions, quickopen]
+          lspproto, lspcmds, project, nimsuggest, fastsyms, findinfiles, actions, quickopen,
+          occurrences, fileio, messagespanel, icons]
+from ./navhistory import NavLocation, record
 
 proc postSuggestReply(r: sink SuggestReply) {.nimcall, gcsafe.} =
   runOnUi(r, deliverSuggestReply)
@@ -302,14 +304,27 @@ proc completeCode*(ide: IdeForm): bool {.discardable.} =
   if ed == nil: return false
   ide.openCompletion(ed, auto = false)
 
+proc navLocOf(ed: UnitEditor): NavLocation =
+  ## The caret of `ed` as a navigation-history entry (no file: nothing to record).
+  let f = editorNimFile(ed)
+  if f.len == 0 or ed.code == nil: return
+  let p = ed.code.caretPos
+  NavLocation(file: f, line: p.line, col: p.col)
+
+proc pushNav(ide: IdeForm, loc: NavLocation) =
+  ## Records `loc` for Navigate Back / Forward, unless that is what is jumping.
+  if not ide.navSuppress and loc.file.len > 0: ide.navHistory.record(loc)
+
 proc jumpToFile(ide: IdeForm, file: string, line0: int, colOf: proc(text: string): int) =
   ## Opens the unit of `file` with the caret on 0-based `line0`, at the byte
   ## column `colOf` gives for the text of that line; a file outside the
   ## project (nimvcl, the standard library) opens as a read-only tab. Only when
   ## that file is not there or cannot be opened is the place named in the
-  ## status bar.
+  ## status bar. The place jumped from and the one landed on are recorded for
+  ## Navigate Back / Forward.
   let file = normalizedPath(file)
   let name = ide.unitOfFile(file)
+  let origin = navLocOf(ide.activeCode)
   var ed = if name.len > 0: ide.openUnit(name) else: nil
   if ed == nil and name.len == 0 and fileExists(file): ed = ide.openExternalFile(file)
   if ed == nil:
@@ -318,6 +333,8 @@ proc jumpToFile(ide: IdeForm, file: string, line0: int, colOf: proc(text: string
   let text = if line0 >= 0 and line0 < ed.code.lineCount: ed.code.lineAt(line0) else: ""
   ed.gotoLine(line0 + 1, colOf(text) + 1)
   ide.activeControl = ed.code
+  ide.pushNav origin
+  ide.pushNav navLocOf(ed)
 
 proc jumpToLocation*(ide: IdeForm, loc: LspLocation) =
   ## Opens the unit of `loc` (a language server answer: 0-based line, UTF-16
@@ -373,12 +390,298 @@ proc gotoDefinition*(ide: IdeForm): bool {.discardable.} =
       ide.say "Language server is not ready"
       return false
     if loc.file == file:
+      let origin = navLocOf(ed)
       ed.gotoLine(loc.line + 1, loc.col + 1)
       ide.activeControl = ed.code
+      ide.pushNav origin
+      ide.pushNav navLocOf(ed)
     else:
       ide.jumpToFile(loc.file, loc.line, proc(text: string): int = min(loc.col, text.len))
     return true
   if result: ide.say "Looking for the declaration..."
+
+# ------------------------------------------------- find usages & rename
+
+type LineCache = Table[string, seq[string]]
+  ## The lines of files by normalized path (the text of an open editor, else the file).
+
+proc linesOf(ide: IdeForm, cache: var LineCache, file: string): seq[string] =
+  ## The lines of `file`: those of an open editor, else of the file on disk
+  ## (none when it cannot be read).
+  let key = canonicalPath(file)
+  if key in cache: return cache[key]
+  var text = ""
+  var found = false
+  for e in ide.editors:
+    if e.code != nil:
+      let ef = editorNimFile(e)
+      if ef.len > 0 and cmpPaths(canonicalPath(ef), key) == 0:
+        text = e.code.text
+        found = true
+        break
+  if not found:
+    try: text = readFile(file)
+    except IOError, OSError: discard
+  result = text.splitLines
+  cache[key] = result
+
+proc collectProjectFiles(ide: IdeForm): seq[(string, string)] =
+  ## `(file, text)` of every `.nim` the project has: the live text of the open
+  ## editors, the others from disk (unreadable ones are left out). The active
+  ## editor is there even when no project is open.
+  var seen = initTable[string, bool]()
+  for e in ide.editors:
+    if e.isExternal: continue
+    let f = editorNimFile(e)
+    if f.len > 0 and f notin seen:
+      seen[f] = true
+      result.add (f, e.code.text)
+  let act = ide.activeEditor
+  let af = editorNimFile(act)
+  if af.len > 0 and af notin seen:
+    seen[af] = true
+    result.add (af, act.code.text)
+  let p = ide.project
+  if p == nil: return
+  var files: seq[string]
+  for u in p.units: files.add normalizedPath(absolutePath(p.nimPathOf(u)))
+  files.add normalizedPath(absolutePath(p.mainPath))
+  for f in files:
+    if f in seen: continue
+    seen[f] = true
+    try: result.add (f, readFile(f))
+    except IOError, OSError: discard
+
+proc showUsagesInMessages(ide: IdeForm, name: string, hits: seq[RefHit], sourceLabel: string) =
+  ## Lists the usages in Messages (a double click or F8 jumps to one).
+  let m = ide.messages
+  if ide.pnlMessages != nil: ide.showPanel(ide.pnlMessages)
+  m.clear()
+  m.showMessages()
+  m.addNote("Usages of '" & name & "' (" & sourceLabel & ")", icInfo)
+  m.bulk:
+    for h in hits: m.addMatch(h.file, h.line + 1, h.col + 1, h.lineText)
+  let summary = if hits.len > 0: $hits.len & " usages found"
+                else: "No usages found for '" & name & "'"
+  m.addNote(summary, if hits.len > 0: icSuccess else: icInfo)
+  if hits.len > 0: m.select 0
+  ide.say "Find Usages: " & summary
+
+proc hitsOfLocations(ide: IdeForm, locs: seq[LspLocation], name: string): seq[RefHit] =
+  ## The language server's references as hits (UTF-16 columns made byte columns).
+  var cache: LineCache
+  for loc in locs:
+    let file = normalizedPath(loc.file)
+    let lines = ide.linesOf(cache, file)
+    let text = if loc.line >= 0 and loc.line < lines.len: lines[loc.line] else: ""
+    let col = utf16ColToUtf8(text, loc.col)
+    result.add RefHit(file: file, line: loc.line, col: col, endCol: col + name.len, lineText: text)
+
+proc hitsOfSuggestions(ide: IdeForm, items: seq[SuggestItem], name: string): seq[RefHit] =
+  ## nimsuggest's usages as hits (1-based line, 0-based byte column).
+  var cache: LineCache
+  for it in items:
+    let file = normalizedPath(it.file)
+    let lines = ide.linesOf(cache, file)
+    let line0 = it.line - 1
+    let text = if line0 >= 0 and line0 < lines.len: lines[line0] else: ""
+    result.add RefHit(file: file, line: line0, col: it.col, endCol: it.col + name.len, lineText: text)
+
+proc findUsages*(ide: IdeForm): bool {.discardable.} =
+  ## Search > Find Usages (Shift+F7): lists every use of the identifier at the
+  ## caret in Messages. The language server answers (nimsuggest while it is not
+  ## ready); when neither can or has nothing, the identifier's occurrences in
+  ## the project's files are listed (a lexer-aware search, at once).
+  let ed = ide.activeCode
+  if ed == nil: return false
+  let c = ed.code
+  let pos = c.caretPos
+  let id = identAt(c.text, pos.line, pos.col)
+  if not id.ok:
+    ide.say "Place the caret on an identifier first"
+    return false
+  let name = id.name
+  let file = lspFileOf(ed)
+
+  proc local(label: string) =
+    ide.showUsagesInMessages(name, findProjectReferences(ide.collectProjectFiles(), name), label)
+
+  if lspReady() and file.len > 0:
+    ide.lspSyncEditorNow(ed)
+    lspRequestReferences(file, pos.line, utf8ColToUtf16(c.lineAt(pos.line), pos.col), true,
+      proc(locs: seq[LspLocation]) =
+        if locs.len > 0: ide.showUsagesInMessages(name, ide.hitsOfLocations(locs, name), "language server")
+        else: local("local"))
+    ide.say "Finding usages of '" & name & "'..."
+    return true
+  if ide.suggestFallback() and file.len > 0:
+    let asked = suggestUsages(ide.project.mainPath, file, pos.line + 1, pos.col, dirtyTextOf(ed),
+      proc(items: seq[SuggestItem]) =
+        if items.len > 0: ide.showUsagesInMessages(name, ide.hitsOfSuggestions(items, name), "nimsuggest")
+        else: local("local"),
+      ide.suggestOptions)
+    if asked:
+      ide.say "Finding usages of '" & name & "'..."
+      return true
+  local("local")
+  true
+
+proc applyRenamePlans*(ide: IdeForm, plans: seq[FileRenamePlan],
+                       oldName, newName: string): tuple[files, edits: int] =
+  ## Applies the rename edits: to the open editors as one undo step each, to
+  ## the closed files of the project on disk. Files outside the project and
+  ## read-only tabs are left alone.
+  var open = initTable[string, UnitEditor]()
+  for e in ide.editors:
+    if e.isExternal: continue
+    let f = editorNimFile(e)
+    if f.len > 0 and canonicalPath(f) notin open: open[canonicalPath(f)] = e
+  var failed = 0
+  var skipped = 0
+  for plan in plans:
+    if plan.edits.len == 0 or plan.file.len == 0: continue
+    let key = canonicalPath(plan.file)
+    let ed = open.getOrDefault(key, nil)
+    if ed != nil:
+      if ed.code.readOnly:
+        inc skipped
+        continue
+      var sorted = plan.edits
+      sorted.sort(proc(a, b: TextEditSpan): int =
+        result = cmp(b.line, a.line)
+        if result == 0: result = cmp(b.col, a.col)
+        if result == 0: result = cmp(b.endLine, a.endLine)
+        if result == 0: result = cmp(b.endCol, a.endCol))
+      let c = ed.code
+      var done = 0
+      var prevLine, prevCol = high(int)   # start of the edit applied last
+      c.beginUndoGroup()
+      try:
+        for e in sorted:
+          if e.line < 0 or e.endLine >= c.lineCount or e.col < 0 or e.endCol < 0: continue
+          if e.endLine < e.line or (e.endLine == e.line and e.endCol < e.col): continue
+          if e.endLine > prevLine or (e.endLine == prevLine and e.endCol > prevCol): continue   # duplicate or overlap
+          if oldName.len > 0 and e.line == e.endLine:
+            let ln = c.lineAt(e.line)
+            if e.endCol > ln.len or not sameIdent(ln[e.col ..< e.endCol], oldName): continue
+          c.replaceRange((e.line, e.col), (e.endLine, e.endCol), e.newText)
+          prevLine = e.line
+          prevCol = e.col
+          inc done
+      finally:
+        c.endUndoGroup()
+      if done > 0:
+        inc result.files
+        result.edits += done
+    elif ide.unitOfFile(plan.file).len > 0:
+      try:
+        let src = readFile(plan.file)
+        let srcLines = src.splitLines
+        var validEdits: seq[TextEditSpan]
+        for e in plan.edits:
+          if oldName.len > 0 and e.line == e.endLine:
+            if e.line < 0 or e.line >= srcLines.len: continue
+            let ln = srcLines[e.line]
+            if e.col < 0 or e.endCol > ln.len or e.endCol < e.col: continue
+            if not sameIdent(ln[e.col ..< e.endCol], oldName): continue
+          validEdits.add e
+        if validEdits.len > 0:
+          let updated = applyTextEdits(src, validEdits)
+          if updated != src:
+            writeFileAtomic(plan.file, updated)
+            inc result.files
+            result.edits += validEdits.len
+      except IOError, OSError:
+        inc failed
+    else:
+      inc skipped
+  ide.actionsDirty = true
+  ide.updateTabs()
+  var msg = "Renamed '" & oldName & "' to '" & newName & "' (" & $result.edits & " edits in " &
+            $result.files & " files)"
+  if skipped > 0: msg.add "; " & $skipped & " external/read-only files skipped"
+  if failed > 0: msg.add "; " & $failed & " files could not be written"
+  ide.say msg
+
+proc renameSymbol*(ide: IdeForm): bool {.discardable.} =
+  ## Edit > Rename Symbol (F2): asks for the new name of the identifier at the
+  ## caret and renames it in the project. The language server plans the edits;
+  ## without it (or when it finds nothing) the occurrences are renamed by
+  ## their scope (`planRenameFallback`).
+  let ed = ide.activeCode
+  if ed == nil or ed.isExternal or ed.code.readOnly: return false
+  let c = ed.code
+  let pos = c.caretPos
+  let id = identAt(c.text, pos.line, pos.col)
+  if not id.ok:
+    ide.say "Place the caret on an identifier to rename"
+    return false
+  let oldName = id.name
+  var newName = oldName
+  if ide.askRename == nil or not ide.askRename(oldName, newName): return false
+  newName = newName.strip
+  if newName == oldName: return false
+  if not isValidNimIdent(newName):
+    ide.fail "'" & newName & "' is not a valid Nim identifier"
+    return false
+  let activeFile = editorNimFile(ed)
+  if activeFile.len == 0:
+    ide.say "Cannot rename in this file"
+    return false
+  let version = c.model.version
+
+  proc runFallbackRename(): bool =
+    if ide.editors.find(ed) < 0 or c.model.version != version or ide.activeCode != ed:
+      ide.say "Rename cancelled: the text changed"
+      return false
+    if ed.isForm:
+      for (comp, _) in ed.componentTree:
+        if comp.name.len > 0 and sameIdent(comp.name, oldName):
+          ide.say "Rename form components in the Object Inspector"
+          return false
+    let activeKey = canonicalPath(activeFile)
+    var otherFiles: seq[(string, string)]
+    for (f, text) in ide.collectProjectFiles():
+      if cmpPaths(canonicalPath(f), activeKey) != 0: otherFiles.add (f, text)
+    let plan = planRenameFallback(activeFile, c.text, pos.line, pos.col, newName, otherFiles)
+    if not plan.ok:
+      ide.say plan.err
+      return false
+    discard ide.applyRenamePlans(plan.plans, oldName, newName)
+    true
+
+  let file = lspFileOf(ed)
+  if lspReady() and file.len > 0:
+    ide.lspSyncEditorNow(ed)
+    lspRequestRename(file, pos.line, utf8ColToUtf16(c.lineAt(pos.line), pos.col), newName,
+      proc(we: LspWorkspaceEdit) =
+        let err = lspLastRenameError()
+        if err.len > 0:
+          ide.say "Cannot rename '" & oldName & "': " & err
+          return
+        if ide.editors.find(ed) < 0 or c.model.version != version:
+          ide.say "Rename cancelled: the text changed"
+          return
+        if we.files.len == 0:
+          discard runFallbackRename()
+          return
+        var plans: seq[FileRenamePlan]
+        var cache: LineCache
+        for fe in we.files:
+          let f = normalizedPath(fe.file)
+          let lines = ide.linesOf(cache, f)
+          proc lineAt(i: int): string = (if i >= 0 and i < lines.len: lines[i] else: "")
+          var plan = FileRenamePlan(file: f)
+          for e in fe.edits:
+            plan.edits.add TextEditSpan(
+              line: e.line, col: utf16ColToUtf8(lineAt(e.line), e.col),
+              endLine: e.endLine, endCol: utf16ColToUtf8(lineAt(e.endLine), e.endCol),
+              newText: e.newText)
+          plans.add plan
+        discard ide.applyRenamePlans(plans, oldName, newName))
+    ide.say "Renaming '" & oldName & "'..."
+    return true
+  runFallbackRename()
 
 proc userTemplates(ide: IdeForm): seq[CodeTemplate] =
   mergeTemplates(ide.settings.codeTemplates.mapIt(
@@ -569,6 +872,10 @@ proc openQuickOpen*(ide: IdeForm, initialQuery = ""): bool {.discardable.} =
   var syms: seq[(string, FileSyms)]
   var loadedProject = false
   var acts: seq[QuickActionInfo]
+  let activeEd = ide.activeEditor
+  let activeFile = editorNimFile(activeEd)
+  var activeSyms: FileSyms      # the `#` query's declarations, taken when first needed
+  var activeSymsLoaded = false
   for id, act in ide.acts:
     if id in {aQuickOpen, aCommandPalette}: continue
     acts.add QuickActionInfo(
@@ -579,11 +886,16 @@ proc openQuickOpen*(ide: IdeForm, initialQuery = ""): bool {.discardable.} =
       enabled: act.enabled
     )
   let picked = ide.askQuickOpen(initialQuery, proc(q: string): seq[QuickOpenItem] =
-    if not loadedProject and ide.project != nil and parseQuickQuery(q).mode != qmActions:
+    let mode = parseQuickQuery(q).mode
+    if not loadedProject and ide.project != nil and mode notin {qmActions, qmFileSymbols}:
       loadedProject = true
       files = projectFiles(ide.project, fsFolder)
       syms = ide.projectUnitSyms()
-    queryQuickOpen(q, files, projectDir, syms, acts))
+    if mode == qmFileSymbols and not activeSymsLoaded:
+      activeSymsLoaded = true
+      if activeEd != nil and activeFile.len > 0: activeSyms = extractNimSyms(activeEd.code.text)
+    queryQuickOpen(q, files, projectDir, syms, acts,
+                   activeFile = activeFile, activeSyms = activeSyms))
   if not picked.ok: return false
   let item = picked.item
   case item.kind

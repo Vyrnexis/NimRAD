@@ -23,8 +23,18 @@ from sdl3 import Rect, getDisplayContentScale, getDisplayForRect,
 import ./[project, ideconfig, icons, actions, palette, uniteditor, projlock, osshell]
 from ./builder import shutdownBuilder
 from ./nimsuggest import stopSuggest
+from ./gitdiff import GitDiffReply, GitBranchReply, setGitPosters, deliverGitDiff,
+                      deliverGitBranch, shutdownGitDiff
 import ./[ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, quickopen, ideui]
 export ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, quickopen, ideui
+
+proc postGitDiffReply(r: sink GitDiffReply) {.nimcall, gcsafe.} =
+  runOnUi(r, deliverGitDiff)
+
+proc postGitBranchReply(r: sink GitBranchReply) {.nimcall, gcsafe.} =
+  runOnUi(r, deliverGitBranch)
+
+setGitPosters(postGitDiffReply, postGitBranchReply)
 
 proc rememberWindow*(ide: IdeForm) =
   ## Puts the window's position and size (and whether it is maximized) into the
@@ -129,6 +139,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   ide.askOrder = askOrderDefault
   ide.askFindInFiles = askFindInFilesDefault
   ide.askQuickOpen = askQuickOpenDefault
+  ide.askRename = askRenameDefault
   ide.askEditorOptions = askEditorOptionsDefault
   ide.pickFile = pickFileDefault(ide)
   Application.theme = if ide.isDark: themeDark() else: themeLight()
@@ -156,7 +167,8 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   discard ide.status.addPanel("", 190)
   discard ide.status.addPanel("", 96, taCenter)
   discard ide.status.addPanel("", 80, taCenter)
-  discard ide.status.addPanel("", 100)
+  discard ide.status.addPanel("", 420)
+  discard ide.status.addPanel("", 120, taCenter)
   ide.status.sizeGrip = true
 
   ide.buildDocking()
@@ -210,12 +222,14 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
       canClose = false                   # a failed save counts as Cancel
       return
     ide.programReset()
+    shutdownGitDiff()                    # stop git worker before proctree's escalator
     stopSuggest()                        # before the builder stops proctree's escalator
     shutdownBuilder()
     resetAutoComplete()
     ide.stopProjectLsp()
     ide.rememberOpenUnits()
     ide.rememberWindow()
+    if ide.focusMode: ide.toggleMaximizeEditor()   # never persist Focus Mode's hidden panels
     ide.saveLayout()
     ide.projectLock.release()
   ide.onClose = proc(sender: Form, action: var CloseAction) =

@@ -480,20 +480,25 @@ proc askFindInFilesDefault*(o: var FindOptions): bool =
 
 proc askQuickOpenDefault*(initialQuery: string,
                           search: proc(q: string): seq[QuickOpenItem]): tuple[ok: bool, item: QuickOpenItem] =
-  ## Quick Open (`Ctrl+P`) and Command Palette (`Shift+Ctrl+P`) modal dialog.
+  ## Quick Open (`Ctrl+P`), File Symbols (`Shift+Ctrl+O`), and Command Palette (`Shift+Ctrl+P`).
   let d = newForm(nil, 560, 380)
-  d.caption = if initialQuery.startsWith(">"): "Command Palette" else: "Quick Open"
+  proc captionFor(q: string): string =
+    let s = q.strip
+    if s.startsWith(">"): "Command Palette"
+    elif s.startsWith("#"): "Go to Symbol in File"
+    else: "Quick Open"
+  d.caption = captionFor(initialQuery)
   d.borderStyle = bsSingle
   d.position = poScreenCenter
   let filter = newEdit(d, initialQuery, 12, 12, 536, 28)
-  filter.placeholder = "Type a file name, file:line, @symbol, or >command..."
+  filter.placeholder = "Type a file name, file:line, @symbol, #file-symbol, or >command..."
   filter.autoSelect = false
   filter.caretPos = initialQuery.len
   let lb = newListBox(d, 12, 48, 536, 320)
   var items: seq[QuickOpenItem]
 
   proc refilter() =
-    d.caption = if filter.text.strip.startsWith(">"): "Command Palette" else: "Quick Open"
+    d.caption = captionFor(filter.text)
     items = if search != nil: search(filter.text) else: @[]
     var rows = newSeqOfCap[string](items.len)
     for it in items: rows.add formatQuickRow(it)
@@ -541,3 +546,20 @@ proc askQuickOpenDefault*(initialQuery: string,
   withModal(d):
     if dlgResult == mrOk and lb.itemIndex in 0 ..< items.len:
       result = (true, items[lb.itemIndex])
+
+proc askRenameDefault*(oldName: string, newName: var string): bool =
+  ## Rename Symbol (`F2`) modal dialog.
+  let d = newForm(nil, 420, 148)
+  d.caption = "Rename Symbol"
+  d.borderStyle = bsSingle
+  d.position = poScreenCenter
+  newLabel(d, "New name for '" & oldName & "':", 16, 16, 388)
+  let edit = newEdit(d, newName, 16, 44, 388, 28)
+  addOkCancel(d, 228, 96)
+  d.onShow = proc(s: Control) =
+    d.activeControl = edit
+    edit.selectAll()
+  withModal(d):
+    if dlgResult == mrOk:
+      newName = edit.text.strip
+      result = newName.len > 0

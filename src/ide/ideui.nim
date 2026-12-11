@@ -7,7 +7,7 @@ import nimvcl/dsl/[props, props_std]
 import ./[bookmarks, project, messages, ideconfig, icons, actions, palette,
           projecttree, messagespanel, todopanel, codeexplorer, uniteditor, quickfix,
           ideform, ideeditors, designcmds, projectcommands, buildcontroller,
-          quickfixes, findcmds, codecmds, outlinecmds, lspcmds]
+          quickfixes, findcmds, codecmds, outlinecmds, lspcmds, navhistory]
 
 proc setDark*(ide: IdeForm, dark: bool) =
   ide.settings.theme = if dark: "dark" else: "light"
@@ -169,8 +169,13 @@ proc connectActions*(ide: IdeForm) =
   on aFindNext: ide.findNext()
   on aFindInFiles: ide.findInFilesCommand()
   on aQuickOpen: discard ide.openQuickOpen()
+  on aFileSymbols: discard ide.openQuickOpen("#")
   on aGotoLine: ide.gotoLineDialog()
   on aGotoDef: ide.gotoDefinition()
+  on aFindUsages: ide.findUsages()
+  on aRenameSymbol: ide.renameSymbol()
+  on aNavBack: ide.navigateBack()
+  on aNavForward: ide.navigateForward()
   on aViewProjectMgr: ide.toggleDockPanel(ide.pnlProject)
   on aViewInspector: ide.toggleDockPanel(ide.pnlInspector)
   on aViewTree: ide.toggleDockPanel(ide.pnlTree)
@@ -178,6 +183,7 @@ proc connectActions*(ide: IdeForm) =
   on aViewTodo: ide.toggleTodo()
   on aViewExplorer: ide.toggleExplorer()
   on aViewPalette: ide.toggleDockPanel(ide.pnlPalette)
+  on aMaximizeEditor: ide.toggleMaximizeEditor()
   on aToggleView: ide.toggleView()
   on aTheme:
     ide.setDark(not ide.isDark)
@@ -264,6 +270,7 @@ proc buildMenu*(ide: IdeForm) =
   edit.addSeparator()
   for id in [aCodeComplete, aCodeTemplate, aParamHints]: edit.addAct a[id]
   edit.addAct a[aFormatUnit]
+  edit.addAct a[aRenameSymbol]
   edit.addSeparator()
   edit.addAct a[aRevertProp]
   edit.addAct a[aRevertComponent]
@@ -273,8 +280,14 @@ proc buildMenu*(ide: IdeForm) =
   for id in [aFind, aReplace, aFindNext, aFindInFiles]: search.addAct a[id]
   search.addSeparator()
   search.addAct a[aQuickOpen]
+  search.addAct a[aFileSymbols]
   search.addAct a[aGotoLine]
   search.addAct a[aGotoDef]
+  search.addAct a[aFindUsages]
+  search.addSeparator()
+  search.addAct a[aNavBack]
+  search.addAct a[aNavForward]
+  search.addSeparator()
   search.addAct a[aFindUnit]
   search.addAct a[aQuickFix]
   search.addSeparator()
@@ -285,6 +298,7 @@ proc buildMenu*(ide: IdeForm) =
     gotos.addAct a[ActId(ord(aGotoBookmark0) + i)]
   let view = m.addItem("&View")
   for id in [aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewExplorer, aViewPalette]: view.addAct a[id]
+  view.addAct a[aMaximizeEditor]
   view.addSeparator()
   view.addAct a[aToggleView]
   view.addSeparator()
@@ -418,6 +432,14 @@ proc buildDocking*(ide: IdeForm) =
     allow = false                  # the IDE closes the unit (asking to save first)
     if i >= 0 and i < ide.editors.len: discard ide.closeEditor(ide.editors[i])
   ide.pages.onChange = proc(sender: Control) =
+    if ide.bound != nil and ide.bound != ide.activeEditor:
+      # record the editor we just left for Navigate Back (Alt+Left)
+      let prev = ide.bound
+      if not ide.navSuppress and not (prev.isForm and prev.designerVisible):
+        let f = ide.editorFilePath(prev)
+        if f.len > 0:
+          let p = prev.code.caretPos
+          ide.navHistory.record(NavLocation(file: f, line: p.line, col: p.col))
     ide.bindActive()
     ide.sync()
   ide.projectTree = newProjectTree(nil, ide.ideIcons)

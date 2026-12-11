@@ -4,11 +4,11 @@
 
 import nimvcl
 import nimvcl/controls/inspector
-import std/[os, strutils, algorithm, times]
+import std/[os, strutils, algorithm, times, tables]
 import nimvcl/dsl/[props, props_std]
 import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
           projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker,
-          lspcmds, osshell, formatter]
+          lspcmds, osshell, formatter, navhistory, colorswatch, occurrences, gitdiff]
 from ./lspclient import lspReady
 
 
@@ -211,6 +211,59 @@ proc findNext*(ide: IdeForm) =
   let c = ide.codeOfActive
   if c != nil: discard c.findNext()
 
+proc editorFilePath*(ide: IdeForm, ed: UnitEditor): string =
+  ## The `.nim` file of an editor ("" when it has none).
+  if ed == nil: return ""
+  if ed.isExternal: return ed.externalPath
+  if ide.project == nil: return ""
+  if ide.isMainEditor(ed): return ide.project.mainPath
+  let i = ide.project.findUnit(ed.unitName)
+  if i >= 0: ide.project.nimPathOf(ide.project.units[i]) else: ""
+
+# navigate back / forward -------------------------------------------------
+
+proc jumpTo*(ide: IdeForm, file: string, line, col: int): bool   # forward, see "jumping"
+
+proc currentNavLoc(ide: IdeForm): NavLocation =
+  ## The caret of the active code view (0-based); an empty location (no file)
+  ## when no code view is active.
+  let ed = ide.activeEditor
+  if ed == nil or (ed.isForm and ed.designerVisible): return
+  let p = ed.code.caretPos
+  NavLocation(file: ide.editorFilePath(ed), line: p.line, col: p.col)
+
+proc recordNav*(ide: IdeForm) =
+  ## Remembers the caret of the active code view as a place to go back to.
+  if ide.navSuppress: return
+  let loc = ide.currentNavLoc
+  if loc.file.len == 0: return
+  ide.navHistory.record(loc)
+  ide.actionsDirty = true
+
+proc applyNavLoc(ide: IdeForm, loc: NavLocation): bool =
+  let was = ide.navSuppress
+  ide.navSuppress = true
+  try:
+    result = ide.jumpTo(loc.file, loc.line + 1, loc.col + 1)
+  finally:
+    ide.navSuppress = was
+
+proc navigateBack*(ide: IdeForm): bool {.discardable.} =
+  ## Alt+Left: the previous caret location.
+  let r = ide.navHistory.back(ide.currentNavLoc())
+  if not r.ok:
+    ide.actionsDirty = true
+    return false
+  result = ide.applyNavLoc(r.loc)
+  ide.actionsDirty = true
+
+proc navigateForward*(ide: IdeForm): bool {.discardable.} =
+  ## Alt+Right: the caret location navigated back from.
+  let r = ide.navHistory.forward()
+  if not r.ok: return false
+  result = ide.applyNavLoc(r.loc)
+  ide.actionsDirty = true
+
 proc gotoLineDialog*(ide: IdeForm) =
   let c = ide.codeOfActive
   if c == nil: return
@@ -219,7 +272,9 @@ proc gotoLineDialog*(ide: IdeForm) =
   if ok:
     try:
       let n = parseInt(v.strip)
+      ide.recordNav()
       c.gotoLine(max(n - 1, 0))
+      ide.recordNav()
     except ValueError:
       ide.say "Not a line number: " & v
 
@@ -244,10 +299,12 @@ proc gotoBookmark*(ide: IdeForm, slot: int): bool {.discardable.} =
   for i, o in ide.editors:
     let l = o.bookmarks.lineOf(slot)
     if l < 0: continue
+    ide.recordNav()
     ide.pages.activePage = ide.sheets[i]
     o.showCode()
     o.code.gotoLine(l)
     ide.activeControl = o.code
+    ide.recordNav()
     ide.say "Bookmark " & $slot
     return true
   ide.say "Bookmark " & $slot & " is not set"
@@ -260,7 +317,30 @@ proc toggleDockPanel*(ide: IdeForm, p: DockPanel) =
 proc showPanel*(ide: IdeForm, p: DockPanel) =
   if p.state == dpHidden: p.show() else: p.activate()
 
+proc toggleMaximizeEditor*(ide: IdeForm) =
+  ## Shift+Ctrl+F12: hides every docked panel (Focus Mode); again restores the
+  ## ones that were hidden by it.
+  let panels = [ide.pnlProject, ide.pnlPalette, ide.pnlInspector, ide.pnlTree,
+                ide.pnlMessages, ide.pnlTodo, ide.pnlExplorer]
+  if not ide.focusMode:
+    ide.focusSavedPanels.setLen(0)
+    for p in panels:
+      if p != nil and p.state != dpHidden:
+        ide.focusSavedPanels.add p
+        p.hide()
+    ide.focusMode = true
+    ide.say "Focus mode on (Shift+Ctrl+F12 to restore panels)"
+  else:
+    for p in ide.focusSavedPanels:
+      if p != nil and p.state == dpHidden: p.show()
+    ide.focusSavedPanels.setLen(0)
+    ide.focusMode = false
+    ide.say "Focus mode off"
+  ide.actionsDirty = true
+
 proc resetLayout*(ide: IdeForm) =
+  ide.focusMode = false
+  ide.focusSavedPanels.setLen(0)
   discard ide.site.loadLayoutEx(ide.defaultLayout)
   for p in ide.site.panels:
     if p.state == dpHidden and p notin [ide.pnlTodo, ide.pnlExplorer]: p.show()   # these stay closed until asked for
@@ -269,6 +349,91 @@ proc saveLayout*(ide: IdeForm) =
   ## Stores the docking layout in the settings (and writes them).
   ide.settings.layout = ide.site.saveLayout()
   ide.saveSettings()
+
+# editor decorations ----------------------------------------------------
+
+const OccurrencesLayer* = "occurrences"
+
+proc refreshOccurrences*(ide: IdeForm, ed: UnitEditor) =
+  ## Highlights the other occurrences of the identifier under the caret
+  ## (decoration layer `occurrences`); nothing while text is selected.
+  if ed == nil or (ed.isForm and ed.designerVisible): return
+  let code = ed.code
+  if code.hasSelection or code.lineCount > 20_000:
+    code.clearDecorations(OccurrencesLayer)
+    ide.occEd = nil                 # the layer is empty now: recompute next time
+    return
+  let p = code.caretPos
+  let ver = code.model.version
+  if ide.occEd == ed and ide.occLine == p.line and ide.occCol == p.col and
+     ide.occVersion == ver:
+    return
+  ide.occEd = ed
+  ide.occLine = p.line
+  ide.occCol = p.col
+  ide.occVersion = ver
+  let spans = findOccurrences(code.text, p.line, p.col)
+  if spans.len < 2:
+    code.clearDecorations(OccurrencesLayer)
+    return
+  let col = currentTheme().accent.withAlpha(if ide.isDark: 55 else: 42)
+  var items: seq[Decoration]
+  for s in spans:
+    items.add Decoration(startPos: (s.line, s.col), endPos: (s.line, s.endCol),
+                         kind: dkBackground, color: col)
+  code.setDecorations(OccurrencesLayer, items)
+
+proc refreshColorSwatches*(ide: IdeForm, ed: UnitEditor) =
+  ## `hex"#rrggbb"` literals get a color swatch in the marker column.
+  if ed == nil: return
+  var m: Table[int, Color]
+  for line, rgb in lineColorMap(ed.code.text):
+    m[line] = rgba(rgb.r.int, rgb.g.int, rgb.b.int, 255)
+  let known = ed in ide.colorSwatches
+  if known and ide.colorSwatches[ed] == m: return
+  if not known and m.len == 0: return
+  ide.colorSwatches[ed] = m
+  ed.code.clearMarkers(MarkerKind.mkUser1)
+  for line in m.keys: ed.code.addMarker(line, MarkerKind.mkUser1)
+
+proc applyGitDiffs*(ide: IdeForm, ed: UnitEditor, diffs: Table[int, GitLineKind]) =
+  ide.gitDiffs[ed] = diffs
+  ed.code.clearMarkers(MarkerKind.mkUser2)
+  for line in diffs.keys:
+    if line in 0 ..< ed.code.lineCount:
+      ed.code.addMarker(line, MarkerKind.mkUser2)
+
+proc refreshGitDiff*(ide: IdeForm, ed: UnitEditor) =
+  ## Asks git (in the background) for the changed lines of the unit's file.
+  if ed == nil: return
+  let file = ide.editorFilePath(ed)
+  if file.len == 0 or not fileExists(file): return
+  requestGitDiff(file, proc(f: string, inRepo: bool, diffs: Table[int, GitLineKind]) =
+    if ide.editors.find(ed) < 0: return          # closed meanwhile
+    if inRepo:
+      ide.applyGitDiffs(ed, diffs)
+    else:
+      ed.code.clearMarkers(MarkerKind.mkUser2)
+      ide.gitDiffs.del(ed))
+
+proc refreshGitBranch*(ide: IdeForm) =
+  ## The branch of the project's repository in the status bar.
+  if ide.project == nil:
+    ide.gitBranch = ""
+    ide.setPart(spGit, "")
+    return
+  requestGitBranch(ide.project.dir, proc(dir: string, inRepo: bool, branch: string) =
+    if ide.project == nil or cmpPaths(ide.project.dir, dir) != 0: return
+    ide.gitBranch = if inRepo: branch else: ""
+    ide.setPart(spGit, if inRepo and branch.len > 0: "git: " & branch else: ""))
+
+proc clearGitState*(ide: IdeForm) =
+  resetGitDiff()
+  ide.gitBranch = ""
+  ide.setPart(spGit, "")
+  ide.gitDiffs.clear()
+  for ed in ide.editors:
+    ed.code.clearMarkers(MarkerKind.mkUser2)
 
 # selection -------------------------------------------------------------
 
@@ -303,6 +468,7 @@ proc bindActive*(ide: IdeForm) =
   ide.actionsDirty = true
   ide.refreshTree()
   if ed != nil and not ed.isExternal: ide.projectTree.selectUnit(ed.unitName)
+  if ed != nil: ide.refreshOccurrences(ed)
 
 # actions state ---------------------------------------------------------
 
@@ -388,6 +554,13 @@ proc refreshActions*(ide: IdeForm) =
   a[aRevertProp].enabled = designer and ide.canRevertProperty      # the Inspector's selected row differs
   a[aRevertComponent].enabled = designer and ide.canRevertComponent
   for id in [aFind, aReplace, aFindNext, aGotoLine]: a[id].enabled = ed != nil
+  a[aNavBack].enabled = ide.navHistory.canBack
+  a[aNavForward].enabled = ide.navHistory.canForward
+  a[aFileSymbols].enabled = ed != nil and not designer
+  a[aFindUsages].enabled = ed != nil and not designer
+  a[aRenameSymbol].enabled = writable and not designer
+  a[aMaximizeEditor].checked = ide.focusMode
+  a[aMaximizeEditor].enabled = true
   for id in [aParamHints, aGotoDef]: a[id].enabled = ed != nil and not designer
   for id in [aCodeComplete, aCodeTemplate]: a[id].enabled = writable and not designer
   a[aFindUnit].enabled = writable
@@ -514,6 +687,7 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
     (true, nfm, o.code.text)
   ed.code.onCaretMove = proc(s: Control, line, col: int) =
     ide.updateStatus()
+    ide.refreshOccurrences(ed)
     ide.lspShowLineDiag(ed)
     if tipOpen() and (line >= ed.code.lineCount or callAt(ed.code.lineAt(line), col).name != tipKey()):
       hideTip()                  # the caret left the call the parameter hint is about
@@ -521,7 +695,37 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
     ide.lspHover(ed, pos, area)
   ed.code.onHoverEnd = proc(e: CodeEdit) = ide.lspHoverEnd(ed)
   ed.code.onChange = proc(s: Control) =
+    ide.refreshColorSwatches(ed)
+    ide.refreshOccurrences(ed)
     if ide.onCodeEdit != nil: ide.onCodeEdit(ed)
+  ed.code.markerPainter = proc(c: Canvas, r: RectF, kind: MarkerKind): bool =
+    if kind notin {MarkerKind.mkUser1, MarkerKind.mkUser2}: return false
+    let line = ed.code.posAtPoint(r.x, r.y + r.h * 0.5'f32).line
+    if kind == MarkerKind.mkUser1:
+      # Never obscure bookmarks, build errors, or live LSP diagnostics on the same line
+      if ed.code.hasMarker(line, MarkerKind.mkBookmark) or
+         ed.code.hasMarker(line, MarkerKind.mkError) or
+         ed.code.hasMarker(line, MarkerKind.mkUser0):
+        return true
+      let sw = ide.colorSwatches.getOrDefault(ed)
+      if line notin sw: return true
+      let s = clamp(min(r.w, r.h) - 6'f32, 6'f32, 12'f32)
+      let box = rectF(r.x + (r.w - s) * 0.5'f32 + 1.5'f32, r.y + (r.h - s) * 0.5'f32, s, s)
+      c.fillRect(box, sw[line])
+      c.frameRect(box, currentTheme().border, 1)
+      return true
+    let gd = ide.gitDiffs.getOrDefault(ed)
+    if line notin gd: return true
+    case gd[line]
+    of glAdded:
+      c.fillRect(rectF(r.x + 1'f32, r.y + 1'f32, 3'f32, max(r.h - 2'f32, 2'f32)), hex"#22c55e")
+    of glModified:
+      c.fillRect(rectF(r.x + 1'f32, r.y + 1'f32, 3'f32, max(r.h - 2'f32, 2'f32)), hex"#3b82f6")
+    of glDeleted:
+      let y = r.y + r.h
+      c.fillPolygon([pointF(r.x + 1'f32, y - 7'f32), pointF(r.x + 7'f32, y),
+                     pointF(r.x + 1'f32, y)], hex"#ef4444")
+    true
 
 proc attachEditor(ide: IdeForm, ed: UnitEditor, sheet: TabSheet) =
   ed.view.align = alClient
@@ -530,6 +734,8 @@ proc attachEditor(ide: IdeForm, ed: UnitEditor, sheet: TabSheet) =
   ide.hookEditor ed
   ide.applyEditorOptions ed
   ide.lspOpenEditor ed
+  ide.refreshColorSwatches ed
+  ide.refreshGitDiff ed
   ide.pages.activePage = sheet
   ide.bindActive()
 
@@ -538,9 +744,11 @@ proc openUnit*(ide: IdeForm, unitName: string): UnitEditor =
   if ide.project == nil: return nil
   let i = ide.editorIndex(unitName)
   if i >= 0:
+    ide.recordNav()
     ide.pages.activePageIndex = i
     ide.bindActive()
     return ide.editors[i]
+  ide.recordNav()
   let isMain = unitName == ide.project.name and ide.project.findUnit(unitName) < 0
   if ide.project.findUnit(unitName) < 0 and not isMain: return nil
   let sheet = newTabSheet(ide.pages, unitName)
@@ -681,6 +889,7 @@ proc saveEditor*(ide: IdeForm, ed: UnitEditor, prune = true) =
   let kids = if ed.isForm and ed.designModified: ide.openDescendants(ed.unitName) else: @[]
   ed.save(prune = false)
   ide.todoDirty = true
+  ide.refreshGitDiff ed
   ide.lspNotifySaved ed
   if wasModified and ide.settings.checkOnSave and not lspReady() and not ide.busy:
     ide.checkOnSavePending = true      # `runCheckOnSave` at the next idle
@@ -712,6 +921,9 @@ proc checkDiskChanges*(ide: IdeForm, force = false): int =
       inc result
       if r.nfm:
         for (k, pending) in kids: k.rebaseOnAncestor(pending)
+      if r.nim:
+        ide.refreshColorSwatches ed
+        ide.refreshGitDiff ed
       if ed.isExternal:
         ide.lspSyncEditorNow ed
       else:
@@ -782,6 +994,9 @@ proc closeEditor*(ide: IdeForm, ed: UnitEditor, promptSave = true): bool =
   let keep = if ide.activeIndex == i: nil else: ide.activeEditor  # a background tab stays active
   let sheet = ide.sheets[i]
   ide.lspCloseEditor ed
+  if ide.occEd == ed: ide.occEd = nil
+  ide.colorSwatches.del ed
+  ide.gitDiffs.del ed
   ide.editors.delete i
   ide.sheets.delete i
   ed.dispose()
@@ -846,7 +1061,7 @@ proc refreshProject*(ide: IdeForm) =
 
 # jumping ---------------------------------------------------------------
 
-proc jumpTo*(ide: IdeForm, file: string, line, col: int): bool =
+proc jumpToImpl(ide: IdeForm, file: string, line, col: int): bool =
   ## Opens the unit of `file` in its code view with the caret at `line`,
   ## `col` (1-based, as the compiler prints them). A `.nim` file outside the
   ## project opens as a read-only tab (`openExternalFile`).
@@ -878,6 +1093,11 @@ proc jumpTo*(ide: IdeForm, file: string, line, col: int): bool =
   ide.activeControl = ed.code
   true
 
+proc jumpTo*(ide: IdeForm, file: string, line, col: int): bool =
+  ide.recordNav()
+  result = ide.jumpToImpl(file, line, col)
+  if result: ide.recordNav()
+
 # messages --------------------------------------------------------------
 
 proc setShowHints*(ide: IdeForm, on: bool) =
@@ -896,14 +1116,6 @@ proc nextMessage*(ide: IdeForm): bool =
   if not result: ide.say "No more messages"
 
 # file manager ----------------------------------------------------------
-
-proc editorFilePath(ide: IdeForm, ed: UnitEditor): string =
-  if ed == nil: return ""
-  if ed.isExternal: return ed.externalPath
-  if ide.project == nil: return ""
-  if ide.isMainEditor(ed): return ide.project.mainPath
-  let i = ide.project.findUnit(ed.unitName)
-  if i >= 0: ide.project.nimPathOf(ide.project.units[i]) else: ""
 
 proc revealFile*(ide: IdeForm, path: string): bool {.discardable.} =
   ## Opens the OS file manager on `path` through the `revealPath` hook.

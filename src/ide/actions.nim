@@ -12,8 +12,8 @@ type
   ActId* = enum
     aNewApp, aNewForm, aNewInheritedForm, aOpenProject, aSave, aSaveAs, aSaveProjectAs, aSaveAll, aRevealFile, aClose, aExit,
     aUndo, aRedo, aCut, aCopy, aPaste, aDelete, aSelectAll, aCodeComplete, aCodeTemplate, aParamHints, aFormatUnit, aRevertProp, aRevertComponent, aAlignDlg, aSizeDlg, aTabOrder,
-    aFind, aReplace, aFindNext, aFindInFiles, aQuickOpen, aGotoLine, aGotoDef, aFindUnit, aQuickFix,
-    aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewExplorer, aViewPalette, aToggleView, aTheme,
+    aFind, aReplace, aFindNext, aFindInFiles, aQuickOpen, aFileSymbols, aGotoLine, aGotoDef, aFindUsages, aRenameSymbol, aNavBack, aNavForward, aFindUnit, aQuickFix,
+    aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewExplorer, aViewPalette, aMaximizeEditor, aToggleView, aTheme,
     aViewUnits, aViewForms,
     aAddToProject, aAddFont, aRemoveFont, aRemoveFromProject, aDeleteUnit, aViewSource, aProjectOptions,
     aCompile, aBuild, aSyntaxCheck, aRun, aReset, aRunParameters, aShowHints, aNextMessage,
@@ -61,9 +61,14 @@ const defs: array[ActId, ActDef] = [
   (aReplace, "&Replace...", "Find and replace text", "Ctrl+H", -1),
   (aFindNext, "Find &Next", "Find the next match", "F3", -1),
   (aFindInFiles, "Find in &Files...", "Search the units of the project or its folder for text; the lines found are listed in Messages", "Shift+Ctrl+F", icFindFiles),
-  (aQuickOpen, "&Quick Open...", "Jump to a project file, file:line, @symbol, or >command", "Ctrl+P", -1),
+  (aQuickOpen, "&Quick Open...", "Jump to a project file, file:line, @symbol, #file-symbol, or >command", "Ctrl+P", -1),
+  (aFileSymbols, "Go to &Symbol in File...", "Jump to a symbol in the active file", "Shift+Ctrl+O", -1),
   (aGotoLine, "&Go to Line Number...", "Jump to a line", "Alt+G", -1),
   (aGotoDef, "Go to &Definition", "Jump to where the identifier at the caret is declared (language server)", "Ctrl+Alt+G", -1),
+  (aFindUsages, "Find &Usages", "Find all references to the identifier at the caret across the project", "Shift+F7", -1),
+  (aRenameSymbol, "&Rename Symbol...", "Rename the identifier at the caret across the project", "F2", -1),
+  (aNavBack, "Navigate &Back", "Go back to the previous cursor location", "Alt+Left", -1),
+  (aNavForward, "Navigate &Forward", "Go forward to the next cursor location", "Alt+Right", -1),
   (aFindUnit, "Find &Unit...", "Add the import of the nimvcl module that declares the identifier at the caret", "Shift+Ctrl+A", -1),
   (aQuickFix, "&Quick Fix", "Apply the fix of the selected compiler message (add a missing import, correct a name)", "Ctrl+.", -1),
   (aViewProjectMgr, "&Project Manager", "Show or hide the Project Manager", "Ctrl+Alt+P", icProjectMgr),
@@ -73,6 +78,7 @@ const defs: array[ActId, ActDef] = [
   (aViewTodo, "&To-Do List", "Show or hide the To-Do List: the TODO, FIXME and NOTE comments of the project's units", "", icHint),
   (aViewExplorer, "Code E&xplorer", "Show or hide the Code Explorer: the types, procs, constants, variables and imports of the current unit", "", icUnit),
   (aViewPalette, "Tool &Palette", "Show or hide the Tool Palette: the components to place on a form", "", icPalette),
+  (aMaximizeEditor, "Ma&ximize Editor", "Hide or restore all docked panels to maximize the editor", "Shift+Ctrl+F12", -1),
   (aToggleView, "Toggle &Form/Unit", "Switch between the form and its code", "F12", icToggle),
   (aTheme, "&Dark Theme", "Switch between the light and dark theme", "", icTheme),
   (aViewUnits, "&Units...", "Open a unit of the project", "Ctrl+F12", icUnit),
@@ -138,6 +144,7 @@ proc newIdeActions*(owner: Form, icons: ImageList): IdeActions =
     a.hint = d.hint
     a.imageIndex = d.icon
     if d.id == aNextMessage: a.secondaryShortcuts = @[shortcut("Ctrl+Alt+Down")]
+    elif d.id == aFindUsages: a.secondaryShortcuts = @[shortcut("Alt+F7")]
     result.acts[d.id] = a
 
 iterator pairs*(a: IdeActions): (ActId, Action) =
