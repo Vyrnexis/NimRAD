@@ -608,6 +608,11 @@ proc buildDocking*(ide: IdeForm) =
   ide.terminal.workDir = proc(): string =
     if ide.project != nil: ide.project.dir else: getCurrentDir()
   ide.terminal.setFont(ide.editorFont)
+  ide.terminal.showHistory(ide.settings.terminalHistory)
+  ide.terminal.setHistoryProject("")
+  ide.terminal.onHistoryToggle = proc(shown: bool) =
+    ide.settings.terminalHistory = shown
+    ide.saveSettings()
 
   ide.explorer = newCodeExplorer(nil, ide.ideIcons)
   ide.explorer.onJump = proc(line: int) = ide.explorerJump(line)

@@ -57,6 +57,7 @@ suite "2. Integrated Terminal Panel":
     ide.refreshActions()
     check ide.pnlTerminal.state != dpHidden
     check ide.acts[aViewTerminal].checked
+    ide.terminal.historyDir = getTempDir() / "nimrad_p3_hist"
     check ide.terminal.runCommand("echo phase3_ok")
     let deadline = getMonoTime() + initDuration(seconds = 5)
     while ide.terminal.isRunning and getMonoTime() < deadline:

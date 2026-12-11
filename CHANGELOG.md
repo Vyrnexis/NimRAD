@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Terminal command history list:** the Terminal panel has a **History** button that shows or hides a list of recent commands (newest first, remembered in the settings). Click a row to put it into the input line, double-click or `Enter` to run it, `Delete` or the right-click menu (Run / Copy / Remove / Clear History) to forget it. Running a command again moves it to the top instead of duplicating it, up to 100 are kept, and the history is saved per project under `<config>/nimrad/history/` (never in the project folder).
+
 ## 0.7.1 - 2026-12-11
 
 Requires nimvcl 0.6.5 (`>= 0.6.5`).

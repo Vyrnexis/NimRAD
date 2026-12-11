@@ -686,6 +686,8 @@ close the project. The same commands are in **Search > Toggle Bookmarks** and
 | `Ctrl+/` | Toggle line comment |
 
 > **Tip:** Open **Help > Keyboard Shortcuts...** (or `Shift+Ctrl+P` → `Keyboard Shortcuts`) for a live-searchable list of all shortcuts. Every major panel — Code Editor, Editor Tabs, Form Designer, Object TreeView, Project Manager, Messages, Output, Terminal, To-Do List, and Code Explorer — also has a right-click context menu, and clicking `Ln:Col` in the status bar opens **Go to Line**.
+>
+> **Terminal history:** the **History** button of the Terminal shows a list of recent commands (newest first, kept per project outside the project folder). Click one to edit it in the input line, double-click or press `Enter` to run it, `Delete` or right-click to remove it.
 | `Ctrl+.` | Quick Fix of a compiler message (add a missing import, correct a name) |
 | `Shift+Ctrl+A` | Find Unit: add the import of the identifier at the caret |
 | `F12` | Toggle Form / Unit |

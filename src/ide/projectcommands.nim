@@ -4,7 +4,7 @@
 
 import nimvcl
 import std/[os, strutils, sequtils]
-import ./[cmdargs, project, ideconfig, messagespanel, uniteditor, mainfile,
+import ./[cmdargs, terminalpanel, project, ideconfig, messagespanel, uniteditor, mainfile,
           ideform, ideeditors, lspcmds, codecmds, projlock, nimsuggest, osshell, navhistory, recentfiles]
 
 proc lockDir(ide: IdeForm): string =
@@ -66,6 +66,7 @@ proc closeProject*(ide: IdeForm): bool =
     ide.project.unregisterFonts()
   ide.projectLock.release()
   ide.project = nil
+  if ide.terminal != nil: ide.terminal.setHistoryProject("")
   ide.messages.clear()
   ide.refreshProject()
   true
@@ -92,6 +93,7 @@ proc rebuildRecentMenu*(ide: IdeForm) =
                            openHandler(ide, path))
 
 proc activateProject(ide: IdeForm) =
+  if ide.terminal != nil: ide.terminal.setHistoryProject(ide.project.dir)
   ide.startProjectLsp()          # the units opened below are sent to it
   ide.messages.clear()
   ide.refreshProject()

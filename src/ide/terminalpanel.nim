@@ -7,6 +7,17 @@
 ## at a time. `Up` / `Down` in `cmdEdit` walk through the last `MaxHistory`
 ## commands, `Enter` runs the line.
 ##
+## History: a command that is run again moves to the newest place (no
+## duplicates). A list on the right (`historyList`, newest first; the History
+## button shows or hides it) offers the commands: a click puts one into
+## `cmdEdit` to edit, a double click or `Enter` runs it, `Delete` and the
+## right-click menu (Run / Copy / Remove / Clear History) forget them. The
+## history is kept per project in `<historyDir>/<sha1 of the project folder>.txt`
+## (one command per line, oldest first; `historyDir` defaults to
+## `<configDir>/nimrad/history`, never the project folder) and is loaded by
+## `setHistoryProject`. Commands that contain a line break are not saved.
+## File errors are ignored: the history is a convenience.
+##
 ## The child is started on the UI thread; a reader thread streams its output
 ## back through nimvcl's `runOnUi`. `runOnUi` handlers cannot capture, so the
 ## panel is found through a module table (`gPanels`, UI thread only) by id, and
@@ -15,12 +26,13 @@
 ## UI thread. Call `shutdown` on IDE exit (before `shutdownBuilder`).
 
 import std/[os, strutils, atomics, locks, tables]
+import std/sha1   # std/sha1 is deprecated for the checksums package, kept to avoid a dependency (as in buildcheck)
 import nimvcl
-import ./proctree
+import ./[proctree, fileio]
 
 const
   MaxTerminalLines* = 3000     ## what the log keeps
-  MaxHistory* = 50             ## commands remembered
+  MaxHistory* = 100            ## commands remembered
   TrimStep = 300               ## trimmed in steps, not line by line
   MaxBacklog = 16              ## batches the UI may be behind before the reader waits
   MaxLineLen = 8192            ## a longer line is wrapped
@@ -38,7 +50,12 @@ type
     output*: Memo
     inputBar*: Panel
     cmdEdit*: Edit
-    runBtn*, stopBtn*, clearBtn*: Button
+    runBtn*, stopBtn*, clearBtn*, historyBtn*: Button
+    historyList*: ListBox      ## the history, newest first
+    historySplitter: Splitter
+    onHistoryToggle*: proc(shown: bool)   ## the user showed/hid the list (to remember it)
+    historyDir*: string        ## where the history files live
+    historyKey: string         ## the project folder the history belongs to ("" = none)
     workDir*: proc(): string   ## the folder commands run in ("" = the current one)
     history*: seq[string]      ## oldest first, at most `MaxHistory`
     id: int
@@ -218,13 +235,88 @@ proc shutdown*(p: TerminalPanel) =
   gPanels.del p.id
   if p.runBtn != nil: p.syncButtons()
 
-proc recordHistory(p: TerminalPanel, cmd: string) =
-  if p.history.len == 0 or p.history[^1] != cmd:
-    p.history.add cmd
-    if p.history.len > MaxHistory:
-      p.history = p.history[p.history.len - MaxHistory .. ^1]
+const NoProjectFile = "_noproject.txt"
+
+proc defaultHistoryDir*(): string =
+  ## Where the per-project history files live by default.
+  getConfigDir() / "nimrad" / "history"
+
+proc historyFilePath*(dir, projectDir: string): string =
+  ## The history file of `projectDir` ("" = no project) in `dir`.
+  if projectDir.len == 0: return dir / NoProjectFile
+  let key = when defined(windows) or defined(macosx): canonicalPath(projectDir).toLowerAscii()
+            else: canonicalPath(projectDir)
+  dir / ($secureHash(key)).toLowerAscii() & ".txt"
+
+proc refreshHistoryList(p: TerminalPanel) =
+  if p.historyList == nil: return
+  var rows = newSeqOfCap[string](p.history.len)
+  for i in countdown(p.history.high, 0): rows.add p.history[i]
+  p.historyList.items = rows
+  p.historyList.itemIndex = -1
+
+proc saveHistory*(p: TerminalPanel) =
+  ## Writes the history of the current project. Errors are ignored.
+  if p.historyDir.len == 0: return
+  try:
+    var body = ""
+    for c in p.history:
+      if '\n' notin c and '\r' notin c: body.add c & "\n"   # a break would split the entry
+    createDir p.historyDir
+    writeFileAtomic(historyFilePath(p.historyDir, p.historyKey), body)
+  except CatchableError:
+    discard
+
+proc setHistoryProject*(p: TerminalPanel, projectDir: string) =
+  ## Switches to the history of `projectDir` ("" = no project) and loads it.
+  ## The old one was saved after each change already.
+  p.historyKey = projectDir
+  p.history.setLen 0
+  if p.historyDir.len > 0:
+    try:
+      for line in readFile(historyFilePath(p.historyDir, projectDir)).splitLines:
+        let c = line.strip
+        if c.len == 0: continue
+        let at = p.history.find c
+        if at >= 0: p.history.delete at
+        p.history.add c
+    except CatchableError:
+      discard
+  if p.history.len > MaxHistory:
+    p.history = p.history[p.history.len - MaxHistory .. ^1]
   p.histPos = p.history.len
   p.draft = ""
+  p.refreshHistoryList()
+
+proc recordHistory*(p: TerminalPanel, cmd: string) =
+  ## `cmd` becomes the newest entry; an older equal one is dropped (`runCommand`
+  ## calls this; public for tests).
+  let at = p.history.find cmd
+  if at >= 0: p.history.delete at
+  p.history.add cmd
+  if p.history.len > MaxHistory:
+    p.history = p.history[p.history.len - MaxHistory .. ^1]
+  p.histPos = p.history.len
+  p.draft = ""
+  p.refreshHistoryList()
+  p.saveHistory()
+
+proc removeHistory*(p: TerminalPanel, idx: int) =
+  ## Forgets `history[idx]` (oldest-first index).
+  if idx < 0 or idx >= p.history.len: return
+  p.history.delete idx
+  p.histPos = p.history.len
+  p.draft = ""
+  p.refreshHistoryList()
+  p.saveHistory()
+
+proc clearHistory*(p: TerminalPanel) =
+  ## Forgets every command.
+  p.history.setLen 0
+  p.histPos = 0
+  p.draft = ""
+  p.refreshHistoryList()
+  p.saveHistory()
 
 proc runCommand*(p: TerminalPanel, cmd: string): bool {.discardable.} =
   ## Runs `cmd` in the shell. False when it is empty, when a command is still
@@ -269,6 +361,7 @@ proc runCommand*(p: TerminalPanel, cmd: string): bool {.discardable.} =
 
 proc setFont*(p: TerminalPanel, f: FontSpec) =
   p.output.font = f
+  p.historyList.font = f
 
 proc focusInput*(p: TerminalPanel) =
   p.cmdEdit.setFocus()
@@ -286,6 +379,18 @@ proc historyNext*(p: TerminalPanel) =
   inc p.histPos
   p.cmdEdit.text = if p.histPos < p.history.len: p.history[p.histPos] else: p.draft
 
+proc historyVisible*(p: TerminalPanel): bool = p.historyList.visible
+
+proc showHistory*(p: TerminalPanel, v: bool) =
+  ## Shows or hides the history list (does not call `onHistoryToggle`).
+  p.historyList.visible = v
+  p.historySplitter.visible = v
+
+proc selectedHistory(p: TerminalPanel): int =
+  ## The `history` index of the selected list row, -1 for none.
+  let i = p.historyList.itemIndex
+  if i < 0 or i >= p.history.len: -1 else: p.history.len - 1 - i
+
 proc newTerminalPanel*(parent: Container): TerminalPanel =
   result = TerminalPanel()
   let p = result
@@ -302,13 +407,22 @@ proc newTerminalPanel*(parent: Container): TerminalPanel =
   p.inputBar.borderStyle = pbNone
   p.inputBar.padding = spacing(4, 2, 4, 2)
 
-  for (name, b) in [("Clear", addr p.clearBtn), ("Stop", addr p.stopBtn), ("Run", addr p.runBtn)]:
+  for (name, b) in [("Clear", addr p.clearBtn), ("Stop", addr p.stopBtn), ("Run", addr p.runBtn),
+                    ("History", addr p.historyBtn)]:
     b[] = newButton(p.inputBar, name)
     b[].align = alRight
-    b[].width = 56
+    b[].width = if name == "History": 64 else: 56
   p.cmdEdit = newEdit(p.inputBar, "")
   p.cmdEdit.align = alClient
   p.cmdEdit.placeholder = "Run command in project folder (Enter)..."
+
+  # the splitter goes right after the list it resizes, before the alClient log
+  p.historyList = newListBox(p.root)
+  p.historyList.align = alRight
+  p.historyList.width = 240
+  p.historyList.font = currentTheme().monoFont
+  p.historySplitter = newSplitter(p.root, alRight)
+  p.historyDir = defaultHistoryDir()
 
   p.output = newMemo(p.root)
   p.output.align = alClient
@@ -327,6 +441,44 @@ proc newTerminalPanel*(parent: Container): TerminalPanel =
     copyAllItem.enabled = p.output.lines.text.len > 0
     stopItem.enabled = p.running
   p.output.popupMenu = pm
+
+  let hpm = newPopupMenu(p.root)
+  let hRun = hpm.addItem("&Run", proc(s: MenuItem) =
+    let i = p.selectedHistory()
+    if i >= 0: p.runCommand(p.history[i]))
+  let hCopy = hpm.addItem("&Copy", proc(s: MenuItem) =
+    let i = p.selectedHistory()
+    if i >= 0: Application.clipboard = p.history[i])
+  let hRemove = hpm.addItem("Re&move", proc(s: MenuItem) = p.removeHistory(p.selectedHistory()))
+  hpm.addSeparator()
+  let hClear = hpm.addItem("Clear &History", proc(s: MenuItem) = p.clearHistory())
+  hpm.onPopup = proc(m: PopupMenu) =
+    let has = p.selectedHistory() >= 0
+    hRun.enabled = has and not p.running
+    hCopy.enabled = has
+    hRemove.enabled = has
+    hClear.enabled = p.history.len > 0
+  p.historyList.popupMenu = hpm
+  p.historyList.onClick = proc(s: Control) =
+    # edit before running: the line goes into the input, not to the shell
+    let i = p.selectedHistory()
+    if i >= 0 and not p.running:
+      p.cmdEdit.text = p.history[i]
+      p.cmdEdit.setFocus()
+  p.historyList.onDblClick = proc(s: Control) =
+    let i = p.selectedHistory()
+    if i >= 0: p.runCommand(p.history[i])
+  p.historyList.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
+    if shift != {}: return
+    let i = p.selectedHistory()
+    if i < 0: return
+    if key == keyEnter: p.runCommand(p.history[i])
+    elif key == keyDelete: p.removeHistory(i)
+    else: return
+    key = Key(0)
+  p.historyBtn.onClick = proc(s: Control) =
+    p.showHistory(not p.historyVisible)
+    if p.onHistoryToggle != nil: p.onHistoryToggle(p.historyVisible)
 
   p.runBtn.onClick = proc(s: Control) = p.runCommand(p.cmdEdit.text)
   p.stopBtn.onClick = proc(s: Control) = p.stop()

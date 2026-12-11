@@ -10,6 +10,7 @@ Application.init()
 let host = newForm(nil, 700, 400)
 host.show()
 let term = newTerminalPanel(host)
+term.historyDir = getTempDir() / ("nimrad_tp_hist_" & $getCurrentProcessId())
 term.workDir = proc(): string = getTempDir()
 host.syncMetrics()
 
@@ -157,3 +158,4 @@ suite "Terminal panel":
     check not term.isRunning
     term.shutdown()          # idempotent
     Application.processMessages(0)
+removeDir term.historyDir
