@@ -1,0 +1,455 @@
+## Lexer-aware Nim identifier occurrences, project-wide fallback references,
+## scoped rename planning, and reverse-order text edit application.
+##
+## Pure Nim: no UI, SDL, nimvcl, or regex imports. Reuses `nimsource` and
+## `fastsyms` for Nim identifier rules and scoped symbol extraction.
+
+import std/[os, strutils, algorithm]
+import ./[nimsource, fastsyms]
+
+type
+  IdentSpan* = object
+    line*, col*, endCol*: int
+
+  RefHit* = object
+    file*: string
+    line*, col*, endCol*: int
+    lineText*: string
+
+  TextEditSpan* = object
+    line*, col*, endLine*, endCol*: int
+    newText*: string
+
+  FileRenamePlan* = object
+    file*: string
+    edits*: seq[TextEditSpan]
+
+  LexStateKind = enum
+    lsNone, lsBlockComment, lsDocBlock, lsTriple
+
+  IdentTok = object
+    line*, col*, endCol*: int
+    name*: string
+
+func isReservedKeyword(s: string): bool {.inline.} =
+  s in NimKeywords or s == "true" or s == "false"
+
+func isValidNimIdent*(name: string): bool =
+  ## Valid Nim identifier: non-empty, starts with ASCII letter, contains only
+  ## `IdentChars`, no consecutive `__`, no trailing `_`, and not a Nim keyword.
+  isValidIdent(name) and name != "true" and name != "false"
+
+func isCodeIdentStart(c: char): bool {.inline.} =
+  c in {'a'..'z', 'A'..'Z'} or ord(c) >= 0x80
+
+func isValidQueryIdent(name: string): bool =
+  if name.len == 0 or not isCodeIdentStart(name[0]): return false
+  for c in name:
+    if not isIdentByte(c): return false
+  not isReservedKeyword(name)
+
+func utf8ByteLen(c: char): int {.inline.} =
+  let b = ord(c)
+  if b < 0x80: 1
+  elif b >= 0xF0: 4
+  elif b >= 0xE0: 3
+  elif b >= 0xC0: 2
+  else: 1
+
+func scanBlockComment(s: string, start: int, depth: var int, doc: bool): int =
+  result = start
+  let n = s.len
+  while result < n and depth > 0:
+    if doc:
+      if result + 2 < n and s[result] == '#' and s[result + 1] == '#' and s[result + 2] == '[':
+        inc depth
+        result += 3
+      elif result + 1 < n and s[result] == '#' and s[result + 1] == '[':
+        inc depth
+        result += 2
+      elif result + 2 < n and s[result] == ']' and s[result + 1] == '#' and s[result + 2] == '#':
+        dec depth
+        result += 3
+      elif result + 1 < n and s[result] == ']' and s[result + 1] == '#':
+        dec depth
+        result += 2
+      else:
+        inc result
+    else:
+      if result + 1 < n and s[result] == '#' and s[result + 1] == '[':
+        inc depth
+        result += 2
+      elif result + 1 < n and s[result] == ']' and s[result + 1] == '#':
+        dec depth
+        result += 2
+      else:
+        inc result
+
+func stringEnd(s: string, i: int, raw: bool): int =
+  let n = s.len
+  var j = i + 1
+  while j < n:
+    let c = s[j]
+    if c == '"':
+      if raw and j + 1 < n and s[j + 1] == '"':
+        j += 2
+      else:
+        return j + 1
+    elif c == '\\' and not raw:
+      j += 2
+    else:
+      inc j
+  n
+
+func charEnd(s: string, i: int): int =
+  let n = s.len
+  if i + 2 >= n: return -1
+  if s[i + 1] == '\\':
+    var k = i + 3
+    while k < n and k <= i + 16:
+      if s[k] == '\'': return k + 1
+      inc k
+    return -1
+  if s[i + 1] == '\'': return -1
+  let k = i + 1 + utf8ByteLen(s[i + 1])
+  if k < n and s[k] == '\'': k + 1 else: -1
+
+func numberEnd(s: string, i: int): int =
+  let n = s.len
+  var j = i
+  template digits(chSet: untyped) =
+    while j < n and (s[j] in chSet or s[j] == '_'): inc j
+  if s[j] == '0' and j + 1 < n and s[j + 1] in {'x', 'X'}:
+    j += 2
+    digits({'0'..'9', 'a'..'f', 'A'..'F'})
+  elif s[j] == '0' and j + 1 < n and s[j + 1] in {'b', 'B'}:
+    j += 2
+    digits({'0'..'1'})
+  elif s[j] == '0' and j + 1 < n and s[j + 1] in {'o', 'O'}:
+    j += 2
+    digits({'0'..'7'})
+  else:
+    digits({'0'..'9'})
+    if j + 1 < n and s[j] == '.' and s[j + 1] in {'0'..'9'}:
+      inc j
+      digits({'0'..'9'})
+    if j < n and s[j] in {'e', 'E'}:
+      var k = j + 1
+      if k < n and s[k] in {'+', '-'}: inc k
+      if k < n and s[k] in {'0'..'9'}:
+        j = k
+        digits({'0'..'9'})
+  if j + 1 < n and s[j] == '\'' and (s[j + 1] in {'a'..'z', 'A'..'Z', '_'} or ord(s[j + 1]) >= 0x80):
+    j += 2
+    while j < n and isIdentByte(s[j]): inc j
+  j
+
+func splitSourceLines(src: string): seq[string] =
+  result = src.split('\n')
+  for i in 0 ..< result.len:
+    if result[i].len > 0 and result[i][^1] == '\r':
+      result[i].setLen(result[i].len - 1)
+
+proc lexIdentTokens(lines: openArray[string], minLine, maxLine: int): seq[IdentTok] =
+  let stopLine = min(maxLine, lines.high)
+  if stopLine < 0 or minLine > stopLine: return
+  var state = lsNone
+  var depth = 0
+
+  for ln in 0 .. stopLine:
+    let s = lines[ln]
+    let n = s.len
+    var i = 0
+    let emit = ln >= minLine
+
+    case state
+    of lsBlockComment:
+      i = scanBlockComment(s, 0, depth, doc = false)
+      if depth == 0: state = lsNone
+    of lsDocBlock:
+      i = scanBlockComment(s, 0, depth, doc = true)
+      if depth == 0: state = lsNone
+    of lsTriple:
+      let p = s.find("\"\"\"", 0)
+      if p < 0:
+        i = n
+      else:
+        i = p + 3
+        while i < n and s[i] == '"': inc i
+        state = lsNone
+    of lsNone:
+      discard
+
+    while state == lsNone and i < n:
+      let c = s[i]
+      case c
+      of '#':
+        if i + 2 < n and s[i + 1] == '#' and s[i + 2] == '[':
+          depth = 1
+          i = scanBlockComment(s, i + 3, depth, doc = true)
+          if depth > 0: state = lsDocBlock
+        elif i + 1 < n and s[i + 1] == '[':
+          depth = 1
+          i = scanBlockComment(s, i + 2, depth, doc = false)
+          if depth > 0: state = lsBlockComment
+        else:
+          i = n
+      of '"':
+        if i + 2 < n and s[i + 1] == '"' and s[i + 2] == '"':
+          let p = s.find("\"\"\"", i + 3)
+          if p < 0:
+            state = lsTriple
+            i = n
+          else:
+            i = p + 3
+            while i < n and s[i] == '"': inc i
+        else:
+          i = stringEnd(s, i, raw = false)
+      of '\'':
+        let e = charEnd(s, i)
+        i = if e >= 0: e else: i + 1
+      of '0'..'9':
+        i = numberEnd(s, i)
+      of '`':
+        let p = s.find('`', i + 1)
+        if p < 0:
+          inc i
+        else:
+          if emit:
+            let inner = s[i + 1 ..< p]
+            if isValidQueryIdent(inner):
+              result.add IdentTok(line: ln, col: i + 1, endCol: p, name: inner)
+          i = p + 1
+      elif c in {'a'..'z', 'A'..'Z', '_'} or ord(c) >= 0x80:
+        var j = i + 1
+        while j < n and isIdentByte(s[j]): inc j
+        let word = s[i ..< j]
+        if j < n and s[j] == '"' and not isReservedKeyword(word):
+          if j + 2 < n and s[j + 1] == '"' and s[j + 2] == '"':
+            let p = s.find("\"\"\"", j + 3)
+            if p < 0:
+              state = lsTriple
+              i = n
+            else:
+              i = p + 3
+              while i < n and s[i] == '"': inc i
+          else:
+            i = stringEnd(s, j, raw = true)
+        else:
+          if emit and isCodeIdentStart(c) and not isReservedKeyword(word):
+            result.add IdentTok(line: ln, col: i, endCol: j, name: word)
+          i = j
+      else:
+        inc i
+
+proc identAt*(src: string, line, col: int): tuple[ok: bool, name: string, span: IdentSpan] =
+  ## Returns the code identifier at `(line, col)` (inclusive of `endCol`), or
+  ## `ok = false` inside comments, strings, char literals, keywords, or out of bounds.
+  if line < 0 or col < 0: return
+  let lines = splitSourceLines(src)
+  if line >= lines.len or col > lines[line].len: return
+  for tok in lexIdentTokens(lines, line, line):
+    if tok.col <= col and col <= tok.endCol:
+      return (true, tok.name, IdentSpan(line: tok.line, col: tok.col, endCol: tok.endCol))
+
+proc findIdentSpans*(src: string, name: string, minLine = 0, maxLine = high(int)): seq[IdentSpan] =
+  ## Finds all lexer-aware occurrences of `name` within `minLine .. maxLine`
+  ## using Nim's style-insensitive `sameIdent`.
+  if not isValidQueryIdent(name) or maxLine < minLine: return
+  let lines = splitSourceLines(src)
+  let lo = max(0, minLine)
+  for tok in lexIdentTokens(lines, lo, maxLine):
+    if sameIdent(tok.name, name):
+      result.add IdentSpan(line: tok.line, col: tok.col, endCol: tok.endCol)
+
+proc findOccurrences*(src: string, line, col: int, minLine = 0, maxLine = high(int)): seq[IdentSpan] =
+  ## Finds all occurrences of the code identifier at `(line, col)` within `minLine .. maxLine`.
+  let hit = identAt(src, line, col)
+  if not hit.ok: return
+  findIdentSpans(src, hit.name, minLine, maxLine)
+
+proc findProjectReferences*(files: seq[(string, string)], name: string): seq[RefHit] =
+  ## Finds all lexer-aware occurrences of `name` across `(file, text)` pairs,
+  ## sorted by `(file, line, col)`.
+  if not isValidQueryIdent(name): return
+  for (filePath, fileText) in files:
+    let lines = splitSourceLines(fileText)
+    for tok in lexIdentTokens(lines, 0, lines.high):
+      if sameIdent(tok.name, name):
+        result.add RefHit(
+          file: filePath,
+          line: tok.line,
+          col: tok.col,
+          endCol: tok.endCol,
+          lineText: lines[tok.line]
+        )
+  result.sort proc(a, b: RefHit): int =
+    result = cmp(a.file, b.file)
+    if result != 0: return
+    result = cmp(a.line, b.line)
+    if result != 0: return
+    result = cmp(a.col, b.col)
+
+func isPrecededByDot(lineStr: string, col: int): bool =
+  var d = col - 1
+  while d >= 0 and lineStr[d] in {' ', '\t'}: dec d
+  if d < 0 or lineStr[d] != '.': return false
+  if d > 0 and lineStr[d - 1] in {'.', '{'}: return false
+  true
+
+proc findLocalSym(fs: FileSyms, name: string, line: int): tuple[found: bool, sym: FastSym] =
+  var bestIdx = -1
+  for i, s in fs.syms:
+    if s.scopeTo != high(int) and line >= s.line and line <= s.scopeTo and sameIdent(s.name, name):
+      if bestIdx < 0:
+        bestIdx = i
+      else:
+        let cur = fs.syms[bestIdx]
+        let span = s.scopeTo - s.line
+        let curSpan = cur.scopeTo - cur.line
+        if span < curSpan or (span == curSpan and s.line >= cur.line):
+          bestIdx = i
+  if bestIdx >= 0: (true, fs.syms[bestIdx])
+  else: (false, FastSym())
+
+proc spansToEdits(spans: seq[IdentSpan], newName: string): seq[TextEditSpan] =
+  for s in spans:
+    result.add TextEditSpan(
+      line: s.line,
+      col: s.col,
+      endLine: s.line,
+      endCol: s.endCol,
+      newText: newName
+    )
+
+func isImportLine(line: string): bool =
+  let s = line.strip(trailing = false)
+  for kw in ["import ", "from ", "export ", "include "]:
+    if s.startsWith(kw): return true
+  false
+
+proc findNonLocalSpans(src, name: string, afterDot: bool): seq[IdentSpan] =
+  let lines = splitSourceLines(src)
+  for tok in lexIdentTokens(lines, 0, high(int)):
+    if not sameIdent(tok.name, name): continue
+    if isImportLine(lines[tok.line]): continue
+    if not afterDot and isPrecededByDot(lines[tok.line], tok.col): continue
+    result.add IdentSpan(line: tok.line, col: tok.col, endCol: tok.endCol)
+
+proc planRenameFallback*(activeFile, activeSrc: string, line, col: int, newName: string,
+                         otherFiles: seq[(string, string)]): tuple[ok: bool, err: string, oldName: string, plans: seq[FileRenamePlan]] =
+  ## Plans a rename from the symbol at `(line, col)` in `activeSrc` to `newName`.
+  ## Scopes locals to their routine in `activeFile`; otherwise renames across
+  ## `activeFile` and `otherFiles` (skipping import/export lines and dotted
+  ## member accesses unless renaming a member).
+  if not isValidNimIdent(newName):
+    return (false, "Invalid Nim identifier: " & newName, "", @[])
+  let hit = identAt(activeSrc, line, col)
+  if not hit.ok:
+    return (false, "No identifier at cursor position", "", @[])
+
+  let oldName = hit.name
+  let activeLines = splitSourceLines(activeSrc)
+  let afterDot = isPrecededByDot(activeLines[hit.span.line], hit.span.col)
+
+  if not afterDot:
+    let fs = extractNimSyms(activeSrc)
+    let (isLocal, sym) = findLocalSym(fs, oldName, line)
+    if isLocal:
+      var spans: seq[IdentSpan]
+      for tok in lexIdentTokens(activeLines, max(0, sym.line), sym.scopeTo):
+        if sameIdent(tok.name, oldName) and not isPrecededByDot(activeLines[tok.line], tok.col):
+          spans.add IdentSpan(line: tok.line, col: tok.col, endCol: tok.endCol)
+      var plans: seq[FileRenamePlan]
+      if spans.len > 0:
+        plans.add FileRenamePlan(file: activeFile, edits: spansToEdits(spans, newName))
+      return (true, "", oldName, plans)
+
+  var plans: seq[FileRenamePlan]
+  let activeSpans = findNonLocalSpans(activeSrc, oldName, afterDot)
+  if activeSpans.len > 0:
+    plans.add FileRenamePlan(file: activeFile, edits: spansToEdits(activeSpans, newName))
+
+  let normActive = normalizedPath(activeFile)
+  for (otherPath, otherSrc) in otherFiles:
+    if cmpPaths(normalizedPath(otherPath), normActive) == 0: continue
+    let spans = findNonLocalSpans(otherSrc, oldName, afterDot)
+    if spans.len > 0:
+      plans.add FileRenamePlan(file: otherPath, edits: spansToEdits(spans, newName))
+
+  (true, "", oldName, plans)
+
+proc applyTextEdits*(src: string, edits: seq[TextEditSpan]): string =
+  ## Applies `edits` in reverse `(line, col)` order, deduplicating identical
+  ## spans, guarding out-of-bounds spans, and preserving original line endings.
+  if edits.len == 0: return src
+
+  var lineStarts: seq[int]
+  var lineEnds: seq[int]
+  var pos = 0
+  while true:
+    let nl = src.find('\n', pos)
+    if nl < 0:
+      lineStarts.add pos
+      let e = if src.len > pos and src[^1] == '\r': src.len - 1 else: src.len
+      lineEnds.add e
+      break
+    lineStarts.add pos
+    let e = if nl > pos and src[nl - 1] == '\r': nl - 1 else: nl
+    lineEnds.add e
+    pos = nl + 1
+
+  var sorted = edits
+  sorted.sort proc(a, b: TextEditSpan): int =
+    result = cmp(b.line, a.line)
+    if result != 0: return
+    result = cmp(b.col, a.col)
+    if result != 0: return
+    result = cmp(b.endLine, a.endLine)
+    if result != 0: return
+    result = cmp(b.endCol, a.endCol)
+
+  type ByteEdit = object
+    startByte, endByte: int
+    newText: string
+
+  var applied: seq[ByteEdit]
+  var hasPrev = false
+  var prevEdit: TextEditSpan
+  var prevStartByte = high(int)
+
+  for e in sorted:
+    if e.line < 0 or e.line >= lineStarts.len or e.endLine < 0 or e.endLine >= lineStarts.len:
+      continue
+    if e.line > e.endLine or (e.line == e.endLine and e.col > e.endCol):
+      continue
+    if e.col < 0 or e.endCol < 0:
+      continue
+    let startLineLen = lineEnds[e.line] - lineStarts[e.line]
+    let endLineLen = lineEnds[e.endLine] - lineStarts[e.endLine]
+    if e.col > startLineLen or e.endCol > endLineLen:
+      continue
+    if hasPrev and e.line == prevEdit.line and e.col == prevEdit.col and
+       e.endLine == prevEdit.endLine and e.endCol == prevEdit.endCol:
+      continue
+    let sb = lineStarts[e.line] + e.col
+    let eb = lineStarts[e.endLine] + e.endCol
+    if eb > prevStartByte:
+      continue
+    applied.add ByteEdit(startByte: sb, endByte: eb, newText: e.newText)
+    hasPrev = true
+    prevEdit = e
+    prevStartByte = sb
+
+  if applied.len == 0: return src
+
+  result = newStringOfCap(src.len)
+  var cursor = 0
+  for i in countdown(applied.high, 0):
+    let b = applied[i]
+    if b.startByte > cursor:
+      result.add src[cursor ..< b.startByte]
+    result.add b.newText
+    cursor = b.endByte
+  if cursor < src.len:
+    result.add src[cursor ..< src.len]
