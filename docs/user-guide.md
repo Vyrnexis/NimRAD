@@ -554,8 +554,8 @@ settings apply immediately to every open editor and persist in `settings.json`:
 
 ![Code editor with the Catppuccin Mocha syntax color scheme](images/ide-code-catppuccin.png)
 
-**Quick Open** (`Ctrl+P`, Search menu) and **Command Palette** (`Shift+Ctrl+P`, Tools menu).
-Type a file name or path fragment to jump straight to any project file, add `:line` (for example `unit1.nim:42`) to open at a specific line, prefix with `@` to jump to any top-level symbol across project units, or prefix with `>` (what `Shift+Ctrl+P` opens with) to search and run any enabled IDE command by caption, hint, or shortcut. `Up`/`Down` move the selection, `Enter` opens or runs the item, and `Esc` closes the dialog.
+**Quick Open** (`Ctrl+P`, Search menu), **Go to Symbol in File** (`Shift+Ctrl+O`, Search menu), and **Command Palette** (`Shift+Ctrl+P`, Tools menu).
+Type a file name or path fragment to jump straight to any project file, add `:line` (for example `unit1.nim:42`) to open at a specific line, prefix with `@` to jump to any top-level symbol across project units, prefix with `#` (what `Shift+Ctrl+O` opens with) to jump to symbols in the active file, or prefix with `>` (what `Shift+Ctrl+P` opens with) to search and run any enabled IDE command by caption, hint, or shortcut. `Up`/`Down` move the selection, `Enter` opens or runs the item, and `Esc` closes the dialog.
 
 **Find in Files** (`Shift+Ctrl+F`, Search menu) searches every unit of the project or the
 whole project folder (`.nim` and `.nfm` files; hidden folders, `nimcache`, the output
@@ -619,6 +619,22 @@ when idle, past 500 MB RSS, or when the project closes), alongside the built-in 
   at the caret across project units, or opens `nimvcl` and standard-library files in a
   read-only `[RO]` tab (compiler errors and runtime tracebacks outside the project open in
   read-only `[RO]` tabs too).
+* **Find Usages** (`Shift+F7` / `Alt+F7`, Search menu): lists all references to the identifier
+  at the caret across the project via `nimlangserver` (`textDocument/references`), `nimsuggest use`,
+  or a fast lexer-aware local fallback in **Messages** for one-click / `F8` jumping.
+* **Rename Symbol** (`F2`, Edit menu): renames locals, procs, and types across open editors
+  (as a single undo step per editor) and closed project files (atomic writes), backed by
+  `nimlangserver` (`textDocument/rename`) with a scoped `fastsyms` fallback.
+* **Navigate Back / Forward** (`Alt+Left` / `Alt+Right`, Search menu): steps through your
+  recent cursor jump history across Go to Definition, Quick Open, Bookmarks, Messages, Code
+  Explorer, and tab switches.
+* **Editor gutter & caret helpers:** placing the caret on an identifier softly highlights all
+  code occurrences in the active file; lines with `hex"#rrggbb"` color literals display an inline
+  color swatch in the gutter; and projects inside a Git repository display added/modified/deleted
+  gutter diff stripes alongside the current branch in the status bar.
+* **Maximize Editor / Focus Mode** (`Shift+Ctrl+F12`, View menu): hides all docked side and
+  bottom panels to maximize the editor/designer, and restores the exact prior panel visibility
+  on the second press.
 * **Settings** (`settings.json`): `"lspEnabled"` (default `true`), `"lspPath"` (default `""`,
   auto-detect), and `"lspTimeoutMs"` (default `15000`, clamped to `1000..120000`).
 
@@ -652,8 +668,14 @@ close the project. The same commands are in **Search > Toggle Bookmarks** and
 | `Ctrl+Del` | Delete the selection |
 | `Ctrl+A` | Select All |
 | `Ctrl+F` / `Ctrl+H` / `F3` | Find / Replace / Find Next |
+| `Ctrl+P` / `Shift+Ctrl+P` | Quick Open / Command Palette |
+| `Shift+Ctrl+O` | Go to Symbol in File (`#`) |
 | `Alt+G` | Go to Line |
-| `Ctrl+Alt+G` | Go to Definition (LSP) |
+| `Ctrl+Alt+G` | Go to Definition (LSP / nimsuggest / local) |
+| `Shift+F7` / `Alt+F7` | Find Usages / References |
+| `F2` | Rename Symbol |
+| `Alt+Left` / `Alt+Right` | Navigate Back / Forward |
+| `Shift+Ctrl+F12` | Maximize Editor / Focus Mode |
 | `Ctrl+.` | Quick Fix of a compiler message (add a missing import, correct a name) |
 | `Shift+Ctrl+A` | Find Unit: add the import of the identifier at the caret |
 | `F12` | Toggle Form / Unit |

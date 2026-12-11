@@ -71,9 +71,15 @@ experimental. New to it? Start with the [tutorial](docs/tutorial.md); the
   (live diagnostic squiggles, mouse-hover tooltips, async merged completion,
   parameter hints, and **Go to Definition** with `Ctrl+Alt+G`; falls back to
   on-demand **`nimsuggest`** when `nimlangserver` is not installed).
-- **Quick Open (`Ctrl+P`) & Command Palette (`Shift+Ctrl+P`)**: fuzzy-jump to
-  any project file, `file:line`, `@symbol` across units, or `>command` for any
-  enabled IDE action.
+- **Quick Open (`Ctrl+P`), File Symbols (`Shift+Ctrl+O`) & Command Palette (`Shift+Ctrl+P`)**:
+  fuzzy-jump to any project file, `file:line`, `@symbol` across units, `#symbol`
+  in the active file, or `>command` for any enabled IDE action.
+- **Navigation, Refactoring & Gutter Helpers**: **Navigate Back / Forward**
+  (`Alt+Left` / `Alt+Right`), automatic **Highlight Occurrences** under the
+  caret, **Find Usages** (`Shift+F7` / `Alt+F7`), **Rename Symbol** (`F2`),
+  inline `hex"#rrggbb"` color swatches in the gutter, **Maximize Editor / Focus
+  Mode** (`Shift+Ctrl+F12`), and lightweight async **Git gutter diffs & branch**
+  indicator in the status bar.
 - **Fast builds**: a form unit imports only the modules of the controls it
   uses (an import block that the IDE keeps up to date) instead of all of
   nimvcl.

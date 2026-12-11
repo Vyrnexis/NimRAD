@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Navigate Back / Forward (`Alt+Left` / `Alt+Right`):** added a bounded jump-history stack (`navhistory.nim`, **Search > Navigate Back / Forward**) recorded on Go to Definition, Quick Open, File Symbols, Next Message, Bookmarks, Code Explorer, Go to Line, and tab switches.
+- **Highlight Occurrences Under Caret:** softly highlights all lexer-aware occurrences of the identifier under the caret in the active code view (`occurrences.nim` + `CodeEdit.setDecorations("occurrences", ..., dkBackground)`), skipping comments, strings, and keywords.
+- **Find Usages / References (`Shift+F7` / `Alt+F7`):** project-wide references via `nimlangserver` (`textDocument/references`) or `nimsuggest use`, with instant lexer-aware local fallback (`occurrences.nim`), listed in **Messages** for one-click / `F8` jumping.
+- **Rename Symbol (`F2`):** renames locals, procs, and types across open editors and project units via `nimlangserver` (`textDocument/rename`) or scoped `fastsyms` + lexer-aware fallback (single undo step per open editor, atomic writes via `writeFileAtomic` for closed project files, replaceable `askRename` hook on `IdeForm`).
+- **Inline `hex"#rrggbb"` Color Swatches in the Gutter:** draws color swatches in the `CodeEdit` gutter (`colorswatch.nim` + `CodeEdit.markerPainter` on `mkUser1`) for `hex"#rgb"` / `hex"#rrggbb"` / `hex"#rrggbbaa"` literals in code, coexisting cleanly with bookmarks, errors, and live diagnostics.
+- **Maximize Editor / Focus Mode (`Shift+Ctrl+F12`):** **View > Maximize Editor** hides all visible docked side/bottom panels and restores the exact prior panel visibility on second press (and before saving layout on exit).
+- **Current-File Symbol Jump (`#` in Quick Open / `Shift+Ctrl+O`):** **Search > Go to Symbol in File...** opens Quick Open in `#` mode (`qmFileSymbols`) for instant fuzzy outline jumping within the active file.
+- **Lightweight Git Gutter Diffs & Branch in Status Bar:** asynchronous `git diff --unified=0 --no-color --no-ext-diff HEAD` and `git rev-parse --abbrev-ref HEAD` via `proctree.runChildCapture` (`gitdiff.nim`, zero `libgit2`) showing added/modified/deleted gutter stripes (`mkUser2`) and the active branch in the status bar (silently inactive outside git repos or when `git` is absent).
+
 ## 0.5.2 - 2026-12-11
 
 Requires nimvcl 0.6.3 (`>= 0.6.3`).
