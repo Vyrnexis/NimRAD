@@ -675,8 +675,12 @@ close the project. The same commands are in **Search > Toggle Bookmarks** and
 | `Ctrl+Alt+G` | Go to Definition (LSP / nimsuggest / local) |
 | `Shift+F7` / `Alt+F7` | Find Usages / References |
 | `F2` | Rename Symbol |
+| `Shift+Ctrl+V` | Introduce Variable |
+| `Shift+Ctrl+M` | Extract Proc |
 | `Alt+Left` / `Alt+Right` | Navigate Back / Forward |
 | `Shift+Ctrl+F12` | Maximize Editor / Focus Mode |
+| `Ctrl+\` | Split Form & Code View |
+| `Shift+Alt+T` | Show or hide the integrated Terminal |
 | `Ctrl+.` | Quick Fix of a compiler message (add a missing import, correct a name) |
 | `Shift+Ctrl+A` | Find Unit: add the import of the identifier at the caret |
 | `F12` | Toggle Form / Unit |

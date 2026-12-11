@@ -30,6 +30,7 @@ the same code. The few modal dialogs are hooks (`askSave`, `askOverwrite`, `askL
 | `recentfiles` | Pure bounded MRU file list for Recent Files Switcher (`Ctrl+E`) |
 | `breadcrumbs` | Pure `file › enclosing symbol` trail computation (`fastsyms`) for the editor breadcrumbs bar |
 | `occurrences` | Pure lexer-aware identifier occurrence finder (Highlight Occurrences Under Caret), project-wide fallback references, scoped local/project rename planner (`fastsyms`), and reverse-order text edit applicator |
+| `refactor` | Pure lexer- and `fastsyms`-backed refactoring planners for **Introduce Variable** (`Shift+Ctrl+V`) and **Extract Proc** (`Shift+Ctrl+M`) with parameter inference and control-flow/scope safety checks |
 | `colorswatch` | Pure comment/string-aware scanner for `hex"#rgb"` / `hex"#rrggbb"` / `hex"#rrggbbaa"` literals driving gutter color swatches |
 | `gitdiff` | Pure `git diff --unified=0` hunk parser and lightweight background worker (`proctree.runChildCapture`) for gutter diff stripes and current branch in the status bar |
 | `codeinsight`, `codepicker`, `codecmds` | Edit > Complete Code, Insert Template, Parameter Hints, Rename Symbol (`F2`), Search > Go to Definition, Find Usages (`Shift+F7`/`Alt+F7`), Quick Open / File Symbols / Command Palette: Tier-1 candidates and camel-hump ranking (pure: scoped locals, UFCS/inherited members via `fastsyms`, components, cached cross-unit exports, LSP items, nimvcl names, keywords), cross-unit signatures, instant local Go to Definition, the pick list popup (`updateRows` for async LSP merging) and single/multi-line tooltips, and the commands that feed them from the active editor, the form, the language server (or `nimsuggest`) and the settings (`codeTemplates`); templates expand with the line's indent |
@@ -42,7 +43,7 @@ the same code. The few modal dialogs are hooks (`askSave`, `askOverwrite`, `askL
 | `idedialogs` | The real dialogs behind the hooks |
 | `actions` | The action table: captions, hints, shortcuts, icons |
 | `uniteditor` | The editor of one unit: form designer and code view, inheritance, rebuild of descendants, read-only external files (`newExternalEditor`, `externalPath`), and disk-change detection/reloading (`diskChanged`, `reloadCleanFromDisk`) |
-| `palette`, `projecttree`, `messagespanel`, `icons` | dockable vertical Tool Palette with camel-hump & keyword search, Project Manager, Messages and Output windows, procedurally drawn icons |
+| `palette`, `projecttree`, `messagespanel`, `terminalpanel`, `icons` | dockable vertical Tool Palette with camel-hump & keyword search, Project Manager, Messages and Output windows (with All/Errors/Warnings/Live + text filter bar), lightweight dockable Terminal command runner (`proctree`), procedurally drawn icons |
 | `colorschemes` | 14 built-in syntax highlighting color schemes (One Dark, Catppuccin Mocha/Macchiato/Latte, Dracula, Nord, Tokyo Night, Gruvbox Dark, Monokai, Solarized Dark/Light, Delphi Classic, GitHub Light, Default) and per-token overrides (`resolveScheme`) |
 | `formatter` | Cross-platform Nim source formatting via `nimpretty` / `nph` (`proctree.startChild`, timeout-guarded) |
 | `session` | The scripted session |

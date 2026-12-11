@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Multi-cursor editing & optional minimap (`nimvcl`):** `CodeEdit` now supports Sublime-style multi-cursor editing (`Ctrl+D` select next occurrence, `Shift+Ctrl+L` split selection into lines, `Alt+Click` add/remove caret, `Esc` collapse; duplicate line moved to `Ctrl+Shift+D`) and an optional right-edge minimap (**Tools > Options > Editor > Show minimap**).
+- **Split Form & Code View (`Ctrl+\`):** **View > Split Form & Code** displays a form unit's designer and `.nim` code side by side with a resizable splitter, routing commands and shortcuts to whichever side has focus.
+- **Integrated Terminal panel (`Shift+Alt+T`):** **View > Terminal** opens a lightweight dockable command runner panel (tabbed with Messages, hidden by default) backed by `proctree` with command history (`Up`/`Down`), live streaming output, Stop, and Clear.
+- **Introduce Variable (`Shift+Ctrl+V`) & Extract Proc (`Shift+Ctrl+M`):** pure lexer- and `fastsyms`-backed refactorings (**Edit > Introduce Variable...**, **Edit > Extract Proc...**) with automatic parameter inference (`var T` for mutated locals, safety checks for control flow and leaked locals) applied in a single undo step.
 - **Clickable `hex"#rrggbb"` color swatches:** clicking a gutter color swatch opens a compact color picker dialog (RGB channels, `#rrggbb` input, preset swatches, live preview; replaceable `askColor` hook) and replaces the literal in one undo step (preserving alpha on 8-digit `#rrggbbaa` literals).
 - **Recent Files Switcher (`Ctrl+E`):** MRU file switcher (`recentfiles.nim`, **Search > Recent Files...**) showing previously visited files first with fuzzy path filtering and caret preservation on open tabs.
 - **Editor Breadcrumbs Bar:** thin clickable bar above the code editor (`breadcrumbs.nim`) showing `file › enclosing symbol` for the caret line (clicking jumps to symbols in the active file via `Shift+Ctrl+O`).
