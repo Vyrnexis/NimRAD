@@ -13,7 +13,7 @@ import nimvcl/controls/inspector
 import std/[os, tables, strutils]
 import ./[project, builder, ideconfig, actions, palette, projecttree,
           messagespanel, uniteditor, findinfiles, todopanel, codeexplorer,
-          projlock, osshell, colorschemes]
+          projlock, osshell, colorschemes, terminalpanel]
 from ./lspproto import LspDiag
 from ./messages import Message
 from ./quickopen import QuickOpenItem
@@ -89,7 +89,8 @@ type
     formatter*: string = DefaultFormatter
     formatOnSave*: bool = false
 
-  WatchedState* = tuple[msgs, units: int, state: BuildState, prop: string]
+  WatchedState* = tuple[msgs, units: int, state: BuildState, prop: string,
+                        hasSel, designer: bool]
 
   LspDoc* = object
     ## An open editor as the language server knows it (see `lspcmds`).
@@ -134,12 +135,13 @@ type
     onCodeEdit*: proc(ed: UnitEditor)    ## hook for auto-popup code completion
     onCancelAutoComplete*: proc()        ## cancels pending auto-completion on tab switch
     site*: DockSite
-    pnlTree*, pnlInspector*, pnlProject*, pnlMessages*, pnlEditors*, pnlTodo*, pnlExplorer*, pnlPalette*: DockPanel
+    pnlTree*, pnlInspector*, pnlProject*, pnlMessages*, pnlEditors*, pnlTodo*, pnlTerminal*, pnlExplorer*, pnlPalette*: DockPanel
     objTree*: TreeView
     inspector*: ObjectInspector
     projectTree*: ProjectTree
     messages*: MessagesPanel
     todo*: TodoPanel
+    terminal*: TerminalPanel
     explorer*: CodeExplorer
     outlineEd*: UnitEditor      ## whose declarations the Code Explorer shows
     outlineVersion*: int        ## the text version it was made from
@@ -338,6 +340,7 @@ proc applyEditorFont*(ide: IdeForm) =
   ## Applies the editor settings to every open editor and to the program Output.
   for e in ide.editors: ide.applyEditorOptions e
   ide.messages.output.font = ide.editorFont
+  if ide.terminal != nil: ide.terminal.setFont(ide.editorFont)
 
 proc updateCaption*(ide: IdeForm) =
   ide.caption = AppName & (if ide.project != nil: " - " & ide.project.name else: "") &

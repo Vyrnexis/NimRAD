@@ -2,10 +2,10 @@
 
 import nimvcl
 import nimvcl/controls/inspector
-import std/[strutils, tables]
+import std/[os, strutils, tables]
 import nimvcl/dsl/[props, props_std]
 import ./[bookmarks, project, messages, ideconfig, icons, actions, palette,
-          projecttree, messagespanel, todopanel, codeexplorer, uniteditor, quickfix,
+          projecttree, messagespanel, todopanel, terminalpanel, codeexplorer, uniteditor, quickfix,
           ideform, ideeditors, designcmds, projectcommands, buildcontroller,
           quickfixes, findcmds, codecmds, outlinecmds, lspcmds, navhistory]
 
@@ -177,6 +177,8 @@ proc connectActions*(ide: IdeForm) =
   on aGotoDef: ide.gotoDefinition()
   on aFindUsages: ide.findUsages()
   on aRenameSymbol: ide.renameSymbol()
+  on aIntroduceVar: ide.introduceVariable()
+  on aExtractProc: ide.extractProc()
   on aNavBack: ide.navigateBack()
   on aNavForward: ide.navigateForward()
   on aViewProjectMgr: ide.toggleDockPanel(ide.pnlProject)
@@ -184,11 +186,18 @@ proc connectActions*(ide: IdeForm) =
   on aViewTree: ide.toggleDockPanel(ide.pnlTree)
   on aViewMessages: ide.toggleDockPanel(ide.pnlMessages)
   on aViewTodo: ide.toggleTodo()
+  on aViewTerminal:
+    if ide.pnlTerminal.state == dpHidden:
+      ide.pnlTerminal.show()
+      ide.terminal.focusInput()
+    else:
+      ide.pnlTerminal.hide()
   on aViewExplorer: ide.toggleExplorer()
   on aViewPalette: ide.toggleDockPanel(ide.pnlPalette)
   on aMaximizeEditor: ide.toggleMaximizeEditor()
   on aResetLayout: ide.resetLayout()
   on aToggleView: ide.toggleView()
+  on aSplitView: discard ide.toggleSplitView()
   on aTheme:
     ide.setDark(not ide.isDark)
     ide.saveSettings()
@@ -275,6 +284,8 @@ proc buildMenu*(ide: IdeForm) =
   for id in [aCodeComplete, aCodeTemplate, aParamHints]: edit.addAct a[id]
   edit.addAct a[aFormatUnit]
   edit.addAct a[aRenameSymbol]
+  edit.addAct a[aIntroduceVar]
+  edit.addAct a[aExtractProc]
   edit.addSeparator()
   edit.addAct a[aRevertProp]
   edit.addAct a[aRevertComponent]
@@ -302,10 +313,11 @@ proc buildMenu*(ide: IdeForm) =
     toggles.addAct a[ActId(ord(aToggleBookmark0) + i)]
     gotos.addAct a[ActId(ord(aGotoBookmark0) + i)]
   let view = m.addItem("&View")
-  for id in [aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewExplorer, aViewPalette]: view.addAct a[id]
+  for id in [aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewTerminal, aViewExplorer, aViewPalette]: view.addAct a[id]
   view.addAct a[aMaximizeEditor]
   view.addSeparator()
   view.addAct a[aToggleView]
+  view.addAct a[aSplitView]
   view.addSeparator()
   view.addAct a[aViewUnits]
   view.addAct a[aViewForms]
@@ -473,6 +485,11 @@ proc buildDocking*(ide: IdeForm) =
   ide.todo.onJump = proc(file: string, line: int) = discard ide.jumpTo(file, line, 1)
   ide.todo.onRefresh = proc() = ide.refreshTodos()
 
+  ide.terminal = newTerminalPanel(nil)
+  ide.terminal.workDir = proc(): string =
+    if ide.project != nil: ide.project.dir else: getCurrentDir()
+  ide.terminal.setFont(ide.editorFont)
+
   ide.explorer = newCodeExplorer(nil, ide.ideIcons)
   ide.explorer.onJump = proc(line: int) = ide.explorerJump(line)
 
@@ -511,6 +528,9 @@ proc buildDocking*(ide: IdeForm) =
   ide.pnlTodo = mk("todo", "To-Do List", ide.todo.root, icHint)
   site.dock(ide.pnlTodo, ide.pnlMessages)
   ide.pnlTodo.hide()
+  ide.pnlTerminal = mk("terminal", "Terminal", ide.terminal.root, icMessagesIc)
+  site.dock(ide.pnlTerminal, ide.pnlMessages)
+  ide.pnlTerminal.hide()
   ide.pnlExplorer = mk("explorer", "Code Explorer", ide.explorer.tree, icUnit)
   site.dock(ide.pnlExplorer, ide.pnlTree)
   ide.pnlExplorer.hide()

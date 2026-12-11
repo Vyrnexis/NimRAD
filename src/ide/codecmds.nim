@@ -38,7 +38,7 @@ import nimvcl
 import nimvcl/dsl/props
 import ./[ideconfig, nimsource, uniteditor, ideform, ideeditors, codeinsight, codepicker,
           lspproto, lspcmds, project, nimsuggest, fastsyms, findinfiles, actions, quickopen,
-          occurrences, fileio, messagespanel, icons]
+          occurrences, refactor, fileio, messagespanel, icons]
 from ./navhistory import NavLocation, record
 
 proc postSuggestReply(r: sink SuggestReply) {.nimcall, gcsafe.} =
@@ -682,6 +682,79 @@ proc renameSymbol*(ide: IdeForm): bool {.discardable.} =
     ide.say "Renaming '" & oldName & "'..."
     return true
   runFallbackRename()
+
+proc applyRefactorPlan(ide: IdeForm, ed: UnitEditor, plan: RefactorPlan): bool =
+  if not plan.ok or plan.edits.len == 0:
+    if plan.err.len > 0: ide.say plan.err
+    return false
+  var sorted = plan.edits
+  sorted.sort(proc(a, b: TextEditSpan): int =
+    result = cmp(b.line, a.line)
+    if result == 0: result = cmp(b.col, a.col)
+    if result == 0: result = cmp(b.endLine, a.endLine)
+    if result == 0: result = cmp(b.endCol, a.endCol))
+  let c = ed.code
+  c.beginUndoGroup()
+  try:
+    for e in sorted:
+      c.replaceRange((e.line, e.col), (e.endLine, e.endCol), e.newText)
+    let cl = clamp(plan.caretLine, 0, max(c.lineCount - 1, 0))
+    c.caretPos = (cl, clamp(plan.caretCol, 0, c.lineAt(cl).len))
+  finally:
+    c.endUndoGroup()
+  ide.actionsDirty = true
+  ide.updateTabs()
+  true
+
+proc introduceVariable*(ide: IdeForm): bool {.discardable.} =
+  ## Edit > Introduce Variable (Shift+Ctrl+V): extracts the selected expression
+  ## into a local `let` variable in one undo step.
+  let ed = ide.activeCode
+  if ed == nil or ed.isExternal or ed.code.readOnly: return false
+  let c = ed.code
+  if not c.hasSelection:
+    ide.say "Select an expression to introduce as a variable"
+    return false
+  let sel = c.selection
+  let a = min(sel.anchor, sel.caret)
+  let b = max(sel.anchor, sel.caret)
+  if a.line != b.line:
+    ide.say "Select a single-line expression to introduce as a variable"
+    return false
+  var name = "value"
+  if ide.askText == nil or not ide.askText("Introduce Variable", "Variable name:", name):
+    return false
+  name = name.strip
+  let plan = planIntroduceVariable(c.text, a.line, a.col, b.line, b.col, name)
+  if not plan.ok:
+    ide.fail plan.err
+    return false
+  result = ide.applyRefactorPlan(ed, plan)
+  if result: ide.say "Introduced variable '" & name & "'"
+
+proc extractProc*(ide: IdeForm): bool {.discardable.} =
+  ## Edit > Extract Proc (Shift+Ctrl+M): extracts the selected statements into a
+  ## new procedure with inferred parameters in one undo step.
+  let ed = ide.activeCode
+  if ed == nil or ed.isExternal or ed.code.readOnly: return false
+  let c = ed.code
+  if not c.hasSelection:
+    ide.say "Select one or more statements to extract into a proc"
+    return false
+  let sel = c.selection
+  let a = min(sel.anchor, sel.caret)
+  let b = max(sel.anchor, sel.caret)
+  var name = "extractedProc"
+  if ide.askText == nil or not ide.askText("Extract Proc", "Procedure name:", name):
+    return false
+  name = name.strip
+  let indentUnit = if c.insertSpaces: ' '.repeat(c.tabWidth) else: "\t"
+  let plan = planExtractProc(c.text, a.line, a.col, b.line, b.col, name, indentUnit)
+  if not plan.ok:
+    ide.fail plan.err
+    return false
+  result = ide.applyRefactorPlan(ed, plan)
+  if result: ide.say "Extracted proc '" & name & "'"
 
 proc userTemplates(ide: IdeForm): seq[CodeTemplate] =
   mergeTemplates(ide.settings.codeTemplates.mapIt(

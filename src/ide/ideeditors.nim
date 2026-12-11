@@ -181,6 +181,15 @@ proc toggleView*(ide: IdeForm) =
     ide.actionsDirty = true     # the toolbar's Design | Code switch follows
     ide.updateBreadcrumbs()
 
+proc toggleSplitView*(ide: IdeForm): bool {.discardable.} =
+  ## View > Split Form & Code (Ctrl+\): shows form designer and code side by side.
+  let ed = ide.activeEditor
+  if ed == nil or not ed.isForm or not ed.hasDesigner: return false
+  dismissPopups()
+  result = ed.toggleSplitView()
+  ide.actionsDirty = true
+  ide.updateBreadcrumbs()
+
 # inherited forms -------------------------------------------------------
 
 proc singleSelected(ide: IdeForm): Component =
@@ -352,7 +361,7 @@ proc toggleMaximizeEditor*(ide: IdeForm) =
   ## Shift+Ctrl+F12: hides every docked panel (Focus Mode); again restores the
   ## exact prior docking layout (splits, proportions, and visibility).
   let panels = [ide.pnlProject, ide.pnlPalette, ide.pnlInspector, ide.pnlTree,
-                ide.pnlMessages, ide.pnlTodo, ide.pnlExplorer]
+                ide.pnlMessages, ide.pnlTodo, ide.pnlTerminal, ide.pnlExplorer]
   if not ide.focusMode:
     ide.focusSavedLayout = ide.site.saveLayout()
     ide.focusSavedPanels.setLen(0)
@@ -380,7 +389,7 @@ proc resetLayout*(ide: IdeForm) =
   ide.focusSavedPanels.setLen(0)
   discard ide.site.loadLayoutEx(ide.defaultLayout)
   for p in ide.site.panels:
-    if p.state == dpHidden and p notin [ide.pnlTodo, ide.pnlExplorer]: p.show()   # these stay closed until asked for
+    if p.state == dpHidden and p notin [ide.pnlTodo, ide.pnlTerminal, ide.pnlExplorer]: p.show()   # these stay closed until asked for
 
 proc saveLayout*(ide: IdeForm) =
   ## Stores the docking layout in the settings (and writes them).
@@ -641,6 +650,8 @@ proc refreshActions*(ide: IdeForm) =
   a[aFileSymbols].enabled = ed != nil and not designer
   a[aFindUsages].enabled = ed != nil and not designer
   a[aRenameSymbol].enabled = writable and not designer
+  a[aIntroduceVar].enabled = writable and not designer and ed.code.hasSelection
+  a[aExtractProc].enabled = writable and not designer and ed.code.hasSelection
   a[aMaximizeEditor].checked = ide.focusMode
   a[aMaximizeEditor].enabled = true
   a[aResetLayout].enabled = true
@@ -655,6 +666,8 @@ proc refreshActions*(ide: IdeForm) =
     a[ActId(ord(aGotoBookmark0) + i)].enabled = ide.editors.len > 0
   a[aQuickFix].enabled = hasProject and ide.messages.firstWithFix() >= 0
   a[aToggleView].enabled = ed != nil and ed.isForm
+  a[aSplitView].enabled = ed != nil and ed.isForm and ed.hasDesigner
+  a[aSplitView].checked = ed != nil and ed.splitView
   a[aAddToProject].enabled = hasProject
   a[aAddFont].enabled = hasProject
   a[aRemoveFont].enabled = hasProject and ide.project.fonts.len > 0
@@ -680,6 +693,7 @@ proc refreshActions*(ide: IdeForm) =
   a[aViewTree].checked = ide.pnlTree.state != dpHidden
   a[aViewMessages].checked = ide.pnlMessages.state != dpHidden
   a[aViewTodo].checked = ide.pnlTodo.state != dpHidden
+  a[aViewTerminal].checked = ide.pnlTerminal != nil and ide.pnlTerminal.state != dpHidden
   a[aViewExplorer].checked = ide.pnlExplorer.state != dpHidden
   a[aViewPalette].checked = ide.pnlPalette.state != dpHidden
   a[aTheme].checked = ide.isDark
@@ -704,6 +718,9 @@ proc watchedState(ide: IdeForm): WatchedState =
   result.units = if ide.project == nil: -1 else: ide.project.units.len
   result.state = buildState()
   result.prop = ide.inspector.selectedProp     # Revert to Inherited follows the selected row
+  let ed = ide.activeEditor
+  result.designer = ide.routeToDesigner
+  result.hasSel = ed != nil and not result.designer and ed.code.hasSelection
 
 proc flush*(ide: IdeForm) =
   ## The idle hook: refreshes the Object TreeView and the actions only when

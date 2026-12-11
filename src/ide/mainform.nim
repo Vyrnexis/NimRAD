@@ -23,6 +23,7 @@ from sdl3 import Rect, getDisplayContentScale, getDisplayForRect,
 import ./[project, ideconfig, icons, actions, palette, uniteditor, projlock, osshell]
 from ./builder import shutdownBuilder
 from ./nimsuggest import stopSuggest
+from ./terminalpanel import shutdown
 from ./gitdiff import GitDiffReply, GitBranchReply, setGitPosters, deliverGitDiff,
                       deliverGitBranch, shutdownGitDiff
 import ./[ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, quickopen, ideui]
@@ -197,8 +198,9 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
     ide.say "The saved window layout could not be used (" & loaded.reason &
             "); the default layout is shown (Reset Layout)"
   elif ide.settings.layout.len > 0:
-    # a layout saved before the To-Do List and the Code Explorer existed
+    # a layout saved before the To-Do List, Terminal and the Code Explorer existed
     if "\"todo\"" notin ide.settings.layout: ide.pnlTodo.hide()
+    if "\"terminal\"" notin ide.settings.layout: ide.pnlTerminal.hide()
     if "\"explorer\"" notin ide.settings.layout: ide.pnlExplorer.hide()
     # ... and before the Tool Palette: the site would make it a tab of the editors
     if "\"palette\"" notin ide.settings.layout:
@@ -223,6 +225,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
       canClose = false                   # a failed save counts as Cancel
       return
     ide.programReset()
+    if ide.terminal != nil: ide.terminal.shutdown()
     shutdownGitDiff()                    # stop git worker before proctree's escalator
     stopSuggest()                        # before the builder stops proctree's escalator
     shutdownBuilder()
