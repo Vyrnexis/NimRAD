@@ -14,6 +14,7 @@ import std/[os, tables, strutils]
 import ./[project, builder, ideconfig, actions, palette, projecttree,
           messagespanel, uniteditor, findinfiles, todopanel, codeexplorer,
           projlock, osshell, colorschemes, terminalpanel]
+from ./clippanel import ClipPanel
 from ./lspproto import LspDiag
 from ./messages import Message
 from ./quickopen import QuickOpenItem
@@ -136,13 +137,14 @@ type
     onCodeEdit*: proc(ed: UnitEditor)    ## hook for auto-popup code completion
     onCancelAutoComplete*: proc()        ## cancels pending auto-completion on tab switch
     site*: DockSite
-    pnlTree*, pnlInspector*, pnlProject*, pnlMessages*, pnlEditors*, pnlTodo*, pnlTerminal*, pnlExplorer*, pnlPalette*: DockPanel
+    pnlTree*, pnlInspector*, pnlProject*, pnlMessages*, pnlEditors*, pnlTodo*, pnlTerminal*, pnlClipboard*, pnlExplorer*, pnlPalette*: DockPanel
     objTree*: TreeView
     inspector*: ObjectInspector
     projectTree*: ProjectTree
     messages*: MessagesPanel
     todo*: TodoPanel
     terminal*: TerminalPanel
+    clipboard*: ClipPanel
     explorer*: CodeExplorer
     outlineEd*: UnitEditor      ## whose declarations the Code Explorer shows
     outlineVersion*: int        ## the text version it was made from

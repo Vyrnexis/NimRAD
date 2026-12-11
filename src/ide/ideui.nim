@@ -5,7 +5,7 @@ import nimvcl/controls/inspector
 import std/[os, strutils, tables]
 import nimvcl/dsl/[props, props_std]
 import ./[bookmarks, project, messages, ideconfig, icons, actions, palette,
-          projecttree, messagespanel, todopanel, terminalpanel, codeexplorer, uniteditor, quickfix,
+          projecttree, messagespanel, todopanel, terminalpanel, clippanel, codeexplorer, uniteditor, quickfix,
           ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller,
           quickfixes, findcmds, codecmds, outlinecmds, lspcmds, navhistory]
 
@@ -129,6 +129,11 @@ proc connectBookmark(ide: IdeForm, slot: int) =
   ide.acts[ActId(ord(aGotoBookmark0) + slot)].onExecute = proc(x: Action) =
     ide.gotoBookmark(slot)
 
+proc connectClipPaste(ide: IdeForm, row: int) =
+  ide.acts[ActId(ord(aPasteClip1) + row)].onExecute = proc(x: Action) =
+    # only while the window is shown: a row nobody can see is not one to pick
+    if ide.pnlClipboard.state != dpHidden: ide.clipboard.pasteRow(row)
+
 proc connectActions*(ide: IdeForm) =
   let a = ide.acts
   template on(id: ActId, body: untyped) =
@@ -192,6 +197,7 @@ proc connectActions*(ide: IdeForm) =
       ide.terminal.focusInput()
     else:
       ide.pnlTerminal.hide()
+  on aViewClipboard: ide.toggleDockPanel(ide.pnlClipboard)
   on aViewExplorer: ide.toggleExplorer()
   on aViewPalette: ide.toggleDockPanel(ide.pnlPalette)
   on aMaximizeEditor: ide.toggleMaximizeEditor()
@@ -243,6 +249,7 @@ proc connectActions*(ide: IdeForm) =
   on aCenterV:
     ide.withDesigner(d): d.centerInParent(false, true)
   for i in 0 ..< BookmarkSlots: ide.connectBookmark i
+  for i in 0 ..< 9: ide.connectClipPaste i
   on aCommandPalette: discard ide.openQuickOpen(">")
   on aEditorOptions: ide.editorOptions()
   on aKeybinds: showKeybindsDialog(ide)
@@ -314,7 +321,7 @@ proc buildMenu*(ide: IdeForm) =
     toggles.addAct a[ActId(ord(aToggleBookmark0) + i)]
     gotos.addAct a[ActId(ord(aGotoBookmark0) + i)]
   let view = m.addItem("&View")
-  for id in [aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewTerminal, aViewExplorer, aViewPalette]: view.addAct a[id]
+  for id in [aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewTerminal, aViewClipboard, aViewExplorer, aViewPalette]: view.addAct a[id]
   view.addAct a[aMaximizeEditor]
   view.addSeparator()
   view.addAct a[aToggleView]
@@ -614,6 +621,12 @@ proc buildDocking*(ide: IdeForm) =
     ide.settings.terminalHistory = shown
     ide.saveSettings()
 
+  ide.clipboard = newClipPanel(nil)
+  ide.clipboard.onChanged = proc() = ide.actionsDirty = true   # Alt+1..9 follow the rows
+  ide.clipboard.onPaste = proc(text: string) = ide.pasteText(text)
+  # the one owner of the clipboard hook; the list fills even while the window is hidden
+  Application.onClipboardChange = proc(text: string) = ide.clipboard.add text
+
   ide.explorer = newCodeExplorer(nil, ide.ideIcons)
   ide.explorer.onJump = proc(line: int) = ide.explorerJump(line)
   ide.explorer.onRefresh = proc() = ide.refreshExplorer()
@@ -661,6 +674,9 @@ proc buildDocking*(ide: IdeForm) =
   ide.pnlTerminal = mk("terminal", "Terminal", ide.terminal.root, icMessagesIc)
   site.dock(ide.pnlTerminal, ide.pnlMessages)
   ide.pnlTerminal.hide()
+  ide.pnlClipboard = mk("clipboard", "Clipboard History", ide.clipboard.root, icMessagesIc)
+  site.dock(ide.pnlClipboard, ide.pnlMessages)
+  ide.pnlClipboard.hide()
   ide.pnlExplorer = mk("explorer", "Code Explorer", ide.explorer.tree, icUnit)
   site.dock(ide.pnlExplorer, ide.pnlTree)
   ide.pnlExplorer.hide()

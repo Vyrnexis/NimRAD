@@ -225,6 +225,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
     # a layout saved before the To-Do List, Terminal and the Code Explorer existed
     if "\"todo\"" notin ide.settings.layout: ide.pnlTodo.hide()
     if "\"terminal\"" notin ide.settings.layout: ide.pnlTerminal.hide()
+    if "\"clipboard\"" notin ide.settings.layout: ide.pnlClipboard.hide()
     if "\"explorer\"" notin ide.settings.layout: ide.pnlExplorer.hide()
     # ... and before the Tool Palette: the site would make it a tab of the editors
     if "\"palette\"" notin ide.settings.layout:

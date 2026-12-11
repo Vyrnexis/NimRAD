@@ -347,6 +347,10 @@ proc showDesigner*(e: UnitEditor) =
   e.fCode.visible = false
   e.fScroll.visible = true
 
+proc focusDesigner*(e: UnitEditor) =
+  ## Gives the keyboard focus to the form's surface.
+  if e.fScroll != nil: e.fScroll.setFocus()
+
 proc showSplitView*(e: UnitEditor): bool {.discardable.} =
   ## Shows the form (left) and the code (right) side by side with a splitter
   ## between them. Only a form unit with a loaded designer has both: false
@@ -1091,12 +1095,11 @@ proc targetContainer*(e: UnitEditor): Container =
       x = x.parent
   Container(e.fBody)
 
-proc paste*(e: UnitEditor): bool {.discardable.} =
-  ## Pastes the clipboard's controls into the selected container (else the
-  ## form): names that are taken get a new one, the copies move by the grid.
+proc pasteText*(e: UnitEditor, text: string): bool {.discardable.} =
+  ## Pastes the controls of the clip `text` (`.nfm` text from `copySelection`)
+  ## into the selected container (else the form): names that are taken get a
+  ## new one, the copies move by the grid. Other text pastes nothing.
   if e.fDesigner == nil: return false
-  var text = Application.clipboard
-  if not text.startsWith(ClipMark): text = gClipboard
   if not text.startsWith(ClipMark): return false
   var root: NfmNode
   try: root = parseNfm(text)
@@ -1151,6 +1154,13 @@ proc paste*(e: UnitEditor): bool {.discardable.} =
   e.syncNames()
   e.touchDesign()
   true
+
+proc paste*(e: UnitEditor): bool {.discardable.} =
+  ## Pastes the clipboard's controls (see `pasteText`).
+  if e.fDesigner == nil: return false
+  var text = Application.clipboard
+  if not text.startsWith(ClipMark): text = gClipboard
+  e.pasteText(text)
 
 proc undo*(e: UnitEditor): bool {.discardable.} =
   e.fDesigner != nil and e.fDesigner.undo()

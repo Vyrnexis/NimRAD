@@ -128,6 +128,22 @@ proc editPaste*(ide: IdeForm) =
   if ed == nil: return
   if ide.routeToDesigner: ed.paste() else: ed.code.pasteFromClipboard()
 
+proc pasteText*(ide: IdeForm, text: string) =
+  ## Pastes `text` where Paste would, without touching the system clipboard
+  ## (one undo step), and gives the keyboard focus back to that editor.
+  let ed = ide.activeEditor
+  if ed == nil or text.len == 0: return
+  if ide.routeToDesigner:
+    ed.pasteText(text)
+    ed.focusDesigner()
+  else:
+    # the code editor pastes what `editClipboardGet` returns
+    let prev = editClipboardGet
+    editClipboardGet = proc(): string = text
+    try: ed.code.pasteFromClipboard()
+    finally: editClipboardGet = prev
+    ed.code.setFocus()
+
 proc editDelete*(ide: IdeForm) =
   let ed = ide.activeEditor
   if ed == nil: return
@@ -386,7 +402,7 @@ proc toggleMaximizeEditor*(ide: IdeForm) =
   ## Shift+Ctrl+F12: hides every docked panel (Focus Mode); again restores the
   ## exact prior docking layout (splits, proportions, and visibility).
   let panels = [ide.pnlProject, ide.pnlPalette, ide.pnlInspector, ide.pnlTree,
-                ide.pnlMessages, ide.pnlTodo, ide.pnlTerminal, ide.pnlExplorer]
+                ide.pnlMessages, ide.pnlTodo, ide.pnlTerminal, ide.pnlClipboard, ide.pnlExplorer]
   if not ide.focusMode:
     ide.focusSavedLayout = ide.site.saveLayout()
     ide.focusSavedPanels.setLen(0)
@@ -414,7 +430,7 @@ proc resetLayout*(ide: IdeForm) =
   ide.focusSavedPanels.setLen(0)
   discard ide.site.loadLayoutEx(ide.defaultLayout)
   for p in ide.site.panels:
-    if p.state == dpHidden and p notin [ide.pnlTodo, ide.pnlTerminal, ide.pnlExplorer]: p.show()   # these stay closed until asked for
+    if p.state == dpHidden and p notin [ide.pnlTodo, ide.pnlTerminal, ide.pnlClipboard, ide.pnlExplorer]: p.show()   # these stay closed until asked for
 
 proc saveLayout*(ide: IdeForm) =
   ## Stores the docking layout in the settings (and writes them).
@@ -723,6 +739,10 @@ proc refreshActions*(ide: IdeForm) =
   a[aViewMessages].checked = ide.pnlMessages.state != dpHidden
   a[aViewTodo].checked = ide.pnlTodo.state != dpHidden
   a[aViewTerminal].checked = ide.pnlTerminal != nil and ide.pnlTerminal.state != dpHidden
+  a[aViewClipboard].checked = ide.pnlClipboard != nil and ide.pnlClipboard.state != dpHidden
+  for i in 0 ..< 9:
+    a[ActId(ord(aPasteClip1) + i)].enabled = ide.pnlClipboard != nil and
+      ide.pnlClipboard.state != dpHidden and i < ide.clipboard.entries.len
   a[aViewExplorer].checked = ide.pnlExplorer.state != dpHidden
   a[aViewPalette].checked = ide.pnlPalette.state != dpHidden
   a[aTheme].checked = ide.isDark

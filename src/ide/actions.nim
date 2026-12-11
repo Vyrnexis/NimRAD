@@ -14,13 +14,14 @@ type
     aNewApp, aNewForm, aNewInheritedForm, aOpenProject, aSave, aSaveAs, aSaveProjectAs, aSaveAll, aRevealFile, aClose, aExit,
     aUndo, aRedo, aCut, aCopy, aPaste, aDelete, aSelectAll, aCodeComplete, aCodeTemplate, aParamHints, aFormatUnit, aRevertProp, aRevertComponent, aAlignDlg, aSizeDlg, aTabOrder,
     aFind, aReplace, aFindNext, aFindInFiles, aQuickOpen, aFileSymbols, aRecentFiles, aGotoLine, aGotoDef, aFindUsages, aRenameSymbol, aIntroduceVar, aExtractProc, aNavBack, aNavForward, aFindUnit, aQuickFix,
-    aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewTerminal, aViewExplorer, aViewPalette, aMaximizeEditor, aResetLayout, aToggleView, aSplitView, aTheme,
+    aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewTerminal, aViewClipboard, aViewExplorer, aViewPalette, aMaximizeEditor, aResetLayout, aToggleView, aSplitView, aTheme,
     aViewUnits, aViewForms,
     aAddToProject, aAddFont, aRemoveFont, aRemoveFromProject, aDeleteUnit, aViewSource, aProjectOptions,
     aCompile, aBuild, aSyntaxCheck, aRun, aReset, aRunParameters, aShowHints, aNextMessage,
     aPointer, aFindComponent, aBringToFront, aSendToBack, aAlignLefts, aAlignTops, aCenterH, aCenterV,
     aToggleBookmark0, aToggleBookmark1, aToggleBookmark2, aToggleBookmark3, aToggleBookmark4, aToggleBookmark5, aToggleBookmark6, aToggleBookmark7, aToggleBookmark8, aToggleBookmark9,
     aGotoBookmark0, aGotoBookmark1, aGotoBookmark2, aGotoBookmark3, aGotoBookmark4, aGotoBookmark5, aGotoBookmark6, aGotoBookmark7, aGotoBookmark8, aGotoBookmark9,
+    aPasteClip1, aPasteClip2, aPasteClip3, aPasteClip4, aPasteClip5, aPasteClip6, aPasteClip7, aPasteClip8, aPasteClip9,
     aCommandPalette, aEditorOptions, aKeybinds, aAbout
 
   IdeActions* = ref object
@@ -81,6 +82,7 @@ const defs: array[ActId, ActDef] = [
   (aViewMessages, "&Messages", "Show or hide the Messages window", "Alt+0", icMessagesIc),
   (aViewTodo, "&To-Do List", "Show or hide the To-Do List: the TODO, FIXME and NOTE comments of the project's units", "", icHint),
   (aViewTerminal, "&Terminal", "Show or hide the integrated Terminal command runner", "Shift+Alt+T", icMessagesIc),
+  (aViewClipboard, "Clip&board History", "Show or hide the Clipboard History: the last 30 texts that were copied, newest first (click a row or press Alt+1..9 to paste it)", "", icMessagesIc),
   (aViewExplorer, "Code E&xplorer", "Show or hide the Code Explorer: the types, procs, constants, variables and imports of the current unit", "", icUnit),
   (aViewPalette, "Tool &Palette", "Show or hide the Tool Palette: the components to place on a form", "", icPalette),
   (aMaximizeEditor, "Ma&ximize Editor", "Hide or restore all docked panels to maximize the editor", "Shift+Ctrl+F12", -1),
@@ -133,6 +135,15 @@ const defs: array[ActId, ActDef] = [
   (aGotoBookmark7, "Bookmark &7", "Go to bookmark 7", "Ctrl+7", -1),
   (aGotoBookmark8, "Bookmark &8", "Go to bookmark 8", "Ctrl+8", -1),
   (aGotoBookmark9, "Bookmark &9", "Go to bookmark 9", "Ctrl+9", -1),
+  (aPasteClip1, "Paste Clipboard Row &1", "Paste row 1 of the Clipboard History (while the window is shown) without changing the clipboard", "Alt+1", -1),
+  (aPasteClip2, "Paste Clipboard Row &2", "Paste row 2 of the Clipboard History (while the window is shown) without changing the clipboard", "Alt+2", -1),
+  (aPasteClip3, "Paste Clipboard Row &3", "Paste row 3 of the Clipboard History (while the window is shown) without changing the clipboard", "Alt+3", -1),
+  (aPasteClip4, "Paste Clipboard Row &4", "Paste row 4 of the Clipboard History (while the window is shown) without changing the clipboard", "Alt+4", -1),
+  (aPasteClip5, "Paste Clipboard Row &5", "Paste row 5 of the Clipboard History (while the window is shown) without changing the clipboard", "Alt+5", -1),
+  (aPasteClip6, "Paste Clipboard Row &6", "Paste row 6 of the Clipboard History (while the window is shown) without changing the clipboard", "Alt+6", -1),
+  (aPasteClip7, "Paste Clipboard Row &7", "Paste row 7 of the Clipboard History (while the window is shown) without changing the clipboard", "Alt+7", -1),
+  (aPasteClip8, "Paste Clipboard Row &8", "Paste row 8 of the Clipboard History (while the window is shown) without changing the clipboard", "Alt+8", -1),
+  (aPasteClip9, "Paste Clipboard Row &9", "Paste row 9 of the Clipboard History (while the window is shown) without changing the clipboard", "Alt+9", -1),
   (aCommandPalette, "Command &Palette...", "Search and run any IDE command", "Shift+Ctrl+P", -1),
   (aEditorOptions, "&Options...", "Editor, syntax colors, code insight, language server, compiler and formatter options", "", icOptions),
   (aKeybinds, "&Keyboard Shortcuts...", "Show all NimRAD keyboard shortcuts", "", icHelp),
@@ -171,6 +182,7 @@ proc actCategory(id: ActId): string =
   of aCompile .. aNextMessage: "Build & Run"
   of aPointer .. aCenterV: "Designer"
   of aToggleBookmark0 .. aGotoBookmark9: "Bookmarks"
+  of aPasteClip1 .. aPasteClip9: "Edit"
   of aCommandPalette .. aAbout: "Tools & Help"
 
 proc cleanCaption(s: string): string =
@@ -192,6 +204,11 @@ proc shortcutEntries*(): seq[ShortcutEntry] =
                   "Jump to a numbered bookmark in the current unit")
       continue
     if d.id in aGotoBookmark1 .. aGotoBookmark9: continue
+    if d.id == aPasteClip1:
+      result.add ("Edit", "Paste Clipboard History Row 1–9", "Alt+1..9",
+                  "Paste a row of the Clipboard History window (while it is shown)")
+      continue
+    if d.id in aPasteClip2 .. aPasteClip9: continue
     var key = d.key
     if d.id == aNextMessage: key.add " / Ctrl+Alt+Down"
     elif d.id == aFindUsages: key.add " / Alt+F7"
