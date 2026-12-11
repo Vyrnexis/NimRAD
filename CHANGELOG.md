@@ -2,16 +2,20 @@
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-11
+
+Requires nimvcl 0.6.4 (`>= 0.6.4`).
+
 - **Multi-cursor editing & optional minimap (`nimvcl`):** `CodeEdit` now supports Sublime-style multi-cursor editing (`Ctrl+D` select next occurrence, `Shift+Ctrl+L` split selection into lines, `Alt+Click` add/remove caret, `Esc` collapse; duplicate line moved to `Ctrl+Shift+D`) and an optional right-edge minimap (**Tools > Options > Editor > Show minimap**).
-- **Split Form & Code View (`Ctrl+\`):** **View > Split Form & Code** displays a form unit's designer and `.nim` code side by side with a resizable splitter, routing commands and shortcuts to whichever side has focus.
+- **Split Form & Code View (`Ctrl+\` & 3-way toolbar switch):** **View > Split Form & Code** (and the new **Design | Split | Code** segmented switch on the toolbar) displays a form unit's designer and `.nim` code side by side with a resizable splitter, routing commands and shortcuts to whichever side has focus.
 - **Integrated Terminal panel (`Shift+Alt+T`):** **View > Terminal** opens a lightweight dockable command runner panel (tabbed with Messages, hidden by default) backed by `proctree` with command history (`Up`/`Down`), live streaming output, Stop, and Clear.
 - **Introduce Variable (`Shift+Ctrl+V`) & Extract Proc (`Shift+Ctrl+M`):** pure lexer- and `fastsyms`-backed refactorings (**Edit > Introduce Variable...**, **Edit > Extract Proc...**) with automatic parameter inference (`var T` for mutated locals, safety checks for control flow and leaked locals) applied in a single undo step.
+- **Right-click context menus across the workbench:** added context-aware popup menus to the **Code Editor**, **Editor Tabs** (Close / Close Others / Close Saved / Close All / Save / Copy Path / Toggle / Split), **Object TreeView** (View Default Event, clipboard, Z-order, Revert), **Project Manager** (Open, New Form, Add to Project, Copy Path, Reveal, Delete), **Messages**, **Output**, **Terminal**, **To-Do List**, and **Code Explorer**.
+- **Commercial editor polish & Keyboard Shortcuts dialog:** added **`Ctrl+Click` Go to Definition** (with `Ctrl+Hover` hand cursor), **clickable Status Bar** (`Ln:Col` → Go to Line, Git branch → refresh), **steady Breadcrumbs Bar** (`unit.nfm › Form1 › Button1` in Design view — click to switch to Code, eliminating the 24px layout jump), and **Help > Keyboard Shortcuts...** (searchable shortcut reference).
 - **Clickable `hex"#rrggbb"` color swatches:** clicking a gutter color swatch opens a compact color picker dialog (RGB channels, `#rrggbb` input, preset swatches, live preview; replaceable `askColor` hook) and replaces the literal in one undo step (preserving alpha on 8-digit `#rrggbbaa` literals).
 - **Recent Files Switcher (`Ctrl+E`):** MRU file switcher (`recentfiles.nim`, **Search > Recent Files...**) showing previously visited files first with fuzzy path filtering and caret preservation on open tabs.
-- **Editor Breadcrumbs Bar:** thin clickable bar above the code editor (`breadcrumbs.nim`) showing `file › enclosing symbol` for the caret line (clicking jumps to symbols in the active file via `Shift+Ctrl+O`).
 - **Messages / Problems Filter Bar:** compact **All | Errors | Warnings | Live** segmented filter + case-insensitive text filter at the top of the Messages tab (`messagespanel.nim`).
-- **Focus Mode & Reset Layout polish:** Focus Mode (`Shift+Ctrl+F12`) now snapshots and restores the exact `DockSite` layout, and **Reset Layout** (`aResetLayout`) is searchable in the Command Palette.
-- **Windows CI & Git diff polish:** added pure-Nim `hasGitDir` check before spawning `git` so non-git projects never spawn subprocesses.
+- **UX & stability fixes:** fixed completion popup swallowing the first printable character, stripped event bindings when duplicating controls via copy-paste (preserving bindings on cut-paste), fixed color picker preset swatch closure capture, improved Form Designer full-edge resizing & `DockSplit` cursor reset (via nimvcl 0.6.4), snapshotted `DockSite` layout in Focus Mode (`Shift+Ctrl+F12`), promoted **Reset Layout** to the Command Palette, and added pure-Nim `hasGitDir` check for Windows CI.
 
 ## 0.6.0 - 2026-12-11
 

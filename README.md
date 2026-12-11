@@ -74,12 +74,19 @@ experimental. New to it? Start with the [tutorial](docs/tutorial.md); the
 - **Quick Open (`Ctrl+P`), File Symbols (`Shift+Ctrl+O`) & Command Palette (`Shift+Ctrl+P`)**:
   fuzzy-jump to any project file, `file:line`, `@symbol` across units, `#symbol`
   in the active file, or `>command` for any enabled IDE action.
-- **Navigation, Refactoring & Gutter Helpers**: **Navigate Back / Forward**
-  (`Alt+Left` / `Alt+Right`), automatic **Highlight Occurrences** under the
-  caret, **Find Usages** (`Shift+F7` / `Alt+F7`), **Rename Symbol** (`F2`),
-  inline `hex"#rrggbb"` color swatches in the gutter, **Maximize Editor / Focus
-  Mode** (`Shift+Ctrl+F12`), and lightweight async **Git gutter diffs & branch**
-  indicator in the status bar.
+- **Navigation, Refactoring & Workbench Polish**: **Split Form & Code View**
+  (`Ctrl+\` or the 3-way **Design | Split | Code** toolbar switch),
+  Sublime-style **Multi-Cursor Editing** (`Ctrl+D`, `Shift+Ctrl+L`,
+  `Alt+Click`) and optional **Minimap**, **`Ctrl+Click` Go to Definition**,
+  **Introduce Variable** (`Shift+Ctrl+V`) & **Extract Proc** (`Shift+Ctrl+M`),
+  **Navigate Back / Forward** (`Alt+Left` / `Alt+Right`), **Recent Files**
+  (`Ctrl+E`), steady **Editor Breadcrumbs Bar**, **Messages Filter Bar**,
+  **Integrated Terminal** (`Shift+Alt+T`), clickable **Status Bar** (`Ln:Col` →
+  Go to Line), automatic **Highlight Occurrences**, **Find Usages** (`Shift+F7`
+  / `Alt+F7`), **Rename Symbol** (`F2`), clickable `hex"#rrggbb"` gutter color
+  swatches, **Maximize Editor / Focus Mode** (`Shift+Ctrl+F12`), async **Git
+  gutter diffs & branch**, right-click context menus across all panels, and
+  **Help > Keyboard Shortcuts...**.
 - **Fast builds**: a form unit imports only the modules of the controls it
   uses (an import block that the IDE keeps up to date) instead of all of
   nimvcl.

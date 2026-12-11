@@ -672,15 +672,20 @@ close the project. The same commands are in **Search > Toggle Bookmarks** and
 | `Ctrl+E` | Recent Files |
 | `Shift+Ctrl+O` | Go to Symbol in File (`#`) |
 | `Alt+G` | Go to Line |
-| `Ctrl+Alt+G` | Go to Definition (LSP / nimsuggest / local) |
+| `Ctrl+Alt+G` / `Ctrl+Click` | Go to Definition (LSP / nimsuggest / local) |
 | `Shift+F7` / `Alt+F7` | Find Usages / References |
 | `F2` | Rename Symbol |
 | `Shift+Ctrl+V` | Introduce Variable |
 | `Shift+Ctrl+M` | Extract Proc |
 | `Alt+Left` / `Alt+Right` | Navigate Back / Forward |
 | `Shift+Ctrl+F12` | Maximize Editor / Focus Mode |
-| `Ctrl+\` | Split Form & Code View |
+| `Ctrl+\` | Split Form & Code View (also on the **Design \| Split \| Code** toolbar switch) |
 | `Shift+Alt+T` | Show or hide the integrated Terminal |
+| `Ctrl+D` / `Shift+Ctrl+L` / `Alt+Click` | Multi-cursor: select next occurrence / split selection / add caret |
+| `Shift+Ctrl+D` / `Shift+Ctrl+K` | Duplicate line / delete line |
+| `Ctrl+/` | Toggle line comment |
+
+> **Tip:** Open **Help > Keyboard Shortcuts...** (or `Shift+Ctrl+P` → `Keyboard Shortcuts`) for a live-searchable list of all shortcuts. Every major panel — Code Editor, Editor Tabs, Form Designer, Object TreeView, Project Manager, Messages, Output, Terminal, To-Do List, and Code Explorer — also has a right-click context menu, and clicking `Ln:Col` in the status bar opens **Go to Line**.
 | `Ctrl+.` | Quick Fix of a compiler message (add a missing import, correct a name) |
 | `Shift+Ctrl+A` | Find Unit: add the import of the identifier at the caret |
 | `F12` | Toggle Form / Unit |
