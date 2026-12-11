@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.7.1 - 2026-12-11
+
+Requires nimvcl 0.6.5 (`>= 0.6.5`).
+
+- **Fixed typing while the completion list is open (Wayland):** after `self.Edit1.` the popup took the keyboard focus and got key presses but no text from the input method, so further typing was swallowed (only Backspace worked). The list now opens without taking focus (nimvcl 0.6.5 `takesFocus = false`); together with the 0.7.0 change that keeps it open on printable keys, typed characters go to the editor and narrow the list.
+
 ## 0.7.0 - 2026-12-11
 
 Requires nimvcl 0.6.4 (`>= 0.6.4`).
