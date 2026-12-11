@@ -3,7 +3,7 @@
 
 import std/[os, sequtils, strutils, tables]
 import nimvcl
-import ./[project, ideform, findinfiles, ideconfig, colorschemes, quickopen]
+import ./[actions, project, ideform, findinfiles, ideconfig, colorschemes, quickopen]
 
 proc addOkCancel(d: Form, x, y: float32, w = 84'f32, gap = 8'f32) =
   let ok = newButton(d, "OK", x, y, w, 32)
@@ -652,3 +652,83 @@ proc askColorDefault*(initial: Color, chosen: var Color): bool =
     if dlgResult == mrOk:
       chosen = cur
       result = true
+
+proc showKeybindsDialog*(owner: Form) =
+  ## Searchable reference dialog of all NimRAD keyboard shortcuts (`Help > Keyboard Shortcuts...`).
+  let d = newForm(owner, 680, 540)
+  d.caption = "Keyboard Shortcuts"
+  d.borderStyle = bsSizeable
+  d.position = poScreenCenter
+  d.constraints = constraints(minWidth = 480, minHeight = 340)
+
+  let topBar = newPanel(d)
+  topBar.align = alTop
+  topBar.height = 44
+  topBar.borderStyle = pbNone
+  topBar.padding = spacing(12, 8, 12, 6)
+
+  let filterEdit = newEdit(topBar, "")
+  filterEdit.align = alClient
+  filterEdit.placeholder = "Filter shortcuts by command, category, or key..."
+
+  let botBar = newPanel(d)
+  botBar.align = alBottom
+  botBar.height = 44
+  botBar.borderStyle = pbNone
+  botBar.padding = spacing(12, 6, 12, 8)
+
+  let closeBtn = newButton(botBar, "Close", 0, 0, 84, 30)
+  closeBtn.align = alRight
+  closeBtn.modalResult = mrCancel
+  closeBtn.isCancel = true
+
+  let hintLbl = newLabel(botBar, "", 0, 0, 400)
+  hintLbl.align = alClient
+  hintLbl.muted = true
+
+  let lv = newListView(d)
+  lv.align = alClient
+  lv.viewStyle = vsReport
+  lv.rowSelect = true
+  lv.readOnly = true
+  discard lv.columns.add("Category", 130)
+  discard lv.columns.add("Command", 260)
+  discard lv.columns.add("Shortcut", 190)
+
+  let all = shortcutEntries()
+  var shown: seq[ShortcutEntry]
+
+  proc refill(q: string) =
+    let needle = q.strip.toLowerAscii
+    shown.setLen 0
+    lv.beginUpdate()
+    lv.items.clear()
+    for e in all:
+      if needle.len == 0 or
+         needle in e.category.toLowerAscii or
+         needle in e.command.toLowerAscii or
+         needle in e.key.toLowerAscii or
+         needle in e.hint.toLowerAscii:
+        shown.add e
+        let it = lv.items.add(e.category)
+        it.subItems.add e.command
+        it.subItems.add e.key
+    lv.endUpdate()
+    if shown.len > 0:
+      lv.itemIndex = 0
+      hintLbl.caption = shown[0].hint
+    else:
+      hintLbl.caption = "No matching shortcuts"
+
+  lv.onSelectItem = proc(s: Control, item: ListItem, selected: bool) =
+    if selected and lv.itemIndex >= 0 and lv.itemIndex < shown.len:
+      hintLbl.caption = shown[lv.itemIndex].hint
+
+  filterEdit.onChange = proc(s: Control) =
+    refill(filterEdit.text)
+
+  refill("")
+  d.onShow = proc(s: Control) =
+    d.activeControl = filterEdit
+  withModal(d):
+    discard

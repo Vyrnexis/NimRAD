@@ -6,7 +6,7 @@ import std/[os, strutils, tables]
 import nimvcl/dsl/[props, props_std]
 import ./[bookmarks, project, messages, ideconfig, icons, actions, palette,
           projecttree, messagespanel, todopanel, terminalpanel, codeexplorer, uniteditor, quickfix,
-          ideform, ideeditors, designcmds, projectcommands, buildcontroller,
+          ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller,
           quickfixes, findcmds, codecmds, outlinecmds, lspcmds, navhistory]
 
 proc setDark*(ide: IdeForm, dark: bool) =
@@ -245,6 +245,7 @@ proc connectActions*(ide: IdeForm) =
   for i in 0 ..< BookmarkSlots: ide.connectBookmark i
   on aCommandPalette: discard ide.openQuickOpen(">")
   on aEditorOptions: ide.editorOptions()
+  on aKeybinds: showKeybindsDialog(ide)
   on aAbout:
     messageDlg(AppName & " " & AppVersion & "\n\nA Delphi-style IDE for building windowed\n" &
                "applications with nimvcl.", mtInformation, {mbOK}, mbOK, "About")
@@ -349,6 +350,8 @@ proc buildMenu*(ide: IdeForm) =
   tools.addSeparator()
   tools.addAct a[aEditorOptions]
   let help = m.addItem("&Help")
+  help.addAct a[aKeybinds]
+  help.addSeparator()
   help.addAct a[aAbout]
   ide.rebuildRecentMenu()
   # Form Designer right-click context menu (attached to each form's `fBody`)

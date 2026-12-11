@@ -5,6 +5,7 @@
 ## `IdeActions` only creates the actions (caption, hint, shortcut, icon); the
 ## main form assigns `onExecute` and `onUpdate`.
 
+import std/strutils
 import nimvcl
 import ./icons
 
@@ -20,7 +21,7 @@ type
     aPointer, aFindComponent, aBringToFront, aSendToBack, aAlignLefts, aAlignTops, aCenterH, aCenterV,
     aToggleBookmark0, aToggleBookmark1, aToggleBookmark2, aToggleBookmark3, aToggleBookmark4, aToggleBookmark5, aToggleBookmark6, aToggleBookmark7, aToggleBookmark8, aToggleBookmark9,
     aGotoBookmark0, aGotoBookmark1, aGotoBookmark2, aGotoBookmark3, aGotoBookmark4, aGotoBookmark5, aGotoBookmark6, aGotoBookmark7, aGotoBookmark8, aGotoBookmark9,
-    aCommandPalette, aEditorOptions, aAbout
+    aCommandPalette, aEditorOptions, aKeybinds, aAbout
 
   IdeActions* = ref object
     list*: ActionList
@@ -134,6 +135,7 @@ const defs: array[ActId, ActDef] = [
   (aGotoBookmark9, "Bookmark &9", "Go to bookmark 9", "Ctrl+9", -1),
   (aCommandPalette, "Command &Palette...", "Search and run any IDE command", "Shift+Ctrl+P", -1),
   (aEditorOptions, "&Options...", "Editor, syntax colors, code insight, language server, compiler and formatter options", "", icOptions),
+  (aKeybinds, "&Keyboard Shortcuts...", "Show all NimRAD keyboard shortcuts", "", icHelp),
   (aAbout, "&About NimRAD", "About", "", icHelp)]
 
 proc `[]`*(a: IdeActions, id: ActId): Action = a.acts[id]
@@ -155,3 +157,60 @@ proc newIdeActions*(owner: Form, icons: ImageList): IdeActions =
 
 iterator pairs*(a: IdeActions): (ActId, Action) =
   for id in ActId: yield (id, a.acts[id])
+
+type
+  ShortcutEntry* = tuple[category, command, key, hint: string]
+
+proc actCategory(id: ActId): string =
+  case id
+  of aNewApp .. aExit: "File"
+  of aUndo .. aTabOrder: "Edit"
+  of aFind .. aQuickFix: "Search & Refactor"
+  of aViewProjectMgr .. aViewForms: "View"
+  of aAddToProject .. aProjectOptions: "Project"
+  of aCompile .. aNextMessage: "Build & Run"
+  of aPointer .. aCenterV: "Designer"
+  of aToggleBookmark0 .. aGotoBookmark9: "Bookmarks"
+  of aCommandPalette .. aAbout: "Tools & Help"
+
+proc cleanCaption(s: string): string =
+  result = s.replace("&", "")
+  if result.endsWith("..."): result.setLen(result.len - 3)
+
+proc shortcutEntries*(): seq[ShortcutEntry] =
+  ## All keyboard shortcuts of NimRAD: IDE actions derived from `defs` plus
+  ## built-in Code Editor, Multi-Cursor, and Form Designer bindings.
+  for d in defs:
+    if d.key.len == 0: continue
+    if d.id == aToggleBookmark0:
+      result.add ("Bookmarks", "Toggle Bookmark 0–9", "Shift+Ctrl+0..9",
+                  "Set or clear a numbered bookmark on the current line")
+      continue
+    if d.id in aToggleBookmark1 .. aToggleBookmark9: continue
+    if d.id == aGotoBookmark0:
+      result.add ("Bookmarks", "Go to Bookmark 0–9", "Ctrl+0..9",
+                  "Jump to a numbered bookmark in the current unit")
+      continue
+    if d.id in aGotoBookmark1 .. aGotoBookmark9: continue
+    var key = d.key
+    if d.id == aNextMessage: key.add " / Ctrl+Alt+Down"
+    elif d.id == aFindUsages: key.add " / Alt+F7"
+    result.add (actCategory(d.id), cleanCaption(d.caption), key, d.hint)
+  # Built-in Code Editor, Multi-Cursor, and Form Designer shortcuts
+  const extras: seq[ShortcutEntry] = @[
+    ("Code Editor", "Go to Definition (Mouse)", "Ctrl+Click", "Jump to the declaration of the clicked identifier"),
+    ("Code Editor", "Go to Line", "Ctrl+G", "Jump to a line number in the active editor"),
+    ("Code Editor", "Toggle Line Comment", "Ctrl+/", "Comment or uncomment the current line or selection"),
+    ("Code Editor", "Comment Lines", "Ctrl+K, Ctrl+C", "Comment the selected lines"),
+    ("Code Editor", "Uncomment Lines", "Ctrl+K, Ctrl+U", "Uncomment the selected lines"),
+    ("Code Editor", "Duplicate Line", "Shift+Ctrl+D", "Duplicate the current line or selection"),
+    ("Code Editor", "Delete Line", "Shift+Ctrl+K", "Delete the current line"),
+    ("Code Editor", "Move Line Up / Down", "Alt+Up / Alt+Down", "Move the current line or selection up or down"),
+    ("Code Editor", "Select Next Occurrence", "Ctrl+D", "Add the next occurrence of the word/selection as an extra caret"),
+    ("Code Editor", "Split Selection into Lines", "Shift+Ctrl+L", "Place a caret at the end of every selected line"),
+    ("Code Editor", "Add / Remove Extra Caret", "Alt+Click", "Toggle an additional editing caret at the clicked position"),
+    ("Code Editor", "Collapse Extra Carets", "Esc", "Return to a single caret (or close popups / find bar)"),
+    ("Designer", "Free Move / Resize (No Snap)", "Alt+Drag", "Move or resize controls without snapping to the grid"),
+    ("Designer", "Nudge Selection", "Arrow Keys", "Move selected controls by one grid step (Shift+Arrows resizes)")
+  ]
+  result.add extras
