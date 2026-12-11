@@ -232,7 +232,9 @@ proc showPicker*(owner: Form, code: CodeEdit, start: CodePos, items: seq[string]
   current = panel
   inc serial
   try:
-    panel.popup = showPopup(owner, panel, anchor, plBelow, pkMenu)
+    # The editor keeps the keyboard focus: on Wayland a focused popup gets
+    # key presses but no text from the input method, so typing would stop.
+    panel.popup = showPopup(owner, panel, anchor, plBelow, pkMenu, takesFocus = false)
   except CatchableError:
     current = nil
     panel.removeControl list
