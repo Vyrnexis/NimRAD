@@ -136,13 +136,18 @@ nimble install nimrad
 nimrad
 ```
 
-To upgrade an existing nimble install:
+To upgrade an existing nimble install (pulls the matching nimvcl too):
 
 ```sh
-nimble refresh && nimble install -y nimrad@0.6.0
+nimble refresh && nimble install -y nimrad
 # or latest development head:
 nimble refresh && nimble install -y "nimrad@#head"
 ```
+
+Old versions stay installed side by side; `nimble uninstall nimrad@<version>`
+removes one. Use nimble 0.28 or newer for uninstalling (`nimble install nimble`):
+nimble 0.26 fails with "Nim binary needed but not yet resolved" on any package
+whose `.nimble` file defines tasks.
 
 From source:
 
