@@ -25,8 +25,8 @@ runtime. (NimRAD was called nimvcl-ide before 0.2.0; see
 <img src="docs/images/ide-code-onedark.png" width="32%" alt="Code editor with One Dark syntax theme">
 </p>
 
-**Status:** version 0.6.0, built on nimvcl 0.6.3 (`nimrad.nimble` requires
-`>= 0.6.3`), with optional `nimlangserver` LSP integration (and on-demand `nimsuggest` fallback). Linux is the supported platform; Windows and macOS are
+**Status:** version 0.7.0, built on nimvcl 0.6.4 (`nimrad.nimble` requires
+`>= 0.6.4`), with optional `nimlangserver` LSP integration (and on-demand `nimsuggest` fallback). Linux is the supported platform; Windows and macOS are
 experimental. New to it? Start with the [tutorial](docs/tutorial.md); the
 [user guide](docs/user-guide.md) covers the rest. Source:
 <https://github.com/Vyrnexis/NimRAD>.
