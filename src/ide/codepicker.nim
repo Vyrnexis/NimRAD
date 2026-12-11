@@ -160,6 +160,12 @@ method doKeyDown*(p: PickPanel, key: var Key, shift: ShiftState) =
     if p.list.count == 1: p.pick()
     else: p.auto = false
     return
+  if shift * {ssCtrl, ssAlt, ssSuper} == {} and int(keyRune(key)) != 0:
+    # Printable character: leave the popup open so the immediately following
+    # `doKeyPress` (SDL_EVENT_TEXT_INPUT) receives the text and either narrows
+    # the picker or closes it and forwards the character without swallowing it.
+    key = Key(0)
+    return
   var k = key
   key = Key(0)
   let code = p.code

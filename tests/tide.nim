@@ -1695,6 +1695,33 @@ suite "Code insight":
     ctrl(keySpace)                                        # a single match is inserted
     check ed.lastLine == "zzBeta"
 
+  test "completion: printable keyDown keeps popup open so keyPress forwards without swallowing":
+    let ed = ide.activeEditor
+    ed.toEnd
+    ide.typeText "\nzz"
+    ctrl(keySpace)
+    check codepicker.isOpen()
+    # Printable keyDown must leave the popup open for the following text input
+    ide.pressKey('a'.key)
+    check codepicker.isOpen()
+    ide.typeText "a"
+    check codepicker.isOpen()
+    check ed.lastLine == "zza"
+    check pickerRows() == @["zzAlpha   ()"]
+    # Non-word printable keyDown also stays open until text input closes and forwards it
+    ide.pressKey('('.key)
+    check codepicker.isOpen()
+    ide.typeText "("
+    check not codepicker.isOpen()
+    check ed.lastLine == "zza("
+    # Escape still closes the popup
+    ed.toEnd
+    ide.typeText "\nzz"
+    ctrl(keySpace)
+    check codepicker.isOpen()
+    ide.pressKey(keyEscape)
+    check not codepicker.isOpen()
+
   test "completion after self. and after a component name":
     let ed = ide.activeEditor
     var comp = ""
