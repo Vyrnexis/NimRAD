@@ -8,7 +8,10 @@ import std/[os, strutils, algorithm, times, tables]
 import nimvcl/dsl/[props, props_std]
 import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
           projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker,
-          lspcmds, osshell, formatter, navhistory, colorswatch, occurrences, gitdiff]
+          lspcmds, osshell, formatter, navhistory, colorswatch, occurrences, gitdiff,
+          recentfiles, breadcrumbs, fuzzy]
+from ./quickopen import QuickOpenItem, QuickOpenKind
+from ./fastsyms import extractNimSyms
 from ./lspclient import lspReady
 
 
@@ -143,12 +146,40 @@ proc editSelectAll*(ide: IdeForm) =
     if all.len > 0: ed.designer.select(all)
   else: ed.code.selectAll()
 
+proc editorFilePath*(ide: IdeForm, ed: UnitEditor): string
+
+proc updateBreadcrumbs*(ide: IdeForm) =
+  ## The breadcrumbs bar above the editors: `file › symbol` of the caret line of
+  ## the active code view; hidden while the designer (or nothing) is shown.
+  if ide.breadcrumbsBar == nil or ide.breadcrumbsLabel == nil: return
+  let ed = ide.activeEditor
+  if ed == nil or (ed.isForm and ed.designerVisible):
+    ide.breadcrumbsBar.visible = false
+    ide.bcEd = nil
+    return
+  let p = ed.code.caretPos
+  let ver = ed.code.model.version
+  if ide.bcEd == ed and ide.bcLine == p.line and ide.bcVersion == ver and
+     ide.breadcrumbsBar.visible:
+    return
+  if ide.bcEd != ed or ide.bcVersion != ver:
+    ide.bcSyms = extractNimSyms(ed.code.text)
+  ide.bcEd = ed
+  ide.bcLine = p.line
+  ide.bcVersion = ver
+  let fp = ide.editorFilePath(ed)
+  let fileName = if fp.len > 0: extractFilename(fp) else: ed.unitName & ".nim"
+  let items = breadcrumbsAt(fileName, ide.bcSyms, p.line)
+  ide.breadcrumbsLabel.caption = formatBreadcrumbs(items)
+  ide.breadcrumbsBar.visible = true
+
 proc toggleView*(ide: IdeForm) =
   let ed = ide.activeEditor
   if ed != nil and ed.isForm:
     dismissPopups()
     ed.toggleView()
     ide.actionsDirty = true     # the toolbar's Design | Code switch follows
+    ide.updateBreadcrumbs()
 
 # inherited forms -------------------------------------------------------
 
@@ -402,6 +433,47 @@ proc refreshColorSwatches*(ide: IdeForm, ed: UnitEditor) =
   ed.code.clearMarkers(MarkerKind.mkUser1)
   for line in m.keys: ed.code.addMarker(line, MarkerKind.mkUser1)
 
+proc pickColorSwatchAt*(ide: IdeForm, ed: UnitEditor, line: int): bool {.discardable.} =
+  ## Click on the color swatch of `line`: the color dialog opens on the first
+  ## `hex"..."` of the line, and the chosen color replaces the text between the
+  ## quotes (one undo step, the caret stays).
+  if ed == nil or ed.isExternal or ed.code.readOnly or ide.askColor == nil: return false
+  if line < 0 or line >= ed.code.lineCount: return false
+  var sw: LineSwatch
+  var found = false
+  for s in scanColorSwatches(ed.code.text):
+    if s.line == line:
+      sw = s
+      found = true
+      break
+    if s.line > line: break
+  if not found: return false
+  var chosen = rgba(sw.rgb.r.int, sw.rgb.g.int, sw.rgb.b.int, 255)
+  if not ide.askColor(chosen, chosen): return false
+  # the text is re-read: the span must still be the literal that was scanned
+  if line >= ed.code.lineCount: return false
+  let text = ed.code.lineAt(line)
+  let startCol = sw.col + 4                  # after `hex"`
+  let endCol = startCol + sw.raw.len
+  if endCol > text.len or text[startCol ..< endCol] != sw.raw: return false
+  var replacement = chosen.toHex
+  let digits = if sw.raw.startsWith("#"): sw.raw[1 .. ^1] else: sw.raw
+  if digits.len == 8:
+    # preserve existing alpha channel of `#rrggbbaa` literals
+    replacement.add digits[6 .. 7]
+  if replacement.toLowerAscii == sw.raw.toLowerAscii:
+    return false
+  let caret = ed.code.caretPos
+  ed.code.beginUndoGroup()
+  try:
+    result = ed.code.replaceRange((line, startCol), (line, endCol), replacement)
+  finally:
+    ed.code.endUndoGroup()
+  if not result: return false
+  let cl = clamp(caret.line, 0, max(ed.code.lineCount - 1, 0))
+  ed.code.caretPos = (cl, clamp(caret.col, 0, ed.code.lineAt(cl).len))
+  ide.refreshColorSwatches(ed)
+
 proc applyGitDiffs*(ide: IdeForm, ed: UnitEditor, diffs: Table[int, GitLineKind]) =
   ide.gitDiffs[ed] = diffs
   ed.code.clearMarkers(MarkerKind.mkUser2)
@@ -474,7 +546,10 @@ proc bindActive*(ide: IdeForm) =
   ide.actionsDirty = true
   ide.refreshTree()
   if ed != nil and not ed.isExternal: ide.projectTree.selectUnit(ed.unitName)
-  if ed != nil: ide.refreshOccurrences(ed)
+  if ed != nil:
+    ide.recentFiles.touch(ide.editorFilePath(ed))
+    ide.refreshOccurrences(ed)
+  ide.updateBreadcrumbs()
 
 # actions state ---------------------------------------------------------
 
@@ -560,6 +635,7 @@ proc refreshActions*(ide: IdeForm) =
   a[aRevertProp].enabled = designer and ide.canRevertProperty      # the Inspector's selected row differs
   a[aRevertComponent].enabled = designer and ide.canRevertComponent
   for id in [aFind, aReplace, aFindNext, aGotoLine]: a[id].enabled = ed != nil
+  a[aRecentFiles].enabled = ide.recentFiles.len > 0 or ide.editors.len > 0
   a[aNavBack].enabled = ide.navHistory.canBack
   a[aNavForward].enabled = ide.navHistory.canForward
   a[aFileSymbols].enabled = ed != nil and not designer
@@ -695,6 +771,7 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
   ed.code.onCaretMove = proc(s: Control, line, col: int) =
     ide.updateStatus()
     ide.refreshOccurrences(ed)
+    ide.updateBreadcrumbs()
     ide.lspShowLineDiag(ed)
     if tipOpen() and (line >= ed.code.lineCount or callAt(ed.code.lineAt(line), col).name != tipKey()):
       hideTip()                  # the caret left the call the parameter hint is about
@@ -704,7 +781,16 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
   ed.code.onChange = proc(s: Control) =
     ide.refreshColorSwatches(ed)
     ide.refreshOccurrences(ed)
+    ide.updateBreadcrumbs()
     if ide.onCodeEdit != nil: ide.onCodeEdit(ed)
+  ed.code.onGutterClick = proc(s: Control, line: int, area: GutterArea,
+                               button: MouseButton, handled: var bool) =
+    if area == gaMarkers and button == mbLeft and
+       ed.code.hasMarker(line, MarkerKind.mkUser1) and
+       not (ed.code.hasMarker(line, MarkerKind.mkBookmark) or
+            ed.code.hasMarker(line, MarkerKind.mkError) or
+            ed.code.hasMarker(line, MarkerKind.mkUser0)):
+      if ide.pickColorSwatchAt(ed, line): handled = true
   ed.code.markerPainter = proc(c: Canvas, r: RectF, kind: MarkerKind): bool =
     if kind notin {MarkerKind.mkUser1, MarkerKind.mkUser2}: return false
     let line = ed.code.posAtPoint(r.x, r.y + r.h * 0.5'f32).line
@@ -1002,6 +1088,7 @@ proc closeEditor*(ide: IdeForm, ed: UnitEditor, promptSave = true): bool =
   let sheet = ide.sheets[i]
   ide.lspCloseEditor ed
   if ide.occEd == ed: ide.occEd = nil
+  if ide.bcEd == ed: ide.bcEd = nil
   ide.colorSwatches.del ed
   ide.gitDiffs.del ed
   ide.editors.delete i
@@ -1104,6 +1191,65 @@ proc jumpTo*(ide: IdeForm, file: string, line, col: int): bool =
   ide.recordNav()
   result = ide.jumpToImpl(file, line, col)
   if result: ide.recordNav()
+
+# recent files ----------------------------------------------------------
+
+proc openRecentFiles*(ide: IdeForm): bool {.discardable.} =
+  ## Ctrl+E: the files visited last (newest first, the current one last), with
+  ## fuzzy filtering; switching to a file that is open keeps its caret.
+  if ide.askQuickOpen == nil: return false
+  let cur = if ide.activeEditor != nil: ide.editorFilePath(ide.activeEditor) else: ""
+  var openPaths: seq[string]
+  for e in ide.editors:
+    let f = ide.editorFilePath(e)
+    if f.len > 0: openPaths.add f
+  proc isOpenPath(f: string): bool =
+    for o in openPaths:
+      if cmpPaths(o, f) == 0: return true
+  var recents: seq[string]
+  for f in ide.recentFiles.items(excludeCurrent = cur):
+    if fileExists(f) or isOpenPath(f): recents.add f
+  if recents.len == 0:
+    ide.say "No recent files"
+    return false
+  let projectDir = if ide.project != nil: ide.project.dir else: ""
+  proc relOf(f: string): string =
+    if projectDir.len > 0:
+      try:
+        let rel = relativePath(f, projectDir).replace('\\', '/')
+        if rel.len > 0 and not rel.startsWith(".."): return rel
+      except ValueError, OSError: discard
+    f.replace('\\', '/')
+  let picked = ide.askQuickOpen("", proc(q: string): seq[QuickOpenItem] =
+    let pat = q.strip
+    var scored: seq[(int, int, QuickOpenItem)]   # (score, MRU index, item)
+    for i, f in recents:
+      let rel = relOf(f)
+      var score = 0
+      if pat.len > 0:
+        let m = pathMatch(pat, rel)
+        if not m.ok: continue
+        score = m.score
+      scored.add (score, i, QuickOpenItem(kind: qkFile, label: extractFilename(f),
+                                          detail: rel, file: f, line: 0, col: 0,
+                                          score: score))
+    if pat.len > 0:
+      scored.sort(proc(a, b: (int, int, QuickOpenItem)): int =
+        if a[0] != b[0]: cmp(b[0], a[0]) else: cmp(a[1], b[1]))
+    for t in scored: result.add t[2])
+  if not picked.ok: return false
+  let f = picked.item.file
+  for i, e in ide.editors:
+    let ef = ide.editorFilePath(e)
+    if ef.len > 0 and cmpPaths(normalizedPath(ef), f) == 0:
+      # already a tab (even if deleted on disk): activate it, keeping its caret
+      ide.recordNav()
+      ide.pages.activePageIndex = i
+      ide.bindActive()
+      if not (e.isForm and e.designerVisible): ide.activeControl = e.code
+      ide.recordNav()
+      return true
+  ide.jumpTo(f, 1, 1)
 
 # messages --------------------------------------------------------------
 

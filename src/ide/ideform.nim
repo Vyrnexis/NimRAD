@@ -18,6 +18,8 @@ from ./lspproto import LspDiag
 from ./messages import Message
 from ./quickopen import QuickOpenItem
 from ./navhistory import NavHistory
+from ./recentfiles import RecentFiles
+from ./fastsyms import FileSyms
 from ./gitdiff import GitLineKind
 
 proc versionOf(nimble: string): string {.compileTime.} =
@@ -175,6 +177,12 @@ type
     checkOnSavePending*: bool   ## a save asked for Syntax Check (`checkOnSave`; run at the next idle)
     navHistory*: NavHistory     ## Navigate Back / Forward (`Alt+Left` / `Alt+Right`)
     navSuppress*: bool          ## true while jumping via Back / Forward (do not re-record)
+    recentFiles*: RecentFiles   ## MRU list of visited files (`Ctrl+E`)
+    breadcrumbsBar*: Panel      ## thin bar above `pages` showing `file › symbol`
+    breadcrumbsLabel*: Label    ## clickable trail inside `breadcrumbsBar`
+    bcEd*: UnitEditor           ## editor whose breadcrumbs were last computed
+    bcLine*, bcVersion*: int
+    bcSyms*: FileSyms           ## cached symbols for `(bcEd, bcVersion)` so caret moves don't re-lex
     focusMode*: bool            ## Maximize Editor / Focus Mode (`Shift+Ctrl+F12`)
     focusSavedPanels*: seq[DockPanel]  ## panels hidden by Focus Mode, fallback if layout restore fails
     focusSavedLayout*: string   ## exact DockSite layout snapshot before entering Focus Mode
@@ -214,6 +222,8 @@ type
       ## Quick Open (`Ctrl+P`) / Command Palette (`Shift+Ctrl+P`) / File Symbols (`Shift+Ctrl+O`).
     askRename*: proc(oldName: string, newName: var string): bool
       ## Rename Symbol (`F2`) modal dialog; false when cancelled.
+    askColor*: proc(initial: Color, chosen: var Color): bool
+      ## Color picker dialog for clickable `hex"#rrggbb"` gutter swatches; false when cancelled.
     askOrder*: proc(title: string, items: seq[string]): seq[int]
       ## A list the user puts in order (Move Up, Move Down): the indexes of
       ## `items` in the new order, or empty when cancelled.

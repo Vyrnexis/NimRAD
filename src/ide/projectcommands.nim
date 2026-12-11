@@ -5,7 +5,7 @@
 import nimvcl
 import std/[os, strutils, sequtils]
 import ./[cmdargs, project, ideconfig, messagespanel, uniteditor, mainfile,
-          ideform, ideeditors, lspcmds, codecmds, projlock, nimsuggest, osshell, navhistory]
+          ideform, ideeditors, lspcmds, codecmds, projlock, nimsuggest, osshell, navhistory, recentfiles]
 
 proc lockDir(ide: IdeForm): string =
   if ide.projectLockDir.len > 0: ide.projectLockDir else: defaultLockDir()
@@ -61,6 +61,7 @@ proc closeProject*(ide: IdeForm): bool =
   stopSuggest()                # no nimsuggest outlives its project
   ide.clearGitState()
   ide.navHistory.clear()
+  ide.recentFiles.clear()
   if ide.project != nil:
     ide.project.unregisterFonts()
   ide.projectLock.release()

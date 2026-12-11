@@ -140,6 +140,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   ide.askFindInFiles = askFindInFilesDefault
   ide.askQuickOpen = askQuickOpenDefault
   ide.askRename = askRenameDefault
+  ide.askColor = askColorDefault
   ide.askEditorOptions = askEditorOptionsDefault
   ide.pickFile = pickFileDefault(ide)
   Application.theme = if ide.isDark: themeDark() else: themeLight()

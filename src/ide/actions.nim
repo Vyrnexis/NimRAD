@@ -12,7 +12,7 @@ type
   ActId* = enum
     aNewApp, aNewForm, aNewInheritedForm, aOpenProject, aSave, aSaveAs, aSaveProjectAs, aSaveAll, aRevealFile, aClose, aExit,
     aUndo, aRedo, aCut, aCopy, aPaste, aDelete, aSelectAll, aCodeComplete, aCodeTemplate, aParamHints, aFormatUnit, aRevertProp, aRevertComponent, aAlignDlg, aSizeDlg, aTabOrder,
-    aFind, aReplace, aFindNext, aFindInFiles, aQuickOpen, aFileSymbols, aGotoLine, aGotoDef, aFindUsages, aRenameSymbol, aNavBack, aNavForward, aFindUnit, aQuickFix,
+    aFind, aReplace, aFindNext, aFindInFiles, aQuickOpen, aFileSymbols, aRecentFiles, aGotoLine, aGotoDef, aFindUsages, aRenameSymbol, aNavBack, aNavForward, aFindUnit, aQuickFix,
     aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewExplorer, aViewPalette, aMaximizeEditor, aResetLayout, aToggleView, aTheme,
     aViewUnits, aViewForms,
     aAddToProject, aAddFont, aRemoveFont, aRemoveFromProject, aDeleteUnit, aViewSource, aProjectOptions,
@@ -63,6 +63,7 @@ const defs: array[ActId, ActDef] = [
   (aFindInFiles, "Find in &Files...", "Search the units of the project or its folder for text; the lines found are listed in Messages", "Shift+Ctrl+F", icFindFiles),
   (aQuickOpen, "&Quick Open...", "Jump to a project file, file:line, @symbol, #file-symbol, or >command", "Ctrl+P", -1),
   (aFileSymbols, "Go to &Symbol in File...", "Jump to a symbol in the active file", "Shift+Ctrl+O", -1),
+  (aRecentFiles, "Recent &Files...", "Switch to a recently visited file", "Ctrl+E", -1),
   (aGotoLine, "&Go to Line Number...", "Jump to a line", "Alt+G", -1),
   (aGotoDef, "Go to &Definition", "Jump to where the identifier at the caret is declared (language server)", "Ctrl+Alt+G", -1),
   (aFindUsages, "Find &Usages", "Find all references to the identifier at the caret across the project", "Shift+F7", -1),

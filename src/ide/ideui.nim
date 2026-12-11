@@ -170,6 +170,7 @@ proc connectActions*(ide: IdeForm) =
   on aFindInFiles: ide.findInFilesCommand()
   on aQuickOpen: discard ide.openQuickOpen()
   on aFileSymbols: discard ide.openQuickOpen("#")
+  on aRecentFiles: discard ide.openRecentFiles()
   on aGotoLine: ide.gotoLineDialog()
   on aGotoDef: ide.gotoDefinition()
   on aFindUsages: ide.findUsages()
@@ -282,6 +283,7 @@ proc buildMenu*(ide: IdeForm) =
   search.addSeparator()
   search.addAct a[aQuickOpen]
   search.addAct a[aFileSymbols]
+  search.addAct a[aRecentFiles]
   search.addAct a[aGotoLine]
   search.addAct a[aGotoDef]
   search.addAct a[aFindUsages]
@@ -472,9 +474,27 @@ proc buildDocking*(ide: IdeForm) =
   ide.explorer = newCodeExplorer(nil, ide.ideIcons)
   ide.explorer.onJump = proc(line: int) = ide.explorerJump(line)
 
+  let editorsHost = newPanel(nil)
+  editorsHost.borderStyle = pbNone
+  let bcBar = newPanel(editorsHost)
+  bcBar.align = alTop
+  bcBar.height = 24
+  bcBar.borderStyle = pbNone
+  bcBar.padding = spacing(8, 2, 8, 2)
+  bcBar.visible = false
+  let bcLbl = newLabel(bcBar, "", 0, 0, 400)
+  bcLbl.align = alClient
+  bcLbl.muted = true
+  bcLbl.hint = "Click to jump to a symbol in this file (Shift+Ctrl+O)"
+  bcLbl.onClick = proc(s: Control) = discard ide.openQuickOpen("#")
+  ide.breadcrumbsBar = bcBar
+  ide.breadcrumbsLabel = bcLbl
+  ide.pages.parent = editorsHost
+  ide.pages.align = alClient
+
   ide.pnlTree = mk("tree", "Object TreeView", ide.objTree, icTreeIc)
   ide.pnlInspector = mk("inspector", "Object Inspector", ide.inspector, icInspectorIc)
-  ide.pnlEditors = mk("editors", "Editor", ide.pages, icUnit, closable = false)
+  ide.pnlEditors = mk("editors", "Editor", editorsHost, icUnit, closable = false)
   ide.pnlProject = mk("project", "Project Manager", ide.projectTree.tree, icProjectMgr)
   ide.pnlMessages = mk("messages", "Messages", ide.messages.root, icMessagesIc)
   ide.palette = newComponentPalette(nil, ide.ideIcons, ide.palIcons, ide.palIndex)

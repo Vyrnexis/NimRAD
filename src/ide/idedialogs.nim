@@ -563,3 +563,87 @@ proc askRenameDefault*(oldName: string, newName: var string): bool =
     if dlgResult == mrOk:
       newName = edit.text.strip
       result = newName.len > 0
+
+const SwatchPresets = [
+  hex"#ef4444", hex"#f97316", hex"#f59e0b", hex"#22c55e",
+  hex"#14b8a6", hex"#06b6d4", hex"#3b82f6", hex"#6366f1",
+  hex"#a855f7", hex"#ec4899", hex"#f8fafc", hex"#1e293b"
+]
+
+proc askColorDefault*(initial: Color, chosen: var Color): bool =
+  ## Compact color picker modal dialog (RGB channels, `#rrggbb` input, preset
+  ## swatches, and live preview) for clickable gutter color swatches.
+  let d = newForm(nil, 372, 260)
+  d.caption = "Pick Color"
+  d.borderStyle = bsSingle
+  d.position = poScreenCenter
+
+  var cur = initial
+  var syncing = false
+
+  let preview = newPanel(d)
+  preview.setBounds(16, 16, 84, 84)
+  preview.borderStyle = pbSingle
+  preview.parentColor = false
+  preview.color = cur
+
+  newLabel(d, "Hex:", 116, 20, 44)
+  let hexEdit = newEdit(d, cur.toHex, 162, 16, 194, 28)
+
+  newLabel(d, "R:", 116, 56, 20)
+  let rSpin = newSpinEdit(d, cur.r.int, 138, 52, 66, 24)
+  rSpin.minValue = 0; rSpin.maxValue = 255
+  newLabel(d, "G:", 212, 56, 20)
+  let gSpin = newSpinEdit(d, cur.g.int, 234, 52, 66, 24)
+  gSpin.minValue = 0; gSpin.maxValue = 255
+  newLabel(d, "B:", 116, 86, 20)
+  let bSpin = newSpinEdit(d, cur.b.int, 138, 82, 66, 24)
+  bSpin.minValue = 0; bSpin.maxValue = 255
+
+  proc applyColor(c: Color, updateHex = true) =
+    if syncing: return
+    syncing = true
+    cur = rgba(c.r.int, c.g.int, c.b.int, 255)
+    preview.color = cur
+    rSpin.value = cur.r.int
+    gSpin.value = cur.g.int
+    bSpin.value = cur.b.int
+    if updateHex:
+      hexEdit.text = cur.toHex
+    syncing = false
+
+  proc onRgbChange(s: Control) =
+    if syncing: return
+    applyColor(rgb(rSpin.value, gSpin.value, bSpin.value))
+
+  rSpin.onChange = onRgbChange
+  gSpin.onChange = onRgbChange
+  bSpin.onChange = onRgbChange
+
+  hexEdit.onChange = proc(s: Control) =
+    if syncing: return
+    let t = hexEdit.text.strip
+    try:
+      let parsed = parseColor(t)
+      applyColor(parsed, updateHex = false)
+    except ValueError:
+      discard
+
+  newLabel(d, "Presets:", 16, 118, 80)
+  for i, preset in SwatchPresets:
+    let col = preset
+    let sw = newPanel(d)
+    sw.setBounds(16'f32 + float32(i) * 28'f32, 142, 24, 24)
+    sw.borderStyle = pbSingle
+    sw.parentColor = false
+    sw.color = col
+    sw.onClick = proc(s: Control) = applyColor(col)
+
+  addOkCancel(d, 180, 212)
+  d.onShow = proc(s: Control) =
+    d.activeControl = hexEdit
+    hexEdit.selectAll()
+  withModal(d):
+    if dlgResult == mrOk:
+      chosen = cur
+      result = true
