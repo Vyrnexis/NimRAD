@@ -88,6 +88,7 @@ type
     editorHighlightCurrentLine*: bool
     editorHighlightBrackets*: bool ## the bracket matching the one at the caret
     editorCodeFolding*: bool       ## fold markers in the gutter
+    editorShowMinimap*: bool       ## compact code overview strip on the right edge
     editorEnsureTrailingNewline*: bool  ## a saved file ends with a line break
     colorScheme*: string           ## a `colorschemes` id ("default" follows the theme)
     tokenOverrides*: Table[string, TokenOverride]  ## by `tokenKey`, on top of the scheme
@@ -112,7 +113,7 @@ proc defaultSettings*(): Settings =
            autoCompleteMinChars: DefaultAutoCompleteMinChars,
            editorShowIndentGuides: true, editorShowWhitespace: false,
            editorHighlightCurrentLine: true, editorHighlightBrackets: true,
-           editorCodeFolding: true, editorEnsureTrailingNewline: true,
+           editorCodeFolding: true, editorShowMinimap: false, editorEnsureTrailingNewline: true,
            colorScheme: DefaultColorScheme, styleCheck: false, checkOnSave: false,
            formatter: DefaultFormatter, formatOnSave: false)
 
@@ -251,6 +252,7 @@ proc loadSettings*(path = settingsPath()): Settings =
                        ("editorHighlightCurrentLine", addr result.editorHighlightCurrentLine),
                        ("editorHighlightBrackets", addr result.editorHighlightBrackets),
                        ("editorCodeFolding", addr result.editorCodeFolding),
+                       ("editorShowMinimap", addr result.editorShowMinimap),
                        ("editorEnsureTrailingNewline", addr result.editorEnsureTrailingNewline),
                        ("styleCheck", addr result.styleCheck),
                        ("checkOnSave", addr result.checkOnSave),
@@ -323,6 +325,7 @@ proc saveSettings*(s: Settings, path = settingsPath()): bool =
                "editorHighlightCurrentLine": s.editorHighlightCurrentLine,
                "editorHighlightBrackets": s.editorHighlightBrackets,
                "editorCodeFolding": s.editorCodeFolding,
+               "editorShowMinimap": s.editorShowMinimap,
                "editorEnsureTrailingNewline": s.editorEnsureTrailingNewline,
                "colorScheme": s.colorScheme, "tokenOverrides": tokenOverridesJson(s.tokenOverrides),
                "styleCheck": s.styleCheck, "checkOnSave": s.checkOnSave,

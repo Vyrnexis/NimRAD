@@ -70,6 +70,7 @@ type
     highlightCurrentLine*: bool = true
     highlightBrackets*: bool = true
     codeFolding*: bool = true
+    showMinimap*: bool = false
     ensureTrailingNewline*: bool = true
     # syntax colors
     colorScheme*: string = DefaultColorScheme
@@ -329,6 +330,7 @@ proc applyEditorOptions*(ide: IdeForm, ed: UnitEditor) =
   code.highlightCurrentLine = s.editorHighlightCurrentLine
   code.highlightBrackets = s.editorHighlightBrackets
   code.folding = s.editorCodeFolding
+  code.showMinimap = s.editorShowMinimap
   code.ensureTrailingNewline = s.editorEnsureTrailingNewline
   applySyntaxColors(code, s.colorScheme, s.tokenOverrides)
 

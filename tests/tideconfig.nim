@@ -149,7 +149,7 @@ suite "settings":
     let d = defaultSettings()
     check d.editorShowIndentGuides and not d.editorShowWhitespace
     check d.editorHighlightCurrentLine and d.editorHighlightBrackets
-    check d.editorCodeFolding and d.editorEnsureTrailingNewline
+    check d.editorCodeFolding and not d.editorShowMinimap and d.editorEnsureTrailingNewline
     check d.colorScheme == "default" and d.tokenOverrides.len == 0
     check not d.styleCheck and not d.checkOnSave
     check d.formatter == "nimpretty" and not d.formatOnSave
@@ -159,6 +159,7 @@ suite "settings":
     s.editorHighlightCurrentLine = false
     s.editorHighlightBrackets = false
     s.editorCodeFolding = false
+    s.editorShowMinimap = true
     s.editorEnsureTrailingNewline = false
     s.colorScheme = "catppuccin-mocha"
     s.tokenOverrides["keyword"] = TokenOverride(color: "#ff8800", hasBold: true, bold: true)

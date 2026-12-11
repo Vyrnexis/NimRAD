@@ -190,7 +190,7 @@ type
     family*: ComboBox
     fontSize*, tabWidth*: SpinEdit
     insertSpaces*, lineNumbers*, indentGuides*, whitespace*, currentLine*,
-      brackets*, folding*, trailingNewline*: CheckBox
+      brackets*, folding*, minimap*, trailingNewline*: CheckBox
     # syntax colors
     scheme*: ComboBox
     tokens*: ListBox
@@ -266,6 +266,7 @@ proc load*(d: OptionsDialog, o: EditorOptions) =
   d.currentLine.checked = o.highlightCurrentLine
   d.brackets.checked = o.highlightBrackets
   d.folding.checked = o.codeFolding
+  d.minimap.checked = o.showMinimap
   d.trailingNewline.checked = o.ensureTrailingNewline
   d.scheme.itemIndex = max(d.schemeIds.find(normalizeColorScheme(o.colorScheme)), 0)
   d.overrides = cleanTokenOverrides(o.tokenOverrides)
@@ -296,6 +297,7 @@ proc collect*(d: OptionsDialog): EditorOptions =
   result.highlightCurrentLine = d.currentLine.checked
   result.highlightBrackets = d.brackets.checked
   result.codeFolding = d.folding.checked
+  result.showMinimap = d.minimap.checked
   result.ensureTrailingNewline = d.trailingNewline.checked
   result.colorScheme = d.selectedScheme
   result.tokenOverrides = cleanTokenOverrides(d.overrides)
@@ -342,11 +344,12 @@ proc newOptionsDialog*(o: EditorOptions): OptionsDialog =
   d.fontSize = spin(ed, o.fontSize, 6, 40, 150, 56)
   newLabel(ed, "Tab width (1 - 16):", 16, 98, 130)
   d.tabWidth = spin(ed, o.tabWidth, 1, 16, 150, 94)
-  let box = newGroupBox(ed, "Display", 16, 136, 580, 172)
+  let box = newGroupBox(ed, "Display", 16, 136, 580, 186)
   d.insertSpaces = newCheckBox(box, "Insert spaces for Tab", false, 12, 26, 270)
   d.lineNumbers = newCheckBox(box, "Show line numbers", false, 12, 56, 270)
   d.indentGuides = newCheckBox(box, "Show indent guides", false, 12, 86, 270)
   d.whitespace = newCheckBox(box, "Show whitespace", false, 12, 116, 270)
+  d.minimap = newCheckBox(box, "Show minimap", false, 12, 146, 270)
   d.currentLine = newCheckBox(box, "Highlight the current line", false, 296, 26, 270)
   d.brackets = newCheckBox(box, "Highlight matching brackets", false, 296, 56, 270)
   d.folding = newCheckBox(box, "Code folding", false, 296, 86, 270)
