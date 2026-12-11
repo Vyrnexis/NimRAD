@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.5.2 - 2026-12-11
+
+Requires nimvcl 0.6.3 (`>= 0.6.3`).
+
+- **Auto-refresh stale `nimvcl` paths in `nim.cfg`:** opening a project now updates stale `nimvcl-*` `--path:` entries automatically before starting `nimlangserver` (preserving unrelated user `--path:` flags and `@if macosx` blocks).
+- **Cleaner live `[live]` LSP diagnostics:** gated `didChange` during active completion and trailing `.`, cleared stale line squiggles on edit, broadened `filterFormDiagnostics` to drop cascading unsaved-`.nfm` errors, fixed `lspFileOf` for the main program file, guarded `Content-Length`, and drained in-flight callbacks on LSP crash.
+- **Dialog focus & layout polish:** auto-focused search inputs on show for Quick Open (`Ctrl+P`), Command Palette (`Shift+Ctrl+P`), and Find in Files (`Shift+Ctrl+F`), fixed GroupBox title overlaps in Options, Align, Size, and Find in Files dialogs, and escaped `&&` in Options tab titles.
+- **Cross-OS, process & safety hardening:** unified Windows `proctree` onto `CreateProcessW(CREATE_SUSPENDED)` + Job Objects + spawn lock + `PeekNamedPipe`, fixed POSIX reap race and unbounded kill escalation, added shared `runChildCapture` timeouts for `formatter` and `toolchain` (with `choosenim` mtime tracking), made `nimsuggest.stopSuggest` deadlock-free, hardened Windows/macOS/Linux `osshell` and case-only `renameProject`, and fixed window-close/paste/outline/quickfix/symbolscan edge cases.
+- **Performance & refactoring:** moved `buildcheck` hashing off the UI thread, cached `projectUnitSyms` by `(model, version)`, made Command Palette lazy, unified `fastsyms` identifier collection into one pass, reduced UI/Messages/tree churn, consolidated shared helpers, and removed dead code.
+
 ## 0.5.1 - 2026-12-10
 
 Requires nimvcl 0.6.2 (`>= 0.6.2`, now installed from the official Nimble package list).

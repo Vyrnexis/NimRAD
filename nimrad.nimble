@@ -1,6 +1,6 @@
 # Package
 
-version       = "0.5.1"
+version       = "0.5.2"
 author        = "Vyrnexis"
 description   = "A Delphi 7-style IDE for building nimvcl applications"
 license       = "MIT"
@@ -13,7 +13,7 @@ requires "nim >= 2.2.0"
 # nimvcl brings in the SDL3 binding itself. A version range, not a #tag:
 # nimble 0.22 leaves a #tag dependency off the compiler path when it is already installed. During development a sibling
 # checkout (../nimvcl) is preferred, see config.nims.
-requires "nimvcl >= 0.6.2"
+requires "nimvcl >= 0.6.3"
 
 task test, "Run the test suite headless":
   exec "bash scripts/test.sh"
