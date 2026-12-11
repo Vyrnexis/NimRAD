@@ -3,7 +3,7 @@
 ## nimsuggest (`--stdin [options] <project>`). What it does comes from its own
 ## file name:
 ##
-## - `answers` (or anything else): answers `def`, `sug` and `con`;
+## - `answers` (or anything else): answers `def`, `sug`, `con` and `use`;
 ## - `silent`: reads commands and never answers;
 ## - `crashes`: crashes on the first command.
 ##
@@ -77,6 +77,13 @@ proc answer(cmd: string) =
   of "con":
     stdout.write "con\tskProc\tfake.call\tproc (a: int, b: string)\t" & file & "\t3\t5\t\"\"\t100\n"
     stdout.write "con\tskProc\tfake.call\tproc (s: string)\t" & file & "\t4\t5\t\"\"\t100\n"
+  of "use":
+    stdout.write "use\tskProc\tfake.target\tproc (x: int): int\t" & file & "\t" & $line & "\t" &
+                 $col & "\t\"\"\t100\n"
+    stdout.write "use\tskProc\tfake.target\tproc (x: int): int\t" & file & "\t" & $(line + 1) &
+                 "\t" & $col & "\t\"\"\t100\n"
+    stdout.write "use\tskVar\tfake.lineText\t" & lineText & "\t" & file & "\t" & $(line + 2) &
+                 "\t" & $col & "\t\"\"\t100\n"
   else: discard
   stdout.write "\n"
 

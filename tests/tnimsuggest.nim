@@ -124,6 +124,16 @@ suite "nimsuggest wire format":
     check commandLine("sug", "C:\\a.nim", "/t/0_a.nim", 1, 0) == "sug \"C:\\a.nim\";\"/t/0_a.nim\":1:0"
     expect ValueError: discard commandLine("def", "/a\"b.nim", "", 1, 1)
 
+  test "use lines are accepted":
+    var it: SuggestItem
+    check parseSuggestLine("use\tskProc\tm.f\tproc (x: int)\t/a.nim\t9\t4\t\"\"\t100", it)
+    check it.section == "use" and it.line == 9 and it.col == 4
+    check parseSuggestLine("> use\tskProc\tm.f\tproc (x: int)\t/a.nim\t10\t2\t\"\"\t100\r", it)
+    check it.section == "use" and it.line == 10 and it.col == 2
+    check commandLine("use", "/a/b.nim", "", 3, 4) == "use \"/a/b.nim\":3:4"
+    check parseSuggestOutput("use\tskProc\tm.f\tproc ()\t/a.nim\t1\t0\t\"\"\t100\n" &
+      "use\tskProc\tm.f\tproc ()\t/b.nim\t2\t1\t\"\"\t100\n\n").len == 2
+
   test "blank statement lines":
     check blankStatementAt(otherText, 3, 2)
     check blankStatementAt(otherText, 3, 0)
@@ -202,6 +212,20 @@ suite "nimsuggest process":
     check r.items.len == 2
     check r.items[0].heading == "proc call(a: int, b: string)"
     check r.items[1].heading == "proc call(s: string)"
+
+  test "use gives every usage (with the unsaved text)":
+    let r = askSuggestSync("use", mainNim, mainNim, 2, 3, dirtyText = "abc\nhello dirty\n",
+                           opts = fake())
+    check r.status == ssDone
+    check r.items.len == 3
+    for it in r.items: check it.section == "use"
+    check r.items[0].line == 2 and r.items[0].col == 3
+    check r.items[1].line == 3
+    check r.items[2].signature == "hello dirty"
+    let log = logOf("commands.log")
+    check "use \"" & mainNim & "\";\"" & suggestDirtyDir() in log
+    check "dirty-exists=true" in log
+    check dirtyFiles() == 0
 
   test "a timeout stops the process and the next question starts a new one":
     var o = fake(silentExe)
@@ -301,6 +325,31 @@ suite "nimsuggest asynchronous API":
                             proc(items: seq[SuggestItem]) = (inc first), fake())
     check suggestCompletion(mainNim, mainNim, 2, 0, "",
                             proc(items: seq[SuggestItem]) = (inc second), fake())
+    check waitUntil(proc(): bool = second == 1)
+    discard waitUntil(proc(): bool = false, 0.3)
+    check first == 0
+
+  test "usages arrive on the UI thread, and do not disturb definition or completion":
+    var usages, defs: seq[SuggestItem]
+    var usageCalls, defCalls = 0
+    check suggestUsages(mainNim, mainNim, 3, 5, "",
+      proc(items: seq[SuggestItem]) =
+        usages = items
+        usageCalls += 1, fake())
+    check suggestDefinition(mainNim, mainNim, 3, 5, "",
+      proc(items: seq[SuggestItem]) =
+        defs = items
+        defCalls += 1, fake())
+    check waitUntil(proc(): bool = usageCalls == 1 and defCalls == 1)
+    check usages.len == 3 and usages[0].section == "use"
+    check defs.len == 1 and defs[0].section == "def"
+
+  test "a newer usages question replaces the older one":
+    var first, second = 0
+    check suggestUsages(mainNim, mainNim, 1, 0, "",
+                        proc(items: seq[SuggestItem]) = (inc first), fake())
+    check suggestUsages(mainNim, mainNim, 2, 0, "",
+                        proc(items: seq[SuggestItem]) = (inc second), fake())
     check waitUntil(proc(): bool = second == 1)
     discard waitUntil(proc(): bool = false, 0.3)
     check first == 0

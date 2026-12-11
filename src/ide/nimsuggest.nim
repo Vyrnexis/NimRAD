@@ -27,8 +27,8 @@
 ##   of an older generation are answered `ssStopped`, and asynchronous answers
 ##   of an older generation are dropped on the UI thread.
 ## * Two APIs. `askSuggestSync` blocks until the answer (tests, tools).
-##   `suggestDefinition`, `suggestCompletion` and `suggestContext` return at
-##   once and call `onDone` on the UI thread with the items: the owner hands
+##   `suggestDefinition`, `suggestCompletion`, `suggestContext` and
+##   `suggestUsages` return at once and call `onDone` on the UI thread with the items: the owner hands
 ##   the reply to the poster that `setSuggestPoster` installed (`codecmds`
 ##   posts it with nimvcl's `runOnUi`, as `lspclient` does; this module stays
 ##   free of the GUI), which runs `deliverSuggestReply` on the UI thread; an error or a timeout gives `@[]` (see
@@ -590,7 +590,7 @@ proc prepare(command, file: string; line, col: int; dirtyText: string;
 
 proc askSuggestSync*(command, projectFile, file: string; line, col: int;
                      dirtyText = ""; opts = SuggestOptions()): SuggestResult =
-  ## Asks nimsuggest `command` ("def", "sug", "con") at 1-based `line`,
+  ## Asks nimsuggest `command` ("def", "sug", "con", "use") at 1-based `line`,
   ## 0-based byte `col` of `file` in the project `projectFile`; blocks until
   ## the answer (see `SuggestOptions` for the limits). With `dirtyText`, that
   ## text is used instead of the file on disk. Any thread.
@@ -615,7 +615,7 @@ proc suggestPid*(): int =
 
 # ------------------------------------------------------------- UI-thread API
 
-type AskKind = enum akDef, akSug, akCon
+type AskKind = enum akDef, akSug, akCon, akUse
 
 var
   defaults = SuggestOptions()          ## UI thread
@@ -702,6 +702,12 @@ proc suggestContext*(projectFile, file: string; line, col: int; dirtyText: strin
                      onDone: SuggestProc; opts = defaultSuggestOptions()): bool =
   ## The signatures of the call at `line`/`col` (`con`); see `suggestDefinition`.
   askAsync(akCon, "con", projectFile, file, line, col, dirtyText, onDone, opts)
+
+proc suggestUsages*(projectFile, file: string; line, col: int; dirtyText: string;
+                    onDone: SuggestProc; opts = defaultSuggestOptions()): bool =
+  ## Every use of the symbol at `line`/`col` of `file` (`use`, declaration
+  ## included); see `suggestDefinition`.
+  askAsync(akUse, "use", projectFile, file, line, col, dirtyText, onDone, opts)
 
 proc stopSuggest*() =
   ## Stops nimsuggest and waits for it (project closed, IDE quits). Answers
