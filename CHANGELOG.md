@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-Needs the next nimvcl release (`Application.onClipboardChange`).
+## 0.8.0 - 2026-12-12
+
+Requires nimvcl 0.6.6 (`>= 0.6.6`).
 
 - **Clipboard History panel:** **View > Clipboard History** (a tab of Messages, hidden at first) keeps the last 30 texts that entered the clipboard, newest first (the clipboard holds one text; copy a second before pasting the first and the first is not lost). A repeated text moves to the top. Click a row, press `Enter`, or use right-click > Paste to insert it where Paste would (code or designer) in one undo step, without changing the system clipboard; `Alt+1`..`Alt+9` paste rows 1-9 while the panel is shown. `Delete` / right-click > Remove forgets a row, **Copy** puts it back on the clipboard, **Clear All** empties the list. Copied designer controls show as `[2 controls] Button1, Edit1`. The list lives in memory only and is never written to disk (clipboards carry passwords).
 - **Terminal command history list:** the Terminal panel has a **History** button that shows or hides a list of recent commands (newest first, remembered in the settings). Click a row to put it into the input line, double-click or `Enter` to run it, `Delete` or the right-click menu (Run / Copy / Remove / Clear History) to forget it. Running a command again moves it to the top instead of duplicating it, up to 100 are kept, and the history is saved per project under `<config>/nimrad/history/` (never in the project folder).
