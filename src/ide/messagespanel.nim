@@ -22,6 +22,14 @@
 ## a new `setLiveDiagnostics` or `clearLiveDiagnostics` never touches the build
 ## messages. A double click on a live row jumps like on any other
 ## (`jumpLive`); `selectedMessage` is -1 for it (`selectedLive` gives its index).
+##
+## Filter bar (above the list): a segmented control (All / Errors / Warnings /
+## Live) and a text box. The text matches, case-insensitively, the message
+## text, the file name or the text of a note of the IDE. `All` shows everything
+## (the IDE's notes too), `Errors` / `Warnings` only that kind (live and build),
+## `Live` only the live diagnostics. The filter only decides which rows are
+## listed: `msgs`, the counters and the live diagnostics are untouched, `clear`
+## keeps the filter and `jumpNext` skips the rows it hides.
 
 import std/[os, strutils]
 import nimvcl
@@ -32,6 +40,9 @@ const
   OutputTrimStep = 500       ## trimmed in steps, not line by line
 
 type
+  MessagesFilterKind* = enum
+    mfAll, mfErrors, mfWarnings, mfLive
+
   Row = object
     msg: int                   ## index into `msgs`, -1 for a note of the IDE
                                ## (a live diagnostic has no `Row`)
@@ -42,6 +53,9 @@ type
     root*: PageControl
     list*: ListView
     output*: Memo
+    filterBar*: Panel
+    filterKindCtrl*: SegmentedControl
+    filterEdit*: Edit
     onJump*: proc(file: string, line, col: int)
     fixProvider*: proc(m: Message): seq[QuickFix]
     onQuickFix*: proc(msgIndex: int)
@@ -54,6 +68,9 @@ type
     cursor*: int               ## index into `msgs` of the message last jumped to, -1 none
     liveDiags*: seq[Message]   ## the live (language server) diagnostics, listed first
     fShowHints: bool
+    fFilterKind: MessagesFilterKind
+    fFilterText: string
+    fNeedle: string            ## `fFilterText` stripped and lower-cased
     rows: seq[Row]
     parser: MessageParser
     runtime: RuntimeParser
@@ -69,8 +86,31 @@ proc firstLine(s: string): string =
   let i = s.find('\n')
   if i < 0: s.strip else: s[0 ..< i].strip
 
+func textMatches(p: MessagesPanel, m: Message): bool =
+  p.fNeedle.len == 0 or p.fNeedle in m.text.toLowerAscii or
+    (m.file.len > 0 and p.fNeedle in m.file.extractFilename.toLowerAscii)
+
 func shown(p: MessagesPanel, m: Message): bool =
-  p.fShowHints or m.kind != MessageKind.mkHint
+  ## Whether the row of build message `m` is listed (hints, kind and text).
+  if not (p.fShowHints or m.kind != MessageKind.mkHint): return false
+  if not p.textMatches(m): return false
+  case p.fFilterKind
+  of mfAll: true
+  of mfErrors: m.kind == MessageKind.mkError
+  of mfWarnings: m.kind == MessageKind.mkWarning
+  of mfLive: false
+
+func shownLive(p: MessagesPanel, m: Message): bool =
+  ## Whether the row of live diagnostic `m` is listed.
+  if not (p.fShowHints or m.kind != MessageKind.mkHint): return false
+  if not p.textMatches(m): return false
+  case p.fFilterKind
+  of mfAll, mfLive: true
+  of mfErrors: m.kind == MessageKind.mkError
+  of mfWarnings: m.kind == MessageKind.mkWarning
+
+func shownNote(p: MessagesPanel, r: Row): bool =
+  p.fFilterKind == mfAll and (p.fNeedle.len == 0 or p.fNeedle in r.text.toLowerAscii)
 
 const LiveTagBase = -2
   ## item.tag of live diagnostic `i` is `LiveTagBase - i` (-1 is a note)
@@ -99,6 +139,7 @@ proc itemText(p: MessagesPanel, msgIndex: int): string =
 
 proc addItem(p: MessagesPanel, r: Row) =
   if r.msg < 0:
+    if not p.shownNote(r): return
     let it = p.list.items.add(r.text)
     it.imageIndex = r.icon
     it.tag = -1
@@ -109,7 +150,7 @@ proc addItem(p: MessagesPanel, r: Row) =
 
 proc addLiveItems(p: MessagesPanel) =
   for i, m in p.liveDiags:
-    if p.shown(m):
+    if p.shownLive(m):
       p.addMessageItem(m, "[live] " & kindLabel(m) & firstLine(m.text), LiveTagBase - i)
 
 proc addRow(p: MessagesPanel, m: Message) =
@@ -162,6 +203,42 @@ proc `showHints=`*(p: MessagesPanel, v: bool) =
   p.fShowHints = v
   p.rebuildList()
 
+func filterKind*(p: MessagesPanel): MessagesFilterKind = p.fFilterKind
+func filterText*(p: MessagesPanel): string = p.fFilterText
+
+proc syncFilterControls(p: MessagesPanel) =
+  ## The fields are set before the controls, so the controls' `onChange` finds
+  ## nothing to do.
+  if p.filterKindCtrl != nil and p.filterKindCtrl.itemIndex != ord(p.fFilterKind):
+    p.filterKindCtrl.itemIndex = ord(p.fFilterKind)
+  if p.filterEdit != nil and p.filterEdit.text != p.fFilterText:
+    p.filterEdit.text = p.fFilterText
+
+proc setFilterKind*(p: MessagesPanel, kind: MessagesFilterKind) =
+  ## Lists only the rows of that kind (rebuilds the list when it changes).
+  let changed = kind != p.fFilterKind
+  p.fFilterKind = kind
+  p.syncFilterControls()
+  if changed: p.rebuildList()
+
+proc setFilterText*(p: MessagesPanel, text: string) =
+  ## Lists only the rows that contain `text` (case-insensitive; in the message,
+  ## its file name or a note). Rebuilds the list when it changes.
+  let changed = text != p.fFilterText
+  p.fFilterText = text
+  p.fNeedle = text.strip.toLowerAscii
+  p.syncFilterControls()
+  if changed: p.rebuildList()
+
+proc clearFilter*(p: MessagesPanel) =
+  ## Back to All and no text: every row is listed again.
+  let changed = p.fFilterKind != mfAll or p.fFilterText.len > 0
+  p.fFilterKind = mfAll
+  p.fFilterText = ""
+  p.fNeedle = ""
+  p.syncFilterControls()
+  if changed: p.rebuildList()
+
 proc setLiveDiagnostics*(p: MessagesPanel, diags: seq[Message]) =
   ## Replaces the live (language server) diagnostics; the build messages stay.
   if diags == p.liveDiags: return
@@ -192,6 +269,25 @@ proc newMessagesPanel*(parent: Container, images: ImageList): MessagesPanel =
   p.root.align = alClient
   let t1 = newTabSheet(p.root, "Messages")
   let t2 = newTabSheet(p.root, "Output")
+
+  p.filterBar = newPanel(t1)
+  p.filterBar.align = alTop
+  p.filterBar.height = 30
+  p.filterBar.borderStyle = pbNone
+  p.filterBar.padding = spacing(4, 2, 4, 2)
+  p.filterKindCtrl = newSegmentedControl(p.filterBar, @["All", "Errors", "Warnings", "Live"],
+                                         itemIndex = 0)
+  p.filterKindCtrl.align = alLeft
+  p.filterKindCtrl.width = max(p.filterKindCtrl.preferredSize.w, 220'f32)
+  p.filterKindCtrl.onChange = proc(s: Control) =
+    let i = p.filterKindCtrl.itemIndex
+    p.setFilterKind(if i in 0 .. ord(high(MessagesFilterKind)): MessagesFilterKind(i) else: mfAll)
+  p.filterEdit = newEdit(p.filterBar, "")
+  p.filterEdit.align = alClient
+  p.filterEdit.margins = spacing(8, 1, 0, 1)
+  p.filterEdit.placeholder = "Filter messages..."
+  p.filterEdit.onChange = proc(s: Control) =
+    p.setFilterText(p.filterEdit.text)
 
   p.list = newListView(t1)
   p.list.align = alClient

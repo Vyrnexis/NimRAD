@@ -1,6 +1,6 @@
 ## The Messages window: a right click selects the row under the mouse before
 ## the context menu opens, so Quick Fix acts on that message.
-import std/[unittest, os]
+import std/[unittest, os, strutils]
 import nimvcl
 import ide/[messagespanel, messages, icons, quickfix]
 
@@ -58,3 +58,335 @@ suite "Messages context menu":
     rightClick(rowCentre(1))
     check panel.selectedMessage == 1
     check panel.fixesOf(panel.selectedMessage).len == 1
+
+# ---------------------------------------------------------------------------
+# The filter bar
+
+proc captions(): seq[string] =
+  for i in 0 ..< panel.list.items.count: result.add panel.list.items[i].caption
+
+proc tags(): seq[int] =
+  for i in 0 ..< panel.list.items.count: result.add panel.list.items[i].tag
+
+proc has(sub: string): bool =
+  for c in captions():
+    if sub in c: return true
+
+proc liveMsg(kind: MessageKind, file, text: string): Message =
+  Message(kind: kind, file: file, line: 7, col: 2, text: text)
+
+proc resetPanel() =
+  panel.clearFilter()
+  panel.clearLiveDiagnostics()
+  panel.showHints = true
+  panel.clear()
+  panel.onJump = nil
+
+proc fill() =
+  ## build: 0 error, 1 warning, 2 hint, 3 error in other.nim; a note; 2 live
+  panel.feedLines(@["/p/unit1.nim(3, 5) Error: undeclared identifier: 'Alpha'",
+                    "/p/unit1.nim(4, 5) Warning: unused import Beta [UnusedImport]",
+                    "/p/unit1.nim(5, 5) Hint: gamma is declared but not used [XDeclaredButNotUsed]",
+                    "/p/other.nim(6, 1) Error: type mismatch Delta"])
+  panel.finish()
+  panel.addNote("Build FAILED")
+  panel.setLiveDiagnostics(@[liveMsg(MessageKind.mkError, "/p/live.nim", "live error Eps"),
+                             liveMsg(MessageKind.mkWarning, "/p/live.nim", "live warning Zeta"),
+                             liveMsg(MessageKind.mkHint, "/p/live.nim", "live hint Eta")])
+
+suite "Messages filter bar":
+  setup:
+    resetPanel()
+
+  test "the bar is built above the list with the default filter":
+    check panel.filterBar != nil
+    check panel.filterBar.align == alTop
+    check panel.filterBar.height == 30
+    check panel.filterKindCtrl.align == alLeft
+    check panel.filterKindCtrl.width >= 220
+    check panel.filterKindCtrl.items.len == 4
+    check panel.filterKindCtrl.itemIndex == 0
+    check panel.filterEdit.align == alClient
+    check panel.filterEdit.placeholder == "Filter messages..."
+    check panel.list.align == alClient
+    check panel.filterKind == mfAll
+    check panel.filterText == ""
+
+  test "All lists the live rows, the build rows and the notes":
+    fill()
+    check panel.list.items.count == 8
+    check tags() == @[-2, -3, -4, 0, 1, 2, 3, -1]
+    check panel.msgs.len == 4
+    check panel.errorCount == 2
+    check panel.warningCount == 1
+
+  test "Errors lists the live and build errors, no warnings, hints or notes":
+    fill()
+    panel.setFilterKind(mfErrors)
+    check panel.filterKind == mfErrors
+    check tags() == @[-2, 0, 3]
+    check has("[live] Error: live error Eps")
+    check not has("Build FAILED")
+    check not has("Warning")
+
+  test "Warnings lists the live and build warnings only":
+    fill()
+    panel.setFilterKind(mfWarnings)
+    check tags() == @[-3, 1]
+    check has("[live] Warning: live warning Zeta")
+    check has("Warning: unused import Beta")
+    check not has("Error")
+    check not has("Build FAILED")
+
+  test "Live lists only the live diagnostics":
+    fill()
+    panel.setFilterKind(mfLive)
+    check tags() == @[-2, -3, -4]
+    check not has("undeclared")
+    check not has("Build FAILED")
+
+  test "Live respects showHints":
+    fill()
+    panel.setFilterKind(mfLive)
+    panel.showHints = false
+    check tags() == @[-2, -3]
+    panel.showHints = true
+    check tags() == @[-2, -3, -4]
+
+  test "showHints still hides the build hints under All":
+    fill()
+    panel.showHints = false
+    check tags() == @[-2, -3, 0, 1, 3, -1]
+    panel.showHints = true
+    check panel.list.items.count == 8
+
+  test "the text matches case-insensitively in the message":
+    fill()
+    panel.setFilterText("ALPHA")
+    check panel.filterText == "ALPHA"
+    check tags() == @[0]
+    panel.setFilterText("live")
+    check tags() == @[-2, -3, -4]
+
+  test "the text matches the file name":
+    fill()
+    panel.setFilterText("OTHER.nim")
+    check tags() == @[3]
+    panel.setFilterText("unit1")
+    check tags() == @[0, 1, 2]
+    panel.setFilterText("live.nim")
+    check tags() == @[-2, -3, -4]
+
+  test "the directory is not matched, only the file name":
+    fill()
+    panel.setFilterText("/p/")
+    check panel.list.items.count == 0
+
+  test "the text matches the notes of the IDE":
+    fill()
+    panel.setFilterText("failed")
+    check tags() == @[-1]
+    check has("Build FAILED")
+
+  test "surrounding blanks of the text are ignored, blank text filters nothing":
+    fill()
+    panel.setFilterText("  alpha  ")
+    check tags() == @[0]
+    panel.setFilterText("   ")
+    check panel.list.items.count == 8
+
+  test "the kind and the text combine":
+    fill()
+    panel.setFilterKind(mfErrors)
+    panel.setFilterText("delta")
+    check tags() == @[3]
+    panel.setFilterText("eps")
+    check tags() == @[-2]
+    panel.setFilterText("beta")
+    check panel.list.items.count == 0
+    panel.setFilterKind(mfWarnings)
+    check tags() == @[1]
+    panel.setFilterKind(mfLive)
+    check panel.list.items.count == 0
+
+  test "a note is hidden by any kind but All":
+    panel.addNote("Build succeeded")
+    check panel.list.items.count == 1
+    for k in [mfErrors, mfWarnings, mfLive]:
+      panel.setFilterKind(k)
+      check panel.list.items.count == 0
+    panel.setFilterKind(mfAll)
+    check panel.list.items.count == 1
+
+  test "the filter changes the rows, not the messages":
+    fill()
+    panel.setFilterKind(mfLive)
+    panel.setFilterText("zzz")
+    check panel.list.items.count == 0
+    check panel.msgs.len == 4
+    check panel.liveDiags.len == 3
+    check panel.errorCount == 2
+    check panel.warningCount == 1
+    check panel.fixes.len == 4
+    panel.clearFilter()
+    check panel.list.items.count == 8
+
+  test "setFilterKind updates the segmented control without re-entry":
+    fill()
+    panel.setFilterKind(mfWarnings)
+    check panel.filterKindCtrl.itemIndex == ord(mfWarnings)
+    check tags() == @[-3, 1]
+    panel.setFilterKind(mfWarnings)           # again: nothing changes
+    check tags() == @[-3, 1]
+
+  test "choosing a segment sets the filter":
+    fill()
+    panel.filterKindCtrl.itemIndex = ord(mfErrors)
+    check panel.filterKind == mfErrors
+    check tags() == @[-2, 0, 3]
+    panel.filterKindCtrl.itemIndex = ord(mfLive)
+    check panel.filterKind == mfLive
+    check tags() == @[-2, -3, -4]
+    panel.filterKindCtrl.itemIndex = ord(mfAll)
+    check panel.filterKind == mfAll
+    check panel.list.items.count == 8
+
+  test "typing in the box sets the filter":
+    fill()
+    panel.filterEdit.text = "beta"
+    check panel.filterText == "beta"
+    check tags() == @[1]
+    panel.filterEdit.text = ""
+    check panel.filterText == ""
+    check panel.list.items.count == 8
+
+  test "setFilterText updates the box":
+    fill()
+    panel.setFilterText("gamma")
+    check panel.filterEdit.text == "gamma"
+    check tags() == @[2]
+
+  test "clearFilter resets the kind, the text and both controls":
+    fill()
+    panel.setFilterKind(mfErrors)
+    panel.setFilterText("delta")
+    check panel.list.items.count == 1
+    panel.clearFilter()
+    check panel.filterKind == mfAll
+    check panel.filterText == ""
+    check panel.filterKindCtrl.itemIndex == 0
+    check panel.filterEdit.text == ""
+    check panel.list.items.count == 8
+    panel.clearFilter()                       # idempotent
+    check panel.list.items.count == 8
+
+  test "clear keeps the filter and applies it to the next build":
+    fill()
+    panel.setFilterKind(mfErrors)
+    panel.setFilterText("undeclared")
+    check tags() == @[0]
+    panel.clear()
+    check panel.msgs.len == 0
+    check panel.filterKind == mfErrors
+    check panel.filterText == "undeclared"
+    check panel.filterEdit.text == "undeclared"
+    check panel.list.items.count == 0          # the live ones do not match
+    panel.feedLines(@["/p/unit1.nim(1, 1) Error: undeclared identifier: 'q'",
+                      "/p/unit1.nim(2, 1) Error: other problem",
+                      "/p/unit1.nim(3, 1) Warning: undeclared thing"])
+    panel.finish()
+    check panel.msgs.len == 3
+    check tags() == @[0]
+
+  test "clear keeps the matching live rows listed":
+    fill()
+    panel.setFilterKind(mfLive)
+    panel.clear()
+    check tags() == @[-2, -3, -4]
+
+  test "rows added while filtered are listed only when they match":
+    panel.setFilterKind(mfWarnings)
+    panel.feedLines(@["/p/a.nim(1, 1) Error: bad",
+                      "/p/a.nim(2, 1) Warning: careful"])
+    panel.finish()
+    panel.addNote("Done")
+    check panel.msgs.len == 2
+    check tags() == @[1]
+    panel.setFilterKind(mfAll)
+    check tags() == @[0, 1, -1]
+
+  test "changing the live diagnostics honours the filter":
+    panel.setFilterKind(mfErrors)
+    panel.setLiveDiagnostics(@[liveMsg(MessageKind.mkError, "/p/l.nim", "e"),
+                               liveMsg(MessageKind.mkWarning, "/p/l.nim", "w")])
+    check tags() == @[-2]
+    panel.clearLiveDiagnostics()
+    check panel.list.items.count == 0
+
+  test "rowOf and select skip a hidden message":
+    fill()
+    panel.setFilterKind(mfErrors)
+    check panel.rowOf(0) >= 0
+    check panel.rowOf(1) == -1                 # the warning is hidden
+    check panel.rowOf(3) >= 0
+    panel.select(3)
+    check panel.selectedMessage == 3
+    panel.select(1)                            # not listed: selection stays
+    check panel.selectedMessage == 3
+
+  test "jumpNext visits only the listed messages":
+    fill()
+    var jumped: seq[string]
+    panel.onJump = proc(file: string, line, col: int) = jumped.add file.extractFilename & ":" & $line
+    panel.setFilterKind(mfErrors)
+    check panel.nextJumpable() == 0
+    check panel.jumpNext()
+    check panel.jumpNext()
+    check panel.jumpNext()                     # wraps
+    check jumped == @["unit1.nim:3", "other.nim:6", "unit1.nim:3"]
+    check panel.cursor == 0
+
+  test "jumpNext follows the text filter":
+    fill()
+    var jumped: seq[string]
+    panel.onJump = proc(file: string, line, col: int) = jumped.add file.extractFilename & ":" & $line
+    panel.setFilterText("other.nim")
+    check panel.jumpNext()
+    check panel.jumpNext()
+    check jumped == @["other.nim:6", "other.nim:6"]
+
+  test "jumpNext finds nothing when no message is listed":
+    fill()
+    panel.setFilterKind(mfLive)
+    check panel.nextJumpable() == -1
+    check not panel.jumpNext()
+    panel.setFilterKind(mfAll)
+    panel.setFilterText("no such text")
+    check panel.nextJumpable() == -1
+    check not panel.jumpNext()
+    panel.clearFilter()
+    check panel.nextJumpable() == 0
+
+  test "double click on a row of a filtered list jumps to that message":
+    fill()
+    var got: seq[string]
+    panel.onJump = proc(file: string, line, col: int) = got.add file.extractFilename & ":" & $line
+    panel.setFilterText("delta")
+    check panel.list.items.count == 1
+    check panel.selectedMessage == -1
+    panel.list.itemIndex = 0
+    check panel.selectedMessage == 3
+    panel.list.onItemDblClick(panel.list, 0, 0)
+    check got == @["other.nim:6"]
+    check panel.cursor == 3
+
+  test "the matches of Find in Files are filtered like messages":
+    panel.addMatch("/p/needle.nim", 4, 1, "let x = 1")
+    panel.addMatch("/p/hay.nim", 9, 1, "let needle = 2")
+    check panel.list.items.count == 2
+    panel.setFilterText("needle")
+    check panel.list.items.count == 2           # one by file name, one by text
+    panel.setFilterText("hay.nim")
+    check tags() == @[1]
+    panel.setFilterKind(mfErrors)
+    check panel.list.items.count == 0
