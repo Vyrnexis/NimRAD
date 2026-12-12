@@ -43,7 +43,9 @@ proc refreshTree*(ide: IdeForm) =
   ## selects the node of the selected component.
   let ed = ide.activeEditor
   var flat: seq[(Component, int)]
-  if ed != nil and ed.isForm: flat = ed.componentTree
+  # the structure tree shows nothing while the text view is shown: the form it
+  # would edit is about to be replaced by the text
+  if ed != nil and ed.isForm and not ed.textViewVisible: flat = ed.componentTree
   # the generation of the design: after a reload or rebase the components are
   # new objects (the old ones are freed) even when names and classes match
   var sig = if ed != nil and ed.isForm: $ed.designGen & "|" else: ""

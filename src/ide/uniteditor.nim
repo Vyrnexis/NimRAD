@@ -366,11 +366,24 @@ proc applyPendingText(e: UnitEditor): bool
   ## none). False: the text could not be built; the text view is shown at the error.
 
 proc refreshFormText(e: UnitEditor)
+proc refreshInspector(e: UnitEditor)
+
+proc textViewChanged(e: UnitEditor) =
+  ## The text view was shown or left: the Object Inspector and the structure
+  ## tree show nothing while it is shown (`objsOf`, and `refreshTree` of the IDE), and the
+  ## form again after.
+  e.refreshInspector()
+  if e.onStructureChanged != nil: e.onStructureChanged(e)
+
+proc hideFormText(e: UnitEditor) =
+  if e.fFormText == nil or not e.fFormText.visible: return
+  e.fFormText.visible = false             # its edits stay, see `textPending`
+  e.textViewChanged()
 
 proc showCode*(e: UnitEditor) =
   e.leaveSplit()
   if e.fScroll != nil: e.fScroll.visible = false
-  if e.fFormText != nil: e.fFormText.visible = false   # its edits stay, see `textPending`
+  e.hideFormText()
   e.fCode.visible = true
   e.fCode.setFocus()
 
@@ -380,7 +393,7 @@ proc showDesigner*(e: UnitEditor) =
   if not e.applyPendingText() or e.fDesigner == nil: return
   e.leaveSplit()
   e.fCode.visible = false
-  if e.fFormText != nil: e.fFormText.visible = false
+  e.hideFormText()
   e.fScroll.visible = true
 
 proc focusDesigner*(e: UnitEditor) =
@@ -394,7 +407,7 @@ proc showSplitView*(e: UnitEditor): bool {.discardable.} =
   if e.isExternal or not (e.fUnit.isForm and e.fDesigner != nil and e.fScroll != nil):
     return false
   if not e.applyPendingText(): return false    # the text view's edits show in the form
-  if e.fFormText != nil: e.fFormText.visible = false
+  e.hideFormText()
   if e.fSplitter == nil:
     e.fSplitter = newSplitter(e.fView, alLeft)
   e.fScroll.align = alLeft
@@ -457,8 +470,6 @@ proc createHandler(e: UnitEditor, target: Component, event, handler: string,
   result = ensureHandlerFor(e.codeOf, e.fUnit.formType,
                             if ci != nil: ci.name else: "", event, handler, ancType)
   if result.inserted: e.setCodeText(result.text)
-
-proc refreshInspector(e: UnitEditor)
 
 proc openHandler(e: UnitEditor, target: Component, event: string) =
   ## Names a handler for `event` of `target` when it has none, creates its stub
@@ -663,6 +674,9 @@ proc dispose*(e: UnitEditor) =
 # ---------------------------------------------------------------- inspector
 
 proc objsOf(e: UnitEditor): seq[Obj] =
+  ## What the Object Inspector shows: nothing while the text view is shown (it
+  ## would edit a form that the text is about to replace).
+  if e.textViewVisible: return
   for c in e.selection: result.add Obj(c)
 
 proc refreshInspector(e: UnitEditor) =
@@ -1668,7 +1682,9 @@ proc showFormText(e: UnitEditor) =
   e.leaveSplit()
   if e.fScroll != nil: e.fScroll.visible = false
   e.fCode.visible = false
+  let was = e.textViewVisible
   e.fFormText.visible = true
+  if not was: e.textViewChanged()
   e.fFormText.setFocus()
 
 proc viewFormAsText*(e: UnitEditor, preferFile = false): bool {.discardable.} =

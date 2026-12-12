@@ -5,6 +5,7 @@ import std/[unittest, os, strutils]
 import headless
 import nimvcl
 import nimvcl/dsl/props
+import nimvcl/controls/inspector
 import ide/[project, uniteditor, actions, formfile, mainform, session, fileio]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
@@ -224,6 +225,28 @@ suite "View Form as Text":
     check "(ancestor \"unit1.nif\")" in text and "Child" in text
     check "(object :Button" notin text
 
+  test "the Object Inspector shows nothing while the text view is shown":
+    let proj = newApplicationProject(root / "insp", "insp")
+    let e = proj.open()
+    let insp = newObjectInspector(host)
+    e.bindInspector(insp)
+    check insp.targets.len == 1              # the form
+    check e.viewFormAsText()
+    check insp.targets.len == 0              # nothing to edit: the text replaces the form
+    e.setText("(caption \"Form1\")", "(caption \"Typed\")")
+    check e.viewFormAsForm()
+    check insp.targets.len == 1 and "Typed" in e.caption
+    e.showCode()                             # the code view is not the text view
+    check insp.targets.len == 1
+    check e.viewFormAsText()
+    check insp.targets.len == 0
+    e.showCode()
+    check insp.targets.len == 1
+    check e.viewFormAsText()
+    check e.showSplitView()
+    check insp.targets.len == 1
+    e.unbindInspector()
+
   test "Alt+F12 is listed in the shortcuts":
     var found = false
     for s in shortcutEntries():
@@ -247,6 +270,20 @@ suite "View Form as Text in the IDE":
     check e.formText.hasSelection
     discard ide.acts[aViewFormAsText].execute()
     check e.designerVisible and not e.textViewVisible
+
+  test "the Object Inspector and the structure tree are empty in the text view":
+    let e = ide.openUnit("unit1")
+    e.showDesigner()
+    ide.sync()
+    check ide.treeComps.len > 0 and ide.inspector.targets.len > 0
+    check ide.routeToDesigner
+    discard ide.acts[aViewFormAsText].execute()
+    ide.sync()
+    check e.textViewVisible and not ide.routeToDesigner
+    check ide.treeComps.len == 0 and ide.inspector.targets.len == 0
+    discard ide.acts[aViewFormAsText].execute()
+    ide.sync()
+    check ide.treeComps.len > 0 and ide.inspector.targets.len > 0
 
   test "a compiler error in the form file opens the text view at its line":
     let e = ide.openUnit("unit1")
