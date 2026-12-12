@@ -247,6 +247,19 @@ suite "View Form as Text":
     check insp.targets.len == 1
     e.unbindInspector()
 
+  test "an error after non-ASCII text on its line puts the caret on the error":
+    # NfmError columns and the editor's caret columns both count bytes
+    let proj = newApplicationProject(root / "utf8", "utf8")
+    let e = proj.open()
+    check e.viewFormAsText()
+    e.setText("(caption \"Form1\")", "(caption \"Ünïcödé\" 7)")
+    check not e.viewFormAsForm()
+    check e.textViewVisible
+    let line = e.formText.lineAt(e.formText.caretPos.line)
+    check "Ünïcödé" in line
+    check e.formText.caretPos.col == line.find('"')     # the value the error names
+    check e.formText.caretPos.col > 0
+
   test "Alt+F12 is listed in the shortcuts":
     var found = false
     for s in shortcutEntries():
