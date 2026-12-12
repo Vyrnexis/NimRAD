@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Terminal history list is hidden by default** (new installs; a saved `"terminalHistory": true` is kept) but easier to find: the **History** button shows the number of commands (`History (12)`) and has a hint, the input line says `Up/Down: history`, and **View > Terminal History** shows or hides the list (it also shows the Terminal). A click on a history row while a command runs now still puts the command into the input line.
+
 ## 0.8.0 - 2026-12-12
 
 Requires nimvcl 0.6.6 (`>= 0.6.6`).

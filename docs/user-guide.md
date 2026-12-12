@@ -691,7 +691,7 @@ close the project. The same commands are in **Search > Toggle Bookmarks** and
 >
 > **Clipboard History:** the system clipboard holds one text; this window keeps the last 30, filled even while it is hidden. A row shows its first non-blank line (blanks squeezed, cut at 120 characters) and `(+N lines)`; rows 1-9 are numbered. Click a row, press `Enter` or use right-click > **Paste** to insert it at the caret (or into the selected container of the form designer) as one undo step, without changing the clipboard, so the list does not reorder; `Alt+1`..`Alt+9` do the same for rows 1-9 while the window is shown. `Delete` or **Remove** forgets a row, **Copy** puts a row back on the clipboard (it moves to the top), **Clear All** empties the list. Controls copied in the designer show as `[2 controls] Button1, Edit1`. The list is kept in memory only and never saved, because clipboards often hold passwords.
 >
-> **Terminal history:** the **History** button of the Terminal shows a list of recent commands (newest first, kept per project outside the project folder). Click one to edit it in the input line, double-click or press `Enter` to run it, `Delete` or right-click to remove it.
+> **Terminal history:** `Up` / `Down` in the input line walk through recent commands. The **History (N)** button of the Terminal (or **View > Terminal History**) shows or hides a list of them (hidden at first; newest first, kept per project outside the project folder). Click one to edit it in the input line, double-click or press `Enter` to run it, `Delete` or right-click to remove it.
 | `Ctrl+.` | Quick Fix of a compiler message (add a missing import, correct a name) |
 | `Shift+Ctrl+A` | Find Unit: add the import of the identifier at the caret |
 | `F12` | Toggle Form / Unit |

@@ -8,8 +8,9 @@
 ## commands, `Enter` runs the line.
 ##
 ## History: a command that is run again moves to the newest place (no
-## duplicates). A list on the right (`historyList`, newest first; the History
-## button shows or hides it) offers the commands: a click puts one into
+## duplicates). A list on the right (`historyList`, newest first; hidden at
+## first; the History button, whose caption shows the count, or `toggleHistory`
+## shows or hides it) offers the commands: a click puts one into
 ## `cmdEdit` to edit, a double click or `Enter` runs it, `Delete` and the
 ## right-click menu (Run / Copy / Remove / Clear History) forget them. The
 ## history is kept per project in `<historyDir>/<sha1 of the project folder>.txt`
@@ -250,6 +251,7 @@ proc historyFilePath*(dir, projectDir: string): string =
 
 proc refreshHistoryList(p: TerminalPanel) =
   if p.historyList == nil: return
+  p.historyBtn.caption = if p.history.len > 0: "History (" & $p.history.len & ")" else: "History"
   var rows = newSeqOfCap[string](p.history.len)
   for i in countdown(p.history.high, 0): rows.add p.history[i]
   p.historyList.items = rows
@@ -386,6 +388,11 @@ proc showHistory*(p: TerminalPanel, v: bool) =
   p.historyList.visible = v
   p.historySplitter.visible = v
 
+proc toggleHistory*(p: TerminalPanel) =
+  ## Shows or hides the history list and reports it through `onHistoryToggle`.
+  p.showHistory(not p.historyVisible)
+  if p.onHistoryToggle != nil: p.onHistoryToggle(p.historyVisible)
+
 proc selectedHistory(p: TerminalPanel): int =
   ## The `history` index of the selected list row, -1 for none.
   let i = p.historyList.itemIndex
@@ -411,10 +418,11 @@ proc newTerminalPanel*(parent: Container): TerminalPanel =
                     ("History", addr p.historyBtn)]:
     b[] = newButton(p.inputBar, name)
     b[].align = alRight
-    b[].width = if name == "History": 64 else: 56
+    b[].width = if name == "History": 96 else: 56
   p.cmdEdit = newEdit(p.inputBar, "")
   p.cmdEdit.align = alClient
-  p.cmdEdit.placeholder = "Run command in project folder (Enter)..."
+  p.cmdEdit.placeholder = "Run command in project folder (Enter) · Up/Down: history"
+  p.historyBtn.hint = "Show or hide recent commands (click one to edit it, double-click or Enter to run it)"
 
   # the splitter goes right after the list it resizes, before the alClient log
   p.historyList = newListBox(p.root)
@@ -462,9 +470,9 @@ proc newTerminalPanel*(parent: Container): TerminalPanel =
   p.historyList.onClick = proc(s: Control) =
     # edit before running: the line goes into the input, not to the shell
     let i = p.selectedHistory()
-    if i >= 0 and not p.running:
+    if i >= 0:
       p.cmdEdit.text = p.history[i]
-      p.cmdEdit.setFocus()
+      if not p.running: p.cmdEdit.setFocus()
   p.historyList.onDblClick = proc(s: Control) =
     let i = p.selectedHistory()
     if i >= 0: p.runCommand(p.history[i])
@@ -476,9 +484,7 @@ proc newTerminalPanel*(parent: Container): TerminalPanel =
     elif key == keyDelete: p.removeHistory(i)
     else: return
     key = Key(0)
-  p.historyBtn.onClick = proc(s: Control) =
-    p.showHistory(not p.historyVisible)
-    if p.onHistoryToggle != nil: p.onHistoryToggle(p.historyVisible)
+  p.historyBtn.onClick = proc(s: Control) = p.toggleHistory()
 
   p.runBtn.onClick = proc(s: Control) = p.runCommand(p.cmdEdit.text)
   p.stopBtn.onClick = proc(s: Control) = p.stop()

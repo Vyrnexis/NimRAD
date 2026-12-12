@@ -82,12 +82,31 @@ suite "Terminal history":
     check term.history[^1] == "still works"
     term.historyDir = dir
 
+  test "the History button shows the count":
+    term.setHistoryProject("")
+    term.clearHistory()
+    check term.historyBtn.caption == "History"
+    term.recordHistory "a"
+    term.recordHistory "b"
+    check term.historyBtn.caption == "History (2)"
+    term.removeHistory(0)
+    check term.historyBtn.caption == "History (1)"
+    term.recordHistory "c"
+    term.setHistoryProject(dir / "nothing-saved")
+    check term.historyBtn.caption == "History"
+    term.setHistoryProject("")
+    term.clearHistory()
+    check term.historyBtn.caption == "History"
+
   test "list visibility toggle and up/down walking":
+    var toggled: seq[bool]
+    term.onHistoryToggle = proc(v: bool) = toggled.add v
     check term.historyVisible
     term.historyBtn.onClick(term.historyBtn)
     check not term.historyVisible
-    term.historyBtn.onClick(term.historyBtn)
+    term.toggleHistory()
     check term.historyVisible
+    check toggled == @[false, true]
     term.setHistoryProject("")
     term.clearHistory()
     for c in ["x1", "x2", "x3"]: term.recordHistory c

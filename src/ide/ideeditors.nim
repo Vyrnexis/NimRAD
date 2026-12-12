@@ -739,6 +739,7 @@ proc refreshActions*(ide: IdeForm) =
   a[aViewMessages].checked = ide.pnlMessages.state != dpHidden
   a[aViewTodo].checked = ide.pnlTodo.state != dpHidden
   a[aViewTerminal].checked = ide.pnlTerminal != nil and ide.pnlTerminal.state != dpHidden
+  a[aViewTerminalHistory].checked = ide.terminal != nil and ide.terminal.historyList.visible
   a[aViewClipboard].checked = ide.pnlClipboard != nil and ide.pnlClipboard.state != dpHidden
   for i in 0 ..< 9:
     a[ActId(ord(aPasteClip1) + i)].enabled = ide.pnlClipboard != nil and

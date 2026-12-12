@@ -4,7 +4,7 @@
 ## ```json
 ## {"recentProjects": ["/home/me/app/app.nimproj"], "theme": "light",
 ##  "editorFontSize": 13, "editorFontFamily": "", "editorTabWidth": 2,
-##  "editorInsertSpaces": true, "editorLineNumbers": true, "nimPath": "nim", "layout": "", "showHints": false, "terminalHistory": true,
+##  "editorInsertSpaces": true, "editorLineNumbers": true, "nimPath": "nim", "layout": "", "showHints": false, "terminalHistory": false,
 ##  "lspEnabled": true, "lspPath": "", "lspTimeoutMs": 15000,
 ##  "autoComplete": true, "autoCompleteDelayMs": 150, "autoCompleteMinChars": 2,
 ##  "editorShowIndentGuides": true, "editorShowWhitespace": false,
@@ -110,7 +110,7 @@ proc defaultSettings*(): Settings =
   Settings(theme: "light", editorFontSize: DefaultFontSize, editorTabWidth: DefaultTabWidth,
            editorInsertSpaces: true, editorLineNumbers: true, nimPath: "nim",
            lspEnabled: true, lspPath: "", lspTimeoutMs: DefaultLspTimeoutMs,
-           terminalHistory: true, autoComplete: true, autoCompleteDelayMs: DefaultAutoCompleteDelayMs,
+           terminalHistory: false, autoComplete: true, autoCompleteDelayMs: DefaultAutoCompleteDelayMs,
            autoCompleteMinChars: DefaultAutoCompleteMinChars,
            editorShowIndentGuides: true, editorShowWhitespace: false,
            editorHighlightCurrentLine: true, editorHighlightBrackets: true,

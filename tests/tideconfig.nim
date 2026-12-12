@@ -56,6 +56,15 @@ suite "settings":
     writeFile(path, """{"sessions": "nope"}""")
     check loadSettings(path).sessions.len == 0
 
+  test "terminal history list: hidden by default, a saved true is kept":
+    check not defaultSettings().terminalHistory
+    let path = getTempDir() / ("nimrad-th-" & $getCurrentProcessId() & ".json")
+    writeFile(path, """{"terminalHistory": true}""")
+    check loadSettings(path).terminalHistory
+    writeFile(path, "{}")
+    check not loadSettings(path).terminalHistory
+    removeFile path
+
   test "editor options: defaults, round trip, old files and bad values":
     let d = defaultSettings()
     check d.editorTabWidth == 2 and d.editorInsertSpaces and d.editorLineNumbers and d.editorFontFamily == ""

@@ -197,6 +197,9 @@ proc connectActions*(ide: IdeForm) =
       ide.terminal.focusInput()
     else:
       ide.pnlTerminal.hide()
+  on aViewTerminalHistory:
+    if ide.pnlTerminal.state == dpHidden: ide.pnlTerminal.show()
+    ide.terminal.toggleHistory()
   on aViewClipboard: ide.toggleDockPanel(ide.pnlClipboard)
   on aViewExplorer: ide.toggleExplorer()
   on aViewPalette: ide.toggleDockPanel(ide.pnlPalette)
@@ -321,7 +324,7 @@ proc buildMenu*(ide: IdeForm) =
     toggles.addAct a[ActId(ord(aToggleBookmark0) + i)]
     gotos.addAct a[ActId(ord(aGotoBookmark0) + i)]
   let view = m.addItem("&View")
-  for id in [aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewTerminal, aViewClipboard, aViewExplorer, aViewPalette]: view.addAct a[id]
+  for id in [aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewTerminal, aViewTerminalHistory, aViewClipboard, aViewExplorer, aViewPalette]: view.addAct a[id]
   view.addAct a[aMaximizeEditor]
   view.addSeparator()
   view.addAct a[aToggleView]
@@ -620,6 +623,7 @@ proc buildDocking*(ide: IdeForm) =
   ide.terminal.onHistoryToggle = proc(shown: bool) =
     ide.settings.terminalHistory = shown
     ide.saveSettings()
+    ide.actionsDirty = true
 
   ide.clipboard = newClipPanel(nil)
   ide.clipboard.onChanged = proc() = ide.actionsDirty = true   # Alt+1..9 follow the rows
