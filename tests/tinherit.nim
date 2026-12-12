@@ -260,6 +260,26 @@ suite "empty handlers on save and descendants":
     check "proc Button1Click" in readFile(root / "emp" / "unit1.nim")
     check "(onClick Button1Click)" in readFile(root / "emp" / "unit1.nif")
 
+suite "empty handlers and a descendant whose form file cannot be read":
+  test "the empty handler stays when the unreadable file still names it":
+    let p = newApplicationProject(root / "unread", "unread")
+    let e1 = newUnitEditor(p, "unit1", host)
+    e1.beginCreate "Button"
+    host.click(pointF(e1.designedForm.formOrigin.x + 40, e1.designedForm.formOrigin.y + 40))
+    e1.save()
+    let u2 = p.newInheritedFormUnit("unit1")
+    p.save()
+    # not a form any more (bad text saved raw), but it still names the handler
+    let nif2 = p.nfmPathOf(u2)
+    writeFile(nif2, readFile(nif2).replace("(ancestor", "(onClick Button1Click) ((( (ancestor"))
+    e1.dispose()
+    let e3 = newUnitEditor(p, "unit1", host)
+    e3.dblClick(e3.find("Button1"))
+    check "proc Button1Click(self: Form1" in e3.code.text
+    e3.save()                                     # empty handlers go on save
+    check "proc Button1Click" in readFile(root / "unread" / "unit1.nim")
+    e3.dispose()
+
 suite "File > New Inherited Form":
   test "the command lists the forms, creates the unit and opens it":
     let ide = newIdeForm(settingsFile = root / "settings.json")

@@ -1293,20 +1293,28 @@ proc diskConflict*(e: UnitEditor): bool =
   e.fDiskNotified = key
   true
 
+proc mentionsIdent(text, ident: string): bool =
+  ## Whether `ident` is in `text` as a whole identifier (Nim's spelling rules).
+  var i = 0
+  while i < text.len:
+    if text[i] in IdentStartChars:
+      var j = i + 1
+      while j < text.len and text[j] in IdentChars: inc j
+      if sameIdent(text[i ..< j], ident): return true
+      i = j
+    else: inc i
+
 proc bindsHandler(nfm, handler: string): bool =
   ## Whether a form file's text binds an event to `handler`
-  ## (`onClick = handler` / `(onClick handler)`).
+  ## (`(onClick handler)`). Text that cannot be read is assumed to bind it when
+  ## the name is in it anywhere: a handler that is still used must not be removed.
   try:
     var bound: seq[string]
     parseFormAuto(nfm).boundHandlers(bound)
     for h in bound:
       if sameIdent(h, handler): return true
   except CatchableError:
-    # unreadable: fall back to a text scan
-    for line in nfm.splitLines:
-      let parts = line.strip.split('=', 1)
-      if parts.len == 2 and parts[0].strip.startsWith("on") and
-         sameIdent(parts[1].strip, handler): return true
+    result = mentionsIdent(nfm, handler)
 
 proc handlerKept(e: UnitEditor, handler: string, bound: seq[(Component, string)]): bool =
   ## Whether an empty handler must stay: an inherited component of this form is
