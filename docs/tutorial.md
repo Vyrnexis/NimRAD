@@ -65,7 +65,7 @@ inspector first):
 
 > **Tip:** Right-click any component (or a multi-selection) on the form for the
 > designer context menu — **Align...**, **Size...**, **Tab Order...**, **Bring
-> to Front**, **Send to Back**, and **View Code (`F12`)**.
+> to Front**, **Send to Back**, and **Toggle Form/Unit (`F12`)**.
 
 Check the **Object TreeView** on the top left: `Edit1`, `Button1`, `Button2`,
 and `ToggleSwitch1` should appear nested under `Panel1`, while `ListBox1`,

@@ -197,7 +197,7 @@ instead of the nimble package (see `config.nims`).
 | `Ctrl+F11` | Open Project | `Ctrl+F9` | Compile |
 | `Ctrl+S` | Save | `F9` | Run |
 | `Shift+Ctrl+S` | Save All | `Ctrl+F2` | Program Reset |
-| `Ctrl+W` | Close unit | `F12` / `Alt+F12` | Toggle Form / Unit / Text |
+| `Ctrl+W` | Close unit | `F12` | Toggle Form / Unit (from the text view: the unit) |
 | `Ctrl+Z` / `Shift+Ctrl+Z` | Undo / Redo | `F11` | Object Inspector |
 | `Ctrl+X` `Ctrl+C` `Ctrl+V` | Cut, Copy, Paste | `Ctrl+Alt+P` | Project Manager |
 | `Ctrl+A` | Select All | `Shift+Alt+F11` | Object TreeView |
@@ -209,6 +209,7 @@ instead of the nimble package (see `config.nims`).
 | `Ctrl+F12` | View Units | `F8` / `Ctrl+Alt+Down` | Next compiler message |
 | `Shift+F12` | View Forms | `Alt+F4` | Exit |
 | `Shift+Ctrl+A` | Find Unit | `Ctrl+Alt+G` | Go to Definition (LSP) |
+| | | `Alt+F12` | Toggle Form / Text |
 
 ## Platform support
 

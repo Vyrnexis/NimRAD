@@ -127,8 +127,8 @@ the text of the form file (see "Form files").
 * **Right-click context menu** on any component or on the form surface gives
   direct access to **Cut**, **Copy**, **Paste**, **Delete**, **Bring to Front**,
   **Send to Back**, **Align...**, **Size...**, **Tab Order...**, **Revert to
-  Inherited** (on inherited components), **View Code (`F12`)** and **Toggle
-  Form/Text (`Alt+F12`)**.
+  Inherited** (on inherited components), **Toggle Form/Unit
+  (`F12`)** and **Toggle Form/Text (`Alt+F12`)**.
 * **Edit > Align...** aligns the selected controls to the first one selected (left sides,
   centers, right sides, tops, bottoms), spaces three or more equally, or centers them in
   their parent. **Edit > Size...** shrinks them to the smallest, grows them to the largest,
