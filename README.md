@@ -118,7 +118,7 @@ control's properties, events, and examples. Source:
 
 ## Install
 
-Requirements: Nim 2.2 or newer and the SDL3 libraries that
+Requirements: Nim 2.4 or newer and the SDL3 libraries that
 [nimvcl](https://github.com/Vyrnexis/nimvcl) draws with (SDL3, SDL3_ttf,
 SDL3_image). `nim` must be on the `PATH` when you build projects from the IDE.
 

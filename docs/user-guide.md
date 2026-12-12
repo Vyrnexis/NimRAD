@@ -19,7 +19,7 @@ To upgrade an existing Nimble install:
 nimble refresh && nimble install -y nimrad@0.6.0
 ```
 
-See the [README](../README.md) for the requirements (Nim 2.2+, SDL3, SDL3_ttf,
+See the [README](../README.md) for the requirements (Nim 2.4+, SDL3, SDL3_ttf,
 SDL3_image). `nim` must be on your `PATH` for building projects (`nimPath` in
 `settings.json` selects another compiler). The IDE finds nimvcl's source
 folder by itself, in this order: `$NIMVCL_SRC`, the folder nimvcl was compiled

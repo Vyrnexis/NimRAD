@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Requires Nim 2.4 or newer and nimvcl 0.7.1.** NIF form files are read at compile time by `loadForm`, which Nim 2.2 cannot do (nimvcl 0.7.1). CI now tests Windows and macOS against the released nimvcl as well (they were still building against nimvcl 0.6.6).
+
 ## 0.9.0 - 2026-12-13
 
 Requires nimvcl 0.7.0 (`>= 0.7.0`).
