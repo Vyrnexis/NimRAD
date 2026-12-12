@@ -219,7 +219,8 @@ open it with `discard newForm2().showModal()`.
 > the s-expression format of the Nimony compiler). Projects with Delphi-style
 > `.nfm` forms keep working unchanged; **Project > Convert Forms to NIF...**
 > converts them, and **Tools > Options > Toolchain & Lint** picks the format of
-> new forms.
+> new forms. To see or edit the text of a form, press `Alt+F12` in the designer
+> (**View > Toggle Form/Text**); press it again to go back to the form.
 
 ### 4. Visual Form Inheritance
 
