@@ -154,6 +154,8 @@ proc moduleName(srcDir, file: string): string =
 proc scanTree*(srcDir: string): seq[(string, seq[string])] =
   ## (module, sorted unique names) for every module of `srcDir/nimvcl`, sorted
   ## by module. Secondary modules keep only the names nothing else declares.
+  ## Modules under a `private/` folder (nimvcl's vendored internals) are not
+  ## indexed: they are not API.
   var files: seq[string]
   for f in walkDirRec(srcDir / "nimvcl"):
     if f.endsWith(".nim"): files.add f
@@ -163,7 +165,7 @@ proc scanTree*(srcDir: string): seq[(string, seq[string])] =
   var secondary: seq[(string, seq[string])]
   for f in files:
     let m = moduleName(srcDir, f)
-    if m in SkippedModules: continue
+    if m in SkippedModules or "/private/" in m: continue
     var names = scanSource(readFile(f))
     names.sort
     names = names.deduplicate(isSorted = true)

@@ -11,6 +11,8 @@ Requires nimvcl with .nfm retired (newer than 0.6.6).
 
 - **View Form as Text (`Alt+F12`):** a third view of a form unit shows the text of its form file (`.nif`; an inherited form shows its own file) in an editor. View > Toggle Form/Text, the designer's right-click menu and `Alt+F12` switch to it and back; going back rebuilds the form from the edited text (checked first, so a text that does not build keeps the text view open with the caret at the error and the message in the status line) and marks it modified. `F12` from the text goes to the code, Split view and Save apply the text first; Save of text that does not build writes it to the form file as it is (and drops the designer, so it cannot overwrite it later). Unapplied text makes the unit modified, counts as an unsaved form for disk-change conflicts, and an unedited text follows a reload from disk. A compiler error in a form file now opens its text view at the line and column. A form that failed to load can be repaired in it. Applying the text rebuilds the form and Save writes the form's canonical text, so only the content typed in the text view is kept, not its formatting, layout or `#...#` comments. While the text view is shown the Object Inspector and Object TreeView are empty, and Bookmarks and Quick Fix do nothing (they belong to the code).
 
+- **Code insight no longer offers nimvcl internals:** the symbol index skips nimvcl's private modules (`nimvcl/private/...`), so Find Unit, auto-import and completion do not suggest them.
+
 ## 0.8.1 - 2026-12-12
 
 Requires nimvcl 0.6.6 (`>= 0.6.6`).

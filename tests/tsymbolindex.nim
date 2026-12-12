@@ -92,3 +92,10 @@ suite "index":
     for (m, _) in symbolIndexData:
       check fileExists(srcDir / m & ".nim")
       check m notin SkippedModules
+
+suite "private modules":
+  test "no module under a private/ folder is indexed":
+    for (m, _) in scanTree(srcDir):
+      check "/private/" notin m
+    for e in symbolIndexData:
+      check "/private/" notin e.module
