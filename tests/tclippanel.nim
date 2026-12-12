@@ -12,6 +12,10 @@ let root = expandFilename(getTempDir()) / ("nimrad-clip-" & $getCurrentProcessId
 removeDir root
 createDir root
 
+test "a designer clip with CRLF line ends is still a designer clip":
+  check clipLabel("(.nif27)\r\n(form :nvclipboard Panel\r\n  (object :Button1 Button)\r\n)\r\n") ==
+        "[1 control] Button1"
+
 suite "clip entries":
   test "newest first, a known text moves to the front":
     var e: seq[string]

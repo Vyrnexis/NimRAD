@@ -170,8 +170,14 @@ suite "the designer clipboard":
     b.save()
     check "(object :Button1 Button" in readFile(root / "clip" / "unit1.nif")
     let c = newUnitEditor(newProject2(root / "clip2"), "unit1", host)
-    check not c.pasteText("object nvclipboard: Panel\n  object Button1: Button\n  end\nend\n")
-    check c.find("Button1") == nil
+    # a Windows clipboard may hand the clip back with CRLF line ends
+    let crlf = Application.clipboard.replace("\n", "\r\n")
+    check "\r\n" in crlf
+    check c.pasteText(crlf)
+    check c.find("Button1") != nil
+    let c2 = newUnitEditor(newProject2(root / "clip3"), "unit1", host)
+    check not c2.pasteText("object nvclipboard: Panel\n  object Button1: Button\n  end\nend\n")
+    check c2.find("Button1") == nil
 
 suite "the IDE":
   test "new application, New Form and New Inherited Form create .nif":

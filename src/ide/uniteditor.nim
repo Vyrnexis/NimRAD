@@ -1152,11 +1152,13 @@ proc targetContainer*(e: UnitEditor): Container =
       x = x.parent
   Container(e.fBody)
 
-proc pasteText*(e: UnitEditor, text: string): bool {.discardable.} =
-  ## Pastes the controls of the clip `text` (form file text from `copySelection`)
+proc pasteText*(e: UnitEditor, clip: string): bool {.discardable.} =
+  ## Pastes the controls of the clip `clip` (form file text from `copySelection`;
+  ## a system clipboard may have turned its "\n" into "\r\n")
   ## into the selected container (else the form): names that are taken get a
   ## new one, the copies move by the grid. Other text pastes nothing.
   if e.fDesigner == nil: return false
+  let text = clip.normEol
   if not text.startsWith(ClipMark): return false
   var root: NfmNode
   try: root = parseNifForm(text)
@@ -1216,7 +1218,7 @@ proc paste*(e: UnitEditor): bool {.discardable.} =
   ## Pastes the clipboard's controls (see `pasteText`).
   if e.fDesigner == nil: return false
   var text = Application.clipboard
-  if not text.startsWith(ClipMark): text = gClipboard
+  if not text.normEol.startsWith(ClipMark): text = gClipboard
   e.pasteText(text)
 
 proc undo*(e: UnitEditor): bool {.discardable.} =

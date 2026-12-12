@@ -69,8 +69,10 @@ proc squeeze(line: string): string =
       gap = false
       result.add $r
 
-proc designerClipNames(text: string, names: var seq[string]): bool =
-  ## True when `text` is the designer's clip; `names` get the top-level control names.
+proc designerClipNames(clip: string, names: var seq[string]): bool =
+  ## True when `clip` is the designer's clip (whatever its line ends); `names`
+  ## get the top-level control names.
+  let text = clip.replace("\r\n", "\n")
   if not text.startsWith(ClipMark): return false
   try:
     let root = parseNifForm(text)
