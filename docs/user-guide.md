@@ -364,7 +364,9 @@ Edit it and press `Alt+F12` again: the form is rebuilt from the text and marked
 modified (save it as usual). Text that is as it was just returns to the form. Text
 that does not build (a syntax error, an unknown class, property or handler) keeps
 the text view open with the caret at the error and the message in the status line;
-nothing is lost. `F12` goes on to the code, and **Split Form & Code** applies the
+nothing is lost. While the text view is shown the Object Inspector and the Object
+TreeView are empty (the text, not the form, is being edited) and come back with
+the form. `F12` goes on to the code, and **Split Form & Code** applies the
 text first; unapplied text counts as unsaved (the tab shows `*`). Saving applies
 it first too; if it does not build, the text is written to the form file as it is,
 as Delphi does, the designer is dropped (the unit is then like a form that failed
@@ -374,6 +376,11 @@ its own file (only the differences from the ancestor) and applying it uses the s
 loading as opening the form. If the file changes on disk the unedited text follows
 it; with unapplied edits it is a conflict, as for edits made in the designer. A
 compiler error that points into a form file opens the text view at that line.
+
+Applying the text rebuilds the form, and saving writes the form's own canonical
+text: only the content of what you typed is kept, not its formatting, layout or
+`#...#` comments (unless the text does not build and is written as it is, see above).
+Bookmarks and Quick Fix work on the code and do nothing while the text is shown.
 
 #### Older .nfm projects
 
