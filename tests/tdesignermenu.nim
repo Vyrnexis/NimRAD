@@ -13,6 +13,7 @@ createDir root
 
 Application.init()
 let ide = newIdeForm(settingsFile = root / "settings.json", diskCheckDelay = 0.0)
+ide.settings.newFormFormat = "nfm"
 ide.showWindow(1200, 800)
 
 var errors: seq[string]

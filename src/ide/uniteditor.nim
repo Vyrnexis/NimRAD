@@ -16,7 +16,7 @@ import std/[os, strutils, tables, sets, times, algorithm]
 import nimvcl
 import nimvcl/dsl/[props, props_std, nfm]
 import nimvcl/controls/[inspector, propeditors]
-import ./[project, codegen, fileio, nimsource, unitimports, bookmarks]
+import ./[project, codegen, fileio, formfile, nimsource, unitimports, bookmarks]
 from ./ideconfig import DefaultTabWidth
 
 type
@@ -1180,7 +1180,7 @@ proc designNfm(e: UnitEditor): string =
   for c in e.fBody.children: kids.add Obj(c)
   for t in e.tiles: kids.add Obj(t.component)
   let root = formToNfmNode(e.fForm, kids)
-  result = writeNfm(root)
+  result = writeFormFor(root, e.project.nfmPathOf(e.fUnit))
   if e.fNfmEol == "\r\n": result = result.replace("\n", "\r\n")
 
 proc designNfmText*(e: UnitEditor): string =
@@ -1234,11 +1234,19 @@ proc diskConflict*(e: UnitEditor): bool =
   true
 
 proc bindsHandler(nfm, handler: string): bool =
-  ## Whether a form file binds an event to `handler` (`onClick = handler`).
-  for line in nfm.splitLines:
-    let parts = line.strip.split('=', 1)
-    if parts.len == 2 and parts[0].strip.startsWith("on") and
-       sameIdent(parts[1].strip, handler): return true
+  ## Whether a form file's text (either format) binds an event to `handler`
+  ## (`onClick = handler` / `(onClick handler)`).
+  try:
+    var bound: seq[string]
+    parseFormAuto(nfm).boundHandlers(bound)
+    for h in bound:
+      if sameIdent(h, handler): return true
+  except CatchableError:
+    # unreadable: fall back to a text scan
+    for line in nfm.splitLines:
+      let parts = line.strip.split('=', 1)
+      if parts.len == 2 and parts[0].strip.startsWith("on") and
+         sameIdent(parts[1].strip, handler): return true
 
 proc handlerKept(e: UnitEditor, handler: string, bound: seq[(Component, string)]): bool =
   ## Whether an empty handler must stay: an inherited component of this form is

@@ -38,7 +38,7 @@ type Rig = object
   insp: ObjectInspector
 
 proc rig(name: string): Rig =
-  result.proj = newApplicationProject(root / name, name)
+  result.proj = newApplicationProject(root / name, name, format = "nfm")
   result.host = newHost()
   result.ed = newUnitEditor(result.proj, "unit1", result.host)
   result.insp = newObjectInspector(result.host)

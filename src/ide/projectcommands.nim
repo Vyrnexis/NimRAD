@@ -4,7 +4,7 @@
 
 import nimvcl
 import std/[os, strutils, sequtils]
-import ./[cmdargs, terminalpanel, project, ideconfig, messagespanel, uniteditor, mainfile,
+import ./[cmdargs, terminalpanel, project, formfile, icons, ideconfig, messagespanel, uniteditor, mainfile,
           ideform, ideeditors, lspcmds, codecmds, projlock, nimsuggest, osshell, navhistory, recentfiles]
 
 proc lockDir(ide: IdeForm): string =
@@ -169,7 +169,7 @@ proc newApplication*(ide: IdeForm, dir = "", name = ""): bool =
     d = normalizedPath(d)             # a trailing separator would leave no name
     if n.len == 0: n = d.extractFilename
   try:
-    ide.project = newApplicationProject(d, n)   # removes what it made when it fails
+    ide.project = newApplicationProject(d, n, format = ide.settings.newFormFormat)   # removes what it made when it fails
   except CatchableError as e:
     if previous.len > 0: discard ide.openProject(previous)   # the old project stays open
     ide.fail "Cannot create the project: " & e.msg
@@ -185,7 +185,7 @@ proc newForm*(ide: IdeForm): UnitEditor =
   let (ok, mainEd) = ide.beforeMainEdit()
   if not ok: return nil
   try:
-    let u = ide.project.newFormUnit()       # also imports and creates it in the main file
+    let u = ide.project.newFormUnit(format = ide.settings.newFormFormat)       # also imports and creates it in the main file
     ide.project.save()
     ide.afterMainEdit(mainEd)
     ide.refreshProject()
@@ -194,12 +194,13 @@ proc newForm*(ide: IdeForm): UnitEditor =
     ide.fail "Cannot create the form: " & e.msg
 
 proc addToProject*(ide: IdeForm, path: string): bool =
-  ## Adds an existing `.nim` unit (a form unit when a `.nfm` of the same name
+  ## Adds an existing `.nim` unit (a form unit when a `.nif` or `.nfm` of the same name
   ## sits next to it). A relative `path` is taken from the project's folder.
   if ide.project == nil: return false
   let file = if path.isAbsolute: path else: ide.project.dir / path
   let name = file.splitFile.name
-  let nfm = file.changeFileExt(".nfm")
+  var nfm = file.changeFileExt(NifExt)       # a `.nif` next to it wins over a `.nfm`
+  if not fileExists(nfm): nfm = file.changeFileExt(NfmExt)
   let (ok, mainEd) = ide.beforeMainEdit()
   if not ok: return false
   try:
@@ -356,6 +357,54 @@ proc deleteUnitToTrash*(ide: IdeForm, unitName = ""): bool =
   ide.say "Moved " & target & " to Trash"
   true
 
+proc convertFormsToNif*(ide: IdeForm): bool =
+  ## Project > Convert Forms to NIF: every `.nfm` form of the project becomes a
+  ## `.nif` (after the user confirms and everything is saved), the `loadForm`
+  ## lines and the units' form paths follow, the `.nfm` files go to the Trash and
+  ## the project is opened again. All or nothing: when a form does not convert,
+  ## nothing changes and the problems are listed in Messages.
+  if ide.refuseWhileBusy("convert the forms"): return false
+  if ide.project == nil: return false
+  let forms = ide.project.nfmFormUnits
+  if forms.len == 0:
+    ide.say "The project has no .nfm forms"
+    return false
+  var names: seq[string]
+  for u in forms: names.add ide.project.nfmPathOf(u).extractFilename
+  let target = when defined(windows): "Recycle Bin" else: "Trash"
+  if ide.askConvertForms == nil or not ide.askConvertForms(names, target): return false
+  let dirty = ide.editors.filterIt(it.modified)          # unchanged units stay as they are
+  if not ide.saveEditors(dirty) or not ide.trySaveProject(): return false
+  let projectPath = ide.project.filePath
+  var res: tuple[converted: seq[string], oldFiles: seq[string]]
+  try:
+    res = ide.project.convertFormsToNif()
+  except CatchableError as e:
+    ide.messages.addNote("Convert Forms to NIF failed; nothing was changed:", icError)
+    for line in e.msg.splitLines: ide.messages.addNote("  " & line, icError)
+    ide.fail "Cannot convert the forms: " & e.msg.splitLines[0]
+    return false
+  # editors and the project tree hold the old form files: reopen the project
+  # (the open units come back)
+  if not ide.closeProject() or not ide.openProject(projectPath):
+    ide.fail "The forms were converted; reopen the project to see them."
+    return false
+  var trashErrors: seq[string]
+  for f in res.oldFiles:
+    try:
+      if ide.trashPath != nil: ide.trashPath(f)
+      else: moveToTrash(f)
+    except CatchableError as e:
+      trashErrors.add f.extractFilename & ": " & e.msg
+  let msg = "Converted " & $res.converted.len & " form(s) to NIF"
+  ide.messages.addNote(msg)
+  if trashErrors.len > 0:
+    for t in trashErrors: ide.messages.addNote("Cannot move to " & target & ": " & t, icError)
+    ide.fail msg & "; some .nfm files could not be moved to the " & target & ": " & trashErrors.join("; ")
+  else:
+    ide.say msg
+  true
+
 # options ---------------------------------------------------------------
 
 proc cleanDefine(d: string): string =
@@ -483,7 +532,7 @@ proc newInheritedForm*(ide: IdeForm, ancestor = ""): UnitEditor =
   let (ok, mainEd) = ide.beforeMainEdit()
   if not ok: return nil
   try:
-    let u = ide.project.newInheritedFormUnit(anc)
+    let u = ide.project.newInheritedFormUnit(anc, format = ide.settings.newFormFormat)
     ide.project.save()
     ide.afterMainEdit(mainEd)
     ide.refreshProject()

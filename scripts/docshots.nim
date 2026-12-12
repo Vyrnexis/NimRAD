@@ -143,7 +143,7 @@ import nimvcl/controls/memo
 # nimrad: imports end
 {.pop.}
 
-loadForm Form1, "unit1.nfm"
+loadForm Form1, "unit1.nif"
 
 var noteBodies: seq[string]
 

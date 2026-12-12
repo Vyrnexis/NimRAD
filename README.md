@@ -4,8 +4,8 @@ NimRAD (Rapid Application Development) is a Delphi 7-like RAD IDE for Nim,
 built on [nimvcl](https://github.com/Vyrnexis/nimvcl), the Delphi VCL-style GUI
 library for Nim and SDL3. You draw a form from a component palette, set
 properties in an object inspector, write event handlers in a code editor, and
-build and run the program with one key. Forms are saved as plain-text `.nfm`
-files that nimvcl loads at compile time, so a finished program has no designer
+build and run the program with one key. Forms are saved as plain-text `.nif`
+(NIF) files that nimvcl loads at compile time, so a finished program has no designer
 runtime. (NimRAD was called nimvcl-ide before 0.2.0; see
 [Upgrading](#upgrading-from-nimvcl-ide).)
 
@@ -40,7 +40,8 @@ control's properties, events, and examples. Source:
   and size them (grid and guide lines), right-click any component or form for a
   designer context menu (Cut/Copy/Paste/Delete, Z-order, Align/Size/Tab Order,
   Revert to Inherited, View Code), and edit properties in the Object Inspector
-  and Object TreeView. Forms are saved as `.nfm` files.
+  and Object TreeView. Forms are saved as `.nif` (NIF) files; Delphi-style `.nfm`
+  files still work, and **Project > Convert Forms to NIF...** converts a project.
 - **Tool Palette search** (`Ctrl+Alt+C`): filter across all categories by
   prefix, substring, camel-hump initials (`SG` → `StringGrid`), or keyword
   alias; pick with the arrow keys, `Enter` drops it on the form.

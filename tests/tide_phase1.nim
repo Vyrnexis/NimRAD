@@ -19,6 +19,7 @@ createDir root
 Application.init()
 let settingsFile = root / "settings.json"
 let ide = newIdeForm(settingsFile = settingsFile)
+ide.settings.newFormFormat = "nfm"
 ide.showWindow(1360, 860)
 ide.askSave = proc(unitName: string): SaveChoice = scDiscard
 

@@ -1,7 +1,7 @@
 ## Search > Find in Files: the search itself, without any UI.
 ##
 ## `projectFiles` lists what is searched (the units of the project, or every
-## `.nim` and `.nfm` under the project folder), `findInFiles` reads them one
+## `.nim`, `.nfm` and `.nif` under the project folder), `findInFiles` reads them one
 ## after the other on the calling thread and returns the lines that match, at
 ## most `MaxHits` of them. The matching is nimvcl's `Searcher` (plain text,
 ## case, whole word, regular expression with nimvcl's own engine), run over a
@@ -16,7 +16,7 @@
 
 import std/[os, algorithm, strutils, sets]
 import nimvcl/controls/[codemodel, search]
-import ./[project, gitignore]
+import ./[project, gitignore, formfile]
 
 const
   MaxHits* = 1000
@@ -104,7 +104,7 @@ proc projectFiles*(p: Project, scope: FindScope): seq[string] =
           walk(path, childRel, ign, acc)
         of pcFile, pcLinkToFile:
           let ext = name.splitFile.ext.toLowerAscii
-          if ext in [".nim", ".nfm"]:
+          if ext == ".nim" or ext in FormExts:
             if ign.len > 0 and isIgnored(ign, keyOf(childRel), isDir = false): continue
             acc.add path
     walk(p.dir, "", rootIgn, result)

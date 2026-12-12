@@ -56,6 +56,20 @@ suite "settings":
     writeFile(path, """{"sessions": "nope"}""")
     check loadSettings(path).sessions.len == 0
 
+  test "newFormFormat: nif by default, nfm kept, anything else is nif":
+    check defaultSettings().newFormFormat == "nif"
+    check loadSettings(path).newFormFormat == "nif"       # missing key or file
+    var s = defaultSettings()
+    s.newFormFormat = "nfm"
+    check saveSettings(s, path)
+    check loadSettings(path).newFormFormat == "nfm"
+    writeFile(path, """{"newFormFormat": "bogus"}""")
+    check loadSettings(path).newFormFormat == "nif"
+    writeFile(path, """{"newFormFormat": 3}""")
+    check loadSettings(path).newFormFormat == "nif"
+    writeFile(path, "{}")
+    check loadSettings(path).newFormFormat == "nif"
+
   test "terminal history list: hidden by default, a saved true is kept":
     check not defaultSettings().terminalHistory
     let path = getTempDir() / ("nimrad-th-" & $getCurrentProcessId() & ".json")

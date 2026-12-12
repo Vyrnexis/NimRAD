@@ -9,7 +9,7 @@ import nimvcl/dsl/[props, props_std]
 import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
           projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker,
           lspcmds, osshell, formatter, navhistory, colorswatch, occurrences, gitdiff,
-          recentfiles, breadcrumbs, fuzzy]
+          recentfiles, breadcrumbs, fuzzy, formfile]
 from ./quickopen import QuickOpenItem, QuickOpenKind
 from ./fastsyms import extractNimSyms
 from ./lspclient import lspReady
@@ -165,10 +165,15 @@ proc editSelectAll*(ide: IdeForm) =
 proc editorFilePath*(ide: IdeForm, ed: UnitEditor): string
 
 proc designCrumb(ide: IdeForm, ed: UnitEditor): string =
-  ## `unit.nfm › Form1 › Button1`: the trail shown while the designer is the
+  ## `unit.nif › Form1 › Button1`: the trail shown while the designer is the
   ## only view (the bar keeps its height, so the editor area does not jump).
   let fp = ide.editorFilePath(ed)
-  result = (if fp.len > 0: extractFilename(fp).changeFileExt("nfm") else: ed.unitName & ".nfm")
+  var formFile = ""
+  if ide.project != nil:
+    let k = ide.project.findUnit(ed.unitName)
+    if k >= 0: formFile = ide.project.nfmPathOf(ide.project.units[k])
+  result = (if formFile.len > 0: extractFilename(formFile)
+            elif fp.len > 0: extractFilename(fp).changeFileExt("nif") else: ed.unitName & ".nif")
   let root = ed.designedForm
   if root != nil and root.name.len > 0: result.add "  ›  " & root.name
   if ed.hasDesigner:
@@ -178,7 +183,7 @@ proc designCrumb(ide: IdeForm, ed: UnitEditor): string =
 
 proc updateBreadcrumbs*(ide: IdeForm) =
   ## The breadcrumbs bar above the editors: `file › symbol` of the caret line of
-  ## the active code view, `file.nfm › Form › Control` while the designer is the
+  ## the active code view, `file.nif › Form › Control` while the designer is the
   ## only view. The bar stays visible with an editor open (no layout jump when
   ## switching Design <-> Code); hidden with none.
   if ide.breadcrumbsBar == nil or ide.breadcrumbsLabel == nil: return
@@ -719,6 +724,7 @@ proc refreshActions*(ide: IdeForm) =
   a[aRemoveFromProject].enabled = writable and not ide.isMainEditor(ed)
   a[aDeleteUnit].enabled = hasProject and not busy and ide.canRemoveUnit(ide.trashTargetUnit())
   a[aViewSource].enabled = hasProject
+  a[aConvertForms].enabled = hasProject and not busy and ide.project.nfmFormUnits.len > 0
   a[aViewUnits].enabled = hasProject
   a[aViewForms].enabled = hasProject
   a[aRunParameters].enabled = hasProject
@@ -1246,7 +1252,7 @@ proc jumpToImpl(ide: IdeForm, file: string, line, col: int): bool =
   ## `col` (1-based, as the compiler prints them). A `.nim` file outside the
   ## project opens as a read-only tab (`openExternalFile`).
   let name = ide.unitOfFile(file)
-  if name.len == 0 and file.toLowerAscii.endsWith(".nfm") and ide.project != nil:
+  if name.len == 0 and isFormFile(file) and ide.project != nil:
     # a line of a form file: the form of that unit (there is no text view of it)
     let f = normalizedPath(file)
     for u in ide.project.units:

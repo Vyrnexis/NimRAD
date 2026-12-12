@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Requires a nimvcl with NIF form files (`.nif`), newer than 0.6.6.
+
+- **NIF form files:** forms are now saved as `.nif` ([NIF](https://github.com/nim-lang/nifspec/blob/master/doc/nif-spec.md), the format of the Nimony compiler) by default. **File > New Application / New Form / New Inherited Form** create `unitN.nif` and `loadForm FormN, "unitN.nif"`. Existing `.nfm` projects open and save unchanged (a form is saved in the format of its own file), `.nif` and `.nfm` forms can inherit from each other, and the designer clipboard works between both. Find in Files, Quick Open, Move to Trash, Save As (rename), disk-change reload and inherited-form rebasing treat `.nif` like `.nfm`. New setting `newFormFormat` (`"nif"` default, `"nfm"`) in **Tools > Options > Toolchain & Lint**.
+- **Project > Convert Forms to NIF...** converts every `.nfm` form of a project in one go: confirms, saves modified units, checks that each converted form reads back identically, writes the `.nif` files, updates the `loadForm` lines and the project file, moves the `.nfm` files to the Trash and reopens the project. All or nothing; errors are listed in Messages.
+
 ## 0.8.1 - 2026-12-12
 
 Requires nimvcl 0.6.6 (`>= 0.6.6`).

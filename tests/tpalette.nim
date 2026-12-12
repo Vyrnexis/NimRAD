@@ -15,6 +15,7 @@ addExitProc(proc() = removeDir root)   # also when a check fails or the run abor
 
 Application.init()
 let ide = newIdeForm(settingsFile = root / "settings.json")
+ide.settings.newFormFormat = "nfm"
 ide.showWindow(1360, 860)
 let pal = ide.palette
 
@@ -150,6 +151,7 @@ suite "tool palette":
     let layout = ide.site.saveLayout().replace("\"palette\"", "\"zz-gone\"")
     writeFile(f, $(%*{"layout": layout}))
     let other = newIdeForm(settingsFile = f)
+    other.settings.newFormFormat = "nfm"
     check other.pnlPalette.state != dpHidden
     check other.pnlPalette.group != other.pnlEditors.group
     check other.pnlPalette.group != other.pnlTree.group

@@ -52,7 +52,7 @@ type Rig = object
   insp: ObjectInspector
 
 proc rig(name: string): Rig =
-  result.proj = newApplicationProject(root / name, name)
+  result.proj = newApplicationProject(root / name, name, format = "nfm")
   result.host = newHost()
   result.ed = newUnitEditor(result.proj, "unit1", result.host)
   result.insp = newObjectInspector(result.host)
@@ -410,7 +410,7 @@ suite "unit editor":
     check r.ed.code.caretCol == 0
 
   test "a broken form leaves the code view":
-    let p = newApplicationProject(root / "broken", "broken")
+    let p = newApplicationProject(root / "broken", "broken", format = "nfm")
     writeFile(p.dir / "unit1.nfm", "object Form1: Form\n  nonsense = 1\nend\n")
     let h = newHost()
     let e = newUnitEditor(p, "unit1", h)
@@ -503,7 +503,7 @@ suite "unit editor":
     check e2.code.text.contains("import nimvcl/controls/button")
 
   test "a broken form has no designer, and nothing that needs one crashes":
-    let p = newApplicationProject(root / "broken2", "broken2")
+    let p = newApplicationProject(root / "broken2", "broken2", format = "nfm")
     writeFile(p.dir / "unit1.nfm", "object Form1: Form\n  nonsense = 1\nend\n")
     let h = newHost()
     let e = newUnitEditor(p, "unit1", h)
@@ -527,13 +527,13 @@ suite "unit editor":
     e.dispose()
 
   test "a menu whose items a descendant form uses cannot be deleted":
-    let p = newApplicationProject(root / "menudel", "menudel")
+    let p = newApplicationProject(root / "menudel", "menudel", format = "nfm")
     let nfm = p.dir / "unit1.nfm"
     var text = readFile(nfm)
     text = text.replace("\nend", "\n  object PopupMenu1: PopupMenu\n    object MenuItem1: MenuItem\n" &
                                   "      caption = 'Open'\n    end\n  end\nend")
     writeFile(nfm, text)
-    let u2 = p.newInheritedFormUnit("unit1")
+    let u2 = p.newInheritedFormUnit("unit1", format = "nfm")
     p.save()
     # the descendant's code uses the item (not the menu itself)
     let nim2 = p.dir / u2.name & ".nim"
@@ -588,7 +588,7 @@ suite "renaming a handler in the Object Inspector":
 
 suite "a form with a component class of the project":
   test "the unit imports the unit that defines it, and the program builds and runs":
-    let p = newApplicationProject(root / "custom", "custom")
+    let p = newApplicationProject(root / "custom", "custom", format = "nfm")
     let dir = p.dir
     writeFile(dir / "badge.nim", """## badge
 import nimvcl

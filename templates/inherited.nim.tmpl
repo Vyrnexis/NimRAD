@@ -1,7 +1,7 @@
 ## ${unit}: the code of ${form}, which inherits from ${ancestorForm} (unit ${ancestor}).
-## The form itself is described in ${unit}.nfm: only what differs from
-## ${ancestor}.nfm. Everything on ${ancestorForm} (its components and handlers) is
-## available here, e.g. `self.someButton`. A handler named in ${unit}.nfm is
+## The form itself is described in ${formFile}: only what differs from
+## ${ancestorFile}. Everything on ${ancestorForm} (its components and handlers) is
+## available here, e.g. `self.someButton`. A handler named in ${formFile} is
 ## looked up in this unit and replaces the ancestor's binding of that event.
 ##
 ## The IDE keeps the lines between the `nimrad:` markers up to date: one
@@ -15,4 +15,4 @@ import ${ancestorImport}
 # nimrad: imports end
 {.pop.}
 
-loadForm ${form}, "${unit}.nfm"
+loadForm ${form}, "${formFile}"

@@ -14,6 +14,7 @@ proc put(rel, text: string) =
 put "app.nim", "import unit1\nlet Needle = 1\nlet needle2 = 2\n"
 put "unit1.nim", "proc NeedleProc() = discard\n# a needle here and a needle there\n"
 put "unit1.nfm", "object Form1: TForm\n  caption = 'needle'\nend\n"
+put "unit2.nif", "(.nif27)\n(form :Form2 Form\n  (caption \"needle\"))\n"
 put "other/extra.nim", "var needle = 3\n"
 put "build/out.nim", "var needle = 4\n"
 put "build/nimcache/gen.nim", "var needle = 5\n"
@@ -30,7 +31,7 @@ suite "find in files":
   test "the files of the two scopes":
     check p.projectFiles(fsUnits).map(rel) == @["app.nim", "unit1.nim"]
     check p.projectFiles(fsFolder).map(rel) == @["app.nim", "big.nim", "other/extra.nim",
-                                                 "unit1.nfm", "unit1.nim"]
+                                                 "unit1.nfm", "unit1.nim", "unit2.nif"]
 
   test "case, whole word and a line only once":
     let files = p.projectFiles(fsUnits)
@@ -54,7 +55,7 @@ suite "find in files":
 
   test "the form files are searched in the folder scope":
     let r = findInFiles(p.projectFiles(fsFolder), FindOptions(text: "needle", caseSensitive: true))
-    check "unit1.nfm:2" in r.lines
+    check "unit1.nfm:2" in r.lines and "unit2.nif:3" in r.lines
     check not r.lines.anyIt(it.startsWith("build/") or it.startsWith(".hidden"))
 
   test "an edited text replaces the file, big files are skipped, hits are capped":

@@ -76,7 +76,7 @@ and `ToggleSwitch1` should appear nested under `Panel1`, while `ListBox1`,
 ### 3. Wire up events and write the code
 
 Double-clicking a component in the form designer creates its default event
-handler in `unit1.nim`, connects it in `unit1.nfm`, and switches you to the
+handler in `unit1.nim`, connects it in `unit1.nif`, and switches you to the
 code editor (`F12` toggles between form and code at any time).
 
 Double-click each of these five components in turn (press `F12` to return to
@@ -96,7 +96,7 @@ import std/strutils
 ```
 
 ```nim
-loadForm Form1, "unit1.nfm"
+loadForm Form1, "unit1.nif"
 
 var noteBodies: seq[string]
 
@@ -198,7 +198,7 @@ their `onClick` handlers to save and load notes as text or JSON.
 
 ### 2. Add a second form (About dialog)
 
-Choose **File > New Form**. NimRAD creates `unit2.nim` / `unit2.nfm` (`Form2`),
+Choose **File > New Form**. NimRAD creates `unit2.nim` / `unit2.nif` (`Form2`),
 adds `import unit2` and `let form2 = newForm2()` to the main program file
 automatically, and opens the new form in the designer. Add a `Label` and an
 `OK` button (`modalResult = mrOk`), then import `unit2` from `unit1.nim` and
@@ -215,11 +215,17 @@ open it with `discard newForm2().showModal()`.
   or `nimvcl` symbol is declared (external library files open in read-only
   `[RO]` tabs).
 
+> **Form files.** NimRAD saves forms as `.nif` files ([NIF](https://github.com/nim-lang/nifspec/blob/master/doc/nif-spec.md),
+> the s-expression format of the Nimony compiler). Projects with Delphi-style
+> `.nfm` forms keep working unchanged; **Project > Convert Forms to NIF...**
+> converts them, and **Tools > Options > Toolchain & Lint** picks the format of
+> new forms.
+
 ### 4. Visual Form Inheritance
 
 Use **File > New Inherited Form...** to create a descendant form that inherits
 layout and controls from an ancestor form, stores only differences in its
-`.nfm`, and updates live whenever the ancestor is saved.
+`.nif`, and updates live whenever the ancestor is saved.
 
 For the full reference on project options, docking, bookmarks, Find in Files,
 and LSP / `nimsuggest` integration, see the [User Guide](user-guide.md).

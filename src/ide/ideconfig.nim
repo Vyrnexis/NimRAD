@@ -12,6 +12,7 @@
 ##  "editorCodeFolding": true, "editorEnsureTrailingNewline": true,
 ##  "colorScheme": "one-dark", "tokenOverrides": {"keyword": {"color": "#ff8800", "bold": true}},
 ##  "styleCheck": false, "checkOnSave": false, "formatter": "nimpretty", "formatOnSave": false,
+##  "newFormFormat": "nif",
 ##  "window": {"x": 100, "y": 60, "w": 1360, "h": 860, "maximized": false},
 ##  "codeTemplates": [{"name": "log", "description": "echo a line", "code": "echo \"|\""}],
 ##  "sessions": [{"project": "/home/me/app/app.nimproj", "units": ["app", "unit1"], "active": "unit1"}]}
@@ -59,6 +60,7 @@ const
   DefaultAutoCompleteMinChars* = 2
   DefaultColorScheme* = "default"
   DefaultFormatter* = "nimpretty"
+  DefaultNewFormFormat* = "nif"
   MinAutoCompleteMinChars* = 1
   MaxAutoCompleteMinChars* = 8
 
@@ -97,6 +99,7 @@ type
     checkOnSave*: bool             ## a save runs Syntax Check (when the language server is off)
     formatter*: string             ## "nimpretty", "nph" or "none"
     formatOnSave*: bool            ## a save formats the unit first
+    newFormFormat*: string         ## "nif" (default) or "nfm": the file format of new forms
 
   Session* = tuple[project: string, units: seq[string], active: string]
     ## The units open in a project (tab order) and the one that was active.
@@ -116,7 +119,12 @@ proc defaultSettings*(): Settings =
            editorHighlightCurrentLine: true, editorHighlightBrackets: true,
            editorCodeFolding: true, editorShowMinimap: false, editorEnsureTrailingNewline: true,
            colorScheme: DefaultColorScheme, styleCheck: false, checkOnSave: false,
-           formatter: DefaultFormatter, formatOnSave: false)
+           formatter: DefaultFormatter, formatOnSave: false,
+           newFormFormat: DefaultNewFormFormat)
+
+proc normalizeFormFormat*(s: string): string =
+  ## "nif" or "nfm" (anything else gives the default, "nif").
+  if s.strip.toLowerAscii == "nfm": "nfm" else: DefaultNewFormFormat
 
 proc normalizeFormatter*(s: string): string =
   ## "nimpretty", "nph" or "none" (anything else).
@@ -262,6 +270,8 @@ proc loadSettings*(path = settingsPath()): Settings =
     if j.hasKey(key) and j[key].kind == JBool: field[] = j[key].getBool
   if j.hasKey("colorScheme") and j["colorScheme"].kind == JString:
     result.colorScheme = normalizeColorScheme(j["colorScheme"].getStr)
+  if j.hasKey("newFormFormat") and j["newFormFormat"].kind == JString:
+    result.newFormFormat = normalizeFormFormat(j["newFormFormat"].getStr)
   if j.hasKey("formatter") and j["formatter"].kind == JString:
     result.formatter = normalizeFormatter(j["formatter"].getStr)
   if j.hasKey("tokenOverrides") and j["tokenOverrides"].kind == JObject:
@@ -332,6 +342,7 @@ proc saveSettings*(s: Settings, path = settingsPath()): bool =
                "colorScheme": s.colorScheme, "tokenOverrides": tokenOverridesJson(s.tokenOverrides),
                "styleCheck": s.styleCheck, "checkOnSave": s.checkOnSave,
                "formatter": s.formatter, "formatOnSave": s.formatOnSave,
+               "newFormFormat": s.newFormFormat,
                "codeTemplates": s.codeTemplates.mapIt(%*{"name": it.name, "description": it.description, "code": it.code}),
                "sessions": s.sessions.mapIt(%*{"project": it.project, "units": it.units, "active": it.active}),
                "window": {"x": s.window.x, "y": s.window.y, "w": s.window.w, "h": s.window.h,

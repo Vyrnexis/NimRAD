@@ -124,7 +124,7 @@ suite "project options and names":
 
 suite "new application":
   test "files are created from the templates":
-    let p = newApplicationProject(root / "app", "hello")
+    let p = newApplicationProject(root / "app", "hello", format = "nfm")
     for f in ["hello.nimproj", "hello.nim", "unit1.nim", "unit1.nfm", "nim.cfg"]:
       check fileExists(root / "app" / f)
     check readFile(root / "app" / "unit1.nim").contains("loadForm Form1, \"unit1.nfm\"")
@@ -153,11 +153,11 @@ suite "new application":
 
   test "a new form unit builds":
     let p = loadProject(root / "app" / "hello.nimproj")
-    let u = p.newFormUnit()
+    let u = p.newFormUnit(format = "nfm")
     check u.name == "unit2" and u.formType == "Form2"
     check fileExists(root / "app" / "unit2.nim") and fileExists(root / "app" / "unit2.nfm")
     check p.units.len == 2
-    check p.newFormUnit().name == "unit3"
+    check p.newFormUnit(format = "nfm").name == "unit3"
     p.removeUnit("unit3", deleteFiles = true)
     check not fileExists(root / "app" / "unit3.nim")
     p.save()
@@ -189,7 +189,7 @@ suite "new application":
 suite "paths":
   test "a project opened through a symlink uses the real paths the compiler prints":
     when defined(posix):
-      let p = newApplicationProject(root / "real", "real")
+      let p = newApplicationProject(root / "real", "real", format = "nfm")
       createSymlink(root / "real", root / "link")
       let q = loadProject(root / "link" / "real.nimproj")
       check q.filePath == expandFilename(root / "real") / "real.nimproj"
@@ -202,7 +202,7 @@ suite "paths":
 suite "units outside the program's folder":
   test "they are imported by a path relative to the program and still build":
     let app = root / "outside" / "app"
-    let p = newApplicationProject(app, "app")
+    let p = newApplicationProject(app, "app", format = "nfm")
     createDir root / "outside" / "ext"
     createDir app / "sub"
     writeFile(root / "outside" / "ext" / "helper.nim", "const helperValue* = 42\n")
@@ -230,7 +230,7 @@ suite "symlinked paths":
       createDir real / "lib"
       writeFile(real / "lib" / "util.nim", "const util* = 1\n")
       createSymlink(real, root / "unitlink")
-      let p = newApplicationProject(real / "app", "app")
+      let p = newApplicationProject(real / "app", "app", format = "nfm")
       let u = p.addUnit("util", root / "unitlink" / "lib" / "util.nim")
       check u.nimPath == "../lib/util.nim"
       check p.importPath(u, p.mainPath.parentDir) == "../lib/util"
@@ -242,7 +242,7 @@ suite "renaming is all or nothing":
       skip()
     else:
       let app = root / "atomic" / "app"
-      let p = newApplicationProject(app, "app")
+      let p = newApplicationProject(app, "app", format = "nfm")
       createDir app / "sub"
       writeFile(app / "sub" / "foo.nim", "const foo* = 1\n")
       discard p.addUnit("foo", app / "sub" / "foo.nim")
@@ -261,7 +261,7 @@ suite "renaming is all or nothing":
 
   test "a project file that cannot be saved puts the files and the units back":
     let app = root / "atomicsave" / "app"
-    let p = newApplicationProject(app, "app")
+    let p = newApplicationProject(app, "app", format = "nfm")
     writeFile(app / "foo.nim", "const foo* = 1\n")
     discard p.addUnit("foo", app / "foo.nim")
     p.addToMain(p.units[^1])
@@ -305,17 +305,17 @@ suite "rename the project":
 
 suite "units and forms: names and invariants":
   test "a stray .nfm makes New Form take the next number":
-    let p = newApplicationProject(root / "nums", "nums")
+    let p = newApplicationProject(root / "nums", "nums", format = "nfm")
     writeFile(root / "nums" / "unit2.nfm", "object Form2: Form\nend\n")
-    let u = p.newFormUnit()
+    let u = p.newFormUnit(format = "nfm")
     check u.name == "unit3" and u.formType == "Form3"
 
   test "two units cannot get the same form type":
     let p = loadProject(root / "nums" / "nums.nimproj")
-    check p.newFormUnit("bar").formType == "Bar"
-    check p.newFormUnit("barForm").formType == "BarForm"
+    check p.newFormUnit("bar", format = "nfm").formType == "Bar"
+    check p.newFormUnit("barForm", format = "nfm").formType == "BarForm"
     var msg = ""
-    try: discard p.newFormUnit("Bar")                  # would be BarForm again
+    try: discard p.newFormUnit("Bar", format = "nfm")                  # would be BarForm again
     except ProjectError as e: msg = e.msg
     check msg.len > 0
     check p.units.filterIt(it.formType == "BarForm").len == 1
@@ -323,49 +323,49 @@ suite "units and forms: names and invariants":
   test "a unit name that would give a form the name of a nimvcl class is refused":
     let p = loadProject(root / "nums" / "nums.nimproj")
     for n in ["button", "label", "form"]:
-      expect ProjectError: discard p.newFormUnit(n)
-    expect ProjectError: discard p.newFormUnit("proc")           # a keyword
+      expect ProjectError: discard p.newFormUnit(n, format = "nfm")
+    expect ProjectError: discard p.newFormUnit("proc", format = "nfm")           # a keyword
     check p.findUnit("button") < 0 and not fileExists(root / "nums" / "button.nim")
 
   test "a new application does not overwrite files that are there":
     createDir root / "taken"
     writeFile(root / "taken" / "taken.nim", "echo 1\n")
-    expect ProjectError: discard newApplicationProject(root / "taken", "taken")
+    expect ProjectError: discard newApplicationProject(root / "taken", "taken", format = "nfm")
     check readFile(root / "taken" / "taken.nim") == "echo 1\n"
     createDir root / "cfg"
     writeFile(root / "cfg" / "nim.cfg", "-d:mine\n")
-    expect ProjectError: discard newApplicationProject(root / "cfg", "other")
+    expect ProjectError: discard newApplicationProject(root / "cfg", "other", format = "nfm")
     check readFile(root / "cfg" / "nim.cfg") == "-d:mine\n"
 
   test "a new application that fails half way leaves nothing behind, so a retry works":
     let app = root / "halfway" / "app"
     createDir app / "nim.cfg"                          # written last: a folder in the way makes it fail
-    expect CatchableError: discard newApplicationProject(app, "app")
+    expect CatchableError: discard newApplicationProject(app, "app", format = "nfm")
     for f in ["app.nimproj", "app.nim", "unit1.nim", "unit1.nfm"]:
       check not fileExists(app / f)
     removeDir app / "nim.cfg"
-    check newApplicationProject(app, "app").units.len == 1
+    check newApplicationProject(app, "app", format = "nfm").units.len == 1
     let made = root / "halfway" / "made"               # a bad name is refused before the folder is made
     expect ProjectError: discard newApplicationProject(made, "bad name")
     check not dirExists made
 
   test "the unit of the main form cannot be removed from the model either":
-    let p = newApplicationProject(root / "mainform", "mainform")
+    let p = newApplicationProject(root / "mainform", "mainform", format = "nfm")
     expect ProjectError: p.removeUnit("unit1")
     check p.findUnit("unit1") >= 0
-    let u = p.newFormUnit()                            # the main form is still unit1's
+    let u = p.newFormUnit(format = "nfm")                            # the main form is still unit1's
     p.removeUnit(u.name)
     check p.findUnit(u.name) < 0
 
 
 suite "names Nim takes for the same":
   test "no unit differs from another only in style, so the project reopens":
-    let p = newApplicationProject(root / "style", "style")
+    let p = newApplicationProject(root / "style", "style", format = "nfm")
     expect ProjectError: discard p.addUnit("unit_1", "unit_1.nim")
     expect ProjectError: discard p.addUnit("uNit1", "x.nim")
-    expect ProjectError: discard p.newFormUnit("unit_1")
+    expect ProjectError: discard p.newFormUnit("unit_1", format = "nfm")
     expect ProjectError: p.renameProject("unit_1")
-    discard p.newFormUnit("other")
+    discard p.newFormUnit("other", format = "nfm")
     expect ProjectError: p.renameUnit("other", "uni_t1")
     expect ProjectError: p.renameUnit("other", "other")
     check fileExists(root / "style" / "other.nim")
@@ -374,14 +374,14 @@ suite "names Nim takes for the same":
     expect ProjectError: discard newApplicationProject(root / "style2", "unit_1")
 
   test "New Form skips a number taken in another style":
-    let p = newApplicationProject(root / "skip", "skip")
+    let p = newApplicationProject(root / "skip", "skip", format = "nfm")
     writeFile(root / "skip" / "unit_2.nim", "")
     discard p.addUnit("unit_2", "unit_2.nim")
-    check p.newFormUnit().name == "unit3"
+    check p.newFormUnit(format = "nfm").name == "unit3"
 
   test "a unit can be renamed in case or underscores only":
-    let p = newApplicationProject(root / "casing", "casing")
-    discard p.newFormUnit("myUnit")
+    let p = newApplicationProject(root / "casing", "casing", format = "nfm")
+    discard p.newFormUnit("myUnit", format = "nfm")
     for (a, b) in [("myUnit", "myunit"), ("myunit", "my_unit")]:
       p.renameUnit(a, b)
       check p.findUnit(b) >= 0
@@ -395,8 +395,8 @@ suite "names Nim takes for the same":
 
   test "a second file under the new case is not overwritten":
     when defined(posix):
-      let p = newApplicationProject(root / "linked", "linked")
-      discard p.newFormUnit("myUnit")
+      let p = newApplicationProject(root / "linked", "linked", format = "nfm")
+      discard p.newFormUnit("myUnit", format = "nfm")
       let old = root / "linked" / "myUnit.nim"
       let other = root / "linked" / "myunit.nim"
       if fileExists(other):

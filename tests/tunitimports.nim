@@ -167,7 +167,7 @@ suite "generated unit compiles":
   test "every class, enum property and event handler of the registry":
     let dir = getTempDir() / ("nimrad-imports-" & $getCurrentProcessId())
     removeDir dir
-    let proj = newApplicationProject(dir, "app")        # the units the IDE generates
+    let proj = newApplicationProject(dir, "app", format = "nfm")        # the units the IDE generates
     let nfm = everyClassForm()
     check handlers.len > 20
     var unit = readFile(dir / "unit1.nim")
@@ -193,7 +193,7 @@ suite "prelude and older units":
   test "a unit that still has the old core imports compiles and runs":
     let dir = getTempDir() / ("nimrad-oldimports-" & $getCurrentProcessId())
     removeDir dir
-    discard newApplicationProject(dir, "app")
+    discard newApplicationProject(dir, "app", format = "nfm")
     var unit = readFile(dir / "unit1.nim")
     check "import nimvcl/prelude\n" in unit
     unit = unit.replace("import nimvcl/prelude\n",
@@ -319,7 +319,7 @@ suite "project classes":
   var proj: Project
 
   test "units that provide classes, found by the project":
-    proj = newApplicationProject(dir, "app")
+    proj = newApplicationProject(dir, "app", format = "nfm")
     writeFile(dir / "badge.nim", "type Badge* = ref object of RootObj\n")
     createDir dir / "widgets"
     writeFile(dir / "widgets" / "meter.nim", "registerClass(Meter, parent = Control)\n")

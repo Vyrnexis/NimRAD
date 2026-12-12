@@ -25,6 +25,7 @@ createDir root
 Application.init()
 let settingsFile = root / "settings.json"
 let ide = newIdeForm(settingsFile = settingsFile)
+ide.settings.newFormFormat = "nfm"
 ide.showWindow(1360, 860)
 
 var
@@ -339,6 +340,7 @@ suite "layout":
     let f = root / "bad-layout.json"
     writeFile(f, """{"layout": "not a layout"}""")
     let other = newIdeForm(settingsFile = f)
+    other.settings.newFormFormat = "nfm"
     check other.status.panels[ord spMessage].text.contains("layout")
     check other.pnlProject.state != dpHidden and other.pnlInspector.state != dpHidden
 
@@ -349,6 +351,7 @@ suite "layout":
     let f = root / "bounds.json"
     writeFile(f, """{"window": {"x": 30, "y": 40, "w": 900, "h": 700, "maximized": false}}""")
     let other = newIdeForm(settingsFile = f)
+    other.settings.newFormFormat = "nfm"
     check other.left == 30 and other.top == 40 and other.width == 900 and other.height == 700
     check other.windowState == wsNormal
     writeFile(f, """{"window": {"x": 30, "y": 40, "w": 900, "h": 700, "maximized": true}}""")
@@ -365,6 +368,7 @@ suite "layout":
     check j["layout"].getStr.len > 0
     # a new IDE window reads it back
     let ide2 = newIdeForm(settingsFile = settingsFile)
+    ide2.settings.newFormFormat = "nfm"
     check ide2.pnlProject.state == dpHidden
     check ide2.pnlMessages.state == dpHidden
     check ide2.pnlTree.state != dpHidden

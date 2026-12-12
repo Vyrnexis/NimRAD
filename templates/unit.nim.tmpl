@@ -1,4 +1,4 @@
-## ${unit}: the code of ${form}. The form itself is described in ${unit}.nfm.
+## ${unit}: the code of ${form}. The form itself is described in ${formFile}.
 ##
 ## The IDE keeps the lines between the `nimrad:` markers up to date: one
 ## import per kind of control on the form. Other imports are yours; add them
@@ -10,4 +10,4 @@ import nimvcl/dsl/formload
 # nimrad: imports end
 {.pop.}
 
-loadForm ${form}, "${unit}.nfm"
+loadForm ${form}, "${formFile}"
