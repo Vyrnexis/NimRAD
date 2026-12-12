@@ -628,6 +628,7 @@ proc buildDocking*(ide: IdeForm) =
   ide.clipboard = newClipPanel(nil)
   ide.clipboard.onChanged = proc() = ide.actionsDirty = true   # Alt+1..9 follow the rows
   ide.clipboard.onPaste = proc(text: string) = ide.pasteText(text)
+  ide.applyEditorFont()   # the preview follows the editor font and colour scheme
   # the one owner of the clipboard hook; the list fills even while the window is hidden
   Application.onClipboardChange = proc(text: string) = ide.clipboard.add text
 

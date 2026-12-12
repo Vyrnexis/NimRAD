@@ -344,6 +344,9 @@ proc applyEditorFont*(ide: IdeForm) =
   for e in ide.editors: ide.applyEditorOptions e
   ide.messages.output.font = ide.editorFont
   if ide.terminal != nil: ide.terminal.setFont(ide.editorFont)
+  if ide.clipboard != nil:
+    ide.clipboard.preview.font = ide.editorFont
+    applySyntaxColors(ide.clipboard.preview, ide.settings.colorScheme, ide.settings.tokenOverrides)
 
 proc updateCaption*(ide: IdeForm) =
   ide.caption = AppName & (if ide.project != nil: " - " & ide.project.name else: "") &

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Clipboard History preview:** the panel now has a read-only preview of the selected row on the right (the editor font and colour scheme, Nim highlighting; designer clips unhighlighted), with a splitter between the list and the preview. The preview hides itself when the panel is narrower than 420 px. **Behaviour change:** a single click (or the arrow keys) only selects and previews a row; **double-click** or `Enter` pastes it (right-click > Paste and `Alt+1`..`Alt+9` are unchanged). When a new text arrives, the selection stays on the same entry, so the preview does not jump while you read it.
 - **Terminal history list is hidden by default** (new installs; a saved `"terminalHistory": true` is kept) but easier to find: the **History** button shows the number of commands (`History (12)`) and has a hint, the input line says `Up/Down: history`, and **View > Terminal History** shows or hides the list (it also shows the Terminal). A click on a history row while a command runs now still puts the command into the input line.
 
 ## 0.8.0 - 2026-12-12

@@ -1,7 +1,12 @@
 ## The Clipboard History window: the last `MaxClipEntries` texts that entered
-## the system clipboard, newest first, in a ListBox. A row is pasted (without
-## touching the system clipboard) by a click, Enter, the menu or Alt+1..9 (the
-## wiring is in `ideui`).
+## the system clipboard, newest first, in a ListBox on the left with a
+## read-only preview (`preview`, a CodeEdit) of the selected row on the right,
+## divided by a Splitter. A click (or the arrow keys) only selects and previews
+## a row; a double click, Enter, the menu or Alt+1..9 paste it (without
+## touching the system clipboard; the wiring is in `ideui`). When a new text
+## arrives the selection stays on the same entry, so the preview does not jump.
+## Below `PreviewMinWidth` pixels the preview and the splitter are hidden (the
+## list then fills the panel) and come back when the panel is wide enough.
 ##
 ## The list lives in memory only: clipboards carry passwords, so nothing is
 ## ever written to disk. The entry logic (`addClipEntry`, `clipLabel`,
@@ -15,11 +20,17 @@ const
   MaxClipEntries* = 30
   MaxClipLabel* = 120         ## characters of a row's text
   ClipMark = "object nvclipboard: Panel"   ## the designer's clip (`uniteditor`)
+  PreviewMinWidth* = 420'f32  ## narrower than this, the preview is hidden
 
 type
   ClipPanel* = ref object
     root*: Panel
     list*: ListBox
+    splitter*: Splitter
+    preview*: CodeEdit               ## read-only text of the selected row
+    previewText: string              ## what `preview` shows (avoids resetting its scroll)
+    nimHl: Highlighter
+    sized: bool                      ## the list width was set from the first real width
     entries*: seq[string]            ## full texts, newest first
     onChanged*: proc()               ## the entries changed
     onPaste*: proc(text: string)     ## paste `text` into the editor (the IDE decides where)
@@ -97,34 +108,59 @@ proc clipRowLabel*(index: int, text: string): string =
 
 # -------------------------------------------------------------------- panel
 
-proc refreshList(p: ClipPanel) =
-  let keep = p.list.itemIndex
+proc selectedIndex(p: ClipPanel): int =
+  let i = p.list.itemIndex
+  if i >= 0 and i < p.entries.len: i else: -1
+
+proc updatePreview(p: ClipPanel) =
+  ## Shows the selected entry in full (empty for none); an unchanged text is
+  ## left alone so the reader's scroll position stays.
+  let i = p.selectedIndex
+  let t = if i >= 0: p.entries[i] else: ""
+  if t == p.previewText and p.preview.text == t: return
+  var names: seq[string]
+  p.preview.highlighter = if t.len > 0 and designerClipNames(t, names): nil else: p.nimHl
+  p.previewText = t
+  p.preview.text = t
+
+proc selectedText(p: ClipPanel): string =
+  let i = p.selectedIndex
+  if i >= 0: p.entries[i] else: ""
+
+proc refreshList(p: ClipPanel, keepText: string, select = -2) =
+  ## Rebuilds the rows. The selection goes to the entry `keepText` (taken
+  ## before the entries changed; "" for none) unless `select` (an index, -1 for
+  ## none) is given.
   p.list.beginUpdate()
   try:
     p.list.items.clear()
     for i, t in p.entries: p.list.items.add clipRowLabel(i, t)
   finally:
     p.list.endUpdate()
-  if keep >= 0 and keep < p.list.count: p.list.itemIndex = keep
+  let at = if select != -2: select
+           elif keepText.len > 0: p.entries.find keepText
+           else: -1
+  p.list.itemIndex = if at >= 0 and at < p.list.count: at else: -1
+  p.updatePreview()
   if p.onChanged != nil: p.onChanged()
 
 proc add*(p: ClipPanel, text: string) =
   ## A new clipboard text (newest first, no duplicates).
+  let keep = p.selectedText()
   addClipEntry(p.entries, text)
-  p.refreshList()
+  p.refreshList(keep)
 
 proc removeAt*(p: ClipPanel, index: int) =
+  ## Forgets entry `index`; the selection moves to the row that takes its place.
   if index < 0 or index >= p.entries.len: return
+  let wasSel = index == p.selectedIndex
+  let keep = p.selectedText()
   removeClipEntry(p.entries, index)
-  p.refreshList()
+  p.refreshList(keep, if wasSel and p.entries.len > 0: min(index, p.entries.high) else: -2)
 
 proc clearAll*(p: ClipPanel) =
   p.entries.setLen 0
-  p.refreshList()
-
-proc selectedIndex(p: ClipPanel): int =
-  let i = p.list.itemIndex
-  if i >= 0 and i < p.entries.len: i else: -1
+  p.refreshList("")
 
 proc pasteRow*(p: ClipPanel, index: int) =
   ## Pastes entry `index` (0-based) through `onPaste`.
@@ -141,13 +177,39 @@ proc newClipPanel*(parent: Container): ClipPanel =
   let p = result
   p.root = newPanel(parent)
   p.root.align = alClient
+  p.nimHl = newNimHighlighter()
+  # the splitter goes right after the list it resizes, before the alClient preview
   p.list = newListBox(p.root)
-  p.list.align = alClient
-  p.list.onMouseUp = proc(s: Control, b: MouseButton, sh: ShiftState, x, y: float32) =
-    # a left click on a row (not the empty area below the rows)
-    if b == mbLeft and sh == {}:
-      let i = p.list.indexAt(pointF(x, y))
-      if i >= 0: p.pasteRow(i)
+  p.list.align = alLeft
+  p.list.width = 240
+  p.splitter = newSplitter(p.root, alLeft)
+  p.splitter.minSize = 120
+  p.preview = newCodeEdit(p.root)
+  p.preview.align = alClient
+  p.preview.readOnly = true
+  p.preview.highlighter = p.nimHl
+  p.preview.showLineNumbers = false
+  p.preview.showMinimap = false
+  p.preview.folding = false            # a preview, not a place to edit
+  p.preview.highlightCurrentLine = false
+  p.preview.font = currentTheme().monoFont
+  p.list.onChange = proc(s: Control) = p.updatePreview()
+  p.list.onDblClick = proc(s: Control) = p.pasteRow(p.selectedIndex)
+  p.root.onResize = proc(s: Control) =
+    # the list is 40% wide at first; too narrow a panel keeps only the list
+    let w = p.root.width
+    if w <= 0: return
+    let wide = w >= PreviewMinWidth
+    if wide:
+      if not p.sized:
+        p.sized = true
+        p.list.width = max(w * 0.4'f32, 120'f32)
+      if p.list.align != alLeft: p.list.align = alLeft
+    elif p.list.align != alClient:
+      p.list.align = alClient
+    if p.preview.visible != wide:
+      p.preview.visible = wide
+      p.splitter.visible = wide
   p.list.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
     if shift != {}: return
     let i = p.selectedIndex

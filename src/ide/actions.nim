@@ -83,7 +83,7 @@ const defs: array[ActId, ActDef] = [
   (aViewTodo, "&To-Do List", "Show or hide the To-Do List: the TODO, FIXME and NOTE comments of the project's units", "", icHint),
   (aViewTerminal, "&Terminal", "Show or hide the integrated Terminal command runner", "Shift+Alt+T", icMessagesIc),
   (aViewTerminalHistory, "Terminal &History", "Show or hide the list of recent Terminal commands", "", icMessagesIc),
-  (aViewClipboard, "Clip&board History", "Show or hide the Clipboard History: the last 30 texts that were copied, newest first (click a row or press Alt+1..9 to paste it)", "", icMessagesIc),
+  (aViewClipboard, "Clip&board History", "Show or hide the Clipboard History: the last 30 texts that were copied, newest first (select a row to preview it; double-click it, press Enter or Alt+1..9 to paste it)", "", icMessagesIc),
   (aViewExplorer, "Code E&xplorer", "Show or hide the Code Explorer: the types, procs, constants, variables and imports of the current unit", "", icUnit),
   (aViewPalette, "Tool &Palette", "Show or hide the Tool Palette: the components to place on a form", "", icPalette),
   (aMaximizeEditor, "Ma&ximize Editor", "Hide or restore all docked panels to maximize the editor", "Shift+Ctrl+F12", -1),

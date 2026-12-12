@@ -2,7 +2,7 @@
 ## row without touching the system clipboard, and the IDE wiring.
 import std/[unittest, os, strutils]
 import nimvcl
-import ide/[clippanel, mainform, session, actions, uniteditor]
+import ide/[clippanel, mainform, session, actions, uniteditor, terminalpanel]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -75,6 +75,80 @@ suite "clip panel":
     let pm = cp.list.popupMenu
     check pm.items.count == 5          # with the separator
 
+suite "clip preview":
+  let host = newForm(nil, 800, 400)
+  host.show()
+  let cp = newClipPanel(host)
+  host.syncMetrics()
+  var pasted: seq[string]
+  cp.onPaste = proc(t: string) = pasted.add t
+
+  test "empty list, empty preview; a selection shows the full text":
+    check cp.preview.text == ""
+    check cp.preview.readOnly
+    check not cp.preview.showLineNumbers
+    check not cp.preview.showMinimap
+    cp.add "first"
+    cp.add "line1\nline2\nline3"
+    cp.list.itemIndex = 0
+    check cp.preview.text == "line1\nline2\nline3"
+    cp.list.itemIndex = 1
+    check cp.preview.text == "first"
+    check cp.preview.topLine == 0
+
+  test "a click selects and previews without pasting":
+    pasted.setLen 0
+    cp.list.itemIndex = 0
+    check cp.list.onMouseUp == nil        # a click has no paste handler any more
+    check pasted.len == 0
+    check cp.preview.text == "line1\nline2\nline3"
+
+  test "double click and Enter paste the selected row":
+    pasted.setLen 0
+    cp.list.itemIndex = 1
+    cp.list.onDblClick(cp.list)
+    check pasted == @["first"]
+    var k = keyEnter
+    cp.list.onKeyDown(cp.list, k, {})
+    check pasted == @["first", "first"]
+
+  test "the selection stays on its entry when a new one arrives":
+    cp.list.itemIndex = 1                 # "first"
+    cp.add "newest"
+    check cp.entries[0] == "newest"
+    check cp.list.itemIndex == 2
+    check cp.preview.text == "first"
+    cp.add "first"                        # moves to the top: the selection follows it
+    check cp.list.itemIndex == 0
+    check cp.preview.text == "first"
+
+  test "a removed selection clears or moves the preview":
+    cp.list.itemIndex = 0
+    cp.removeAt 0
+    check cp.list.itemIndex == 0
+    check cp.preview.text == cp.entries[0]
+    cp.clearAll()
+    check cp.preview.text == ""
+
+  test "designer clips preview without a highlighter":
+    cp.add "object nvclipboard: Panel\n  object Button1: Button\n  end\nend\n"
+    cp.list.itemIndex = 0
+    check cp.preview.highlighter == nil
+    cp.add "var x = 1"
+    cp.list.itemIndex = 0
+    check cp.preview.highlighter != nil
+
+  test "a narrow panel hides the preview and the splitter":
+    check cp.preview.visible
+    cp.root.width = 300                   # the resize event runs the layout rule
+    check not cp.preview.visible
+    check not cp.splitter.visible
+    check cp.list.align == alClient
+    cp.root.width = 800
+    check cp.preview.visible
+    check cp.splitter.visible
+    check cp.list.align == alLeft
+
 suite "IDE wiring":
   let ide = newIdeForm(settingsFile = root / "settings.json")
   ide.showWindow(1360, 860)
@@ -102,6 +176,21 @@ suite "IDE wiring":
     check Application.clipboard == "keep-me"
     ed.code.undo()
     check ed.code.text == before
+
+  test "Terminal History action shows the Terminal and toggles the list":
+    ide.pnlTerminal.hide()
+    ide.terminal.showHistory(false)
+    ide.refreshActions()
+    check not ide.acts[aViewTerminalHistory].checked
+    ide.acts[aViewTerminalHistory].onExecute(ide.acts[aViewTerminalHistory])
+    check ide.pnlTerminal.state != dpHidden
+    check ide.terminal.historyVisible
+    check ide.settings.terminalHistory
+    ide.refreshActions()
+    check ide.acts[aViewTerminalHistory].checked
+    ide.acts[aViewTerminalHistory].onExecute(ide.acts[aViewTerminalHistory])
+    check not ide.terminal.historyVisible
+    check not ide.settings.terminalHistory
 
   test "Alt+digit actions need the visible panel":
     ide.pnlClipboard.hide()
