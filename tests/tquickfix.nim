@@ -23,7 +23,7 @@ import nimvcl/controls/edit
 # nimrad: imports end
 {.pop.}
 
-loadForm Form1, "unit1.nfm"
+loadForm Form1, "unit1.nif"
 """
 
 func err(text: string, line = 5, col = 3): Message =
@@ -73,7 +73,7 @@ suite "edits":
     check lines.find("import nimvcl/controls/trackbar") < lines.find("# nimrad: imports begin")
     check addUserImport(b, "nimvcl/controls/trackbar") == b             # twice is once
     # the managed block is not touched by a sync afterwards
-    check syncFromNfm(b, "object Form1: Form\n  object Edit1: Edit\n  end\nend\n") == b
+    check syncFromNfm(b, "(.nif27)\n(form :Form1 Form\n  (object :Edit1 Edit))\n") == b
 
   test "already imported: by its own line, in a group, or through nimvcl":
     check addUserImport(unitText, "nimvcl/controls/edit") == unitText
@@ -104,12 +104,12 @@ suite "edits":
     check renameAt("let myedit1 = 1\n", 1, 1, "edit1", "Edit1") == "let myedit1 = 1\n"   # whole words only
 
   test "component names of a form, ancestors included":
-    check componentNames("object Form1: Form\n  object Edit1: Edit\n  end\n  object P: Panel\n    object B: Button\n    end\n  end\nend\n") ==
+    check componentNames("(.nif27)\n(form :Form1 Form\n  (object :Edit1 Edit)\n  (object :P Panel\n    (object :B Button)))\n") ==
       @["Form1", "Edit1", "P", "B"]
 
 suite "import all (text)":
   test "on and off are exact opposites; the block follows the form":
-    let nfm = "object Form1: Form\n  object Edit1: Edit\n  end\nend\n"
+    let nfm = "(.nif27)\n(form :Form1 Form\n  (object :Edit1 Edit))\n"
     let on = setImportAll(unitText, true)
     check "import nimvcl   # nimrad: all" in on
     check "import nimvcl/prelude" notin on
@@ -136,7 +136,6 @@ createDir root
 
 Application.init()
 let ide = newIdeForm(settingsFile = root / "settings.json")
-ide.settings.newFormFormat = "nfm"
 ide.showWindow(1360, 860)
 
 var errors: seq[string]
@@ -172,8 +171,8 @@ suite "quick fixes in a project":
     check ide.newApplication(root / "app", "app")
     check ide.closeAllEditors()
     let d = ide.project.dir
-    writeFile(d / "unit1.nfm", "object Form1: Form\n  caption = 'Form1'\n  width = 320\n  height = 200\n" &
-              "  object Edit1: Edit\n    left = 10\n    top = 10\n    onChange = Edit1Change\n  end\nend\n")
+    writeFile(d / "unit1.nif", "(.nif27)\n(form :Form1 Form\n  (caption \"Form1\")\n  (width 320)\n  (height 200)\n" &
+              "  (object :Edit1 Edit\n    (left 10)\n    (top 10)\n    (onChange Edit1Change)))\n")
     writeFile(d / "unit1.nim", unitText &
       "\nproc Edit1Change(self: Form1, sender: Control) =\n" &
       "  discard newProgressBar(self)\n" &

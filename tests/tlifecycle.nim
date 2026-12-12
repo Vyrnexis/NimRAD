@@ -232,7 +232,7 @@ suite "delete unit to trash":
     check fileExists(u2Nim)
     check fileExists(u2Nfm)
 
-  test "confirm closes open editor, removes unit from project, and trashes .nim and .nfm":
+  test "confirm closes open editor, removes unit from project, and trashes .nim and .nif":
     let u2Name = "unit2"
     let idx = ide.project.findUnit(u2Name)
     check idx >= 0

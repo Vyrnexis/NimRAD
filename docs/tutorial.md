@@ -217,9 +217,9 @@ open it with `discard newForm2().showModal()`.
 
 > **Form files.** NimRAD saves forms as `.nif` files ([NIF](https://github.com/nim-lang/nifspec/blob/master/doc/nif-spec.md),
 > the s-expression format of the Nimony compiler). Projects with Delphi-style
-> `.nfm` forms keep working unchanged; **Project > Convert Forms to NIF...**
-> converts them, and **Tools > Options > Toolchain & Lint** picks the format of
-> new forms. To see or edit the text of a form, press `Alt+F12` in the designer
+> A project from an older version that still has Delphi-style `.nfm` forms
+> offers to convert them to NIF when you open it (**Project > Convert Forms to
+> NIF...** does the same later). To see or edit the text of a form, press `Alt+F12` in the designer
 > (**View > Toggle Form/Text**); press it again to go back to the form.
 
 ### 4. Visual Form Inheritance

@@ -411,7 +411,7 @@ proc undeclaredName(msg: string): string =
 proc filterFormDiagnostics*(diags: seq[LspDiag],
                             designerNames: HashSet[string]): seq[LspDiag] =
   ## Drops "undeclared" diagnostics about components that exist in the
-  ## designer but not yet in the saved `.nfm`, which the server cannot know.
+  ## designer but not yet in the saved form file, which the server cannot know.
   ## Cascading secondary errors on the same lines go with them.
   if designerNames.len == 0: return diags
   var keys = initHashSet[string]()

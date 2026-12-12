@@ -25,7 +25,6 @@ createDir root
 Application.init()
 let settingsFile = root / "settings.json"
 let ide = newIdeForm(settingsFile = settingsFile)
-ide.settings.newFormFormat = "nfm"
 ide.showWindow(1360, 860)
 
 var
@@ -80,10 +79,10 @@ suite "scripted session":
   test "the unit files hold the form and the handler":
     check sess.buttonName == "Button1"
     check sess.labelName == "Label1"
-    let nfm = readFile(ide.project.dir / "unit1.nfm")
+    let nfm = readFile(ide.project.dir / "unit1.nif")
     check "Button1" in nfm
     check "Label1" in nfm
-    check "onClick = Button1Click" in nfm
+    check "(onClick Button1Click)" in nfm
     check "self.Label1.caption = \"Hi\"" in unitText("unit1")
 
   test "the build is reported":
@@ -340,7 +339,6 @@ suite "layout":
     let f = root / "bad-layout.json"
     writeFile(f, """{"layout": "not a layout"}""")
     let other = newIdeForm(settingsFile = f)
-    other.settings.newFormFormat = "nfm"
     check other.status.panels[ord spMessage].text.contains("layout")
     check other.pnlProject.state != dpHidden and other.pnlInspector.state != dpHidden
 
@@ -351,7 +349,6 @@ suite "layout":
     let f = root / "bounds.json"
     writeFile(f, """{"window": {"x": 30, "y": 40, "w": 900, "h": 700, "maximized": false}}""")
     let other = newIdeForm(settingsFile = f)
-    other.settings.newFormFormat = "nfm"
     check other.left == 30 and other.top == 40 and other.width == 900 and other.height == 700
     check other.windowState == wsNormal
     writeFile(f, """{"window": {"x": 30, "y": 40, "w": 900, "h": 700, "maximized": true}}""")
@@ -368,7 +365,6 @@ suite "layout":
     check j["layout"].getStr.len > 0
     # a new IDE window reads it back
     let ide2 = newIdeForm(settingsFile = settingsFile)
-    ide2.settings.newFormFormat = "nfm"
     check ide2.pnlProject.state == dpHidden
     check ide2.pnlMessages.state == dpHidden
     check ide2.pnlTree.state != dpHidden
@@ -557,12 +553,12 @@ proc waitFor(cond: proc(): bool, seconds = 30.0): bool =
 proc dropUnit(name: string): bool =
   ## Remove from Project, then delete the files so the next form gets the number again.
   result = ide.removeFromProject(name)
-  for ext in [".nim", ".nfm"]: removeFile ide.project.dir / name & ext
+  for ext in [".nim", ".nif"]: removeFile ide.project.dir / name & ext
 
 suite "main program file":
   setup:
     errors.setLen 0
-  for f in ["unit2.nim", "unit2.nfm"]:      # left over from an earlier test
+  for f in ["unit2.nim", "unit2.nif"]:      # left over from an earlier test
     removeFile root / "Project1" / f
 
   test "the project template marks the blocks the IDE edits":
@@ -634,8 +630,8 @@ suite "main program file":
     check r.ok and r.warnings == 0 and r.exit == 0
 
   test "a form that is added later gets its create line too":
-    writeFile(ide.project.dir / "extra.nim", "import nimvcl, nimvcl/dsl/nfm\nloadForm Extra, \"extra.nfm\"\n")
-    writeFile(ide.project.dir / "extra.nfm", readFile(ide.project.dir / "unit2.nfm").replace("Form2", "Extra"))
+    writeFile(ide.project.dir / "extra.nim", "import nimvcl, nimvcl/dsl/nfm\nloadForm Extra, \"extra.nif\"\n")
+    writeFile(ide.project.dir / "extra.nif", readFile(ide.project.dir / "unit2.nif").replace("Form2", "Extra"))
     check ide.addToProject(ide.project.dir / "extra.nim")
     check "let extra {.used.} = newExtra()" in mainText()
     check ide.project.units[^1].formType == "Extra"
@@ -648,7 +644,7 @@ suite "main program file":
     writeFile(ide.project.dir / "notes.txt", "x")
     check not ide.addToProject(ide.project.dir / "notes.txt")
     writeFile(ide.project.dir / "broken.nim", "echo 1\n")
-    writeFile(ide.project.dir / "broken.nfm", "this is not a form\n")
+    writeFile(ide.project.dir / "broken.nif", "this is not a form\n")
     check not ide.addToProject("broken.nim")           # relative: from the project folder
     check ide.project.findUnit("broken") < 0 and ide.project.findUnit("nothere") < 0
     check errors.len == n + 3 and "not a readable form" in errors[^1]
@@ -716,10 +712,10 @@ suite "save as":
     check ed.modified
     check ide.saveAs("second")
     check not fileExists(ide.project.dir / "unit2.nim")
-    check not fileExists(ide.project.dir / "unit2.nfm")
-    check fileExists(ide.project.dir / "second.nim") and fileExists(ide.project.dir / "second.nfm")
+    check not fileExists(ide.project.dir / "unit2.nif")
+    check fileExists(ide.project.dir / "second.nim") and fileExists(ide.project.dir / "second.nif")
     check "# edited before save as" in readFile(ide.project.dir / "second.nim")
-    check "loadForm Form2, \"second.nfm\"" in readFile(ide.project.dir / "second.nim")
+    check "loadForm Form2, \"second.nif\"" in readFile(ide.project.dir / "second.nim")
     check "import second" in mainText() and "import unit2" notin mainText()
     check "newForm2()" in mainText()
     check ide.project.findUnit("second") >= 0 and ide.project.findUnit("unit2") < 0
@@ -1351,8 +1347,8 @@ suite "Align, Size and Tab Order":
     let after = ed.tabControls.mapIt(it.name)
     check after == @[before[^1]] & before[0 .. ^2]
     ed.save()
-    let nfm = readFile(ide.project.dir / "unit1.nfm")
-    check "tabOrder = 1" in nfm
+    let nfm = readFile(ide.project.dir / "unit1.nif")
+    check "(tabOrder 1)" in nfm
     ide.askOrder = proc(title: string, items: seq[string]): seq[int] = @[]
     check not ide.tabOrderDialog()
     check ed.tabControls.mapIt(it.name) == after
@@ -1622,13 +1618,13 @@ suite "Find in Files":
   test "a hit in a form file opens the text of the form at its line":
     check ide.saveAll()
     ide.askFindInFiles = proc(o: var FindOptions): bool =
-      o = FindOptions(text: "object ", scope: fsFolder)
+      o = FindOptions(text: "(object ", scope: fsFolder)
       true
     check ide.findInFilesCommand()
     let m = ide.messages
     var k = -1
     for i, x in m.msgs:
-      if x.file.endsWith(".nfm"): k = i
+      if x.file.endsWith(".nif"): k = i
     check k >= 0
     check ide.closeAllEditors()
     m.jump k

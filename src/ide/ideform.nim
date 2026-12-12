@@ -89,7 +89,6 @@ type
     checkOnSave*: bool = false
     formatter*: string = DefaultFormatter
     formatOnSave*: bool = false
-    newFormFormat*: string = DefaultNewFormFormat
 
   WatchedState* = tuple[msgs, units: int, state: BuildState, prop: string,
                         hasSel, designer: bool]
@@ -208,7 +207,7 @@ type
       ## Opens the OS file manager on `path` (default: `osshell.revealInFileManager`).
     askTrash*: proc(unitName: string, files: seq[string]): bool
       ## Confirmation dialog before moving a unit's files to the Trash / Recycle Bin.
-    askConvertForms*: proc(forms: seq[string], target: string): bool
+    askConvertForms*: proc(forms: seq[string], target: string, atOpen: bool): bool
       ## Confirmation before Project > Convert Forms to NIF (the form files, where the old ones go).
     trashPath*: proc(path: string)
       ## Moves `path` to the OS Trash / Recycle Bin (default: `osshell.moveToTrash`).

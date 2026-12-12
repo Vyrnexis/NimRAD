@@ -40,8 +40,9 @@ control's properties, events, and examples. Source:
   and size them (grid and guide lines), right-click any component or form for a
   designer context menu (Cut/Copy/Paste/Delete, Z-order, Align/Size/Tab Order,
   Revert to Inherited, View Code), and edit properties in the Object Inspector
-  and Object TreeView. Forms are saved as `.nif` (NIF) files; Delphi-style `.nfm`
-  files still work, and **Project > Convert Forms to NIF...** converts a project.
+  and Object TreeView. Forms are saved as `.nif` (NIF) files; a project with older
+  Delphi-style `.nfm` forms is offered a conversion when it is opened (also
+  **Project > Convert Forms to NIF...**).
 - **Tool Palette search** (`Ctrl+Alt+C`): filter across all categories by
   prefix, substring, camel-hump initials (`SG` → `StringGrid`), or keyword
   alias; pick with the arrow keys, `Enter` drops it on the form.

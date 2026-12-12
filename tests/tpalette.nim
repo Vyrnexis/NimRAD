@@ -15,7 +15,6 @@ addExitProc(proc() = removeDir root)   # also when a check fails or the run abor
 
 Application.init()
 let ide = newIdeForm(settingsFile = root / "settings.json")
-ide.settings.newFormFormat = "nfm"
 ide.showWindow(1360, 860)
 let pal = ide.palette
 
@@ -122,7 +121,7 @@ suite "tool palette":
     check topNames().len == 4
     check ide.activeControl == nil
 
-  test "Enter drops the highlighted component onto the form; the .nfm has it":
+  test "Enter drops the highlighted component onto the form; the form file has it":
     check ide.newApplication(root / "Project1", "Project1")
     let ed = ide.activeEditor
     check ed.designedForm.children.len == 0
@@ -136,7 +135,7 @@ suite "tool palette":
     check not pal.filtering
     check pal.picked == ""
     ide.saveAll()
-    check "object Button1: Button" in readFile(ide.project.dir / "unit1.nfm")
+    check "(object :Button1 Button" in readFile(ide.project.dir / "unit1.nif")
 
   test "the shortcut shows a hidden palette and focuses its filter":
     ide.pnlPalette.hide()
@@ -151,7 +150,6 @@ suite "tool palette":
     let layout = ide.site.saveLayout().replace("\"palette\"", "\"zz-gone\"")
     writeFile(f, $(%*{"layout": layout}))
     let other = newIdeForm(settingsFile = f)
-    other.settings.newFormFormat = "nfm"
     check other.pnlPalette.state != dpHidden
     check other.pnlPalette.group != other.pnlEditors.group
     check other.pnlPalette.group != other.pnlTree.group
@@ -192,4 +190,4 @@ suite "tool palette":
   test "a non-visual class becomes a tile":
     check ide.dropComponent("Timer")
     ide.saveAll()
-    check "object Timer1: Timer" in readFile(ide.project.dir / "unit1.nfm")
+    check "(object :Timer1 Timer" in readFile(ide.project.dir / "unit1.nif")

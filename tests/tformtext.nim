@@ -1,6 +1,6 @@
 ## View Form as Text (Alt+F12): the third view of a form unit, the text of its
 ## form file. Entering it, applying edits (strictly), saving with text that does
-## not build, disk changes, `.nfm` and `.nif`, and inherited forms.
+## not build, disk changes, and inherited forms.
 import std/[unittest, os, strutils]
 import headless
 import nimvcl
@@ -65,10 +65,10 @@ proc caption(e: UnitEditor): string =
   let i = t.find("caption")
   if i < 0: "" else: t[i ..< t.find('\n', i)]
 
-proc roundTrip(format, ext: string) =
-  let dir = root / ("rt-" & format)
-  let proj = newApplicationProject(dir, "rt", format = format)
-  let path = dir / ("unit1" & ext)
+proc roundTrip() =
+  let dir = root / "rt"
+  let proj = newApplicationProject(dir, "rt")
+  let path = dir / "unit1.nif"
   let e = proj.open()
   messages.setLen 0
 
@@ -88,8 +88,7 @@ proc roundTrip(format, ext: string) =
 
   # an edited caption reaches the designer and marks the form modified
   check e.viewFormAsText()
-  if ext == ".nif": e.setText("(caption \"Form1\")", "(caption \"Hello\")")
-  else: e.setText("caption = 'Form1'", "caption = 'Hello'")
+  e.setText("(caption \"Form1\")", "(caption \"Hello\")")
   check e.modified and e.designModified
   check e.viewFormAsForm()
   check e.designerVisible and not e.textViewVisible
@@ -104,7 +103,7 @@ proc roundTrip(format, ext: string) =
   check e.viewFormAsText()
   let t = e.formText.text
   let lines = t.splitLines
-  e.setText(lines[1], lines[1] & "\n" & (if ext == ".nif": "  (nosuchprop 1)" else: "  nosuchprop = 1"))
+  e.setText(lines[1], lines[1] & "\n" & "  (nosuchprop 1)")
   messages.setLen 0
   check not e.viewFormAsForm()
   check e.textViewVisible and not e.designerVisible
@@ -124,7 +123,7 @@ proc roundTrip(format, ext: string) =
   check readFile(path).lf == bad.lf
 
   # fix it in the text view: the form comes back
-  e.setText(lines[1] & "\n" & (if ext == ".nif": "  (nosuchprop 1)" else: "  nosuchprop = 1"), lines[1])
+  e.setText(lines[1] & "\n" & "  (nosuchprop 1)", lines[1])
   check e.viewFormAsForm()
   check e.hasDesigner and e.loadError == "" and e.designerVisible
   check e.modified
@@ -133,10 +132,8 @@ proc roundTrip(format, ext: string) =
   check "nosuchprop" notin readFile(path)
 
 suite "View Form as Text":
-  test ".nif form: enter, edit, apply, save, bad text":
-    roundTrip("nif", ".nif")
-  test ".nfm form: enter, edit, apply, save, bad text":
-    roundTrip("nfm", ".nfm")
+  test "enter, edit, apply, save, bad text":
+    roundTrip()
 
   test "F12 from the text view goes to the code; edits stay and apply on the way back":
     let proj = newApplicationProject(root / "f12", "f12")

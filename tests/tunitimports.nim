@@ -3,7 +3,7 @@
 ## enum property and every event handler compiles with only those imports.
 
 import std/[options, unittest, strutils, os, osproc, sequtils, times]
-import nimvcl/dsl/[props, props_std, nfmsyntax]
+import nimvcl/dsl/[props, props_std, nfmsyntax, nifform]
 import ide/[unitimports, codegen, project, nimsource]
 
 const unitText = """## unit1
@@ -14,14 +14,14 @@ import nimvcl/dsl/formload
 # nimrad: imports end
 {.pop.}
 
-loadForm Form1, "unit1.nfm"
+loadForm Form1, "unit1.nif"
 """
 
 func formWith(classes: varargs[string]): string =
-  result = "object Form1: Form\n"
+  result = "(.nif27)\n(form :Form1 Form"
   for i, c in classes:
-    result.add "  object obj" & $i & ": " & c & "\n  end\n"
-  result.add "end\n"
+    result.add "\n  (object :obj" & $i & " " & c & ")"
+  result.add ")\n"
 
 func blockLines(src: string): seq[string] =
   var inside = false
@@ -48,14 +48,14 @@ suite "importsFor":
     check importsFor(formWith("Panel", "GroupBox")) == @["nimvcl/controls/panel"]
 
   test "nested classes and unknown ones":
-    let t = "object Form1: Form\n  object p: Panel\n    object b: Button\n    end\n    object c: Custom\n    end\n  end\nend\n"
+    let t = "(.nif27)\n(form :Form1 Form\n  (object :p Panel\n    (object :b Button)\n    (object :c Custom)))\n"
     check importsFor(t) == @["nimvcl/controls/button", "nimvcl/controls/panel"]
     check importsFor("not a form file") == newSeq[string]()
     check tryImportsFor("not a form file").isNone
     check tryImportsFor(formWith("Button")).isSome
 
   test "a Frame root needs its module":
-    check importsFor("object Frame1: Frame\nend\n") == @["nimvcl/controls/frame"]
+    check importsFor("(.nif27)\n(form :Frame1 Frame)\n") == @["nimvcl/controls/frame"]
 
 suite "syncImports":
   test "adding a ListBox adds its import; deleting the last one removes it":
@@ -99,7 +99,7 @@ suite "syncImports":
     check "import nimvcl/controls/combobox" in u
 
   test "a file without the block is never changed":
-    let old = "import nimvcl\n\nloadForm Form1, \"unit1.nfm\"\n"
+    let old = "import nimvcl\n\nloadForm Form1, \"unit1.nif\"\n"
     check syncFromNfm(old, formWith("Button", "Edit")) == old
 
   test "crlf files keep their line ending":
@@ -161,20 +161,20 @@ proc everyClassForm(): string =
     if kid.len > 0: n.children.add node(classByName(kid))
     root.children.add n
   addProps(root, classByName("Form"))
-  writeNfm(root)
+  writeNifForm(root)
 
 suite "generated unit compiles":
   test "every class, enum property and event handler of the registry":
     let dir = getTempDir() / ("nimrad-imports-" & $getCurrentProcessId())
     removeDir dir
-    let proj = newApplicationProject(dir, "app", format = "nfm")        # the units the IDE generates
+    let proj = newApplicationProject(dir, "app")        # the units the IDE generates
     let nfm = everyClassForm()
     check handlers.len > 20
     var unit = readFile(dir / "unit1.nim")
     for (h, cls, ev) in handlers:
       unit = ensureHandlerFor(unit, "Form1", cls, ev, h).text
     unit = syncFromNfm(unit, nfm)
-    writeFile(dir / "unit1.nfm", nfm)
+    writeFile(dir / "unit1.nif", nfm)
     writeFile(dir / "unit1.nim", unit)
     check proj.mainFile == "app.nim"
     let cmd = "nim c --hints:off --warnings:off --path:" & quoteShell(detectNimvclPath()) &
@@ -193,7 +193,7 @@ suite "prelude and older units":
   test "a unit that still has the old core imports compiles and runs":
     let dir = getTempDir() / ("nimrad-oldimports-" & $getCurrentProcessId())
     removeDir dir
-    discard newApplicationProject(dir, "app", format = "nfm")
+    discard newApplicationProject(dir, "app")
     var unit = readFile(dir / "unit1.nim")
     check "import nimvcl/prelude\n" in unit
     unit = unit.replace("import nimvcl/prelude\n",
@@ -319,7 +319,7 @@ suite "project classes":
   var proj: Project
 
   test "units that provide classes, found by the project":
-    proj = newApplicationProject(dir, "app", format = "nfm")
+    proj = newApplicationProject(dir, "app")
     writeFile(dir / "badge.nim", "type Badge* = ref object of RootObj\n")
     createDir dir / "widgets"
     writeFile(dir / "widgets" / "meter.nim", "registerClass(Meter, parent = Control)\n")
@@ -348,9 +348,9 @@ suite "project classes":
 
   test "a form that uses a class of the project gets the import (rewriteImports)":
     writeFile(dir / "badge.nim", "type Badge* = ref object of RootObj\n")
-    var nfm = readFile(dir / "unit1.nfm")
-    nfm = nfm.replace("end\n", "  object Badge1: Badge\n  end\nend\n")
-    writeFile(dir / "unit1.nfm", nfm)
+    var nfm = readFile(dir / "unit1.nif")
+    nfm = nfm[0 ..< nfm.rfind(")")] & "\n  (object :Badge1 Badge))\n"
+    writeFile(dir / "unit1.nif", nfm)
     check proj.rewriteImports().len == 1
     check "import badge\n" in readFile(dir / "unit1.nim")
     check proj.rewriteImports().len == 0

@@ -18,6 +18,16 @@ createDir root
 
 Application.init()
 
+proc sexpEnd(text: string, at: int): int =
+  ## The index after the s-expression of NIF `text` that starts at `at`.
+  var depth = 0
+  for i in at ..< text.len:
+    if text[i] == '(': inc depth
+    elif text[i] == ')':
+      dec depth
+      if depth == 0: return i + 1
+  text.len
+
 proc newHost(): Form =
   result = newForm(nil, 1100, 700)
   result.show()
@@ -53,20 +63,20 @@ var proj: Project
 
 suite "inherited forms in the IDE":
   test "an ancestor with a button; the project model creates the descendant":
-    proj = newApplicationProject(root / "app", "app", format = "nfm")
+    proj = newApplicationProject(root / "app", "app")
     let e1 = newUnitEditor(proj, "unit1", host)
     e1.beginCreate "Button"
     let body = e1.designedForm
     host.click(pointF(body.formOrigin.x + 40, body.formOrigin.y + 40))
     check e1.find("Button1") != nil
     e1.save()
-    check "object Button1: Button" in readFile(root / "app" / "unit1.nfm")
-    let u = proj.newInheritedFormUnit("unit1", format = "nfm")
+    check "(object :Button1 Button" in readFile(root / "app" / "unit1.nif")
+    let u = proj.newInheritedFormUnit("unit1")
     check u.name == "unit2" and u.formType == "Form2" and u.ancestor == "unit1"
-    check readFile(root / "app" / "unit2.nfm") ==
-          "inherited Form2: Form2\n  ancestor = 'unit1.nfm'\nend\n"
+    check readFile(root / "app" / "unit2.nif") ==
+          "(.nif27)\n(form :Form2 Form2\n  (ancestor \"unit1.nif\"))\n"
     let nim = readFile(root / "app" / "unit2.nim")
-    check "import unit1\n" in nim and "loadForm Form2, \"unit2.nfm\"" in nim
+    check "import unit1\n" in nim and "loadForm Form2, \"unit2.nif\"" in nim
     check "import unit2\n" in readFile(root / "app" / "app.nim")
     proj.save()
     check loadProject(proj.filePath).units[1].ancestor == "unit1"
@@ -100,11 +110,11 @@ suite "inherited forms in the IDE":
     let lab = e2.find("Label1")
     check lab != nil and not lab.inherited
     e2.save()
-    let nfm = readFile(root / "app" / "unit2.nfm")
-    check nfm.startsWith("inherited Form2: Form2\n  ancestor = 'unit1.nfm'\n")
-    check "  inherited Button1: Button\n    caption = 'Hello'\n  end\n" in nfm
-    check "  object Label1: Label\n" in nfm
-    check "object Button1" notin nfm
+    let nfm = readFile(root / "app" / "unit2.nif")
+    check nfm.startsWith("(.nif27)\n(form :Form2 Form2\n  (ancestor \"unit1.nif\")\n")
+    check "  (inherited :Button1 Button\n    (caption \"Hello\"))" in nfm
+    check "  (object :Label1 Label" in nfm
+    check "(object :Button1" notin nfm
     check "import nimvcl/controls/label" in readFile(root / "app" / "unit2.nim")
     check not e2.modified
     # saved forms reopen the same, and save again byte for byte
@@ -112,23 +122,23 @@ suite "inherited forms in the IDE":
     check e2b.find("Label1") != nil and e2b.find("Button1").inherited
     check Button(e2b.find("Button1")).caption == "Hello"
     e2b.save()
-    check readFile(root / "app" / "unit2.nfm") == nfm
+    check readFile(root / "app" / "unit2.nif") == nfm
     check proj.compiles()
     check proj.smoke().exitCode == 0
 
   test "a change to the ancestor reaches the descendant (no stale copy)":
-    let nfm1 = root / "app" / "unit1.nfm"
-    writeFile(nfm1, readFile(nfm1).replace("caption = 'Form1'", "caption = 'Ancestor says hi'")
-                                  .replace("caption = 'Button1'", "caption = 'Pushed'"))
+    let nfm1 = root / "app" / "unit1.nif"
+    writeFile(nfm1, readFile(nfm1).replace("(caption \"Form1\")", "(caption \"Ancestor says hi\")")
+                                  .replace("(caption \"Button1\")", "(caption \"Pushed\")"))
     let e2 = newUnitEditor(proj, "unit2", host)
     check e2.loadError == ""
     check Button(e2.find("Button1")).caption == "Hello"    # the descendant's own change stays
-    let nfm2 = readFile(root / "app" / "unit2.nfm")
+    let nfm2 = readFile(root / "app" / "unit2.nif")
     check "Ancestor says hi" notin nfm2                    # nothing was copied
     check proj.compiles()
     check proj.smoke().exitCode == 0
     # and a form that overrides nothing takes the new button caption
-    let u3 = proj.newInheritedFormUnit("unit1", format = "nfm")
+    let u3 = proj.newInheritedFormUnit("unit1")
     let e3 = newUnitEditor(proj, u3.name, host)
     check Button(e3.find("Button1")).caption == "Pushed"
 
@@ -152,16 +162,16 @@ suite "inherited forms in the IDE":
     check lab.name == "Title"
 
   test "descendant of a descendant; renaming the ancestor updates the files":
-    let u = proj.newInheritedFormUnit("unit2", "leaf", format = "nfm")
+    let u = proj.newInheritedFormUnit("unit2", "leaf")
     check u.ancestor == "unit2"
-    check readFile(root / "app" / "leaf.nfm").contains("ancestor = 'unit2.nfm'")
+    check readFile(root / "app" / "leaf.nif").contains("(ancestor \"unit2.nif\")")
     check proj.descendantsOf("unit1").len == 3
     let eL = newUnitEditor(proj, "leaf", host)
     check eL.loadError == ""
     check eL.find("Label1") != nil and eL.find("Label1").inherited
     check proj.compiles()
     proj.renameUnit("unit2", "second")
-    check readFile(root / "app" / "leaf.nfm").contains("ancestor = 'second.nfm'")
+    check readFile(root / "app" / "leaf.nif").contains("(ancestor \"second.nif\")")
     check proj.units.filterIt(it.name == "leaf")[0].ancestor == "second"
     check proj.compiles()
     check proj.smoke().exitCode == 0
@@ -180,8 +190,8 @@ suite "handlers of inherited components":
     host.ev(ekMouseUp, at, 2)
     check "proc Button1Click(self: Form2" in e.code.text
     e.save()
-    check "  inherited Button1: Button\n" in readFile(root / "app" / "second.nfm")
-    check "onClick = Button1Click" in readFile(root / "app" / "second.nfm")
+    check "  (inherited :Button1 Button\n" in readFile(root / "app" / "second.nif")
+    check "(onClick Button1Click)" in readFile(root / "app" / "second.nif")
     check proj.compiles()
     check proj.smoke().exitCode == 0
 
@@ -195,7 +205,7 @@ proc dblClick(e: UnitEditor, c: Control) =
 
 suite "same handler name in ancestor and descendant":
   test "the descendant's Button1Click runs, and can call the ancestor's":
-    let p = newApplicationProject(root / "ovr", "ovr", format = "nfm")
+    let p = newApplicationProject(root / "ovr", "ovr")
     let e1 = newUnitEditor(p, "unit1", host)
     e1.beginCreate "Button"
     host.click(pointF(e1.designedForm.formOrigin.x + 40, e1.designedForm.formOrigin.y + 40))
@@ -205,7 +215,7 @@ suite "same handler name in ancestor and descendant":
       "var trace*: seq[string]\n\nproc Button1Click*(self: Form1, sender: Control) =\n  trace.add \"F1\"")
     e1.code.saveToFile(root / "ovr" / "unit1.nim")
     e1.save()
-    let u2 = p.newInheritedFormUnit("unit1", format = "nfm")
+    let u2 = p.newInheritedFormUnit("unit1")
     p.save()
     let e2 = newUnitEditor(p, u2.name, host)
     e2.dblClick(e2.find("Button1"))               # the same name, in the descendant
@@ -215,7 +225,7 @@ suite "same handler name in ancestor and descendant":
     e2.code.text = code2.replace("  discard\n", "  trace.add \"F2\"\n  Button1Click(Form1(self), sender)\n")
     e2.code.saveToFile(root / "ovr" / "unit2.nim")
     e2.save()
-    check "inherited Button1" notin readFile(root / "ovr" / "unit2.nfm")   # nothing to write
+    check "(inherited :Button1" notin readFile(root / "ovr" / "unit2.nif")   # nothing to write
     var main = readFile(root / "ovr" / "ovr.nim")
     main = main.replace("  when appTitle.len > 0:", "  if \"--click\" in commandLineParams():\n" &
                         "    form2.Button1.onClick(form2.Button1)\n    mainForm.Button1.onClick(mainForm.Button1)\n" &
@@ -229,12 +239,12 @@ suite "same handler name in ancestor and descendant":
 
 suite "empty handlers on save and descendants":
   test "an empty handler of the ancestor stays while a descendant uses it":
-    let p = newApplicationProject(root / "emp", "emp", format = "nfm")
+    let p = newApplicationProject(root / "emp", "emp")
     let e1 = newUnitEditor(p, "unit1", host)
     e1.beginCreate "Button"
     host.click(pointF(e1.designedForm.formOrigin.x + 40, e1.designedForm.formOrigin.y + 40))
     e1.save()
-    let u2 = p.newInheritedFormUnit("unit1", format = "nfm")
+    let u2 = p.newInheritedFormUnit("unit1")
     p.save()
     let e2 = newUnitEditor(p, u2.name, host)
     let last = e2.code.lineCount - 1
@@ -248,12 +258,11 @@ suite "empty handlers on save and descendants":
     check "proc Button1Click(self: Form1" in e3.code.text
     e3.save()
     check "proc Button1Click" in readFile(root / "emp" / "unit1.nim")
-    check "onClick = Button1Click" in readFile(root / "emp" / "unit1.nfm")
+    check "(onClick Button1Click)" in readFile(root / "emp" / "unit1.nif")
 
 suite "File > New Inherited Form":
   test "the command lists the forms, creates the unit and opens it":
     let ide = newIdeForm(settingsFile = root / "settings.json")
-    ide.settings.newFormFormat = "nfm"
     ide.showWindow(1360, 860)
     var errors: seq[string]
     ide.showError = proc(text: string) = errors.add text
@@ -279,7 +288,6 @@ suite "File > New Inherited Form":
 
   test "an ancestor cannot be removed from the project; its editor stays open":
     let ide = newIdeForm(settingsFile = root / "settings3.json")
-    ide.settings.newFormFormat = "nfm"
     ide.showWindow(1360, 860)
     var errors: seq[string]
     ide.showError = proc(text: string) = errors.add text
@@ -299,10 +307,10 @@ suite "Revert to Inherited":
   var anc, des: UnitEditor
   var button: Control
 
-  proc nfmOf(unit: string): string = readFile(root / "rev" / unit & ".nfm")
+  proc nfmOf(unit: string): string = readFile(root / "rev" / unit & ".nif")
 
   test "setup: an ancestor with a button and a label, a descendant that changes them":
-    rp = newApplicationProject(root / "rev", "rev", format = "nfm")
+    rp = newApplicationProject(root / "rev", "rev")
     anc = newUnitEditor(rp, "unit1", host)
     anc.beginCreate "Button"
     host.click(pointF(anc.designedForm.formOrigin.x + 40, anc.designedForm.formOrigin.y + 40))
@@ -312,7 +320,7 @@ suite "Revert to Inherited":
     anc.selectComponent(anc.find("Button1"))
     insp.setValue("caption", pvString("Anc"))
     anc.save()
-    let u = rp.newInheritedFormUnit("unit1", format = "nfm")
+    let u = rp.newInheritedFormUnit("unit1")
     rp.save()
     des = newUnitEditor(rp, u.name, host)
     des.bindInspector(insp)
@@ -326,8 +334,8 @@ suite "Revert to Inherited":
     insp.setValue("caption", pvString("Changed label"))
     des.save()
     let nfm = nfmOf("unit2")
-    check "caption = 'Mine'" in nfm and "left = 150" in nfm and "width = 222" in nfm
-    check "caption = 'Changed label'" in nfm
+    check "(caption \"Mine\")" in nfm and "(left 150)" in nfm and "(width 222)" in nfm
+    check "(caption \"Changed label\")" in nfm
 
   test "a changed property can be reverted; an unchanged or own one cannot":
     let c = Component(button)
@@ -358,18 +366,18 @@ suite "Revert to Inherited":
     des.bindInspector(insp)
     des.selectComponent(Component(button))
 
-  test "the reverted property leaves the .nfm of the descendant, the others stay":
+  test "the reverted property leaves the form file of the descendant, the others stay":
     des.save()
     let nfm = nfmOf("unit2")
-    check "caption = 'Mine'" notin nfm
-    check "left = 150" in nfm and "width = 222" in nfm
+    check "(caption \"Mine\")" notin nfm
+    check "(left 150)" in nfm and "(width 222)" in nfm
 
   test "another property reverts on its own":
     check des.revertProperty(Component(button), "width")
     check button.width != 222
     des.save()
     let nfm = nfmOf("unit2")
-    check "width = 222" notin nfm and "left = 150" in nfm
+    check "(width 222)" notin nfm and "(left 150)" in nfm
 
   test "a whole component: every changed property, and its block disappears":
     check des.canRevertComponent(Component(button))
@@ -378,8 +386,8 @@ suite "Revert to Inherited":
     check not des.canRevertComponent(Component(button))
     check des.revertComponent(Component(button)) == 0
     des.save()
-    check "inherited Button1" notin nfmOf("unit2")
-    check "inherited Label1" in nfmOf("unit2")         # the label was not touched
+    check "(inherited :Button1" notin nfmOf("unit2")
+    check "(inherited :Label1" in nfmOf("unit2")         # the label was not touched
 
   test "the form itself reverts too; an own component does not":
     let form = des.componentTree[0][0]
@@ -397,14 +405,13 @@ suite "Revert to Inherited":
 
   test "the saved descendant still builds":
     des.save()
-    check "caption = 'Descendant title'" notin nfmOf("unit2")
+    check "(caption \"Descendant title\")" notin nfmOf("unit2")
     check rp.compiles()
     check rp.smoke().exitCode == 0
 
 suite "Revert to Inherited in the IDE":
   test "the Edit menu actions and the Object Inspector menu follow the selection":
     let ide = newIdeForm(settingsFile = root / "settings-rev.json")
-    ide.settings.newFormFormat = "nfm"
     ide.showWindow(1360, 860)
     var errors: seq[string]
     ide.showError = proc(text: string) = errors.add text
@@ -448,7 +455,6 @@ suite "Revert to Inherited in the IDE":
 
 suite "an ancestor that is saved while its descendants are open":
   let ide = newIdeForm(settingsFile = root / "settings-live.json")
-  ide.settings.newFormFormat = "nfm"
   ide.showWindow(1360, 860)
   var errors: seq[string]
   ide.showError = proc(text: string) = errors.add text
@@ -463,7 +469,7 @@ suite "an ancestor that is saved while its descendants are open":
     ed.selectComponent(ed.comp(name))
     check ide.inspector.setValue(prop, v)
 
-  proc nfm(unit: string): string = readFile(root / "live" / unit & ".nfm")
+  proc nfm(unit: string): string = readFile(root / "live" / unit & ".nif")
 
   test "setup: an ancestor with a button and a label, and its open descendant":
     check ide.newApplication(root / "live", "live")
@@ -503,9 +509,10 @@ suite "an ancestor that is saved while its descendants are open":
     discard ide.openUnit("unit2")
     ide.saveActive()
     let n2 = nfm("unit2")
-    check "left = 222" in n2
-    check "caption" notin n2.split("inherited Button1")[^1].split("end")[0]
-    check "width = 150" notin n2 and "Three" notin n2
+    check "(left 222)" in n2
+    let bat = n2.find("(inherited :Button1")
+    check bat >= 0 and "caption" notin n2[bat ..< sexpEnd(n2, bat)]
+    check "(width 150)" notin n2 and "Three" notin n2
     check not d.modified
 
   test "both open and modified: Save All writes each as differences and refreshes":
@@ -513,7 +520,7 @@ suite "an ancestor that is saved while its descendants are open":
     d.setOn("Button1", "left", pvFloat(230))
     ide.saveAll()
     check "Four" in nfm("unit1")
-    check "left = 230" in nfm("unit2") and "Four" notin nfm("unit2")
+    check "(left 230)" in nfm("unit2") and "Four" notin nfm("unit2")
     check Button(d.comp("Button1")).caption == "Four" and Control(d.comp("Button1")).left == 230
     check not a.modified and not d.modified
 
@@ -525,7 +532,7 @@ suite "an ancestor that is saved while its descendants are open":
     ide.onCloseQuery(ide, can)
     check can
     check "Five" in nfm("unit1")
-    check "left = 240" in nfm("unit2") and "Five" notin nfm("unit2")
+    check "(left 240)" in nfm("unit2") and "Five" notin nfm("unit2")
     check not a.modified and not d.modified
     check Button(d.comp("Button1")).caption == "Five"
 
@@ -533,12 +540,12 @@ suite "an ancestor that is saved while its descendants are open":
     d.setOn("Label1", "caption", pvString("Mine"))
     check d.designModified
     let pending = d.pendingDesign
-    check "inherited Label1" in pending
+    check "(inherited :Label1" in pending
     var text = nfm("unit1")
-    let at = text.find("object Label1: Label")
+    let at = text.find("(object :Label1 Label")
     check at >= 0
-    let stop = text.find("  end\n", at) + "  end\n".len
-    writeFile(root / "live" / "unit1.nfm", text[0 ..< at] & text[stop .. ^1])
+    let stop = sexpEnd(text, at)
+    writeFile(root / "live" / "unit1.nif", text[0 ..< at] & text[stop .. ^1])
     var said: seq[string]
     let hooked = d.onMessage
     d.onMessage = proc(e: UnitEditor, msg: string) =
@@ -592,29 +599,29 @@ suite "an ancestor that is saved while its descendants are open":
   test "a rebase that cannot build the form keeps the unsaved changes":
     d.setOn("Button1", "left", pvFloat(260))
     let pending = d.pendingDesign
-    check "left = 260" in pending
+    check "(left 260)" in pending
     let good = nfm("unit1")
-    writeFile(root / "live" / "unit1.nfm", "object Form1: Form\n  object\n")
+    writeFile(root / "live" / "unit1.nif", "(.nif27)\n(form :Form1 Form\n  (object")
     check not d.rebaseOnAncestor(pending)
     check not d.hasDesigner and d.loadError.len > 0
     check d.designModified and d.modified                  # still asks to be saved
     check d.pendingDesign == pending                       # a retry gets them back
     # the ancestor is fixed: the retry builds the form with the changes
-    writeFile(root / "live" / "unit1.nfm", good)
+    writeFile(root / "live" / "unit1.nif", good)
     check d.rebaseOnAncestor(d.pendingDesign)
     check d.hasDesigner and d.loadError == ""
     check Control(d.comp("Button1")).left == 260
     check d.designModified
     # broken again: Save writes the kept changes and the form is clean
     let pending2 = d.pendingDesign
-    writeFile(root / "live" / "unit1.nfm", "object Form1: Form\n  object\n")
+    writeFile(root / "live" / "unit1.nif", "(.nif27)\n(form :Form1 Form\n  (object")
     check not d.rebaseOnAncestor(pending2)
     check d.designModified
     d.save()
-    check "left = 260" in nfm("unit2")
+    check "(left 260)" in nfm("unit2")
     check not d.designModified and not d.modified
     check d.pendingDesign == ""
-    writeFile(root / "live" / "unit1.nfm", good)
+    writeFile(root / "live" / "unit1.nif", good)
     d.reloadFromDisk()
     check d.hasDesigner and Control(d.comp("Button1")).left == 260
     check not d.designModified           # (the imports may follow the fixed ancestor)
@@ -625,7 +632,6 @@ suite "an ancestor that is saved while its descendants are open":
 
 suite "empty handlers and an open, unsaved descendant":
   let ide = newIdeForm(settingsFile = root / "settings-emp2.json")
-  ide.settings.newFormFormat = "nfm"
   ide.showWindow(1360, 860)
   var errors: seq[string]
   ide.showError = proc(text: string) = errors.add text
@@ -652,19 +658,18 @@ suite "empty handlers and an open, unsaved descendant":
     check b2 != nil
     setProp(Obj(b2), "onClick", pvEvent("Button1Click"))
     check d.designModified
-    check not ("Button1Click" in readFile(root / "emp2" / d.unitName & ".nfm"))
+    check not ("Button1Click" in readFile(root / "emp2" / d.unitName & ".nif"))
     # saving the ancestor keeps the stub and its binding
     check ide.trySave(a)
     check "proc Button1Click" in a.code.text
     check "proc Button1Click" in readFile(root / "emp2" / "unit1.nim")
-    check "onClick = Button1Click" in readFile(root / "emp2" / "unit1.nfm")
-    check "onClick = Button1Click" in d.designNfmText   # the descendant kept its unsaved binding
+    check "(onClick Button1Click)" in readFile(root / "emp2" / "unit1.nif")
+    check "(onClick Button1Click)" in d.designNfmText   # the descendant kept its unsaved binding
     check d.designModified
     check errors.len == 0
 
-suite "a form whose .nfm cannot be loaded, in the IDE":
+suite "a form whose file cannot be loaded, in the IDE":
   let ide = newIdeForm(settingsFile = root / "settings-brk.json")
-  ide.settings.newFormFormat = "nfm"
   ide.showWindow(1360, 860)
   var errors: seq[string]
   ide.showError = proc(text: string) = errors.add text
@@ -675,7 +680,7 @@ suite "a form whose .nfm cannot be loaded, in the IDE":
     check ide.newForm() != nil
     check ide.saveAll()
     check ide.closeAllEditors()
-    writeFile(root / "brk" / "unit1.nfm", "object Form1: Form\n  object\n")
+    writeFile(root / "brk" / "unit1.nif", "(.nif27)\n(form :Form1 Form\n  (object")
     let ed = ide.openUnit("unit1")
     check ed != nil and ed.isForm and not ed.hasDesigner
     ide.sync()
@@ -726,14 +731,14 @@ suite "a form whose .nfm cannot be loaded, in the IDE":
 
 suite "an open descendant after its ancestor was renamed":
   test "the editor follows the project's unit (the hint names the ancestor's form)":
-    let p = newApplicationProject(root / "rn", "rn", format = "nfm")
+    let p = newApplicationProject(root / "rn", "rn")
     let e1 = newUnitEditor(p, "unit1", host)
     e1.beginCreate "Button"
     host.click(pointF(e1.designedForm.formOrigin.x + 40, e1.designedForm.formOrigin.y + 40))
     e1.dblClick(e1.find("Button1"))                  # the ancestor has a Button1Click
     discard e1.code.insertAt((e1.code.caretLine, 2), "# mine\n  ")   # (a bare stub is removed on save)
     e1.save()
-    discard p.newInheritedFormUnit("unit1", format = "nfm")
+    discard p.newInheritedFormUnit("unit1")
     p.save()
     let e2 = newUnitEditor(p, "unit2", host)
     p.renameUnit("unit1", "base")

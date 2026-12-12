@@ -70,11 +70,17 @@ proc askTrashDefault*(unitName: string, files: seq[string]): bool =
             target & "?" & list
   messageDlg(msg, mtWarning, {mbYes, mbCancel}, mbCancel, "Move Unit to " & target) == mrYes
 
-proc askConvertFormsDefault*(forms: seq[string], target: string): bool =
+proc askConvertFormsDefault*(forms: seq[string], target: string, atOpen = false): bool =
+  ## `atOpen`: asked when a project that still has `.nfm` forms is opened.
   let list = if forms.len > 0: "\n\n" & forms.join("\n") else: ""
-  let msg = "Convert " & $forms.len & " form file(s) to NIF?" & list &
-            "\n\nThis saves all modified units, writes a .nif next to each .nfm, updates the loadForm" &
-            " lines and other references, and moves the .nfm files to the " & target & "."
+  let msg =
+    if atOpen:
+      "This project uses .nfm form files, which are no longer supported. Convert them to NIF now? " &
+        "(the .nfm files go to the " & target & ")" & list
+    else:
+      "Convert " & $forms.len & " form file(s) to NIF?" & list &
+        "\n\nThis saves all modified units, writes a .nif next to each .nfm, updates the loadForm" &
+        " lines and other references, and moves the .nfm files to the " & target & "."
   messageDlg(msg, mtConfirmation, {mbYes, mbCancel}, mbCancel, "Convert Forms to NIF") == mrYes
 
 proc showErrorDefault*(text: string) = messageDlg(text, mtError)
@@ -218,13 +224,11 @@ type
     nimPath*: Edit
     styleCheck*, checkOnSave*, formatOnSave*: CheckBox
     formatter*: ComboBox
-    newFormFormat*: ComboBox
     resetDefaults*: Button
     loading: bool               ## controls are being filled by code (no events)
 
 const
   FormatterChoices = ["nimpretty", "nph", "none"]
-  FormFormatChoices = ["nif", "nfm"]
 
 proc selectedToken*(d: OptionsDialog): TokenKind =
   let i = clamp(d.tokens.itemIndex, 0, EditableTokenKinds.high)
@@ -291,7 +295,6 @@ proc load*(d: OptionsDialog, o: EditorOptions) =
   d.checkOnSave.checked = o.checkOnSave
   d.formatter.itemIndex = max(FormatterChoices.find(normalizeFormatter(o.formatter)), 0)
   d.formatOnSave.checked = o.formatOnSave
-  d.newFormFormat.itemIndex = max(FormFormatChoices.find(normalizeFormFormat(o.newFormFormat)), 0)
   d.loading = false
   d.refreshPreview()
 
@@ -324,7 +327,6 @@ proc collect*(d: OptionsDialog): EditorOptions =
   let fi = clamp(d.formatter.itemIndex, 0, FormatterChoices.high)
   result.formatter = FormatterChoices[fi]
   result.formatOnSave = d.formatOnSave.checked
-  result.newFormFormat = FormFormatChoices[clamp(d.newFormFormat.itemIndex, 0, FormFormatChoices.high)]
 
 proc spin(parent: Container, value, lo, hi: int, left, top: float32, width = 96'f32): SpinEdit =
   result = newSpinEdit(parent, value, left, top, width, 24)
@@ -424,13 +426,6 @@ proc newOptionsDialog*(o: EditorOptions): OptionsDialog =
   let fmtNote = newLabel(tc, "Edit > Format Unit (Shift+Alt+F) formats the current unit at any time.",
                          16, 224, 560)
   fmtNote.muted = true
-
-  newLabel(tc, "Form file format for new forms:", 16, 270, 210)
-  d.newFormFormat = newComboBox(tc, csDropDownList, 230, 266, 250)
-  for n in ["NIF (.nif)", "Delphi-style (.nfm)"]: d.newFormFormat.items.add n
-  let ffNote = newLabel(tc, "Existing forms keep their format; Project > Convert Forms to NIF converts a project.",
-                        16, 298, 580)
-  ffNote.muted = true
 
   # ----------------------------------------------------------- buttons
   d.resetDefaults = newButton(f, "Reset &Defaults", 12, 432, 130, 32)

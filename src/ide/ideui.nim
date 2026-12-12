@@ -35,8 +35,7 @@ proc currentEditorOptions*(ide: IdeForm): EditorOptions =
                 autoCompleteMinChars: s.autoCompleteMinChars,
                 lspEnabled: s.lspEnabled, lspPath: s.lspPath, lspTimeoutMs: s.lspTimeoutMs,
                 nimPath: s.nimPath, styleCheck: s.styleCheck, checkOnSave: s.checkOnSave,
-                formatter: s.formatter, formatOnSave: s.formatOnSave,
-                newFormFormat: s.newFormFormat)
+                formatter: s.formatter, formatOnSave: s.formatOnSave)
 
 proc editorOptions*(ide: IdeForm): bool {.discardable.} =
   ## Tools > Options: the dialog gives the new values, which are kept in the
@@ -71,7 +70,6 @@ proc editorOptions*(ide: IdeForm): bool {.discardable.} =
   s.checkOnSave = o.checkOnSave
   s.formatter = normalizeFormatter(o.formatter)
   s.formatOnSave = o.formatOnSave
-  s.newFormFormat = normalizeFormFormat(o.newFormFormat)
   ide.settings = s
   ide.applyEditorFont()
   ide.saveSettings()

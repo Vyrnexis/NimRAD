@@ -38,7 +38,7 @@ type Rig = object
   insp: ObjectInspector
 
 proc rig(name: string): Rig =
-  result.proj = newApplicationProject(root / name, name, format = "nfm")
+  result.proj = newApplicationProject(root / name, name)
   result.host = newHost()
   result.ed = newUnitEditor(result.proj, "unit1", result.host)
   result.insp = newObjectInspector(result.host)
@@ -74,7 +74,7 @@ suite "pictures in the designer":
     check r.insp.isBold("picture")
     check r.ed.modified
     r.ed.save()
-    check readFile(r.proj.dir / "unit1.nfm").contains("picture = 'images/red.png'")
+    check readFile(r.proj.dir / "unit1.nif").contains("(picture \"images/red.png\")")
     # reopening the files shows it again
     r.ed.reloadFromDisk()
     let again = ImageControl(r.ed.find("Image1"))
@@ -105,7 +105,7 @@ suite "pictures in the designer":
     r.insp.beginEdit("picture")
     check ImageControl(r.ed.find("Image1")).picture == nil
     r.ed.save()
-    check not readFile(r.proj.dir / "unit1.nfm").contains("picture")
+    check not readFile(r.proj.dir / "unit1.nif").contains("picture")
 
   test "a missing picture file is reported, the path survives a save":
     let r = rig("pic4")
@@ -123,7 +123,7 @@ suite "pictures in the designer":
     r.ed.designer.select(Control(r.ed.find("Image1")))
     check r.insp.setValue("stretch", pvBool(true))
     r.ed.save()
-    check readFile(r.proj.dir / "unit1.nfm").contains("picture = 'images/red.png'")
+    check readFile(r.proj.dir / "unit1.nif").contains("(picture \"images/red.png\")")
 
   test "the built program has the picture without the files":
     let r = rig("pic5")
@@ -168,10 +168,10 @@ suite "image lists in the designer":
     check il.count == 2
     check il.image(1).source == "images/blue.png"
     r.ed.save()
-    let nfm = readFile(r.proj.dir / "unit1.nfm")
-    check nfm.contains("object ImageList1: ImageList")
-    check nfm.contains("'images/red.png'")
-    check nfm.contains("images = ImageList1")
+    let nfm = readFile(r.proj.dir / "unit1.nif")
+    check nfm.contains("(object :ImageList1 ImageList")
+    check nfm.contains("\"images/red.png\"")
+    check nfm.contains("(images ImageList1)")
     let res = r.proj.compileProjectSync()
     if not res.ok: echo res.lines.join("\n")
     check res.ok
@@ -189,7 +189,7 @@ suite "lists and collections in the designer":
     r.insp.beginEdit("items")
     check ListBox(r.ed.find("ListBox1")).items.len == 3
     r.ed.save()
-    check readFile(r.proj.dir / "unit1.nfm").contains("'beta'")
+    check readFile(r.proj.dir / "unit1.nif").contains("\"beta\"")
     check r.proj.compiles()
 
   test "StatusBar panels, PageControl pages, menu items from the collection editor":
@@ -225,10 +225,10 @@ suite "lists and collections in the designer":
     check MainMenu(r.ed.find("MainMenu1")).items.count == 1
     check r.ed.find("MenuItem1") != nil
     r.ed.save()
-    let nfm = readFile(r.proj.dir / "unit1.nfm")
-    check nfm.contains("object: StatusPanel") and nfm.contains("text = 'Ready'")
-    check nfm.contains("object TabSheet2: TabSheet")
-    check nfm.contains("object MenuItem1: MenuItem") and nfm.contains("caption = 'File'")
+    let nfm = readFile(r.proj.dir / "unit1.nif")
+    check nfm.contains("(object . StatusPanel") and nfm.contains("(text \"Ready\")")
+    check nfm.contains("(object :TabSheet2 TabSheet")
+    check nfm.contains("(object :MenuItem1 MenuItem") and nfm.contains("(caption \"File\")")
     check r.proj.compiles()
     r.ed.reloadFromDisk()
     check PageControl(r.ed.find("PageControl1")).sheets.len == 2
@@ -274,11 +274,11 @@ suite "lists and collections in the designer":
     check r.insp.commitEdit()
     check b.popupMenu == PopupMenu(r.ed.find("PopupMenu1"))
     r.ed.save()
-    check readFile(r.proj.dir / "unit1.nfm").contains("popupMenu = PopupMenu1")
+    check readFile(r.proj.dir / "unit1.nif").contains("(popupMenu PopupMenu1)")
     check r.proj.compiles()
 
 suite "colours in the designer":
-  test "color and font.color set in the inspector are saved to the .nfm and compile":
+  test "color and font.color set in the inspector are saved to the form file and compile":
     let r = rig("fc1")
     r.drop "Panel"
     r.drop "Label", 60, 200
@@ -296,10 +296,10 @@ suite "colours in the designer":
     check r.insp.indexOfProp("textColor") < 0
     check r.ed.modified
     r.ed.save()
-    let nfm = readFile(r.proj.dir / "unit1.nfm")
-    check nfm.contains("color = #336699")
-    check nfm.contains("font.color = #aa0000")
-    check nfm.count("font.color") == 1          # nothing else gets a font colour
+    let nfm = readFile(r.proj.dir / "unit1.nif")
+    check nfm.contains("(color (rgb 0x336699))")
+    check nfm.contains("(font (color (rgb 0xaa0000)))")
+    check nfm.count("(font ") == 1          # nothing else gets a font colour
     check not nfm.contains("textColor")
     check r.proj.compiles()
     # reopening the files shows both again

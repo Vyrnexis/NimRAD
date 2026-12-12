@@ -236,12 +236,10 @@ suite "options":
       o.checkOnSave = true
       o.formatter = "NPH"
       o.formatOnSave = true
-      o.newFormFormat = "NFM"
       true
     check ide.editorOptions()
     # the dialog starts with what the settings have
     check seen.colorScheme == "default" and seen.formatter == "nimpretty"
-    check seen.newFormFormat == "nif"
     check seen.showIndentGuides and not seen.showWhitespace and seen.lspEnabled
     check seen.nimPath == "nim" and seen.fontSize == DefaultFontSize
     let s = ide.settings
@@ -251,7 +249,6 @@ suite "options":
     check s.autoCompleteDelayMs == MaxAutoCompleteDelayMs and s.lspTimeoutMs == MinLspTimeoutMs
     check s.nimPath == "nim"
     check s.styleCheck and s.checkOnSave and s.formatter == "nph" and s.formatOnSave
-    check s.newFormFormat == "nfm"
     # applied to the open editor at once
     check ed.code.showWhitespace and not ed.code.folding and not ed.code.ensureTrailingNewline
     check ed.code.hasCustomSyntaxStyles and not ed.code.parentColor
@@ -275,7 +272,6 @@ suite "options":
     let now = ide.settings
     check now.colorScheme == fresh.colorScheme and now.tokenOverrides.len == 0
     check now.formatter == fresh.formatter and not now.styleCheck and not now.formatOnSave
-    check now.newFormFormat == "nif"
     check now.editorShowIndentGuides and not now.editorShowWhitespace and now.lspEnabled
     check not ed.code.hasCustomSyntaxStyles and ed.code.parentColor
 
@@ -298,10 +294,6 @@ suite "options":
     check d.tokens.items.count == EditableTokenKinds.len
     check d.preview.readOnly and d.preview.highlighter != nil
     check d.selectedScheme == "one-dark"
-    check d.collect().newFormFormat == "nif"
-    d.newFormFormat.itemIndex = 1
-    check d.collect().newFormFormat == "nfm"
-    d.newFormFormat.itemIndex = 0
     check d.preview.color == findScheme("one-dark").background
     # another scheme: the preview follows at once
     d.scheme.itemIndex = builtinSchemes().len - 1

@@ -13,7 +13,6 @@ createDir root
 
 Application.init()
 let ide = newIdeForm(settingsFile = root / "settings.json", diskCheckDelay = 0.0)
-ide.settings.newFormFormat = "nfm"
 ide.showWindow(1200, 800)
 
 var errors: seq[string]
@@ -59,7 +58,7 @@ suite "form designer context menu":
         check not it.isSeparator
         check it.action == ide.acts[e[1]]
 
-  test "attached to open form designedForm and survives .nfm reload":
+  test "attached to open form designedForm and survives a form file reload":
     check ide.newApplication(root / "Proj", "Proj")
     let ed = ide.openUnit("unit1")
     check ed != nil and ed.isForm and ed.hasDesigner
@@ -68,14 +67,14 @@ suite "form designer context menu":
     let oldBody = ed.designedForm
     let oldGen = ed.designGen
 
-    # Modify .nfm on disk and reload
+    # Modify the form file on disk and reload
     let nfmPath = ide.project.nfmPathOf(ide.project.units[ide.project.findUnit("unit1")])
     let nfm = readFile(nfmPath)
-    let at = nfm.rfind("end")
+    let at = nfm.rfind(")")
     check at > 0
     writeFile(nfmPath, nfm[0 ..< at] &
-              "  object Button1: Button\n    left = 24\n    top = 24\n    width = 96\n    height = 32\n    caption = 'One'\n  end\n" &
-              "  object Button2: Button\n    left = 180\n    top = 24\n    width = 96\n    height = 32\n    caption = 'Two'\n  end\n" &
+              "\n  (object :Button1 Button (left 24) (top 24) (width 96) (height 32) (caption \"One\"))" &
+              "\n  (object :Button2 Button (left 180) (top 24) (width 96) (height 32) (caption \"Two\"))" &
               nfm[at .. ^1])
     check ed.reloadFromDisk(nim = false, nfm = true)
     check ed.designGen > oldGen

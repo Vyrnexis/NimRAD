@@ -48,10 +48,12 @@ suite "clip entries":
     check clipRowLabel(9, "x") == "- x"
 
   test "designer clips":
-    let clip = "object nvclipboard: Panel\n  object Button1: Button\n  end\n  object Edit1: Edit\n  end\nend\n"
+    let clip = "(.nif27)\n(form :nvclipboard Panel\n  (object :Button1 Button)\n  (object :Edit1 Edit))\n"
     check clipLabel(clip) == "[2 controls] Button1, Edit1"
-    let one = "object nvclipboard: Panel\n  object Panel1: Panel\n    object Button1: Button\n    end\n  end\nend\n"
+    let one = "(.nif27)\n(form :nvclipboard Panel\n  (object :Panel1 Panel\n    (object :Button1 Button)))\n"
     check clipLabel(one) == "[1 control] Panel1"
+    # the retired .nfm text of a clip is plain text now
+    check clipLabel("object nvclipboard: Panel\n  object Button1: Button\n  end\nend\n").startsWith("object nvclipboard")
 
 suite "clip panel":
   let host = newForm(nil, 500, 400)
@@ -131,7 +133,7 @@ suite "clip preview":
     check cp.preview.text == ""
 
   test "designer clips preview without a highlighter":
-    cp.add "object nvclipboard: Panel\n  object Button1: Button\n  end\nend\n"
+    cp.add "(.nif27)\n(form :nvclipboard Panel\n  (object :Button1 Button))\n"
     cp.list.itemIndex = 0
     check cp.preview.highlighter == nil
     cp.add "var x = 1"

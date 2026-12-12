@@ -1,7 +1,7 @@
 ## Search > Find in Files: the search itself, without any UI.
 ##
 ## `projectFiles` lists what is searched (the units of the project, or every
-## `.nim`, `.nfm` and `.nif` under the project folder), `findInFiles` reads them one
+## `.nim` and `.nif` under the project folder), `findInFiles` reads them one
 ## after the other on the calling thread and returns the lines that match, at
 ## most `MaxHits` of them. The matching is nimvcl's `Searcher` (plain text,
 ## case, whole word, regular expression with nimvcl's own engine), run over a

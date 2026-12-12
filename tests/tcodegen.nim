@@ -4,7 +4,7 @@ import ide/codegen
 
 const unit = """import nimvcl, nimvcl/dsl/nfm
 
-loadForm Form1, "unit1.nfm"
+loadForm Form1, "unit1.nif"
 
 proc okButtonClick(self: Form1, sender: Control) =
   self.label1.caption = "self.label1 # not a comment"
@@ -43,7 +43,7 @@ suite "ensureHandler":
     check unit.splitLines[r.line].startsWith("  self.label1")
 
   test "after loadForm when there is no handler":
-    let src = "import nimvcl\n\nloadForm Form1, \"unit1.nfm\"\n\nproc helper() = discard\n"
+    let src = "import nimvcl\n\nloadForm Form1, \"unit1.nif\"\n\nproc helper() = discard\n"
     let r = ensureHandler(src, "Form1", "aClick", "sender: Control")
     let lines = r.text.splitLines
     check lines[2].startsWith("loadForm")
@@ -174,11 +174,11 @@ suite "imports":
     check ren("import other/[b]\nimport unit1\n") == "import other/[b]\nimport u\n"
 
   test "renameLoadFormPath":
-    check renameLoadFormPath("loadForm Form1, \"unit1.nfm\"\n", "unit1.nfm", "main.nfm") ==
-      "loadForm Form1, \"main.nfm\"\n"
+    check renameLoadFormPath("loadForm Form1, \"unit1.nif\"\n", "unit1.nif", "main.nif") ==
+      "loadForm Form1, \"main.nif\"\n"
 
 suite "procs the way the lexer sees them":
-  const tricky = "loadForm Form1, \"unit1.nfm\"\n\n" &
+  const tricky = "loadForm Form1, \"unit1.nif\"\n\n" &
     "proc emptyOne(self: Form1, sender: Control) =\n" &
     "  discard\n" &
     "# a comment at column 0 inside the body\n" &

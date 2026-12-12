@@ -285,7 +285,7 @@ proc isEmptyBody(s: Src, p: ProcInfo): bool =
 
 proc emptyHandlers*(src, formType: string): seq[string] =
   ## Handlers whose body is only `discard`. The caller must also clear the
-  ## event in the .nfm before `removeEmptyHandler`, or the form no longer compiles.
+  ## event in the form file before `removeEmptyHandler`, or the form no longer compiles.
   let s = split(src)
   for p in parseProcsCached(src, s):
     if sameIdent(p.firstType, formType) and isEmptyBody(s, p): result.add p.name
@@ -450,7 +450,7 @@ proc renameImport*(src, oldUnit, newUnit: string, dir = ""): string =
   s.join
 
 proc renameLoadFormPath*(src, oldNfm, newNfm: string): string =
-  ## Updates the file name in `loadForm Type, "old.nfm"`.
+  ## Updates the file name in `loadForm Type, "old.nif"`.
   var s = split(src)
   for i in 0 ..< s.lines.len:
     if s.lines[i].startsWith("loadForm"):

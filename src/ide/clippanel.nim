@@ -14,12 +14,12 @@
 
 import std/[strutils, unicode]
 import nimvcl
-import nimvcl/dsl/nfmsyntax
+import nimvcl/dsl/nifform
 
 const
   MaxClipEntries* = 30
   MaxClipLabel* = 120         ## characters of a row's text
-  ClipMark = "object nvclipboard: Panel"   ## the designer's clip (`uniteditor`)
+  ClipMark = "(.nif27)\n(form :nvclipboard Panel"   ## the designer's clip (`uniteditor`)
   PreviewMinWidth* = 420'f32  ## narrower than this, the preview is hidden
 
 type
@@ -73,7 +73,7 @@ proc designerClipNames(text: string, names: var seq[string]): bool =
   ## True when `text` is the designer's clip; `names` get the top-level control names.
   if not text.startsWith(ClipMark): return false
   try:
-    let root = parseNfm(text)
+    let root = parseNifForm(text)
     for c in root.children: names.add c.name
     return true
   except CatchableError:

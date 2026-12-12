@@ -52,7 +52,7 @@ type Rig = object
   insp: ObjectInspector
 
 proc rig(name: string): Rig =
-  result.proj = newApplicationProject(root / name, name, format = "nfm")
+  result.proj = newApplicationProject(root / name, name)
   result.host = newHost()
   result.ed = newUnitEditor(result.proj, "unit1", result.host)
   result.insp = newObjectInspector(result.host)
@@ -181,10 +181,10 @@ suite "unit editor":
     r.keepHandler()
     r.ed.save()
     check not r.ed.modified
-    let nfm = readFile(r.proj.dir / "unit1.nfm")
-    check nfm.contains("object Button1: Button")
-    check nfm.contains("onClick = Button1Click")
-    check nfm.contains("caption = 'Go'")
+    let nfm = readFile(r.proj.dir / "unit1.nif")
+    check nfm.contains("(object :Button1 Button")
+    check nfm.contains("(onClick Button1Click)")
+    check nfm.contains("(caption \"Go\")")
     check readFile(r.proj.dir / "unit1.nim").contains("proc Button1Click")
     check r.proj.compiles()
     let (o, c) = smoke(r.proj)
@@ -205,7 +205,7 @@ suite "unit editor":
     check not r.ed.code.text.contains("Button1.caption")
     check r.ed.code.text.contains("proc Button1Click")      # handlers keep their names
     r.ed.save()
-    check readFile(r.proj.dir / "unit1.nfm").contains("object okButton: Button")
+    check readFile(r.proj.dir / "unit1.nif").contains("(object :okButton Button")
     check r.proj.compiles()
     # refused: duplicate, invalid, keyword
     r.ed.beginCreate "Edit"
@@ -310,10 +310,10 @@ suite "unit editor":
     check r.ed.code.text.contains("proc Timer1Timer(self: Form1,")
     r.keepHandler()
     r.ed.save()
-    let nfm = readFile(r.proj.dir / "unit1.nfm")
-    check nfm.contains("object Timer1: Timer")
-    check nfm.contains("onTimer = Timer1Timer")
-    check nfm.contains("object ImageList1: ImageList")
+    let nfm = readFile(r.proj.dir / "unit1.nif")
+    check nfm.contains("(object :Timer1 Timer")
+    check nfm.contains("(onTimer Timer1Timer)")
+    check nfm.contains("(object :ImageList1 ImageList")
     check r.proj.compiles()
     r.ed.reloadFromDisk()
     check r.ed.designer.nonVisuals.len == 2
@@ -335,7 +335,7 @@ suite "unit editor":
     let b = r.dropButton()
     discard r.insp.setValue("caption", pvString("Saved"))
     r.ed.save()
-    let before = readFile(r.proj.dir / "unit1.nfm")
+    let before = readFile(r.proj.dir / "unit1.nif")
     # more edits that are not saved
     discard r.insp.setValue("caption", pvString("Unsaved"))
     r.ed.beginCreate "Edit"
@@ -347,9 +347,9 @@ suite "unit editor":
     check r.ed.find("Edit1") == nil
     check Button(r.ed.find("Button1")).caption == "Saved"
     check r.ed.code.text.contains("loadForm Form1")
-    check readFile(r.proj.dir / "unit1.nfm") == before
+    check readFile(r.proj.dir / "unit1.nif") == before
     r.ed.save()                       # nothing changed: files stay as they are
-    check readFile(r.proj.dir / "unit1.nfm") == before
+    check readFile(r.proj.dir / "unit1.nif") == before
 
   test "the form itself: caption and size":
     let r = rig("app6")
@@ -359,9 +359,9 @@ suite "unit editor":
     check r.insp.setValue("width", pvFloat(500))
     check r.ed.designedForm.width == 500
     r.ed.save()
-    let nfm = readFile(r.proj.dir / "unit1.nfm")
-    check nfm.contains("caption = 'Hello'")
-    check nfm.contains("width = 500")
+    let nfm = readFile(r.proj.dir / "unit1.nif")
+    check nfm.contains("(caption \"Hello\")")
+    check nfm.contains("(width 500)")
     # a form handler
     r.insp.tab = itEvents
     r.insp.selectProp("onShow")
@@ -369,7 +369,7 @@ suite "unit editor":
     check r.ed.code.text.contains("proc FormShow(self: Form1, sender: Control) =")
     r.keepHandler()
     r.ed.save()
-    check readFile(r.proj.dir / "unit1.nfm").contains("onShow = FormShow")
+    check readFile(r.proj.dir / "unit1.nif").contains("(onShow FormShow)")
     check r.proj.compiles()
 
   test "resizing the design root resizes the form and its frame":
@@ -379,22 +379,22 @@ suite "unit editor":
     body.setBounds(body.left, body.top, 420, 260)
     check frame.width > 420 and frame.height > 260
     r.ed.save()
-    let nfm = readFile(r.proj.dir / "unit1.nfm")
-    check nfm.contains("width = 420")
-    check nfm.contains("height = 260")
+    let nfm = readFile(r.proj.dir / "unit1.nif")
+    check nfm.contains("(width 420)")
+    check nfm.contains("(height 260)")
 
   test "line endings are preserved":
     let r = rig("app7")
-    let nfm = readFile(r.proj.dir / "unit1.nfm").replace("\n", "\r\n")
+    let nfm = readFile(r.proj.dir / "unit1.nif").replace("\n", "\r\n")
     let nim = readFile(r.proj.dir / "unit1.nim").replace("\n", "\r\n")
-    writeFile(r.proj.dir / "unit1.nfm", nfm)
+    writeFile(r.proj.dir / "unit1.nif", nfm)
     writeFile(r.proj.dir / "unit1.nim", nim)
     r.ed.reloadFromDisk()
     discard r.dropButton()
     r.host.click(r.ed.find("Button1").center, 2)
     r.keepHandler()
     r.ed.save()
-    let n2 = readFile(r.proj.dir / "unit1.nfm")
+    let n2 = readFile(r.proj.dir / "unit1.nif")
     check "\r\n" in n2
     check not n2.replace("\r\n", "").contains("\n")
     let c2 = readFile(r.proj.dir / "unit1.nim")
@@ -410,15 +410,15 @@ suite "unit editor":
     check r.ed.code.caretCol == 0
 
   test "a broken form leaves the code view":
-    let p = newApplicationProject(root / "broken", "broken", format = "nfm")
-    writeFile(p.dir / "unit1.nfm", "object Form1: Form\n  nonsense = 1\nend\n")
+    let p = newApplicationProject(root / "broken", "broken")
+    writeFile(p.dir / "unit1.nif", "(.nif27)\n(form :Form1 Form\n  (nonsense 1))\n")
     let h = newHost()
     let e = newUnitEditor(p, "unit1", h)
     check e.loadError.len > 0
     check e.designer == nil
     check e.code.visible
-    e.save()                          # does not touch the .nfm
-    check readFile(p.dir / "unit1.nfm").contains("nonsense")
+    e.save()                          # does not touch the .nif
+    check readFile(p.dir / "unit1.nif").contains("nonsense")
 
   test "double click makes the default event of the class":
     let r = rig("defev")
@@ -442,7 +442,7 @@ suite "unit editor":
     check r.ed.code.text.contains("proc Button1Click")
     r.ed.save()
     check not readFile(r.proj.dir / "unit1.nim").contains("Button1Click")
-    check not readFile(r.proj.dir / "unit1.nfm").contains("onClick")
+    check not readFile(r.proj.dir / "unit1.nif").contains("onClick")
     check handlerNameOf(Obj(b), "onClick") == ""
     check not r.ed.modified
     check r.proj.compiles()
@@ -454,7 +454,7 @@ suite "unit editor":
     r.keepHandler()
     r.ed.save()
     check readFile(r.proj.dir / "unit1.nim").contains("proc Button1Click")
-    check readFile(r.proj.dir / "unit1.nfm").contains("onClick = Button1Click")
+    check readFile(r.proj.dir / "unit1.nif").contains("(onClick Button1Click)")
     # a second button sharing an empty handler with code that calls it
     r.ed.beginCreate "Button"
     let body = r.ed.designedForm
@@ -467,7 +467,7 @@ suite "unit editor":
                                "\nproc other(self: Form1) =\n  Button2Click(self, nil)\n")
     r.ed.save()
     check readFile(r.proj.dir / "unit1.nim").contains("proc Button2Click")
-    check readFile(r.proj.dir / "unit1.nfm").contains("onClick = Button2Click")
+    check readFile(r.proj.dir / "unit1.nif").contains("(onClick Button2Click)")
 
   test "a handler stub is one undo step and the caret stays":
     let r = rig("undo1")
@@ -483,13 +483,13 @@ suite "unit editor":
     check r.ed.code.caretLine == 0
     check r.ed.code.caretCol == 3
 
-  test "imports follow a .nfm edited outside the designer, on open and on reload":
+  test "imports follow a form file edited outside the designer, on open and on reload":
     let r = rig("imp1")
     check not r.ed.code.text.contains("controls/button")
     r.ed.save()
-    let nfm = r.proj.dir / "unit1.nfm"
+    let nfm = r.proj.dir / "unit1.nif"
     var text = readFile(nfm)
-    text = text.replace("\nend", "\n  object Button1: Button\n  end\nend")
+    text = text[0 ..< text.rfind(")")] & "\n  (object :Button1 Button))\n"
     writeFile(nfm, text)
     r.ed.reloadFromDisk()
     check r.ed.code.text.contains("import nimvcl/controls/button")
@@ -503,8 +503,8 @@ suite "unit editor":
     check e2.code.text.contains("import nimvcl/controls/button")
 
   test "a broken form has no designer, and nothing that needs one crashes":
-    let p = newApplicationProject(root / "broken2", "broken2", format = "nfm")
-    writeFile(p.dir / "unit1.nfm", "object Form1: Form\n  nonsense = 1\nend\n")
+    let p = newApplicationProject(root / "broken2", "broken2")
+    writeFile(p.dir / "unit1.nif", "(.nif27)\n(form :Form1 Form\n  (nonsense 1))\n")
     let h = newHost()
     let e = newUnitEditor(p, "unit1", h)
     check e.isForm and not e.hasDesigner
@@ -521,19 +521,19 @@ suite "unit editor":
     e.beginCreate "Button"
     check e.changedOnDisk().len == 0
     # a rebuild that cannot load it either keeps the code view, no design surface
-    writeFile(p.dir / "unit1.nfm", "object Form1: Form\n  object\n")
+    writeFile(p.dir / "unit1.nif", "(.nif27)\n(form :Form1 Form\n  (object")
     check not e.rebaseOnAncestor()
     check not e.hasDesigner and not e.designerVisible and e.code.visible
     e.dispose()
 
   test "a menu whose items a descendant form uses cannot be deleted":
-    let p = newApplicationProject(root / "menudel", "menudel", format = "nfm")
-    let nfm = p.dir / "unit1.nfm"
+    let p = newApplicationProject(root / "menudel", "menudel")
+    let nfm = p.dir / "unit1.nif"
     var text = readFile(nfm)
-    text = text.replace("\nend", "\n  object PopupMenu1: PopupMenu\n    object MenuItem1: MenuItem\n" &
-                                  "      caption = 'Open'\n    end\n  end\nend")
+    text = text[0 ..< text.rfind(")")] & "\n  (object :PopupMenu1 PopupMenu\n    (object :MenuItem1 MenuItem\n" &
+                                  "      (caption \"Open\")))\n)\n"
     writeFile(nfm, text)
-    let u2 = p.newInheritedFormUnit("unit1", format = "nfm")
+    let u2 = p.newInheritedFormUnit("unit1")
     p.save()
     # the descendant's code uses the item (not the menu itself)
     let nim2 = p.dir / u2.name & ".nim"
@@ -588,7 +588,7 @@ suite "renaming a handler in the Object Inspector":
 
 suite "a form with a component class of the project":
   test "the unit imports the unit that defines it, and the program builds and runs":
-    let p = newApplicationProject(root / "custom", "custom", format = "nfm")
+    let p = newApplicationProject(root / "custom", "custom")
     let dir = p.dir
     writeFile(dir / "badge.nim", """## badge
 import nimvcl
@@ -609,18 +609,17 @@ registerClass(Badge, parent = Panel):
 """)
     discard p.addUnit("badge", "badge.nim")
     p.save()
-    writeFile(dir / "unit1.nfm", """object Form1: Form
-  width = 640
-  height = 480
-  caption = 'Form1'
-  object Badge1: Badge
-    left = 10
-    top = 10
-    width = 80
-    height = 30
-    level = 3
-  end
-end
+    writeFile(dir / "unit1.nif", """(.nif27)
+(form :Form1 Form
+  (width 640)
+  (height 480)
+  (caption "Form1")
+  (object :Badge1 Badge
+    (left 10)
+    (top 10)
+    (width 80)
+    (height 30)
+    (level 3)))
 """)
     let host = newHost()
     let e = newUnitEditor(p, "unit1", host)
@@ -636,7 +635,7 @@ end
     if sm.exitCode != 0: echo sm.output
     check sm.exitCode == 0
     # the object goes: the import goes with it
-    writeFile(dir / "unit1.nfm", "object Form1: Form\n  width = 640\n  height = 480\n  caption = 'Form1'\nend\n")
+    writeFile(dir / "unit1.nif", "(.nif27)\n(form :Form1 Form\n  (width 640)\n  (height 480)\n  (caption \"Form1\"))\n")
     e.reloadFromDisk()
     check "import badge" notin e.code.text
 

@@ -1,7 +1,7 @@
-## NIF form files (`.nif`) in the IDE: the default for new forms, saving in the
-## format of the form's own file, inherited and mixed `.nfm`/`.nif` forms, the
-## designer clipboard between the two formats, the `newFormFormat` setting and
-## Project > Convert Forms to NIF.
+## NIF form files (`.nif`) in the IDE, the only form file format: new forms,
+## saving, inherited forms, the designer clipboard, the retired `.nfm` files
+## (Project > Convert Forms to NIF and the question asked when a project that
+## still has them is opened).
 import std/[unittest, os, osproc, strutils, sequtils, algorithm, json]
 import headless
 import nimvcl
@@ -52,8 +52,8 @@ let insp = newObjectInspector(host)
 insp.align = alRight
 insp.width = 300
 
-proc newProject2(dir: string, format = "nif"): Project =
-  newApplicationProject(dir, dir.extractFilename, format = format)
+proc newProject2(dir: string): Project =
+  newApplicationProject(dir, dir.extractFilename)
 
 proc dropButton(e: UnitEditor, x = 40.0'f32): Control =
   let body = e.designedForm
@@ -62,14 +62,15 @@ proc dropButton(e: UnitEditor, x = 40.0'f32): Control =
   e.find("Button1")
 
 suite "formfile helpers":
-  test "extensions and sniffing":
-    check isFormFile("a/unit1.nif") and isFormFile("unit1.NFM") and not isFormFile("unit1.nim")
-    check formExtOf("x.nif") == ".nif" and formExtOf("x.nfm") == ".nfm"
-    check formExtFor("nfm") == ".nfm" and formExtFor("nif") == ".nif" and formExtFor("") == ".nif"
+  test "extensions and parsing":
+    check isFormFile("a/unit1.nif") and isFormFile("unit1.NIF")
+    check not isFormFile("unit1.nfm") and not isFormFile("unit1.nim")
     let nif = "(.nif27)\n(form :Form1 Form\n  (caption \"x\"))\n"
     check parseFormAuto(nif).name == "Form1"
-    check parseFormAuto("object Form1: Form\n  caption = 'x'\nend\n").name == "Form1"
     check parseFormAuto(nif, "f.nif").name == "Form1"
+    # the retired format: text with no file name is NIF, a .nfm file name is refused
+    expect NfmError: discard parseFormAuto("object Form1: Form\n  caption = 'x'\nend\n")
+    expect NfmError: discard parseFormAuto(nif, "f.nfm")
 
 suite "new forms are NIF":
   var proj: Project
@@ -152,58 +153,29 @@ suite "new forms are NIF":
     check proj.compiles()
     check proj.smoke().exitCode == 0
 
-suite "mixed .nfm and .nif":
-  var proj: Project
-  test "a .nif descendant of a .nfm ancestor and a .nfm descendant of a .nif one":
-    proj = newApplicationProject(root / "mixed", "mixed", format = "nfm")
-    check fileExists(root / "mixed" / "unit1.nfm")
-    check "loadForm Form1, \"unit1.nfm\"" in readFile(root / "mixed" / "unit1.nim")
-    let u2 = proj.newInheritedFormUnit("unit1")                    # .nif on a .nfm
-    check proj.nfmPathOf(u2).endsWith("unit2.nif")
-    check readFile(root / "mixed" / "unit2.nif").contains("(ancestor \"unit1.nfm\")")
-    let u3 = proj.newInheritedFormUnit("unit2", format = "nfm")    # .nfm on a .nif
-    check proj.nfmPathOf(u3).endsWith("unit3.nfm")
-    check readFile(root / "mixed" / "unit3.nfm").contains("ancestor = 'unit2.nif'")
-    check proj.ancestorUnitOf(proj.nfmPathOf(u3)) == "unit2"
-    check proj.ancestorUnitOf(proj.nfmPathOf(u2)) == "unit1"
-    check proj.nfmFormUnits.len == 2
-    let e1 = newUnitEditor(proj, "unit1", host)
-    e1.bindInspector(insp)
-    discard e1.dropButton()
-    e1.save()
-    for n in ["unit2", "unit3"]:
-      let e = newUnitEditor(proj, n, host)
-      check e.loadError == ""
-      check e.find("Button1") != nil and e.find("Button1").inherited
-      e.save()
-    check proj.compiles()
-    check proj.smoke().exitCode == 0
-
-  test "the designer clipboard moves controls between a .nif and a .nfm form":
-    let a = newUnitEditor(proj, "unit1", host)      # .nfm
+suite "the designer clipboard":
+  test "controls move between forms as NIF text; retired .nfm text is not pasted":
+    let proj = newProject2(root / "clipsrc")
+    let a = newUnitEditor(proj, "unit1", host)
+    a.bindInspector(insp)
+    discard a.dropButton()
     let n = newProject2(root / "clip")
-    let b = newUnitEditor(n, "unit1", host)         # .nif
+    let b = newUnitEditor(n, "unit1", host)
     check b.find("Button1") == nil
     a.selectComponent(a.find("Button1"))
     check a.copySelection()
+    check Application.clipboard.startsWith("(.nif27)\n(form :nvclipboard Panel")
     check b.paste()
     check b.find("Button1") != nil
     b.save()
     check "(object :Button1 Button" in readFile(root / "clip" / "unit1.nif")
-    # and back
-    let c = newUnitEditor(proj, "unit1", host)
-    check c.find("Button1") != nil
-    c.selectComponent(c.find("Button1"))
-    check c.copySelection()
-    let d = newUnitEditor(newProject2(root / "clip2", "nfm"), "unit1", host)
-    check d.paste()
-    d.save()
-    check "object Button1: Button" in readFile(root / "clip2" / "unit1.nfm")
+    let c = newUnitEditor(newProject2(root / "clip2"), "unit1", host)
+    check not c.pasteText("object nvclipboard: Panel\n  object Button1: Button\n  end\nend\n")
+    check c.find("Button1") == nil
 
 suite "the IDE":
-  test "new application, New Form and New Inherited Form create .nif by default":
+  test "new application, New Form and New Inherited Form create .nif":
     let ide = newIdeForm(settingsFile = root / "settings-a.json")
-    check ide.settings.newFormFormat == "nif"
     ide.showWindow(1360, 860)
     var errors: seq[string]
     ide.showError = proc(text: string) = errors.add text
@@ -224,26 +196,11 @@ suite "the IDE":
     check ide.breadcrumbsLabel.caption.startsWith("unit3.nif")
     ide.showWindow()
 
-  test "newFormFormat = nfm still creates .nfm":
-    let ide = newIdeForm(settingsFile = root / "settings-b.json")
-    ide.settings.newFormFormat = "nfm"
-    ide.showWindow(1360, 860)
-    check ide.newApplication(root / "ide2", "ideapp2")
-    check fileExists(root / "ide2" / "unit1.nfm") and not fileExists(root / "ide2" / "unit1.nif")
-    check ide.newForm() != nil and fileExists(root / "ide2" / "unit2.nfm")
-    check ide.newInheritedForm("unit1") != nil
-    check readFile(root / "ide2" / "unit3.nfm").contains("ancestor = 'unit1.nfm'")
-    check "loadForm Form1, \"unit1.nfm\"" in readFile(root / "ide2" / "unit1.nim")
-    check ide.project.compileProjectSync().ok
-    ide.showWindow()
+# Retired `.nfm` projects. `newApplicationProject` only makes NIF forms, so a legacy project
+# is made from one: the form files are rewritten as `.nfm` text and the references follow.
 
-suite "Convert Forms to NIF":
-  proc makeProject(dir: string): Project =
-    ## unit1 (a button with a handler) and unit2 inheriting from it, both .nfm.
-    result = newApplicationProject(dir, "conv", format = "nfm")
-    discard result.newInheritedFormUnit("unit1", format = "nfm")
-    result.save()
-    writeFile(dir / "unit1.nfm", """object Form1: Form
+const
+  legacyUnit1 = """object Form1: Form
   width = 400
   height = 300
   caption = 'Form1'
@@ -256,8 +213,8 @@ suite "Convert Forms to NIF":
     onClick = Button1Click
   end
 end
-""")
-    writeFile(dir / "unit2.nfm", """inherited Form2: Form2
+"""
+  legacyUnit2 = """inherited Form2: Form2
   ancestor = 'unit1.nfm'
   inherited Button1: Button
     caption = 'Ho'
@@ -268,27 +225,47 @@ end
     caption = 'text'
   end
 end
-""")
-    var nim = readFile(dir / "unit1.nim")
-    nim.add "\nproc Button1Click(self: Form1, sender: Control) =\n  discard\n"
-    writeFile(dir / "unit1.nim", nim)
-    discard result.rewriteImports()          # the control imports of the forms written above
+"""
 
-  var trashed: seq[string]
-  var asked: seq[string]
-  var errors: seq[string]
-  var answer = true
-  let ide = newIdeForm(settingsFile = root / "settings-c.json")
-  ide.showWindow(1360, 860)
-  ide.showError = proc(text: string) = errors.add text
-  ide.askConvertForms = proc(forms: seq[string], target: string): bool =
-    asked = forms
-    answer
-  ide.trashPath = proc(path: string) =
-    trashed.add path
-    removeFile path
-  ide.askSave = proc(unitName: string): SaveChoice = scSave
+proc makeLegacyProject(dir: string): Project =
+  ## unit1 (a button with a handler) and unit2 inheriting from it, both `.nfm`.
+  result = newApplicationProject(dir, "conv")
+  discard result.newInheritedFormUnit("unit1")
+  # the NIF forms first, so that the units get their control imports
+  writeFile(dir / "unit1.nif", nfmToNif(legacyUnit1, "unit1.nfm"))
+  writeFile(dir / "unit2.nif", nfmToNif(legacyUnit2, "unit2.nfm", rewriteAncestor = true))
+  var nim = readFile(dir / "unit1.nim")
+  nim.add "\nproc Button1Click(self: Form1, sender: Control) =\n  discard\n"
+  writeFile(dir / "unit1.nim", nim)
+  discard result.rewriteImports()
+  # then the retired files in their place
+  writeFile(dir / "unit1.nfm", legacyUnit1)
+  writeFile(dir / "unit2.nfm", legacyUnit2)
+  for n in ["unit1", "unit2"]:
+    removeFile dir / n & ".nif"
+    writeFile(dir / n & ".nim", readFile(dir / n & ".nim").replace(n & ".nif", n & ".nfm"))
+  for u in result.units.mitems:
+    if u.nfmPath.len > 0: u.nfmPath = u.nfmPath.changeFileExt(".nfm")
+  result.save()
 
+var trashed: seq[string]
+var asked: seq[string]
+var askedAtOpen: seq[bool]
+var errors: seq[string]
+var answer = true
+let ide = newIdeForm(settingsFile = root / "settings-c.json")
+ide.showWindow(1360, 860)
+ide.showError = proc(text: string) = errors.add text
+ide.askConvertForms = proc(forms: seq[string], target: string, atOpen: bool): bool =
+  asked = forms
+  askedAtOpen.add atOpen
+  answer
+ide.trashPath = proc(path: string) =
+  trashed.add path
+  removeFile path
+ide.askSave = proc(unitName: string): SaveChoice = scSave
+
+suite "Convert Forms to NIF":
   test "the command is disabled without .nfm forms and while nothing is open":
     ide.refreshActions()
     check not ide.acts[aConvertForms].enabled
@@ -296,24 +273,21 @@ end
 
   test "cancelling changes nothing":
     let dir = root / "conv"
-    discard makeProject(dir)
-    check ide.openProject(dir / "conv.nimproj")
+    discard makeLegacyProject(dir)
+    answer = false
+    check ide.openProject(dir / "conv.nimproj")      # declined at the open prompt too
     ide.refreshActions()
     check ide.acts[aConvertForms].enabled
-    answer = false
     let before = readFile(dir / "unit1.nim")
+    askedAtOpen.setLen 0
     check not ide.convertFormsToNif()
-    check asked == @["unit1.nfm", "unit2.nfm"]
+    check asked == @["unit1.nfm", "unit2.nfm"] and askedAtOpen == @[false]
     check fileExists(dir / "unit1.nfm") and not fileExists(dir / "unit1.nif")
     check readFile(dir / "unit1.nim") == before
     check trashed.len == 0
 
   test "converts the project, rewrites loadForm lines, trashes the .nfm files and keeps working":
     let dir = root / "conv"
-    check ide.project.compileProjectSync().ok
-    # an open, modified unit is saved first
-    let ed = ide.openUnit("unit1")
-    check ed != nil
     let nfmUnits = ide.project.nfmFormUnits.len
     check nfmUnits == 2
     answer = true
@@ -335,7 +309,6 @@ end
     let j = parseJson(readFile(dir / "conv.nimproj"))
     check j["units"].mapIt(it["nfm"].getStr) == @["unit1.nif", "unit2.nif"]
     # the editors were reopened on the new files
-    check ide.editorOf("unit1") != nil
     for u in ["unit1", "unit2"]:
       let e = ide.openUnit(u)
       check e.loadError == ""
@@ -349,8 +322,9 @@ end
 
   test "a form that does not convert leaves everything as it was":
     let dir = root / "convbad"
-    discard makeProject(dir)
+    discard makeLegacyProject(dir)
     writeFile(dir / "unit2.nfm", "inherited Form2: Form2\n  ancestor = 'unit1.nfm'\n  object\n")
+    answer = false
     check ide.openProject(dir / "conv.nimproj")
     let snapshot = ["conv.nim", "unit1.nim", "unit2.nim", "unit1.nfm", "unit2.nfm", "conv.nimproj"]
       .mapIt(readFile(dir / it))
@@ -369,12 +343,84 @@ end
     let dir = root / "convout"
     createDir root / "shared"
     writeFile(root / "shared" / "base.nfm", "object Base: Form\n  caption = 'Base'\nend\n")
-    let p = newApplicationProject(dir, "convout", format = "nfm")
-    discard p.newInheritedFormUnit("unit1", format = "nfm")
+    let p = newApplicationProject(dir, "convout")
+    discard p.newInheritedFormUnit("unit1")
+    # unit1 inherits from a form outside the project, unit2 from unit1
+    writeFile(dir / "unit1.nif", "(.nif27)\n(form :Form1 Form1\n  (ancestor \"../shared/base.nfm\"))\n")
     writeFile(dir / "unit1.nfm", "inherited Form1: Form1\n  ancestor = '../shared/base.nfm'\nend\n")
+    writeFile(dir / "unit2.nfm", "inherited Form2: Form2\n  ancestor = 'unit1.nfm'\nend\n")
+    removeFile dir / "unit1.nif"
+    removeFile dir / "unit2.nif"
+    for u in p.units.mitems:
+      if u.nfmPath.len > 0: u.nfmPath = u.nfmPath.changeFileExt(".nfm")
     let r = p.convertFormsToNif()
     check r.converted == @["unit1", "unit2"]
     check r.oldFiles.mapIt(it.extractFilename) == @["unit1.nfm", "unit2.nfm"]
     check parseFormFileAt(dir / "unit1.nif").ancestor == "../shared/base.nfm"
     check parseFormFileAt(dir / "unit2.nif").ancestor == "unit1.nif"
     check p.convertFormsToNif().converted.len == 0         # nothing left to do
+
+suite "opening a project with .nfm forms":
+  test "a project with NIF forms is opened without a question":
+    askedAtOpen.setLen 0
+    let p = newApplicationProject(root / "plain", "plain")
+    check ide.openProject(p.filePath)
+    check askedAtOpen.len == 0
+
+  test "accepting converts the forms at once":
+    let dir = root / "openyes"
+    discard makeLegacyProject(dir)
+    trashed.setLen 0
+    askedAtOpen.setLen 0
+    errors.setLen 0
+    answer = true
+    check ide.openProject(dir / "conv.nimproj")
+    check askedAtOpen == @[true] and asked == @["unit1.nfm", "unit2.nfm"]
+    check ide.project != nil and ide.project.dir.extractFilename == "openyes"
+    check ide.project.nfmFormUnits.len == 0
+    check fileExists(dir / "unit1.nif") and fileExists(dir / "unit2.nif")
+    check not fileExists(dir / "unit1.nfm") and not fileExists(dir / "unit2.nfm")
+    check trashed.len == 2
+    check errors.len == 0
+    let e = ide.openUnit("unit1")
+    check e.loadError == "" and e.hasDesigner
+    check ide.project.compileProjectSync().ok
+
+  test "declining opens the project; the forms show the load error and nothing is written":
+    let dir = root / "opennot"
+    discard makeLegacyProject(dir)
+    trashed.setLen 0
+    askedAtOpen.setLen 0
+    errors.setLen 0
+    answer = false
+    let snapshot = ["conv.nim", "unit1.nim", "unit2.nim", "unit1.nfm", "unit2.nfm", "conv.nimproj"]
+    let before = snapshot.mapIt(readFile(dir / it))
+    check ide.openProject(dir / "conv.nimproj")
+    check askedAtOpen == @[true]
+    check ide.project != nil and ide.project.dir.extractFilename == "opennot"
+    check ide.project.nfmFormUnits.len == 2
+    for u in ["unit1", "unit2"]:
+      let e = ide.openUnit(u)
+      check e != nil and not e.hasDesigner
+      check "no longer supported" in e.loadError
+      check e.code.text.len > 0                      # the code view works
+      check not e.toggleFormText()                   # no text view of a retired file
+      e.code.insertAt((0, 0), "# edit\n")
+      e.save()
+      check "# edit" in readFile(dir / u & ".nim")
+    check readFile(dir / "unit1.nfm") == legacyUnit1 and readFile(dir / "unit2.nfm") == legacyUnit2
+    check not fileExists(dir / "unit1.nif") and not fileExists(dir / "unit2.nif")
+    check trashed.len == 0 and errors.len == 0
+    # it cannot be renamed (that would have to rewrite the .nfm files)
+    expect ProjectError: ide.project.renameUnit("unit1", "base")
+    # the Convert command is still there
+    ide.refreshActions()
+    check ide.acts[aConvertForms].enabled
+    answer = true
+    askedAtOpen.setLen 0
+    check ide.convertFormsToNif()
+    check askedAtOpen == @[false]
+    check fileExists(dir / "unit1.nif") and not fileExists(dir / "unit1.nfm")
+    check ide.openUnit("unit1").loadError == ""
+
+removeDir root

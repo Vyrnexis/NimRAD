@@ -278,7 +278,7 @@ proc canRevertComponent*(ide: IdeForm): bool =
 proc revertProperty*(ide: IdeForm, prop = ""): bool {.discardable.} =
   ## Edit > Revert to Inherited (the Object Inspector's menu passes the row that
   ## was clicked): the property (default: the selected one) goes back to the
-  ## ancestor's value and leaves the `.nfm` of this form when it is saved.
+  ## ancestor's value and leaves the form file of this form when it is saved.
   let c = ide.singleSelected
   let prop = if prop.len > 0: prop else: ide.inspector.selectedProp
   if c == nil or prop.len == 0:

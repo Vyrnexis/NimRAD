@@ -56,19 +56,12 @@ suite "settings":
     writeFile(path, """{"sessions": "nope"}""")
     check loadSettings(path).sessions.len == 0
 
-  test "newFormFormat: nif by default, nfm kept, anything else is nif":
-    check defaultSettings().newFormFormat == "nif"
-    check loadSettings(path).newFormFormat == "nif"       # missing key or file
-    var s = defaultSettings()
-    s.newFormFormat = "nfm"
+  test "a saved newFormFormat (a retired setting) is ignored and not written again":
+    writeFile(path, """{"newFormFormat": "nfm", "styleCheck": true}""")
+    let s = loadSettings(path)
+    check s.styleCheck
     check saveSettings(s, path)
-    check loadSettings(path).newFormFormat == "nfm"
-    writeFile(path, """{"newFormFormat": "bogus"}""")
-    check loadSettings(path).newFormFormat == "nif"
-    writeFile(path, """{"newFormFormat": 3}""")
-    check loadSettings(path).newFormFormat == "nif"
-    writeFile(path, "{}")
-    check loadSettings(path).newFormFormat == "nif"
+    check "newFormFormat" notin readFile(path)
 
   test "terminal history list: hidden by default, a saved true is kept":
     check not defaultSettings().terminalHistory

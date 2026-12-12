@@ -1,5 +1,5 @@
 ## `UnitEditor`: the editor of one project unit. A form unit has two views,
-## the form designer (the form built from its `.nfm` through the property
+## the form designer (the form built from its form file through the property
 ## registry, with a `FormDesigner` on top) and the code (`CodeEdit` on the
 ## `.nim`); a plain unit only has the code. F12 (see `toggleView`) switches.
 ## A form unit has a third view, the text of its form file (Alt+F12, see
@@ -10,7 +10,7 @@
 ## form's own properties, its handler names and its name) whose children are
 ## moved into a "design form" panel (a window look-alike with a title bar) so
 ## that they can be shown, selected and edited inside the IDE window. Saving
-## writes the model's properties and the panel's children back to the `.nfm`.
+## writes the model's properties and the panel's children back to the form file.
 ##
 ## Everything here is single threaded UI code; build the editor after
 ## `Application.init()`.
@@ -43,7 +43,7 @@ type
       ## the numbered bookmarks of the code view
     loadError*: string
       ## Why the form could not be loaded ("" when fine); the unit then only
-      ## has its code view and `save` leaves the `.nfm` alone.
+      ## has its code view and `save` leaves the form file alone.
     externalPath*: string
       ## The absolute, normalized path of a file outside the project that this
       ## editor shows read-only ("" for an editor of a project unit), see
@@ -77,7 +77,7 @@ type
     fAnc: Obj                      ## cached read-only copy of the ancestor form (see `ancestorCopy`)
     fAncStamp: string              ## path, size and time of the file `fAnc` was read from
     fAncChecked: float             ## when the stamp was last compared with the file (`epochTime`)
-    fNimStamp, fNfmStamp: string   ## size and time of the `.nim` / `.nfm` when read or last written
+    fNimStamp, fNfmStamp: string   ## size and time of the `.nim` / form file when read or last written
     fDiskNotified: string          ## the disk stamps a conflict with unsaved edits was last reported for
     fBusy: bool                    ## ignore designer callbacks while rebuilding
 
@@ -87,7 +87,7 @@ type
 const
   TitleH = 28'f32
   FramePad = 1'f32
-  ClipMark = "object nvclipboard: Panel"
+  ClipMark = "(.nif27)\n(form :nvclipboard Panel"
 
 var gClipboard = ""   ## fallback when the system clipboard cannot hold the text
 
@@ -143,7 +143,7 @@ proc code*(e: UnitEditor): CodeEdit = e.fCode
 proc designer*(e: UnitEditor): FormDesigner = e.fDesigner
 proc hasDesigner*(e: UnitEditor): bool = e.fDesigner != nil
   ## The form was loaded and has a design surface (false for a plain unit and
-  ## for a form whose `.nfm` could not be loaded: guard `designer` with it).
+  ## for a form whose form file could not be loaded: guard `designer` with it).
 proc designedForm*(e: UnitEditor): Container =
   ## The design root: the panel that holds the controls of the form.
   if e.fBody == nil: nil else: Container(e.fBody)
@@ -492,7 +492,7 @@ proc syncGeometry(e: UnitEditor) =
 # ------------------------------------------------------------------- loading
 
 proc nfmDir(e: UnitEditor): string =
-  ## Image paths of the form are relative to the folder of its `.nfm`.
+  ## Image paths of the form are relative to the folder of its form file.
   e.project.nfmPathOf(e.fUnit).parentDir
 
 proc fileStamp(path: string): string =
@@ -871,7 +871,7 @@ proc putBack(e: UnitEditor, info: PropInfo, c: Component, o: Obj): bool =
 
 proc revertProperty*(e: UnitEditor, c: Component, prop: string): bool {.discardable.} =
   ## Revert to Inherited for one property: sets it to what the ancestor form
-  ## says, so it leaves this form's `.nfm`. False when it already is that, or
+  ## says, so it leaves this form's form file. False when it already is that, or
   ## cannot be put back.
   if not e.canRevert(c, prop): return false
   let anc = e.ancestorCopy
@@ -937,7 +937,7 @@ proc itemAdded(e: UnitEditor, parent, item: Obj) =
 
 proc propHost*(e: UnitEditor): PropEditorHost =
   ## What the Object Inspector's "..." editors work with: pictures are stored
-  ## relative to the `.nfm` and copied into the project's `images/` folder when
+  ## relative to the form file and copied into the project's `images/` folder when
   ## they come from elsewhere. (Tests replace `runModal` to drive the dialogs.)
   if e.fHost == nil:
     let h = newPropEditorHost()
@@ -1068,7 +1068,7 @@ proc topSelected(e: UnitEditor): seq[Control] =
 
 proc copySelection*(e: UnitEditor): bool {.discardable.} =
   ## Puts the selected controls (with their children) on the clipboard as
-  ## `.nfm` text. Tiles and the form itself are not copied.
+  ## form file text. Tiles and the form itself are not copied.
   if e.fDesigner == nil: return false
   let sel = e.topSelected
   if sel.len == 0: return false
@@ -1077,7 +1077,7 @@ proc copySelection*(e: UnitEditor): bool {.discardable.} =
     let n = objectToNfmNode(Obj(c))
     if n != nil: root.children.add n
   if root.children.len == 0: return false
-  gClipboard = writeNfm(root)
+  gClipboard = writeNifForm(root)
   Application.clipboard = gClipboard
   e.fPasteCount = 0
   true
@@ -1135,13 +1135,13 @@ proc targetContainer*(e: UnitEditor): Container =
   Container(e.fBody)
 
 proc pasteText*(e: UnitEditor, text: string): bool {.discardable.} =
-  ## Pastes the controls of the clip `text` (`.nfm` text from `copySelection`)
+  ## Pastes the controls of the clip `text` (form file text from `copySelection`)
   ## into the selected container (else the form): names that are taken get a
   ## new one, the copies move by the grid. Other text pastes nothing.
   if e.fDesigner == nil: return false
   if not text.startsWith(ClipMark): return false
   var root: NfmNode
-  try: root = parseNfm(text)
+  try: root = parseNifForm(text)
   except CatchableError: return false
   # new names for everything that collides, references follow
   var renamed = initTable[string, string]()
@@ -1209,7 +1209,7 @@ proc redo*(e: UnitEditor): bool {.discardable.} =
 # ---------------------------------------------------------------- save / load
 
 proc designNfm(e: UnitEditor): string =
-  ## The `.nfm` text of the designed form. An inherited form is written as the
+  ## The form file text of the designed form. An inherited form is written as the
   ## difference from its ancestor's file (read afresh).
   ## The references between the form's objects (`images`, `popupMenu`...) are
   ## written only when the target is in the saved tree, so every child is saved
@@ -1219,11 +1219,11 @@ proc designNfm(e: UnitEditor): string =
   for c in e.fBody.children: kids.add Obj(c)
   for t in e.tiles: kids.add Obj(t.component)
   let root = formToNfmNode(e.fForm, kids)
-  result = writeFormFor(root, e.project.nfmPathOf(e.fUnit))
+  result = writeNifForm(root)
   if e.fNfmEol == "\r\n": result = result.replace("\n", "\r\n")
 
 proc designNfmText*(e: UnitEditor): string =
-  ## The `.nfm` text of the designed form as it is in memory, saved or not
+  ## The form file text of the designed form as it is in memory, saved or not
   ## ("" when the form is not loaded).
   e.designNfm
 
@@ -1246,7 +1246,7 @@ proc changedOnDisk*(e: UnitEditor): seq[string] =
 proc diskChanged*(e: UnitEditor): tuple[nim, nfm: bool] =
   ## Which of the files this editor read or wrote were changed (or made) by
   ## someone else since: the `.nim` (the file itself for an external editor) and
-  ## the `.nfm`. Unlike `changedOnDisk` it does not care whether the editor is
+  ## the form file. Unlike `changedOnDisk` it does not care whether the editor is
   ## modified. A file that is gone is not a change (there is nothing to read; a
   ## save makes it again).
   if e.isExternal:
@@ -1255,13 +1255,13 @@ proc diskChanged*(e: UnitEditor): tuple[nim, nfm: bool] =
     return
   let n = fileStamp(e.project.nimPathOf(e.fUnit))
   result.nim = n.len > 0 and n != e.fNimStamp
-  if e.fUnit.isForm and e.fUnit.nfmPath.len > 0:
+  if e.fUnit.isForm and e.fUnit.nfmPath.len > 0 and not isNfmFile(e.fUnit.nfmPath):
     let f = fileStamp(e.project.nfmPathOf(e.fUnit))
     result.nfm = f.len > 0 and f != e.fNfmStamp
 
 proc diskConflict*(e: UnitEditor): bool =
   ## A file changed on disk that this editor cannot take because it holds unsaved
-  ## edits of it (`.nim` with modified code, `.nfm` with a modified form). True
+  ## edits of it (`.nim` with modified code, form file with a modified form). True
   ## once per disk state: the idle poll reports it, the next polls stay quiet
   ## until the file changes again (or the editor is saved or reloaded).
   if e.isExternal: return false
@@ -1274,7 +1274,7 @@ proc diskConflict*(e: UnitEditor): bool =
   true
 
 proc bindsHandler(nfm, handler: string): bool =
-  ## Whether a form file's text (either format) binds an event to `handler`
+  ## Whether a form file's text binds an event to `handler`
   ## (`onClick = handler` / `(onClick handler)`).
   try:
     var bound: seq[string]
@@ -1343,7 +1343,7 @@ proc applyTextForSave(e: UnitEditor)
   ## Makes the text view's unapplied edits part of what `save` writes.
 
 proc save*(e: UnitEditor, prune = true) =
-  ## Writes the `.nfm` (when the form changed) and the `.nim` (when the code
+  ## Writes the form file (when the form changed) and the `.nim` (when the code
   ## changed); both are clean afterwards. The control imports between the
   ## `nimrad: imports` markers of the `.nim` follow the classes of the form
   ## (see `unitimports`). Unapplied edits of the text view are applied first;
@@ -1409,7 +1409,7 @@ proc syncImportsFrom(e: UnitEditor, nfm: string) =
                             e.project.importAll, e.project.userClassImports(e.unitName)))
 
 proc syncLoadedImports(e: UnitEditor) =
-  ## The imports of the unit follow the classes of the `.nfm` as it is on disk
+  ## The imports of the unit follow the classes of the form file as it is on disk
   ## (it may have been edited outside the designer).
   ## A form the designer cannot show (a class of the user's that the IDE does
   ## not know) gets its imports too.
@@ -1428,7 +1428,7 @@ proc refreshUnit(e: UnitEditor) =
 proc rebuildDesign(e: UnitEditor, text: string, fromFile, tolerant: bool,
                    dropped: var bool): bool =
   ## Tears the designed form down and builds it again from `text` (or from the
-  ## `.nfm` file), then restores the selection and which view is visible. A
+  ## form file), then restores the selection and which view is visible. A
   ## `tolerant` build retries without strict checks and sets `dropped`. False
   ## when the form could not be built: the code view only.
   var selName = ""
@@ -1507,14 +1507,14 @@ proc reloadCode(e: UnitEditor, path: string): bool =
   true
 
 proc reloadFromDisk*(e: UnitEditor, nim = true, nfm = true, safe = false): bool {.discardable.} =
-  ## Re-reads the `.nim` (when `nim`) and the `.nfm` (when `nfm`), dropping the
+  ## Re-reads the `.nim` (when `nim`) and the form file (when `nfm`), dropping the
   ## unsaved changes of what is read (an external editor re-reads its file, if it
   ## is still there). The caret and the scroll position of the code stay. True
   ## when something was read. A file that is gone or cannot be read leaves the
   ## editor alone.
   ##
-  ## A form is built again from the `.nfm` (selection and view kept, the design
-  ## generation changes, `onStructureChanged` fires). With `safe` the `.nfm` is
+  ## A form is built again from the form file (selection and view kept, the design
+  ## generation changes, `onStructureChanged` fires). With `safe` the form file is
   ## tried first: one that cannot be loaded (half written by another program)
   ## leaves the form as it is, with a message, instead of dropping to the code
   ## view with a `loadError`.
@@ -1557,7 +1557,7 @@ proc reloadFromDisk*(e: UnitEditor, nim = true, nfm = true, safe = false): bool 
 
 proc reloadCleanFromDisk*(e: UnitEditor): tuple[nim, nfm: bool] =
   ## Takes what changed on disk where no unsaved edit is lost: the `.nim` unless
-  ## its code is modified, the `.nfm` unless its form is. Gives what was
+  ## its code is modified, the form file unless its form is. Gives what was
   ## reloaded; what the editor holds unsaved stays (see `diskConflict`).
   let ch = e.diskChanged
   if e.isExternal:
@@ -1575,7 +1575,7 @@ proc reloadCleanFromDisk*(e: UnitEditor): tuple[nim, nfm: bool] =
     result.nfm = e.reloadFromDisk(nim = false, nfm = true, safe = true)
 
 proc pendingDesign*(e: UnitEditor): string =
-  ## The `.nfm` text of the form's unsaved changes ("" when there are none), as
+  ## The form file text of the form's unsaved changes ("" when there are none), as
   ## the difference from the ancestor file as it is on disk now.
   ## When an earlier rebase could not build the form, the changes it kept.
   if e.fDesigner != nil and e.fDesignDirty and e.fForm != nil: e.designNfm
@@ -1583,7 +1583,7 @@ proc pendingDesign*(e: UnitEditor): string =
   else: ""
 
 proc rebaseOnAncestor*(e: UnitEditor, pending = ""): bool {.discardable.} =
-  ## The ancestor's `.nfm` changed on disk: rebuilds the designed form on top of
+  ## The ancestor's form file changed on disk: rebuilds the designed form on top of
   ## it, so the inherited components show the new state. The code view (and its
   ## unsaved text) is not touched, the selection and the visible view stay.
   ##
@@ -1678,6 +1678,9 @@ proc viewFormAsText*(e: UnitEditor, preferFile = false): bool {.discardable.} =
   ## builds the form from it. False for a unit without a form and for an
   ## external editor.
   if e.isExternal or not e.fUnit.isForm or e.fUnit.nfmPath.len == 0: return false
+  if isNfmFile(e.fUnit.nfmPath):          # a retired file: never edited or written here
+    e.say "The form file is a retired .nfm; use Project > Convert Forms to NIF"
+    return false
   if not e.textPending:
     e.loadFormText(e.currentFormText(preferFile))
   e.showFormText()

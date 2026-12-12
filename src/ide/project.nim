@@ -33,11 +33,12 @@
 ## * `formatVersion` is the version of this file format (missing: 1); a file with
 ##   a larger one was made by a newer IDE and is refused. `version` is the version
 ##   of the application.
-## * `nfm` names the unit's form file, `.nif` (NIF, the default for new forms) or
-##   `.nfm` (Delphi-style); the key keeps its name so older projects load unchanged.
+## * `nfm` names the unit's form file (`.nif`); the key keeps its name so older
+##   projects load unchanged. Such a project may still name `.nfm` files (the
+##   retired format): they cannot be loaded, `convertFormsToNif` converts them.
 ## * `ancestor` (form units only) is the unit whose form this one inherits
 ##   from (File > New Inherited Form); the form file names the ancestor file too
-##   (`ancestor = 'unit1.nfm'` / `(ancestor "unit1.nif")`), the project keeps the unit name for the IDE.
+##   (`(ancestor "unit1.nif")`), the project keeps the unit name for the IDE.
 ## * `fonts` lists the font files copied into `<project>/fonts/` (`Project >
 ##   Add Font File...`); `style` is `regular`, `bold`, `italic` or `bolditalic`.
 ##   The main file registers them at startup, embedded at compile time.
@@ -75,10 +76,10 @@ const
   FontKeys = ["file", "family", "style"]
   tmplMain = staticRead("../../templates/main.nim.tmpl")
   tmplUnit = staticRead("../../templates/unit.nim.tmpl")
-  tmplNfm = staticRead("../../templates/unit.nfm.tmpl")
+  tmplForm = staticRead("../../templates/unit.nif.tmpl")
   tmplCfg = staticRead("../../templates/nim.cfg.tmpl")
   tmplInhNim = staticRead("../../templates/inherited.nim.tmpl")
-  tmplInhNfm = staticRead("../../templates/inherited.nfm.tmpl")
+  tmplInhForm = staticRead("../../templates/inherited.nif.tmpl")
 
 type
   ProjectError* = object of CatchableError
@@ -662,7 +663,7 @@ proc isAlias(caseOnly: bool, old, new: string): bool =
 
 proc renameUnit*(p: Project, oldName, newName: string) =
   ## Renames the unit and its files (same folder), then updates the `import` in
-  ## the main file and the other units, and the .nfm path of its `loadForm`.
+  ## the main file and the other units, and the form file path of its `loadForm`.
   ## The form type is not renamed. The `.nimproj` is saved with it. All or
   ## nothing: when a file (the `.nimproj` too) cannot be written, the ones
   ## already changed are put back and the units are as before.
@@ -676,7 +677,10 @@ proc renameUnit*(p: Project, oldName, newName: string) =
   let oldNim = p.nimPathOf(u)
   let oldNfm = p.nfmPathOf(u)
   let newNim = oldNim.parentDir / newName & ".nim"
-  let newNfm = if oldNfm.len > 0: oldNfm.parentDir / newName & formExtOf(oldNfm) else: ""
+  let newNfm = if oldNfm.len > 0: oldNfm.parentDir / newName & oldNfm.splitFile.ext else: ""
+  if isNfmFile(oldNfm) or p.inheritorsOf(oldName).anyIt(isNfmFile(p.nfmPathOf(p.units[p.findUnit(it)]))):
+    raise newException(ProjectError, "a .nfm form file cannot be renamed; use Project > Convert Forms " &
+                       "to NIF first")
   # a change of case only: where file names ignore case the new name is the old file
   let caseOnly = cmpIgnoreCase(oldName, newName) == 0
   for (old, f) in [(oldNim, newNim), (oldNfm, newNfm)]:
@@ -696,7 +700,7 @@ proc renameUnit*(p: Project, oldName, newName: string) =
     if res != src or f == oldNim: rewrites.add((target, res))
   var kids: seq[int]
   if newNfm.len > 0:
-    # forms that inherit from this one name its file: `ancestor = 'unit1.nfm'`
+    # forms that inherit from this one name its file: `(ancestor "unit1.nif")`
     for k in 0 ..< p.units.len:
       if p.units[k].ancestor != oldName: continue
       kids.add k
@@ -705,7 +709,7 @@ proc renameUnit*(p: Project, oldName, newName: string) =
         let root = parseFormAuto(readFile(kidNfm), kidNfm)
         if root.inherited:
           root.ancestor = relPosix(newNfm, kidNfm.parentDir)
-          rewrites.add((kidNfm, writeFormFor(root, kidNfm)))
+          rewrites.add((kidNfm, writeNifForm(root)))
   let unitsBefore = p.units
   var undo: Undo
   try:
@@ -779,8 +783,7 @@ proc nextFormNumber(p: Project): int =
       if u.name.styleKey == styleKey("unit" & $result) or
          u.formType.styleKey == styleKey("Form" & $result): used = true
     if not used and not fileExists(p.dir / ("unit" & $result & ".nim")) and
-       not fileExists(p.dir / ("unit" & $result & NfmExt)) and
-       not fileExists(p.dir / ("unit" & $result & NifExt)): return
+         not fileExists(p.dir / ("unit" & $result & NifExt)): return
     inc result
 
 proc importModeOf(p: Project, src: string): string =
@@ -806,8 +809,7 @@ proc unitAndForm(p: Project, name: string): tuple[unit, form: string] =
                          form & "; choose another unit name")
   let clash = p.styleClash(unit)
   if clash >= 0: raise p.taken(clash, unit)
-  if fileExists(p.dir / unit & ".nim") or fileExists(p.dir / unit & NfmExt) or
-     fileExists(p.dir / unit & NifExt):
+  if fileExists(p.dir / unit & ".nim") or fileExists(p.dir / unit & NifExt):
     raise newException(ProjectError, "unit " & unit & " already exists")
   for u in p.units:
     if u.formType == form:
@@ -815,40 +817,38 @@ proc unitAndForm(p: Project, name: string): tuple[unit, form: string] =
                          u.name & "; choose another unit name")
   (unit, form)
 
-proc createFormUnit(p: Project, unit, form, ancestor, nimSrc, nfmSrc, ext: string): ProjectUnit =
-  ## `nfmSrc` is `.nfm` text; it is converted when `ext` is `.nif`.
+proc createFormUnit(p: Project, unit, form, ancestor, nimSrc, formSrc: string): ProjectUnit =
+  ## `formSrc` is the NIF text of the new form.
   var undo: Undo
   try:
-    let formPath = p.dir / unit & ext
+    let formPath = p.dir / unit & NifExt
     undo.writeTracked(p.dir / unit & ".nim", nimSrc)
-    undo.writeTracked(formPath, formTextFor(nfmSrc, formPath))
-    result = p.addUnit(unit, unit & ".nim", unit & ext, true, form, ancestor)
+    undo.writeTracked(formPath, formSrc)
+    result = p.addUnit(unit, unit & ".nim", unit & NifExt, true, form, ancestor)
     p.addToMain(result)
   except CatchableError:
     p.units.keepItIf(it.name != unit)
     rollback undo
     raise
 
-proc newFormUnit*(p: Project, name = "", format = "nif"): ProjectUnit =
-  ## Adds `unitN.nim` / `unitN.nif` (form `FormN`; `unitN.nfm` with `format`
-  ## "nfm") and registers it; `name` chooses another unit name (the form type is
+proc newFormUnit*(p: Project, name = ""): ProjectUnit =
+  ## Adds `unitN.nim` / `unitN.nif` (form `FormN`) and registers it; `name` chooses another unit name (the form type is
   ## then its capitalised form). The main file imports it and creates the form
   ## (`addToMain`).
   let (unit, form) = p.unitAndForm(name)
-  let ext = formExtFor(format)
-  let vars = {"unit": unit, "form": form, "formFile": unit & ext}
-  p.createFormUnit(unit, form, "", p.importModeOf expand(tmplUnit, vars), expand(tmplNfm, vars), ext)
+  let vars = {"unit": unit, "form": form, "formFile": unit & NifExt}
+  p.createFormUnit(unit, form, "", p.importModeOf expand(tmplUnit, vars), expand(tmplForm, vars))
 
 proc formUnits*(p: Project): seq[ProjectUnit] =
   ## The form units (what File > New Inherited Form offers as ancestors).
   for u in p.units:
     if u.isForm and u.formType.len > 0 and u.nfmPath.len > 0: result.add u
 
-proc newInheritedFormUnit*(p: Project, ancestorUnit: string, name = "", format = "nif"): ProjectUnit =
+proc newInheritedFormUnit*(p: Project, ancestorUnit: string, name = ""): ProjectUnit =
   ## Adds a form unit that inherits from the form of `ancestorUnit`
-  ## (`unitN.nim` / `unitN.nif` or `.nfm` by `format`, form `FormN`), registers it
+  ## (`unitN.nim` / `unitN.nif`, form `FormN`), registers it
   ## and puts it in the main file. The form file is only `inherited FormN: FormN`
-  ## and the ancestor's actual file name (either format); the `.nim` imports the ancestor unit and runs `loadForm`.
+  ## and the ancestor's file name; the `.nim` imports the ancestor unit and runs `loadForm`.
   let ancIdx = p.findUnit(ancestorUnit)
   if ancIdx < 0: raise newException(ProjectError, "no unit " & ancestorUnit)
   let anc = p.units[ancIdx]
@@ -857,25 +857,27 @@ proc newInheritedFormUnit*(p: Project, ancestorUnit: string, name = "", format =
   if not fileExists(p.nfmPathOf(anc)):
     raise newException(ProjectError, "the form file of " & ancestorUnit & " is missing")
   let (unit, form) = p.unitAndForm(name)
+  if isNfmFile(p.nfmPathOf(anc)):
+    raise newException(ProjectError, "the form file of " & ancestorUnit & " is a retired .nfm file; " &
+                       "use Project > Convert Forms to NIF first")
   let rel = relPosix(p.nfmPathOf(anc), p.dir)
-  let ext = formExtFor(format)
   p.createFormUnit(unit, form, anc.name,
     p.importModeOf expand(tmplInhNim, {"unit": unit, "form": form, "ancestor": anc.name,
                                        "ancestorImport": p.importPath(anc, p.dir),
                                        "ancestorForm": anc.formType,
-                                       "formFile": unit & ext,
+                                       "formFile": unit & NifExt,
                                        "ancestorFile": p.nfmPathOf(anc).extractFilename}),
-    expand(tmplInhNfm, {"form": form, "ancestorNfm": rel}), ext)
+    expand(tmplInhForm, {"form": form, "ancestorPath": rel}))
 
-proc newApplicationProject*(dir, name: string, nimvclPath = "", format = "nif"): Project =
+proc newApplicationProject*(dir, name: string, nimvclPath = ""): Project =
   ## Creates `dir` (if needed) with `<name>.nimproj`, `<name>.nim`, a first
-  ## form unit (`unit1.nim` / `unit1.nif`, or `.nfm` with `format` "nfm") and a `nim.cfg`, and saves the project.
+  ## form unit (`unit1.nim` / `unit1.nif`) and a `nim.cfg`, and saves the project.
   ## All or nothing: after a failure the files (and the folder, when it was
   ## created here) are gone again, so the same call can be repeated.
   if not validName(name): raise newException(ProjectError, "bad project name " & name)
   if name.styleKey == "unit1".styleKey: raise newException(ProjectError, "project name clashes with unit1")
   let d = canonicalPath(dir)
-  for f in [name & ProjectExt, name & ".nim", "nim.cfg", "unit1.nim", "unit1.nfm", "unit1.nif"]:
+  for f in [name & ProjectExt, name & ".nim", "nim.cfg", "unit1.nim", "unit1.nif"]:
     if fileExists(d / f):
       raise newException(ProjectError, d / f & " already exists; choose an empty folder")
   var undo: Undo
@@ -885,7 +887,7 @@ proc newApplicationProject*(dir, name: string, nimvclPath = "", format = "nif"):
                      mainFile: name & ".nim", outputDir: "build", nimvclPath: nimvclPath)
     let src = result.nimvclSrc
     let cfgPath = if src.len == 0: "../nimvcl/src" else: relPosix(src, d)
-    let u = result.newFormUnit(format = format)
+    let u = result.newFormUnit()
     # the unit's files; the check above says they were not there
     undo.removeTracked d / u.name & ".nim"
     undo.removeTracked result.nfmPathOf(u)
@@ -959,7 +961,7 @@ proc convertFormsToNif*(p: Project): tuple[converted: seq[string], oldFiles: seq
       # it must read back as the same form
       let back = parseNifForm(nif, newPaths[i])
       if rewrite: orig.ancestor = back.ancestor
-      if writeNfm(back) != writeNfm(orig):
+      if writeNifForm(back) != writeNifForm(orig):
         raise newException(ProjectError, "the NIF text does not read back as the same form")
       newText.add nif
     except CatchableError as e:

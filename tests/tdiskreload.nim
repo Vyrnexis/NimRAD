@@ -14,7 +14,6 @@ createDir root
 
 Application.init()
 let ide = newIdeForm(settingsFile = root / "settings.json", diskCheckDelay = 0.0)
-ide.settings.newFormFormat = "nfm"
 ide.showWindow(1000, 700)
 
 var errors: seq[string]
@@ -70,7 +69,7 @@ suite "idle disk-change polling":
     check ed.code.caretPos.col <= ed.code.lineAt(ed.code.caretPos.line).len
     check not ed.modified
 
-  test "an unmodified form takes the new .nfm: components, tree and inspector follow":
+  test "an unmodified form takes the new form file: components, tree and inspector follow":
     let ed = ide.openUnit("unit1")
     check ed.isForm and ed.hasDesigner
     let nfmPath = ide.project.nfmPathOf(ide.project.units[ide.project.findUnit("unit1")])
@@ -82,10 +81,9 @@ suite "idle disk-change polling":
       inc structure
       before(e)
     let nfm = readFile(nfmPath)
-    check "end" in nfm
-    let at = nfm.rfind("end")
+    let at = nfm.rfind(")")
     rewrite(nfmPath, nfm[0 ..< at] &
-            "  object Button9: Button\n    left = 10\n    top = 12\n    caption = 'Hi'\n  end\n" & nfm[at .. ^1])
+            "\n  (object :Button9 Button (left 10) (top 12) (caption \"Hi\"))" & nfm[at .. ^1])
     check ed.diskChanged.nfm
     check ide.checkDiskChanges(force = true) == 1
     var names: seq[string]
@@ -103,12 +101,12 @@ suite "idle disk-change polling":
     check ed.diskChanged == (nim: false, nfm: false)
     check errors.len == 0
 
-  test "a .nfm that cannot be loaded leaves the form alone":
+  test "a form file that cannot be loaded leaves the form alone":
     let ed = ide.openUnit("unit1")
     let nfmPath = ide.project.nfmPathOf(ide.project.units[ide.project.findUnit("unit1")])
     let gen = ed.designGen
     let good = readFile(nfmPath)
-    rewrite(nfmPath, "object Broken: NoSuchClassAtAll\nend\n")
+    rewrite(nfmPath, "(.nif27)\n(form :Broken NoSuchClassAtAll)\n")
     check ide.checkDiskChanges(force = true) == 0
     check ed.hasDesigner and ed.loadError == ""
     check ed.designGen == gen
@@ -223,7 +221,7 @@ suite "idle disk-change polling":
     check ide.checkDiskChanges(force = true) == 0
     check "proc three" in ed.code.text
 
-  test "an inherited form is rebuilt on its ancestor's new .nfm":
+  test "an inherited form is rebuilt on its ancestor's new form file":
     let anc = ide.openUnit("unit1")
     let kid = ide.newInheritedForm("unit1")
     check kid != nil

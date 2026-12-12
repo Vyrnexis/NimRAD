@@ -158,11 +158,9 @@ of the ancestor and everything you add to it:
   Inspector title says `(inherited)`. They can be moved, resized and edited,
   but not deleted or renamed; those belong to the ancestor. New components can
   be dropped anywhere.
-* The descendant's form file holds only the differences, as `inherited Button1: Button`
-  blocks with the changed properties and `object` blocks for the new components.
-  It names the ancestor's actual file: `(ancestor "unit1.nif")` in a `.nif`, or
-  `inherited Form2: Form2` then `ancestor = 'unit1.nfm'` in a `.nfm`; a `.nif` form can
-  inherit from a `.nfm` one and the other way round. A property set back to the ancestor's value
+* The descendant's form file holds only the differences, as `(inherited :Button1 Button ...)`
+  blocks with the changed properties and `(object ...)` blocks for the new components.
+  It names the ancestor's file: `(ancestor "unit1.nif")`. A property set back to the ancestor's value
   disappears from the file again.
 * The ancestor is read afresh every time the descendant is opened and built.
   Change the ancestor's caption or move its button, save, and the descendant
@@ -218,7 +216,7 @@ value (or select the row and press Enter).
 | `columns` (ListView), `panels` (StatusBar), `pages` (PageControl), `buttons` (ToolBar), `actions` (ActionList), `items` (MainMenu, PopupMenu, MenuItem) | Collection editor: Add, Delete, Up, Down and an inspector for the selected item. A menu item's `items` opens another editor for its sub-items |
 
 Pictures are stored in the form file as a path relative to it
-(`picture = 'images/logo.png'` in a `.nfm`, `(picture "images/logo.png")` in a `.nif`). A file you pick from outside the project
+(`(picture "images/logo.png")`). A file you pick from outside the project
 folder is copied into the project's `images/` folder first; a file that is
 already inside the project is used where it is. When the program is built the
 picture files are embedded in the executable, so a shipped program does not
@@ -319,15 +317,15 @@ waiting for a keyboard.
 | File > Open Project... (`Ctrl+F11`) | Opens a `.nimproj` file |
 | File > Reopen | The last ten projects. An entry whose project file is gone is removed when you click it. A project opens with the units that were open when it was closed (or the IDE was left) and the same one active; the list is kept in `settings.json` for the last 20 projects, not in the `.nimproj` |
 | File > Save (`Ctrl+S`) / Save All (`Shift+Ctrl+S`) | Saves the unit / everything and the project |
-| File > Save As... | Renames the current unit: its `.nim` and form file (`.nif` or `.nfm`), the `import` lines in the program and in the other units, and the `loadForm` file name all follow. The form type (`Form2`) keeps its name. On the program file it renames the project |
+| File > Save As... | Renames the current unit: its `.nim` and form file (`.nif`), the `import` lines in the program and in the other units, and the `loadForm` file name all follow. The form type (`Form2`) keeps its name. On the program file it renames the project |
 | File > Save Project As... | Renames the project: `<name>.nimproj` and `<name>.nim` |
 | File > Close (`Ctrl+W`) | Closes the current unit (asks when it has changes) |
 | File > Reveal in File Manager | Shows the active file (or project folder) in the OS file manager (also on right click in Project Manager) |
-| Project > Add to Project... | Adds an existing `.nim` unit (and its `.nif` or `.nfm` form) |
+| Project > Add to Project... | Adds an existing `.nim` unit (and its `.nif` form) |
 | Project > Remove from Project | Drops a unit from the project; the files stay on disk. The main form cannot be removed |
 | Project > Move Unit to Trash... | Removes a unit from the project and moves its `.nim` and form files to the OS Trash / Recycle Bin after confirmation (also on right click in Project Manager) |
 | Project > View Source | Opens the program file (`<name>.nim`) in the editor; so does a double click on the project node |
-| Project > Convert Forms to NIF... | Converts every `.nfm` form of the project to `.nif` (see "Form files"); enabled when the project has `.nfm` forms |
+| Project > Convert Forms to NIF... | Converts the `.nfm` forms of an older project to `.nif` (see "Older .nfm projects"); enabled when the project has `.nfm` forms |
 | Project > Options... | Output folder, compiler flags, conditional defines, application title, version |
 | Project > Add Font File... | Copies a font into the project and embeds it in the program (see Colours and fonts) |
 | Project > Remove Font... | Takes a font out of the project, the program file and the `fonts/` folder |
@@ -338,8 +336,7 @@ in another NimRAD window warns you (showing the other window's PID) so two
 instances do not overwrite each other's files.
 
 A project is a folder with `<name>.nimproj` (JSON), `<name>.nim` (the program),
-`nim.cfg` (the path to nimvcl's source), and for each form `unitN.nim` and `unitN.nif` (NIF; `.nfm` forms of older projects keep working, see
-"Form files" below).
+`nim.cfg` (the path to nimvcl's source), and for each form `unitN.nim` and `unitN.nif` (NIF, see "Form files" below).
 Everything is plain text and builds with a plain `nim c <name>.nim` too (the
 options of the project then have to be given on the command line).
 
@@ -347,10 +344,9 @@ options of the project then have to be given on the command line).
 
 A form is saved next to its unit as a `.nif` file, the [NIF](https://github.com/nim-lang/nifspec/blob/master/doc/nif-spec.md)
 s-expression format of the Nimony compiler (nimvcl reads it at compile time with
-`loadForm Form1, "unit1.nif"`). The older Delphi-style `.nfm` text still works:
-the format of a form is the extension of its file, NimRAD saves each form in its
-own format, and a `.nfm` form can inherit from a `.nif` one and the other way
-round. Copy and paste of controls in the designer works between both.
+`loadForm Form1, "unit1.nif"`). NIF is the only form file format; the older
+Delphi-style `.nfm` format is retired (see "Older .nfm projects" below). Copy
+and paste of controls in the designer uses NIF text too.
 
 ```
 (.nif27)
@@ -379,15 +375,24 @@ loading as opening the form. If the file changes on disk the unedited text follo
 it; with unapplied edits it is a conflict, as for edits made in the designer. A
 compiler error that points into a form file opens the text view at that line.
 
-**Tools > Options > Toolchain & Lint** chooses the format of *new* forms (New
-Application, New Form, New Inherited Form): NIF by default, or `.nfm`.
-**Project > Convert Forms to NIF...** converts a whole project at once: after you
-confirm it saves the modified units, writes a `.nif` next to each `.nfm` (an
-inherited form's `ancestor` follows when its ancestor is converted too; one
-outside the project stays `.nfm`), changes the `loadForm` lines and the project
-file, moves the `.nfm` files to the Trash and reopens the project. All or nothing:
-when a form cannot be converted nothing changes and the problems are listed in
-**Messages**.
+#### Older .nfm projects
+
+Projects made by earlier versions may still have Delphi-style `.nfm` forms,
+which are no longer supported. When you open such a project NimRAD asks at once:
+*This project uses .nfm form files, which are no longer supported. Convert them
+to NIF now? (the .nfm files go to the Trash)*. **Yes** converts the whole project
+(the same as **Project > Convert Forms to NIF...**): it saves the modified units,
+writes a `.nif` next to each `.nfm` (an inherited form's `ancestor` follows when
+its ancestor is converted too; one outside the project stays `.nfm`), changes the
+`loadForm` lines and the project file, moves the `.nfm` files to the Trash and
+reopens the project. All or nothing: when a form cannot be converted nothing
+changes and the problems are listed in **Messages**.
+
+If you answer **No**, the project opens, but its `.nfm` forms cannot load: their
+editors show the error, the code view still works, and nothing is overwritten.
+**Project > Convert Forms to NIF...** stays available (enabled while the project
+has `.nfm` forms) to convert later. A unit with a `.nfm` form cannot be renamed
+until it is converted.
 
 ### The project file
 
@@ -422,7 +427,7 @@ written with `/` (a file with `\` separators is read too).
 | Field | Meaning |
 |---|---|
 | `formatVersion` | The version of this file format (missing: 1). A file with a larger number was made by a newer NimRAD and is refused. Not the application's `version` |
-| `units` | The units; `nfm` is the form file (`.nif` or `.nfm`; the key keeps its name so older projects load), `ancestor` (form units) names the unit whose form this one inherits |
+| `units` | The units; `nfm` is the form file (`.nif`; the key keeps its name so older projects load), `ancestor` (form units) names the unit whose form this one inherits |
 | `fonts` | Project fonts (Project > Add Font File), `style` is `regular`, `bold`, `italic` or `bolditalic` |
 | `outputDir` | Where the program and the compiler's cache go (default `build`) |
 | `nimFlags`, `defines`, `title`, `version`, `runArgs` | Project > Options and Run > Parameters |
@@ -602,8 +607,7 @@ settings apply immediately to every open editor and persist in `settings.json`:
   minimum characters, and configure `nimlangserver` (enabled, path, timeout).
 * **Toolchain & Lint:** configure the `nim` compiler path, `--styleCheck:hint`
   style linting, `nim check` on save (when LSP is off), formatter (`nimpretty`,
-  `nph`, or `None`), format on save, and the **form file format for new forms**
-  (NIF `.nif`, the default, or Delphi-style `.nfm`).
+  `nph`, or `None`) and format on save.
 
 ![Code editor with the Catppuccin Mocha syntax color scheme](images/ide-code-catppuccin.png)
 
@@ -611,11 +615,11 @@ settings apply immediately to every open editor and persist in `settings.json`:
 Type a file name or path fragment to jump straight to any project file, add `:line` (for example `unit1.nim:42`) to open at a specific line, prefix with `@` to jump to any top-level symbol across project units, prefix with `#` (what `Shift+Ctrl+O` opens with) to jump to symbols in the active file, or prefix with `>` (what `Shift+Ctrl+P` opens with) to search and run any enabled IDE command by caption, hint, or shortcut. `Up`/`Down` move the selection, `Enter` opens or runs the item, and `Esc` closes the dialog.
 
 **Find in Files** (`Shift+Ctrl+F`, Search menu) searches every unit of the project or the
-whole project folder (`.nim`, `.nif` and `.nfm` files; hidden folders, `nimcache`, the output
+whole project folder (`.nim` and `.nif` files; hidden folders, `nimcache`, the output
 folder, and anything ignored by `.gitignore` or `.git/info/exclude` are left out). The text starts as the selection or the word at the caret. Options:
 case sensitive, whole words only, regular expression. Every line found is a row in
 **Messages** with its file and line; double click it, or press `F8` for the next one, to
-open the place (a hit in a `.nif` or `.nfm` opens the form of that unit). Units you have edited but
+open the place (a hit in a `.nif` opens the form of that unit). Units you have edited but
 not saved are searched as they are in the editor. The list stops at 1000 lines and files
 over 2 MB are skipped.
 
@@ -692,7 +696,7 @@ when idle, past 500 MB RSS, or when the project closes), alongside the built-in 
   auto-detect), and `"lspTimeoutMs"` (default `15000`, clamped to `1000..120000`).
 
 **External disk changes.** While idle, NimRAD checks open files every 2 seconds. An unmodified
-`.nim`, form file (`.nif` / `.nfm`), or `[RO]` tab reloads automatically from disk (preserving caret, scroll, and
+`.nim`, form file (`.nif`), or `[RO]` tab reloads automatically from disk (preserving caret, scroll, and
 numbered bookmarks, and rebasing open inherited forms when an ancestor form file changes). A tab
 with unsaved edits keeps your changes and notifies you once in the status bar.
 

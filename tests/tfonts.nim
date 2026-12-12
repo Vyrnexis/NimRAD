@@ -86,17 +86,16 @@ suite "project fonts":
 
   test "the built program uses the project font and smoke-runs":
     let p = ide.project
-    writeFile(p.dir / "unit1.nfm", """object Form1: Form
-  width = 640
-  height = 480
-  caption = 'Form1'
-  object Label1: Label
-    left = 20
-    top = 20
-    caption = 'Project font'
-    font.family = 'Noto Sans Mono'
-  end
-end
+    writeFile(p.dir / "unit1.nif", """(.nif27)
+(form :Form1 Form
+  (width 640)
+  (height 480)
+  (caption "Form1")
+  (object :Label1 Label
+    (left 20)
+    (top 20)
+    (caption "Project font")
+    (font.family "Noto Sans Mono")))
 """)
     var u = readFile(p.dir / "unit1.nim")
     u = u.replace("# nimrad: imports begin\n", "# nimrad: imports begin\nimport nimvcl/controls/label\n")

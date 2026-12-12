@@ -19,7 +19,6 @@ createDir root
 Application.init()
 let settingsFile = root / "settings.json"
 let ide = newIdeForm(settingsFile = settingsFile)
-ide.settings.newFormFormat = "nfm"
 ide.showWindow(1360, 860)
 ide.askSave = proc(unitName: string): SaveChoice = scDiscard
 
@@ -129,7 +128,7 @@ suite "3. Editor Breadcrumbs Bar":
     if e1.isForm:
       ide.toggleView()
       check ide.breadcrumbsBar.visible
-      check ide.breadcrumbsLabel.caption.startsWith("unit1.nfm")
+      check ide.breadcrumbsLabel.caption.startsWith("unit1.nif")
       ide.toggleView()
       check ide.breadcrumbsBar.visible
 

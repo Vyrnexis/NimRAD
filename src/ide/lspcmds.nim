@@ -274,7 +274,7 @@ proc lspFlushChanges*(ide: IdeForm) =
       ide.syncDoc(i)
 
 proc lspNotifySaved*(ide: IdeForm, ed: UnitEditor) =
-  ## After a save: the server checks the unit again (also when only its `.nfm`
+  ## After a save: the server checks the unit again (also when only its form file
   ## changed, which its `loadForm` reads).
   let i = ide.docIndex(ed)
   if i < 0: return
