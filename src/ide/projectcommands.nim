@@ -366,7 +366,9 @@ proc convertFormsToNif*(ide: IdeForm, atOpen = false): bool =
   ## `.nif` (after the user confirms and everything is saved), the `loadForm`
   ## lines and the units' form paths follow, the `.nfm` files go to the Trash and
   ## the project is opened again. All or nothing: when a form does not convert,
-  ## nothing changes and the problems are listed in Messages. `atOpen`: the
+  ## nothing changes and the problems are listed in Messages. A form whose
+  ## ancestor is a `.nfm` outside the project is reported as a warning (it cannot
+  ## load until that ancestor is converted too). `atOpen`: the
   ## question is the one asked when a project with `.nfm` forms is opened.
   if ide.refuseWhileBusy("convert the forms"): return false
   if ide.project == nil: return false
@@ -381,7 +383,7 @@ proc convertFormsToNif*(ide: IdeForm, atOpen = false): bool =
   let dirty = ide.editors.filterIt(it.modified)          # unchanged units stay as they are
   if not ide.saveEditors(dirty) or not ide.trySaveProject(): return false
   let projectPath = ide.project.filePath
-  var res: tuple[converted: seq[string], oldFiles: seq[string]]
+  var res: ConvertResult
   try:
     res = ide.project.convertFormsToNif()
   except CatchableError as e:
@@ -401,8 +403,15 @@ proc convertFormsToNif*(ide: IdeForm, atOpen = false): bool =
       else: moveToTrash(f)
     except CatchableError as e:
       trashErrors.add f.extractFilename & ": " & e.msg
-  let msg = "Converted " & $res.converted.len & " form(s) to NIF"
+  var msg = "Converted " & $res.converted.len & " form(s) to NIF"
   ide.messages.addNote(msg)
+  # nimvcl cannot load a descendant whose ancestor is still a .nfm
+  for st in res.stale:
+    ide.messages.addNote(st.form & " still names the ancestor " & st.ancestor &
+      ", which must be converted too (tools/nfm2nif.nim of nimvcl)", icError)
+  if res.stale.len > 0:
+    msg.add "; " & res.stale.mapIt(it.form).join(", ") &
+            " cannot load until its ancestor outside the project is converted"
   if trashErrors.len > 0:
     for t in trashErrors: ide.messages.addNote("Cannot move to " & target & ": " & t, icError)
     ide.fail msg & "; some .nfm files could not be moved to the " & target & ": " & trashErrors.join("; ")

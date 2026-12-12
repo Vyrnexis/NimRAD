@@ -345,6 +345,28 @@ suite "Convert Forms to NIF":
     check trashed.len == 0
     check ide.project.nfmFormUnits.len == 2
 
+  test "every spelling of a form file in a string literal is converted, in the user's spelling":
+    let dir = root / "convspell"
+    let p = makeLegacyProject(dir)
+    let n1 = readFile(dir / "unit1.nim")
+    check "\"unit1.nfm\"" in n1
+    # `./`, a path that goes up and down, backslashes (raw and escaped),
+    # and a literal inside a comment, which is not code
+    writeFile(dir / "unit1.nim", n1.replace("\"unit1.nfm\"", "\"./unit1.nfm\"") &
+      "\nconst other = \"sub/../unit2.nfm\"\nconst third = r\"sub\\..\\unit2.nfm\"\n" &
+      "const fourth = \"sub\\\\..\\\\unit1.nfm\"\nconst unrelated = \"elsewhere/x.nfm\"\n" &
+      "# \"unit1.nfm\" in a comment\n")
+    let r = p.convertFormsToNif()
+    check r.converted == @["unit1", "unit2"] and r.stale.len == 0
+    let n = readFile(dir / "unit1.nim")
+    check "loadForm Form1, \"./unit1.nif\"" in n
+    check "const other = \"sub/../unit2.nif\"" in n
+    check "const third = r\"sub\\..\\unit2.nif\"" in n
+    check "const fourth = \"sub\\\\..\\\\unit1.nif\"" in n
+    check "\"elsewhere/x.nfm\"" in n                       # not a converted form
+    check "# \"unit1.nfm\" in a comment" in n
+    check "described in unit1.nif" in n
+
   test "an ancestor outside the project stays .nfm; one converted in the same run is renamed":
     let dir = root / "convout"
     createDir root / "shared"
@@ -362,9 +384,32 @@ suite "Convert Forms to NIF":
     let r = p.convertFormsToNif()
     check r.converted == @["unit1", "unit2"]
     check r.oldFiles.mapIt(it.extractFilename) == @["unit1.nfm", "unit2.nfm"]
+    check r.stale == @[(form: "unit1.nif", ancestor: "../shared/base.nfm")]   # only the outside one
     check parseFormFile(dir / "unit1.nif").ancestor == "../shared/base.nfm"
     check parseFormFile(dir / "unit2.nif").ancestor == "unit1.nif"
     check p.convertFormsToNif().converted.len == 0         # nothing left to do
+
+suite "Convert Forms to NIF with an ancestor outside the project":
+  test "the IDE warns in Messages and in the status line":
+    let dir = root / "convwarn"
+    createDir root / "shared2"
+    writeFile(root / "shared2" / "base.nfm", "object Base: Form\n  caption = 'Base'\nend\n")
+    discard makeLegacyProject(dir)
+    writeFile(dir / "unit1.nfm", "inherited Form1: Form1\n  ancestor = '../shared2/base.nfm'\nend\n")
+    writeFile(dir / "unit2.nfm", "inherited Form2: Form2\n  ancestor = 'unit1.nfm'\nend\n")
+    answer = false
+    check ide.openProject(dir / "conv.nimproj")
+    answer = true
+    errors.setLen 0
+    check ide.convertFormsToNif()
+    var warned = ""
+    for i in 0 ..< ide.messages.list.items.count:
+      let c = ide.messages.list.items[i].caption
+      if "still names the ancestor" in c: warned = c
+    check warned.startsWith("unit1.nif still names the ancestor ../shared2/base.nfm, which must be converted too")
+    check "unit1.nif" in ide.status.panels[ord spMessage].text and
+          "ancestor" in ide.status.panels[ord spMessage].text
+    check not ide.status.panels[ord spMessage].text.startsWith("Cannot")
 
 suite "opening a project with .nfm forms":
   test "a project with NIF forms is opened without a question":

@@ -927,16 +927,94 @@ proc nfmFormUnits*(p: Project): seq[ProjectUnit] =
   for u in p.units:
     if u.nfmPath.len > 0 and u.nfmPath.toLowerAscii.endsWith(NfmExt): result.add u
 
-proc convertFormsToNif*(p: Project): tuple[converted: seq[string], oldFiles: seq[string]] =
+type
+  StaleAncestor* = tuple[form, ancestor: string]
+    ## A converted form (its `.nif` file name) whose ancestor is a `.nfm` that
+    ## was not converted (outside the project): nimvcl cannot load it until the
+    ## ancestor is converted too.
+
+  ConvertResult* = tuple[converted: seq[string], oldFiles: seq[string],
+                         stale: seq[StaleAncestor]]
+
+proc nfmLiterals(src: string): seq[Slice[int]] =
+  ## The contents (without the quotes) of the string literals of Nim source
+  ## `src` that end in `.nfm`, in any case. Comments are skipped; `r"..."` and
+  ## `"""..."""` strings have no escapes.
+  var i = 0
+  while i < src.len:
+    let c = src[i]
+    if c == '#':
+      if i + 1 < src.len and src[i + 1] == '[':          # #[ block comment ]# (nests)
+        var depth = 1
+        i += 2
+        while i < src.len and depth > 0:
+          if src[i] == '#' and i + 1 < src.len and src[i + 1] == '[': inc depth; i += 2
+          elif src[i] == ']' and i + 1 < src.len and src[i + 1] == '#': dec depth; i += 2
+          else: inc i
+      else:
+        while i < src.len and src[i] != '\n': inc i
+    elif c == '\'' and i + 2 < src.len and src[i + 1] == '"' and src[i + 2] == '\'':
+      i += 3                                              # the character literal '"'
+    elif c == '"':
+      let raw = i > 0 and src[i - 1] in {'r', 'R'} and
+                (i < 2 or src[i - 2] notin IdentChars)
+      if src.continuesWith("\"\"\"", i):
+        let e = src.find("\"\"\"", i + 3)
+        i = if e < 0: src.len else: e + 3
+        continue
+      let start = i + 1
+      var j = start
+      while j < src.len and src[j] != '\n':
+        if src[j] == '\\' and not raw: j += 2; continue
+        if src[j] == '"':
+          if raw and j + 1 < src.len and src[j + 1] == '"': j += 2; continue
+          break
+        inc j
+      if j < src.len and src[j] == '"':
+        if j - start >= NfmExt.len and src[j - NfmExt.len ..< j].toLowerAscii == NfmExt:
+          result.add start ..< j
+        i = j + 1
+      else:
+        i = j
+    else:
+      inc i
+
+proc literalPath(value: Slice[int], src: string): string =
+  ## The path a string literal's contents name: escaped backslashes undone, `\`
+  ## as a separator.
+  let t = src[value]
+  var r = ""
+  var k = 0
+  while k < t.len:
+    if t[k] == '\\' and k + 1 < t.len and t[k + 1] == '\\': r.add '\\'; k += 2
+    else: r.add t[k]; inc k
+  r.replace('\\', '/')
+
+proc namesConverted(src, file: string, oldPaths: seq[string]): seq[Slice[int]] =
+  ## The `.nfm` string literals of the source `src` of `file` that name one of
+  ## the form files `oldPaths` (relative ones from the folder of `file`, in any
+  ## spelling: `./`, `..`, backslashes, other case on Windows).
+  for sl in nfmLiterals(src):
+    let v = literalPath(sl, src)
+    let full = normalizedPath(if v.isAbsolute: v else: file.parentDir / v)
+    for o in oldPaths:
+      if cmpPaths(full, normalizedPath(o)) == 0:
+        result.add sl
+        break
+
+proc convertFormsToNif*(p: Project): ConvertResult =
   ## Converts every `.nfm` form of the project to a `.nif` next to it: the new
-  ## files are written, the quoted name of each form file in the main file and
-  ## the units (`loadForm Form1, "unit1.nfm"`) and the units' form file paths
-  ## are changed, and the `.nimproj` is saved. An ancestor that is converted in
-  ## the same run is named as `.nif` by its descendants; one that is not stays
-  ## `.nfm`. `converted` are the unit names, `oldFiles` the `.nfm` files that are
-  ## no longer used (the caller removes them). All or nothing: every form is
-  ## converted and parsed back in memory first, and a failure of any step
-  ## (`ProjectError` listing every problem) leaves files and units as they were.
+  ## files are written, every string literal of the main file and the units that
+  ## names a converted form file (`loadForm Form1, "unit1.nfm"`, whatever its
+  ## spelling: `"./unit1.nfm"`, `"..\\x\\unit1.nfm"`) gets the `.nif` extension
+  ## and the units' form file paths are changed, and the `.nimproj` is saved. An
+  ## ancestor that is converted in the same run is named as `.nif` by its
+  ## descendants; one that is not (outside the project) stays `.nfm`, nimvcl
+  ## cannot load such a descendant, and `stale` lists them. `converted` are the
+  ## unit names, `oldFiles` the `.nfm` files that are no longer used (the caller
+  ## removes them). All or nothing: every form is converted and parsed back, and
+  ## the sources are rewritten and checked, in memory first; a failure of any
+  ## step (`ProjectError` listing every problem) leaves files and units as they were.
   let targets = p.nfmFormUnits
   if targets.len == 0: return
   var errors: seq[string]
@@ -957,6 +1035,8 @@ proc convertFormsToNif*(p: Project): tuple[converted: seq[string], oldFiles: seq
       let orig = parseNfm(text, old)
       let rewrite = orig.inherited and orig.ancestor.len > 0 and
         isConverted(if orig.ancestor.isAbsolute: orig.ancestor else: old.parentDir / orig.ancestor)
+      if orig.inherited and not rewrite and orig.ancestor.toLowerAscii.endsWith(NfmExt):
+        result.stale.add (form: newPaths[i].extractFilename, ancestor: orig.ancestor)
       let nif = nfmToNif(text, old, rewriteAncestor = rewrite)
       # it must read back as the same form
       let back = parseNifForm(nif, newPaths[i])
@@ -974,14 +1054,23 @@ proc convertFormsToNif*(p: Project): tuple[converted: seq[string], oldFiles: seq
   for f in p.sourceFiles:
     if not fileExists(f): continue
     let src = readFile(f)
-    var res = src
+    var res = ""
+    var at = 0
+    for sl in src.namesConverted(f, oldPaths):          # the user's spelling, the new extension
+      res.add src[at ..< sl.b + 1 - NfmExt.len]
+      res.add NifExt
+      at = sl.b + 1
+    res.add src[at .. ^1]
+    # the generated header comment names the form file too ("described in unit1.nfm")
     for i in 0 ..< oldPaths.len:
       let via = relPosix(oldPaths[i], f.parentDir)
-      let nif = via[0 ..< via.len - NfmExt.len] & NifExt
-      res = res.replace("\"" & via & "\"", "\"" & nif & "\"")
-      # the generated header comment names the form file too ("described in unit1.nfm")
-      res = res.replace("described in " & via, "described in " & nif)
+      res = res.replace("described in " & via, "described in " & via[0 ..< via.len - NfmExt.len] & NifExt)
+    let left = res.namesConverted(f, oldPaths)
+    if left.len > 0:
+      errors.add f.extractFilename & ": still names a converted .nfm file: " & res[left[0]]
     if res != src: rewrites.add((f, res))
+  if errors.len > 0:
+    raise newException(ProjectError, errors.join("\n"))
   let unitsBefore = p.units
   var undo: Undo
   try:
@@ -998,6 +1087,7 @@ proc convertFormsToNif*(p: Project): tuple[converted: seq[string], oldFiles: seq
   except CatchableError:
     p.units = unitsBefore
     result.converted.setLen 0
+    result.stale.setLen 0
     rollback undo
     raise
   result.oldFiles = oldPaths

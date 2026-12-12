@@ -390,10 +390,18 @@ which are no longer supported. When you open such a project NimRAD asks at once:
 to NIF now? (the .nfm files go to the Trash)*. **Yes** converts the whole project
 (the same as **Project > Convert Forms to NIF...**): it saves the modified units,
 writes a `.nif` next to each `.nfm` (an inherited form's `ancestor` follows when
-its ancestor is converted too; one outside the project stays `.nfm`), changes the
-`loadForm` lines and the project file, moves the `.nfm` files to the Trash and
-reopens the project. All or nothing: when a form cannot be converted nothing
-changes and the problems are listed in **Messages**.
+its ancestor is converted too), changes the `loadForm` lines (every string in
+your units that names a converted form file, spelled as you wrote it: `"unit1.nfm"`,
+`"./unit1.nfm"`, a path with `..` or backslashes, only the extension changes) and the
+project file, moves the `.nfm` files to the Trash and reopens the project. All or
+nothing: when a form cannot be converted, or a unit would still name a converted
+`.nfm`, nothing changes and the problems are listed in **Messages**.
+
+A form whose ancestor is a `.nfm` outside the project is converted but cannot load:
+its `.nif` still names the ancestor (`unit2.nif still names the ancestor ../x.nfm,
+which must be converted too`). **Messages** and the status line say so after the
+conversion; convert that ancestor too (`tools/nfm2nif.nim` of nimvcl) and the form
+loads.
 
 If you answer **No**, the project opens, but its `.nfm` forms cannot load: their
 editors show the error, the code view still works, and nothing is overwritten.
