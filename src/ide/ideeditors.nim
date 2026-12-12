@@ -337,7 +337,7 @@ proc currentNavLoc(ide: IdeForm): NavLocation =
   ## The caret of the active code view (0-based); an empty location (no file)
   ## when no code view is active.
   let ed = ide.activeEditor
-  if ed == nil or (ed.isForm and ed.designerVisible): return
+  if ed == nil or not ed.codeShown: return
   let p = ed.code.caretPos
   NavLocation(file: ide.editorFilePath(ed), line: p.line, col: p.col)
 
@@ -393,9 +393,13 @@ proc toggleBookmark*(ide: IdeForm, slot: int): bool {.discardable.} =
   ## Ctrl+Shift+0..9: bookmark `slot` on the caret line of the active editor, or
   ## off when it is there already. A slot is one for the whole IDE: setting it
   ## frees it in the other editors.
-  let c = ide.codeOfActive
-  if c == nil or slot notin 0 ..< BookmarkSlots: return false
+  if slot notin 0 ..< BookmarkSlots: return false
   let ed = ide.activeEditor
+  if ed != nil and ed.textViewVisible:
+    ide.say "Bookmarks are for the code view"
+    return false
+  let c = ide.codeOfActive
+  if c == nil: return false
   if ed.bookmarks.lineOf(slot) != c.caretPos.line:
     for o in ide.editors:
       if o != ed: o.bookmarks.clear slot
@@ -472,7 +476,7 @@ const OccurrencesLayer* = "occurrences"
 proc refreshOccurrences*(ide: IdeForm, ed: UnitEditor) =
   ## Highlights the other occurrences of the identifier under the caret
   ## (decoration layer `occurrences`); nothing while text is selected.
-  if ed == nil or (ed.isForm and ed.designerVisible): return
+  if ed == nil or not ed.codeShown: return
   let code = ed.code
   if code.hasSelection or code.lineCount > 20_000:
     code.clearDecorations(OccurrencesLayer)
@@ -736,9 +740,10 @@ proc refreshActions*(ide: IdeForm) =
   a[aQuickOpen].enabled = hasProject
   a[aCommandPalette].enabled = true
   for i in 0 ..< BookmarkSlots:
-    a[ActId(ord(aToggleBookmark0) + i)].enabled = ed != nil
+    a[ActId(ord(aToggleBookmark0) + i)].enabled = ed != nil and not ed.textViewVisible
     a[ActId(ord(aGotoBookmark0) + i)].enabled = ide.editors.len > 0
-  a[aQuickFix].enabled = hasProject and ide.messages.firstWithFix() >= 0
+  a[aQuickFix].enabled = hasProject and not (ed != nil and ed.textViewVisible) and
+                         ide.messages.firstWithFix() >= 0
   a[aToggleView].enabled = ed != nil and ed.isForm
   a[aSplitView].enabled = ed != nil and ed.isForm and ed.hasDesigner
   a[aViewFormAsText].enabled = ed != nil and ed.isForm and not ed.isExternal

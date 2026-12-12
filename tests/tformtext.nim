@@ -6,7 +6,7 @@ import headless
 import nimvcl
 import nimvcl/dsl/props
 import nimvcl/controls/inspector
-import ide/[project, uniteditor, actions, formfile, mainform, session, fileio]
+import ide/[project, uniteditor, actions, formfile, mainform, session, fileio, bookmarks]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -284,6 +284,26 @@ suite "View Form as Text in the IDE":
     discard ide.acts[aViewFormAsText].execute()
     ide.sync()
     check ide.treeComps.len > 0 and ide.inspector.targets.len > 0
+
+  test "bookmarks and quick fixes leave the hidden code alone in the text view":
+    let e = ide.openUnit("unit1")
+    e.showCode()
+    e.code.gotoLine(2)
+    check ide.toggleBookmark(3)              # the code view: works
+    check e.bookmarks.lineOf(3) == 2
+    check not ide.toggleBookmark(3)          # off again
+    check e.viewFormAsText()
+    e.formText.gotoLine(1, 0)
+    ide.refreshActions()
+    check not ide.acts[aToggleBookmark3].enabled and not ide.acts[aQuickFix].enabled
+    check not ide.toggleBookmark(3)
+    check e.bookmarks.lineOf(3) < 0          # nothing stored for the form text's line
+    check ide.status.panels[ord spMessage].text == "Bookmarks are for the code view"
+    check not ide.quickFix()
+    check ide.status.panels[ord spMessage].text == "Quick fixes are for the code view"
+    check not e.codeShown
+    e.showDesigner()
+    check not e.textViewVisible
 
   test "a compiler error in the form file opens the text view at its line":
     let e = ide.openUnit("unit1")

@@ -19,7 +19,7 @@ proc suggestedText(ide: IdeForm): string =
   ## else what was searched last.
   let ed = ide.activeEditor
   if ed != nil and not (ed.isForm and ed.designerVisible):
-    let c = ed.code
+    let c = ed.activeCode
     if c.hasSelection:
       let s = c.selectedText
       if s.len > 0 and '\n' notin s and '\r' notin s: return s

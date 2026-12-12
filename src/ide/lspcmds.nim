@@ -309,7 +309,7 @@ proc lspHover*(ide: IdeForm, ed: UnitEditor, pos: CodePos, area: HoverArea) =
   ide.lspSyncEditorNow(ed)
   lspRequestHover(file, pos.line, utf8ColToUtf16(line, pos.col),
     proc(text: string) =
-      if ide.activeEditor != ed or (ed.isForm and ed.designerVisible): return
+      if ide.activeEditor != ed or not ed.codeShown: return
       if not code.isHovering() or code.hoverPos() != pos: return
       let all = if diagText.len > 0 and text.len > 0: diagText & "\n\n" & text
                 elif text.len > 0: text

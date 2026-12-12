@@ -568,7 +568,7 @@ proc buildDocking*(ide: IdeForm) =
     if ide.bound != nil and ide.bound != ide.activeEditor:
       # record the editor we just left for Navigate Back (Alt+Left)
       let prev = ide.bound
-      if not ide.navSuppress and not (prev.isForm and prev.designerVisible):
+      if not ide.navSuppress and prev.codeShown:
         let f = ide.editorFilePath(prev)
         if f.len > 0:
           let p = prev.code.caretPos

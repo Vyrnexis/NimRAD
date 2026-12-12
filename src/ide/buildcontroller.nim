@@ -257,6 +257,11 @@ proc applyQuickFix*(ide: IdeForm, msgIndex: int, fixIndex = 0): bool =
 
 proc quickFix*(ide: IdeForm): bool {.discardable.} =
   ## Ctrl+.: the fix of the selected message, else of the error at the caret,
-  ## else of the first message that has one.
+  ## else of the first message that has one. Nothing while the form file's text
+  ## is shown.
+  let ed = ide.activeEditor
+  if ed != nil and ed.textViewVisible:
+    ide.say "Quick fixes are for the code view"
+    return false
   let k = ide.fixTarget()
   k >= 0 and ide.applyQuickFix(k)

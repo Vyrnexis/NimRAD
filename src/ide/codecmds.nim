@@ -49,7 +49,7 @@ setSuggestPoster(postSuggestReply)   # nimsuggest's answers reach the UI thread
 proc activeCode(ide: IdeForm): UnitEditor =
   ## The active editor when its code view is showing.
   let ed = ide.activeEditor
-  if ed != nil and not (ed.isForm and ed.designerVisible): ed else: nil
+  if ed != nil and ed.codeShown: ed else: nil
 
 proc componentInfos(ed: UnitEditor, qualifier: string): seq[ComponentInfo] =
   ## The components of the form; the properties and events of the one that
@@ -872,7 +872,7 @@ proc parameterHints*(ide: IdeForm): bool {.discardable.} =
 
 # ------------------------------------------------------------ auto-popup
 
-proc showsCode(ed: UnitEditor): bool = not (ed.isForm and ed.designerVisible)
+proc showsCode(ed: UnitEditor): bool = ed.codeShown
   ## The code view of `ed` is the one showing.
 
 proc onCodeEdited*(ide: IdeForm, ed: UnitEditor) =

@@ -140,7 +140,7 @@ proc fixTarget*(ide: IdeForm): int =
   if ide.messages.fixesOf(k).len == 0:
     k = -1
     let ed = ide.activeEditor
-    if ed != nil and not (ed.isForm and ed.designerVisible):
+    if ed != nil and ed.codeShown:
       let line = ed.code.caretPos.line + 1
       for i, m in ide.messages.msgs:
         if m.hasLocation and m.line == line and ide.unitOfFile(m.file) == ed.unitName and
@@ -168,7 +168,7 @@ proc findUnitImport*(ide: IdeForm): bool {.discardable.} =
   ## that declares the identifier at the caret (the selection, if any).
   let ed = ide.activeEditor
   if ide.project == nil or ed == nil: return false
-  if ed.isForm and ed.designerVisible: ed.showCode()
+  if ed.isForm and not ed.codeShown: ed.showCode()
   let word = ed.wordAtCaret
   if word.len == 0:
     ide.say "Put the caret on an identifier first"

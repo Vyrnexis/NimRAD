@@ -191,6 +191,10 @@ proc designModified*(e: UnitEditor): bool =
   e.fDesignDirty or e.fPendingNfm.len > 0 or e.textPending
 proc textViewVisible*(e: UnitEditor): bool = e.fFormText != nil and e.fFormText.visible
   ## The text of the form file is the active view (see `viewFormAsText`).
+proc codeShown*(e: UnitEditor): bool =
+  ## The unit's Nim code is on screen (or the unit has no form): not the
+  ## designer alone and not the text of the form file.
+  not (e.fUnit.isForm and (e.designerVisible or e.textViewVisible))
 proc formText*(e: UnitEditor): CodeEdit = e.fFormText
   ## The editor of the form file's text; nil until the text view was first shown.
 proc activeCode*(e: UnitEditor): CodeEdit =
