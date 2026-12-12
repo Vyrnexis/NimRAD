@@ -62,15 +62,15 @@ proc dropButton(e: UnitEditor, x = 40.0'f32): Control =
   e.find("Button1")
 
 suite "formfile helpers":
-  test "extensions and parsing":
+  test "extensions and parsing (nimvcl's parseFormText and parseFormFile)":
     check isFormFile("a/unit1.nif") and isFormFile("unit1.NIF")
     check not isFormFile("unit1.nfm") and not isFormFile("unit1.nim")
     let nif = "(.nif27)\n(form :Form1 Form\n  (caption \"x\"))\n"
-    check parseFormAuto(nif).name == "Form1"
-    check parseFormAuto(nif, "f.nif").name == "Form1"
+    check parseFormText(nif).name == "Form1"
+    check parseFormText(nif, "f.nif").name == "Form1"
     # the retired format: text with no file name is NIF, a .nfm file name is refused
-    expect NfmError: discard parseFormAuto("object Form1: Form\n  caption = 'x'\nend\n")
-    expect NfmError: discard parseFormAuto(nif, "f.nfm")
+    expect NfmError: discard parseFormText("object Form1: Form\n  caption = 'x'\nend\n")
+    expect NfmError: discard parseFormText(nif, "f.nfm")
 
 suite "new forms are NIF":
   var proj: Project
@@ -362,8 +362,8 @@ suite "Convert Forms to NIF":
     let r = p.convertFormsToNif()
     check r.converted == @["unit1", "unit2"]
     check r.oldFiles.mapIt(it.extractFilename) == @["unit1.nfm", "unit2.nfm"]
-    check parseFormFileAt(dir / "unit1.nif").ancestor == "../shared/base.nfm"
-    check parseFormFileAt(dir / "unit2.nif").ancestor == "unit1.nif"
+    check parseFormFile(dir / "unit1.nif").ancestor == "../shared/base.nfm"
+    check parseFormFile(dir / "unit2.nif").ancestor == "unit1.nif"
     check p.convertFormsToNif().converted.len == 0         # nothing left to do
 
 suite "opening a project with .nfm forms":

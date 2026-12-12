@@ -336,7 +336,7 @@ proc ancestorUnitOf*(p: Project, nfmPath: string): string =
   ## For the form file `nfmPath` that starts with `inherited`, the project unit
   ## whose form file it names as `ancestor`; "" otherwise.
   try:
-    let root = parseFormAuto(readFile(nfmPath), nfmPath)
+    let root = parseFormText(readFile(nfmPath), nfmPath)
     if not root.inherited: return ""
     let target = normalizedPath(if root.ancestor.isAbsolute: root.ancestor
                                 else: nfmPath.parentDir / root.ancestor)
@@ -347,7 +347,7 @@ proc ancestorUnitOf*(p: Project, nfmPath: string): string =
 proc formTypeOfNfm*(nfmPath: string): string =
   ## `object Form1: Form` -> "Form1" (`inherited Form2: Form2` -> "Form2"); ""
   ## when the file cannot be read.
-  try: parseFormAuto(readFile(nfmPath), nfmPath).name
+  try: parseFormText(readFile(nfmPath), nfmPath).name
   except CatchableError: ""
 
 proc descendantsOf*(p: Project, unitName: string): seq[string] =
@@ -373,7 +373,7 @@ proc descendantsUsing*(p: Project, unitName, component: string): seq[string] =
     var uses = false
     try:
       if u.nfmPath.len > 0 and fileExists(p.nfmPathOf(u)):
-        uses = parseFormAuto(readFile(p.nfmPathOf(u)), p.nfmPathOf(u)).hasInheritedObject(component)
+        uses = parseFormText(readFile(p.nfmPathOf(u)), p.nfmPathOf(u)).hasInheritedObject(component)
       if not uses and fileExists(p.nimPathOf(u)):
         let src = readFile(p.nimPathOf(u))
         uses = renameComponentRefs(src, component, component & "_", u.formType) != src
@@ -706,7 +706,7 @@ proc renameUnit*(p: Project, oldName, newName: string) =
       kids.add k
       let kidNfm = p.nfmPathOf(p.units[k])
       if kidNfm.len > 0 and fileExists(kidNfm):
-        let root = parseFormAuto(readFile(kidNfm), kidNfm)
+        let root = parseFormText(readFile(kidNfm), kidNfm)
         if root.inherited:
           root.ancestor = relPosix(newNfm, kidNfm.parentDir)
           rewrites.add((kidNfm, writeNifForm(root)))

@@ -104,7 +104,7 @@ proc projectFiles*(p: Project, scope: FindScope): seq[string] =
           walk(path, childRel, ign, acc)
         of pcFile, pcLinkToFile:
           let ext = name.splitFile.ext.toLowerAscii
-          if ext == ".nim" or ext in FormExts:
+          if ext == ".nim" or ext == NifExt:
             if ign.len > 0 and isIgnored(ign, keyOf(childRel), isDir = false): continue
             acc.add path
     walk(p.dir, "", rootIgn, result)

@@ -31,7 +31,7 @@
 ## Pure string functions plus the class table; no UI.
 
 import std/[strutils, algorithm, sets, sequtils, os, options]
-import nimvcl/dsl/nfmsyntax
+import nimvcl/dsl/[nfmsyntax, nifform]
 import nimvcl/controls/nimlexer
 import ./[formfile, mainfile, nimsource]
 
@@ -113,7 +113,7 @@ proc walkWithAncestors(root: NfmNode, baseDir: string,
     # an inherited form also uses the classes/names of its ancestors
     let apath = if root.ancestor.isAbsolute: root.ancestor else: baseDir / root.ancestor
     try:
-      walkWithAncestors(parseFormAuto(readFile(apath), apath), apath.parentDir, visit, depth + 1)
+      walkWithAncestors(parseFormText(readFile(apath), apath), apath.parentDir, visit, depth + 1)
     except CatchableError: discard
 
 proc tryImportsFor*(nfmText: string, baseDir = "", user: UserClasses = []): Option[seq[string]] =
@@ -122,7 +122,7 @@ proc tryImportsFor*(nfmText: string, baseDir = "", user: UserClasses = []): Opti
   ## file) lets an inherited form count the classes of its ancestors' files too.
   ## `user` names the modules of classes that are not nimvcl's.
   var root: NfmNode
-  try: root = parseFormAuto(nfmText)
+  try: root = parseFormText(nfmText)
   except NfmError: return none(seq[string])
   var modules: seq[string]
   var classes = initHashSet[string]()
@@ -210,7 +210,7 @@ proc componentNames*(nfmText: string, baseDir = ""): seq[string] =
   ## The names of the objects in a form file, those of an inherited form's
   ## ancestors included.
   var root: NfmNode
-  try: root = parseFormAuto(nfmText)
+  try: root = parseFormText(nfmText)
   except NfmError: return
   var seen = initHashSet[string]()
   var names: seq[string]

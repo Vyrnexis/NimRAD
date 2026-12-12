@@ -17,7 +17,7 @@
 
 import std/[os, strutils, tables, sets, times, algorithm]
 import nimvcl
-import nimvcl/dsl/[props, props_std, nfm]
+import nimvcl/dsl/[props, props_std, nfm, nifform]
 import nimvcl/controls/[inspector, propeditors]
 import ./[project, codegen, fileio, formfile, nimsource, unitimports, bookmarks]
 from ./ideconfig import DefaultTabWidth
@@ -1310,7 +1310,7 @@ proc bindsHandler(nfm, handler: string): bool =
   ## the name is in it anywhere: a handler that is still used must not be removed.
   try:
     var bound: seq[string]
-    parseFormAuto(nfm).boundHandlers(bound)
+    parseFormText(nfm).boundHandlers(bound)
     for h in bound:
       if sameIdent(h, handler): return true
   except CatchableError:
