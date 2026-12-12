@@ -345,6 +345,20 @@ suite "Convert Forms to NIF":
     check trashed.len == 0
     check ide.project.nfmFormUnits.len == 2
 
+  test "an ancestor in the project that does not convert fails its descendant too":
+    let dir = root / "convbadanc"
+    let p = makeLegacyProject(dir)
+    writeFile(dir / "unit1.nfm", "object Form1: Form\n  object\n")
+    let before = readFile(dir / "unit1.nim")
+    var msg = ""
+    try: discard p.convertFormsToNif()
+    except ProjectError as e: msg = e.msg
+    check "unit1 (unit1.nfm):" in msg
+    check "unit2 (unit2.nfm): its ancestor unit1.nfm did not convert" in msg
+    check not fileExists(dir / "unit1.nif") and not fileExists(dir / "unit2.nif")
+    check readFile(dir / "unit1.nim") == before
+    check p.nfmFormUnits.len == 2
+
   test "every spelling of a form file in a string literal is converted, in the user's spelling":
     let dir = root / "convspell"
     let p = makeLegacyProject(dir)

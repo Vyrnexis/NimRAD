@@ -1018,35 +1018,28 @@ proc convertFormsToNif*(p: Project): ConvertResult =
   let targets = p.nfmFormUnits
   if targets.len == 0: return
   var errors: seq[string]
-  var newText: seq[string]
   var oldPaths, newPaths: seq[string]
   for u in targets:
     let old = p.nfmPathOf(u)
     oldPaths.add old
     newPaths.add old[0 ..< old.len - NfmExt.len] & NifExt
-  proc isConverted(path: string): bool =
-    normalizedPath(path) in oldPaths.mapIt(normalizedPath(it))
+  # nimvcl parses each form once, links the ancestors in the set and checks the read-back
+  let conv = convertNfmFiles(oldPaths)
+  var newText: seq[string]
+  const NotConverted = " is not converted in this run; unchanged"
   for i, u in targets:
-    let old = oldPaths[i]
-    try:
-      if not fileExists(old): raise newException(ProjectError, "the form file is missing")
-      if fileExists(newPaths[i]): raise newException(ProjectError, newPaths[i].extractFilename & " already exists")
-      let text = readFile(old)
-      let orig = parseNfm(text, old)
-      let rewrite = orig.inherited and orig.ancestor.len > 0 and
-        isConverted(if orig.ancestor.isAbsolute: orig.ancestor else: old.parentDir / orig.ancestor)
-      if orig.inherited and not rewrite and orig.ancestor.toLowerAscii.endsWith(NfmExt):
-        result.stale.add (form: newPaths[i].extractFilename, ancestor: orig.ancestor)
-      let nif = nfmToNif(text, old, rewriteAncestor = rewrite)
-      # it must read back as the same form
-      let back = parseNifForm(nif, newPaths[i])
-      if rewrite: orig.ancestor = back.ancestor
-      if writeNifForm(back) != writeNifForm(orig):
-        raise newException(ProjectError, "the NIF text does not read back as the same form")
-      newText.add nif
-    except CatchableError as e:
-      errors.add u.name & " (" & old.extractFilename & "): " & e.msg
+    var err = conv[i].error
+    if not fileExists(oldPaths[i]): err = "the form file is missing"
+    elif fileExists(newPaths[i]): err = newPaths[i].extractFilename & " already exists"
+    if err.len > 0:
+      errors.add u.name & " (" & oldPaths[i].extractFilename & "): " & err
       newText.add ""
+      continue
+    newText.add conv[i].nif
+    let n = conv[i].note
+    if n.startsWith("ancestor ") and n.endsWith(NotConverted):
+      result.stale.add (form: newPaths[i].extractFilename,
+                        ancestor: n["ancestor ".len ..< n.len - NotConverted.len])
   if errors.len > 0:
     raise newException(ProjectError, errors.join("\n"))
   # the new text of the sources, in memory: a file that cannot be read stops us before any change
