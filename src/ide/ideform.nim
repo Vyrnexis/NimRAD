@@ -341,6 +341,13 @@ proc applyEditorOptions*(ide: IdeForm, ed: UnitEditor) =
   code.showMinimap = s.editorShowMinimap
   code.ensureTrailingNewline = s.editorEnsureTrailingNewline
   applySyntaxColors(code, s.colorScheme, s.tokenOverrides)
+  let ft = ed.formText                     # the form file's text: font and tabs only
+  if ft != nil:
+    ft.font = ide.editorFont
+    ft.tabWidth = s.editorTabWidth
+    ft.insertSpaces = s.editorInsertSpaces
+    ft.showLineNumbers = s.editorLineNumbers
+    applySyntaxColors(ft, s.colorScheme, s.tokenOverrides)
 
 proc applyEditorFont*(ide: IdeForm) =
   ## Applies the editor settings to every open editor and to the program Output.
@@ -372,7 +379,7 @@ proc updateTabs*(ide: IdeForm) =
 proc updateStatus*(ide: IdeForm) =
   let ed = ide.activeEditor
   if ed != nil and not (ed.isForm and ed.designerVisible):
-    let p = ed.code.caretPos
+    let p = ed.activeCode.caretPos
     if ide.lastCaretEd != ed or ide.lastCaretLine != p.line or ide.lastCaretCol != p.col:
       ide.lastCaretEd = ed
       ide.lastCaretLine = p.line

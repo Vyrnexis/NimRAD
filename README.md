@@ -61,7 +61,8 @@ control's properties, events, and examples. Source:
   Font File embeds a `.ttf` or `.otf` in the program and Project > Remove Font
   takes it out again.
 - **Events**: double click a component to create its handler in the unit's
-  code; `F12` switches between form and code.
+  code; `F12` switches between form and code, `Alt+F12` shows and edits the
+  form file's text (like Delphi's View Form as Text).
 - **Code editor & Code Insight** with 14 built-in syntax color schemes (*One
   Dark*, *Catppuccin*, *Dracula*, *Nord*, *Tokyo Night*, *Gruvbox*, *Monokai*,
   *Solarized*, *Delphi Classic*, *GitHub Light*, and more, customizable in
@@ -195,7 +196,7 @@ instead of the nimble package (see `config.nims`).
 | `Ctrl+F11` | Open Project | `Ctrl+F9` | Compile |
 | `Ctrl+S` | Save | `F9` | Run |
 | `Shift+Ctrl+S` | Save All | `Ctrl+F2` | Program Reset |
-| `Ctrl+W` | Close unit | `F12` | Toggle Form / Unit |
+| `Ctrl+W` | Close unit | `F12` / `Alt+F12` | Toggle Form / Unit / Text |
 | `Ctrl+Z` / `Shift+Ctrl+Z` | Undo / Redo | `F11` | Object Inspector |
 | `Ctrl+X` `Ctrl+C` `Ctrl+V` | Cut, Copy, Paste | `Ctrl+Alt+P` | Project Manager |
 | `Ctrl+A` | Select All | `Shift+Alt+F11` | Object TreeView |

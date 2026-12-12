@@ -2,6 +2,9 @@
 ## the form designer (the form built from its `.nfm` through the property
 ## registry, with a `FormDesigner` on top) and the code (`CodeEdit` on the
 ## `.nim`); a plain unit only has the code. F12 (see `toggleView`) switches.
+## A form unit has a third view, the text of its form file (Alt+F12, see
+## `viewFormAsText`): editing it and going back (`viewFormAsForm`) rebuilds the
+## designer from it.
 ##
 ## The designed form is a hidden `Form` object (the model: it carries the
 ## form's own properties, its handler names and its name) whose children are
@@ -55,6 +58,9 @@ type
     fDesigner: FormDesigner
     fDesignerMenu: PopupMenu
     fCode: CodeEdit
+    fFormText: CodeEdit            ## the text of the form file, made on first use (see `viewFormAsText`)
+    fTextBase: string              ## the form text `fFormText` was filled with; edits are measured against it
+    fTextProblem: string           ## why the last `applyText` could not build the form
     fSplit: bool                   ## form and code are shown side by side (see `showSplitView`)
     fSplitter: Splitter            ## the divider between them, made on first use
     fInsp: ObjectInspector
@@ -164,12 +170,32 @@ proc isExternal*(e: UnitEditor): bool = e.externalPath.len > 0
   ## standard library...). Not a unit of the project: it is not saved, not
   ## remembered in the session and `project` is nil.
 
+func normEol(s: string): string = s.replace("\r\n", "\n")
+
+proc formTextNow(e: UnitEditor): string =
+  ## What the text view holds, with "\n" line ends ("" before it was made).
+  if e.fFormText == nil: "" else: e.fFormText.text.normEol
+
+proc textPending*(e: UnitEditor): bool =
+  ## The text view holds edits that are not applied to the form yet.
+  e.fFormText != nil and e.fFormText.modified and e.formTextNow != e.fTextBase
+
 proc modified*(e: UnitEditor): bool =
-  not e.isExternal and (e.fDesignDirty or e.fPendingNfm.len > 0 or e.fCode.modified)
-proc designModified*(e: UnitEditor): bool = e.fDesignDirty or e.fPendingNfm.len > 0
+  not e.isExternal and (e.fDesignDirty or e.fPendingNfm.len > 0 or e.fCode.modified or
+                        e.textPending)
+proc designModified*(e: UnitEditor): bool =
   ## The form has unsaved changes (the code may have too, see `modified`).
   ## Also true while the unsaved changes are only kept as text because the
-  ## form could not be built on a changed ancestor (see `rebaseOnAncestor`).
+  ## form could not be built on a changed ancestor (see `rebaseOnAncestor`), and
+  ## while the text view has edits that are not applied yet.
+  e.fDesignDirty or e.fPendingNfm.len > 0 or e.textPending
+proc textViewVisible*(e: UnitEditor): bool = e.fFormText != nil and e.fFormText.visible
+  ## The text of the form file is the active view (see `viewFormAsText`).
+proc formText*(e: UnitEditor): CodeEdit = e.fFormText
+  ## The editor of the form file's text; nil until the text view was first shown.
+proc activeCode*(e: UnitEditor): CodeEdit =
+  ## The text editor that has the screen: the form's text in the text view, else the code.
+  if e.textViewVisible: e.fFormText else: e.fCode
 proc designGen*(e: UnitEditor): int = e.fDesignGen
   ## Changes every time the designed form is torn down or built again: the
   ## components of an earlier generation are freed (see `refreshTree`).
@@ -335,16 +361,26 @@ proc leaveSplit(e: UnitEditor) =
   if e.fScroll != nil: e.fScroll.align = alClient
   e.fCode.align = alClient
 
+proc applyPendingText(e: UnitEditor): bool
+  ## Builds the form from the text view's unapplied edits (true when there are
+  ## none). False: the text could not be built; the text view is shown at the error.
+
+proc refreshFormText(e: UnitEditor)
+
 proc showCode*(e: UnitEditor) =
   e.leaveSplit()
   if e.fScroll != nil: e.fScroll.visible = false
+  if e.fFormText != nil: e.fFormText.visible = false   # its edits stay, see `textPending`
   e.fCode.visible = true
   e.fCode.setFocus()
 
 proc showDesigner*(e: UnitEditor) =
-  if e.fDesigner == nil: return
+  ## Shows the form. Edits of the text view are applied first; when they do not
+  ## build, the text view is shown at the error instead.
+  if not e.applyPendingText() or e.fDesigner == nil: return
   e.leaveSplit()
   e.fCode.visible = false
+  if e.fFormText != nil: e.fFormText.visible = false
   e.fScroll.visible = true
 
 proc focusDesigner*(e: UnitEditor) =
@@ -357,6 +393,8 @@ proc showSplitView*(e: UnitEditor): bool {.discardable.} =
   ## (nothing changes) for any other unit.
   if e.isExternal or not (e.fUnit.isForm and e.fDesigner != nil and e.fScroll != nil):
     return false
+  if not e.applyPendingText(): return false    # the text view's edits show in the form
+  if e.fFormText != nil: e.fFormText.visible = false
   if e.fSplitter == nil:
     e.fSplitter = newSplitter(e.fView, alLeft)
   e.fScroll.align = alLeft
@@ -381,7 +419,8 @@ proc toggleSplitView*(e: UnitEditor): bool {.discardable.} =
   e.showSplitView()
 
 proc toggleView*(e: UnitEditor) =
-  if e.designerVisible: e.showCode() else: e.showDesigner()
+  ## F12: the form and the code; from the text view to the code.
+  if e.designerVisible or e.textViewVisible: e.showCode() else: e.showDesigner()
 
 proc gotoLine*(e: UnitEditor, line, col: int) =
   ## Shows the code and puts the caret at (`line`, `col`), both 1-based as the
@@ -1194,7 +1233,8 @@ proc changedOnDisk*(e: UnitEditor): seq[string] =
   ## not a change: saving makes it again. None for an external editor (it writes
   ## nothing).
   if e.isExternal: return
-  if e.fDesigner != nil and e.fDesignDirty or e.fDesigner == nil and e.fPendingNfm.len > 0:
+  if e.fDesigner != nil and e.fDesignDirty or e.fDesigner == nil and e.fPendingNfm.len > 0 or
+     e.textPending:
     let f = e.project.nfmPathOf(e.fUnit)
     let st = fileStamp(f)
     if st.len > 0 and st != e.fNfmStamp: result.add f.extractFilename
@@ -1299,12 +1339,18 @@ proc removeEmptyHandlers*(e: UnitEditor) =
     e.touchDesign()
     e.refreshInspector()
 
+proc applyTextForSave(e: UnitEditor)
+  ## Makes the text view's unapplied edits part of what `save` writes.
+
 proc save*(e: UnitEditor, prune = true) =
   ## Writes the `.nfm` (when the form changed) and the `.nim` (when the code
   ## changed); both are clean afterwards. The control imports between the
   ## `nimrad: imports` markers of the `.nim` follow the classes of the form
-  ## (see `unitimports`). A no-op for an external (read-only) editor.
+  ## (see `unitimports`). Unapplied edits of the text view are applied first;
+  ## text that does not build is written as it is (see `applyTextForSave`).
+  ## A no-op for an external (read-only) editor.
   if e.isExternal: return
+  e.applyTextForSave()
   if prune: e.removeEmptyHandlers()
   # the unsaved form, or the changes kept when it could not be rebuilt
   let nfm =
@@ -1389,6 +1435,7 @@ proc rebuildDesign(e: UnitEditor, text: string, fromFile, tolerant: bool,
   let sel = e.selection
   if sel.len == 1: selName = sel[0].name
   let wasDesigner = e.designerVisible
+  let wasText = e.textViewVisible
   # the Object Inspector edits through the designer: it must follow the new one
   # (the old one is detached, its undo stack would swallow the edits)
   let insp = e.fInsp
@@ -1426,6 +1473,10 @@ proc rebuildDesign(e: UnitEditor, text: string, fromFile, tolerant: bool,
     e.leaveSplit()
     if e.fScroll != nil: e.fScroll.visible = false   # nothing to show there
     e.fCode.visible = true
+  if wasText:                                  # the text view stays the visible one
+    if e.fScroll != nil: e.fScroll.visible = false
+    e.fCode.visible = false
+    e.fFormText.visible = true
 
 proc reloadCode(e: UnitEditor, path: string): bool =
   ## Re-reads the code view from `path`; the caret, scroll position and
@@ -1495,6 +1546,7 @@ proc reloadFromDisk*(e: UnitEditor, nim = true, nfm = true, safe = false): bool 
       e.fDesignDirty = false
       e.fPendingNfm = ""
       e.fExtra = nil
+      e.refreshFormText()
       e.refreshInspector()
       if e.onStructureChanged != nil: e.onStructureChanged(e)
       result = true
@@ -1565,6 +1617,170 @@ proc rebaseOnAncestor*(e: UnitEditor, pending = ""): bool {.discardable.} =
   e.checkModified()
   if e.onSelectionChanged != nil: e.onSelectionChanged(e)
   built
+
+# ----------------------------------------------------------- the text view
+
+proc formFileText(e: UnitEditor): string =
+  ## The form file as it is on disk ("" when it cannot be read).
+  try: readFile(e.project.nfmPathOf(e.fUnit)).normEol
+  except CatchableError: ""
+
+proc currentFormText(e: UnitEditor, preferFile = false): string =
+  ## The form as text: the designed form as it is in memory, else the changes
+  ## kept when it could not be built, else the file (which is how a form that
+  ## failed to load is fixed). `preferFile` takes the file for a form without
+  ## unsaved changes, so the lines are those of the file (a compiler error).
+  if preferFile and not e.designModified:
+    result = e.formFileText
+    if result.len > 0: return
+  if e.fDesigner != nil: result = e.designNfm.normEol
+  if result.len == 0: result = e.fPendingNfm.normEol
+  if result.len == 0: result = e.formFileText
+
+proc ensureFormText(e: UnitEditor): CodeEdit =
+  ## The editor of the form's text, made when first needed: no folding and no
+  ## current-line highlight (the text is short and not Nim), no highlighter.
+  if e.fFormText == nil:
+    let ed = newCodeEdit(e.fView)
+    ed.align = alClient
+    ed.tabWidth = DefaultTabWidth
+    ed.folding = false
+    ed.highlightCurrentLine = false
+    ed.visible = false
+    ed.onChange = proc(s: Control) = e.checkModified()
+    e.fFormText = ed
+  e.fFormText
+
+proc loadFormText(e: UnitEditor, text: string) =
+  ## Makes the text view hold `text` as its unedited base (no undo history).
+  let ed = e.ensureFormText()
+  e.fTextBase = text
+  ed.text = text
+  ed.modified = false
+  e.checkModified()
+
+proc refreshFormText(e: UnitEditor) =
+  ## The form was read from the file again: the text view follows it (its own
+  ## edits go, as the unsaved form changes do).
+  if e.fFormText != nil: e.loadFormText(e.currentFormText)
+
+proc showFormText(e: UnitEditor) =
+  e.leaveSplit()
+  if e.fScroll != nil: e.fScroll.visible = false
+  e.fCode.visible = false
+  e.fFormText.visible = true
+  e.fFormText.setFocus()
+
+proc viewFormAsText*(e: UnitEditor, preferFile = false): bool {.discardable.} =
+  ## Shows the text of the form file (Alt+F12) and gives it the keyboard focus:
+  ## the form as it is in memory, or what could not be built, or the file. Edits
+  ## the text view still holds are kept instead. Edit it and `viewFormAsForm`
+  ## builds the form from it. False for a unit without a form and for an
+  ## external editor.
+  if e.isExternal or not e.fUnit.isForm or e.fUnit.nfmPath.len == 0: return false
+  if not e.textPending:
+    e.loadFormText(e.currentFormText(preferFile))
+  e.showFormText()
+  true
+
+proc formTextProblem(e: UnitEditor, text: string): ref CatchableError =
+  ## Why `text` does not build a form (nil when it does). Builds a throwaway
+  ## copy, so nothing of the designed form is touched.
+  let path = e.project.nfmPathOf(e.fUnit)
+  try:
+    releaseCopy(Obj(loadNfm(text, nil, newNfmOptions(strict = true), path)))
+  except CatchableError as ex:
+    result = ex
+
+proc showTextProblem(e: UnitEditor, ex: ref CatchableError, reveal: bool) =
+  ## Reports why the text could not be built; the caret goes to the error.
+  e.fTextProblem = ex.msg
+  e.say ex.msg
+  if not reveal: return
+  e.showFormText()
+  if ex of NfmError:
+    let ne = (ref NfmError)(ex)
+    if ne.line > 0: e.fFormText.gotoLine(ne.line - 1, max(ne.col, 1) - 1)
+
+proc applyText(e: UnitEditor, reveal = true): bool =
+  ## Builds the designed form from the text view. It is checked on a throwaway
+  ## copy first (`rebuildDesign` tears down before it builds), so a text that
+  ## does not build leaves the form as it was. The form is modified afterwards
+  ## when the text differs from what it started as (or the form was unsaved
+  ## already), as if it had been edited in the designer. False: not built, the
+  ## error is reported and, with `reveal`, shown in the text view.
+  let text = e.formTextNow
+  let ex = e.formTextProblem(text)
+  if ex != nil:
+    e.showTextProblem(ex, reveal)
+    return false
+  let keepDirty = text != e.fTextBase or e.fPendingNfm.len > 0
+  var dropped = false
+  if not e.rebuildDesign(text, false, false, dropped):
+    e.fTextProblem = e.loadError
+    if reveal: e.showFormText()
+    return false
+  e.fPendingNfm = ""
+  e.fExtra = nil
+  e.fTextBase = text
+  e.fFormText.modified = false
+  e.refreshInspector()
+  if keepDirty: e.touchDesign() else: e.checkModified()
+  if e.onSelectionChanged != nil: e.onSelectionChanged(e)
+  true
+
+proc applyPendingText(e: UnitEditor): bool =
+  not e.textPending or e.applyText()
+
+proc viewFormAsForm*(e: UnitEditor): bool {.discardable.} =
+  ## Back from the text view (Alt+F12 again) to the form. Text that is as it was
+  ## just shows the form; edited text builds the form again, strictly, and the
+  ## form is modified (unsaved). When it does not build, the text view stays
+  ## with the caret at the error and the message is reported. A form that could
+  ## not be loaded is tried again from the text as it is.
+  if e.fFormText == nil: return false
+  if (e.fDesigner == nil or e.textPending) and not e.applyText(): return false
+  if e.fDesigner == nil: return false
+  e.showDesigner()
+  true
+
+proc toggleFormText*(e: UnitEditor): bool {.discardable.} =
+  ## Alt+F12: the form's text, or back to the form.
+  if e.textViewVisible: e.viewFormAsForm() else: e.viewFormAsText()
+
+proc gotoFormText*(e: UnitEditor, line, col: int) =
+  ## Shows the text of the form file with the caret at (`line`, `col`), both
+  ## 1-based as the compiler prints them. A form without unsaved changes shows
+  ## the file itself, so the line is the one the error names.
+  if not e.viewFormAsText(preferFile = true):
+    e.showDesigner()
+    return
+  e.fFormText.gotoLine(max(line, 1) - 1, max(col, 1) - 1)
+
+proc applyTextForSave(e: UnitEditor) =
+  if not e.textPending: return
+  if e.applyText(reveal = false): return
+  # Like Delphi: text that does not build is written as it is. The designer
+  # goes (it would show, and a later save would write, the form from before the
+  # edit); the unit is then like a form that failed to load, with the text view.
+  let text = e.formTextNow
+  let path = e.project.nfmPathOf(e.fUnit)
+  writeFileAtomic(path, if e.fNfmEol == "\r\n": text.replace("\n", "\r\n") else: text)
+  e.fNfmStamp = fileStamp(path)
+  let insp = e.fInsp
+  if insp != nil: e.unbindInspector()
+  e.teardownDesign()
+  e.dropScroll()
+  if insp != nil: e.bindInspector(insp)
+  e.syncNames()
+  e.loadError = e.fTextProblem
+  e.fDesignDirty = false
+  e.fPendingNfm = ""
+  e.fTextBase = text
+  e.fFormText.modified = false
+  e.say "Saved " & path.extractFilename & " as text, it cannot be loaded: " & e.fTextProblem
+  e.refreshInspector()
+  if e.onSelectionChanged != nil: e.onSelectionChanged(e)
 
 # ------------------------------------------------------------------ creation
 

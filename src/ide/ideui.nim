@@ -209,6 +209,7 @@ proc connectActions*(ide: IdeForm) =
   on aResetLayout: ide.resetLayout()
   on aToggleView: ide.toggleView()
   on aSplitView: discard ide.toggleSplitView()
+  on aViewFormAsText: ide.toggleFormText()
   on aTheme:
     ide.setDark(not ide.isDark)
     ide.saveSettings()
@@ -332,6 +333,7 @@ proc buildMenu*(ide: IdeForm) =
   view.addSeparator()
   view.addAct a[aToggleView]
   view.addAct a[aSplitView]
+  view.addAct a[aViewFormAsText]
   view.addSeparator()
   view.addAct a[aViewUnits]
   view.addAct a[aViewForms]
@@ -380,6 +382,7 @@ proc buildMenu*(ide: IdeForm) =
   dm.items.addAct a[aRevertComponent]
   dm.addSeparator()
   dm.items.addAct a[aToggleView]
+  dm.items.addAct a[aViewFormAsText]
   dm.onPopup = proc(pm: PopupMenu) =
     ide.refreshActions()
   ide.designerMenu = dm
@@ -521,6 +524,7 @@ proc buildDocking*(ide: IdeForm) =
   tabPm.addSeparator()
   tabPm.items.addAct ide.acts[aToggleView]
   tabPm.items.addAct ide.acts[aSplitView]
+  tabPm.items.addAct ide.acts[aViewFormAsText]
   tabPm.onPopup = proc(m: PopupMenu) =
     let idx = clickedTab
     clickedTab = -1

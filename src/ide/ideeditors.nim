@@ -106,27 +106,27 @@ proc dismissPopups*() =
 proc editUndo*(ide: IdeForm) =
   let ed = ide.activeEditor
   if ed == nil: return
-  if ide.routeToDesigner: discard ed.designer.undo() else: ed.code.undo()
+  if ide.routeToDesigner: discard ed.designer.undo() else: ed.activeCode.undo()
 
 proc editRedo*(ide: IdeForm) =
   let ed = ide.activeEditor
   if ed == nil: return
-  if ide.routeToDesigner: discard ed.designer.redo() else: ed.code.redo()
+  if ide.routeToDesigner: discard ed.designer.redo() else: ed.activeCode.redo()
 
 proc editCut*(ide: IdeForm) =
   let ed = ide.activeEditor
   if ed == nil: return
-  if ide.routeToDesigner: ed.cutSelection() else: ed.code.cutToClipboard()
+  if ide.routeToDesigner: ed.cutSelection() else: ed.activeCode.cutToClipboard()
 
 proc editCopy*(ide: IdeForm) =
   let ed = ide.activeEditor
   if ed == nil: return
-  if ide.routeToDesigner: ed.copySelection() else: ed.code.copyToClipboard()
+  if ide.routeToDesigner: ed.copySelection() else: ed.activeCode.copyToClipboard()
 
 proc editPaste*(ide: IdeForm) =
   let ed = ide.activeEditor
   if ed == nil: return
-  if ide.routeToDesigner: ed.paste() else: ed.code.pasteFromClipboard()
+  if ide.routeToDesigner: ed.paste() else: ed.activeCode.pasteFromClipboard()
 
 proc pasteText*(ide: IdeForm, text: string) =
   ## Pastes `text` where Paste would, without touching the system clipboard
@@ -140,17 +140,17 @@ proc pasteText*(ide: IdeForm, text: string) =
     # the code editor pastes what `editClipboardGet` returns
     let prev = editClipboardGet
     editClipboardGet = proc(): string = text
-    try: ed.code.pasteFromClipboard()
+    try: ed.activeCode.pasteFromClipboard()
     finally: editClipboardGet = prev
-    ed.code.setFocus()
+    ed.activeCode.setFocus()
 
 proc editDelete*(ide: IdeForm) =
   let ed = ide.activeEditor
   if ed == nil: return
   if ide.routeToDesigner: ed.deleteSelection()
-  elif ed.code.hasSelection:
+  elif ed.activeCode.hasSelection:
     let keep = Application.clipboard      # cut would overwrite the clipboard
-    ed.code.cutToClipboard()
+    ed.activeCode.cutToClipboard()
     Application.clipboard = keep
 
 proc editSelectAll*(ide: IdeForm) =
@@ -160,7 +160,7 @@ proc editSelectAll*(ide: IdeForm) =
     var all: seq[Control]
     for c in ed.designedForm.children: all.add c
     if all.len > 0: ed.designer.select(all)
-  else: ed.code.selectAll()
+  else: ed.activeCode.selectAll()
 
 proc editorFilePath*(ide: IdeForm, ed: UnitEditor): string
 
@@ -193,12 +193,20 @@ proc updateBreadcrumbs*(ide: IdeForm) =
     ide.bcEd = nil
     return
   const codeHint = "Click to jump to a symbol in this file (Shift+Ctrl+O)"
+  const textHint = "Form file text — press Alt+F12 to build the form from it"
   const designHint = "Form Designer — click or press F12 to switch to Code"
   if ed.isForm and ed.designerVisible and not ed.splitView:
     ide.bcEd = nil                       # the code trail is recomputed when it is back
     let text = ide.designCrumb(ed)
     if ide.breadcrumbsLabel.caption != text: ide.breadcrumbsLabel.caption = text
     if ide.breadcrumbsLabel.hint != designHint: ide.breadcrumbsLabel.hint = designHint
+    ide.breadcrumbsBar.visible = true
+    return
+  if ed.isForm and ed.textViewVisible:
+    ide.bcEd = nil
+    let text = ide.designCrumb(ed)
+    if ide.breadcrumbsLabel.caption != text: ide.breadcrumbsLabel.caption = text
+    if ide.breadcrumbsLabel.hint != textHint: ide.breadcrumbsLabel.hint = textHint
     ide.breadcrumbsBar.visible = true
     return
   if ide.breadcrumbsLabel.hint != codeHint: ide.breadcrumbsLabel.hint = codeHint
@@ -225,6 +233,18 @@ proc toggleView*(ide: IdeForm) =
     dismissPopups()
     ed.toggleView()
     ide.actionsDirty = true     # the toolbar's Design | Code switch follows
+    ide.updateBreadcrumbs()
+
+proc toggleFormText*(ide: IdeForm) =
+  ## View > Toggle Form/Text (Alt+F12): the text of the form file, or back to
+  ## the form built from it. A text that does not build stays shown with the
+  ## caret at the error (the message is in the status line).
+  let ed = ide.activeEditor
+  if ed != nil and ed.isForm and not ed.isExternal:
+    dismissPopups()
+    ed.toggleFormText()
+    ide.applyEditorOptions ed             # the text view is made on first use
+    ide.actionsDirty = true
     ide.updateBreadcrumbs()
 
 proc toggleSplitView*(ide: IdeForm): bool {.discardable.} =
@@ -285,6 +305,7 @@ proc revertComponent*(ide: IdeForm): bool {.discardable.} =
 proc codeOfActive*(ide: IdeForm): CodeEdit =
   let ed = ide.activeEditor
   if ed == nil: return nil
+  if ed.textViewVisible: return ed.activeCode      # find in the form's text
   if ed.isForm and ed.designerVisible: ed.showCode()
   ed.code
 
@@ -656,7 +677,7 @@ proc trashTargetUnit*(ide: IdeForm, unitName = ""): string =
 proc canFormat*(ed: UnitEditor): bool =
   ## A unit whose code can be formatted: open in the code view, not read-only.
   ed != nil and not ed.isExternal and not ed.code.readOnly and
-    not (ed.isForm and ed.designerVisible)
+    not (ed.isForm and (ed.designerVisible or ed.textViewVisible))
 
 proc refreshActions*(ide: IdeForm) =
   let a = ide.acts
@@ -664,6 +685,7 @@ proc refreshActions*(ide: IdeForm) =
   let busy = ide.busy
   let hasProject = ide.project != nil
   let designer = ide.routeToDesigner
+  let nimView = not designer and not (ed != nil and ed.textViewVisible)  # Nim code is what is shown
   let ro = ed != nil and ed.isExternal       # a read-only file outside the project
   let writable = ed != nil and not ro
   let hasSel = designer and ed.designer.selection.len > 0
@@ -697,16 +719,16 @@ proc refreshActions*(ide: IdeForm) =
   a[aRecentFiles].enabled = ide.recentFiles.len > 0 or ide.editors.len > 0
   a[aNavBack].enabled = ide.navHistory.canBack
   a[aNavForward].enabled = ide.navHistory.canForward
-  a[aFileSymbols].enabled = ed != nil and not designer
-  a[aFindUsages].enabled = ed != nil and not designer
-  a[aRenameSymbol].enabled = writable and not designer
-  a[aIntroduceVar].enabled = writable and not designer and ed.code.hasSelection
-  a[aExtractProc].enabled = writable and not designer and ed.code.hasSelection
+  a[aFileSymbols].enabled = ed != nil and nimView
+  a[aFindUsages].enabled = ed != nil and nimView
+  a[aRenameSymbol].enabled = writable and nimView
+  a[aIntroduceVar].enabled = writable and nimView and ed.code.hasSelection
+  a[aExtractProc].enabled = writable and nimView and ed.code.hasSelection
   a[aMaximizeEditor].checked = ide.focusMode
   a[aMaximizeEditor].enabled = true
   a[aResetLayout].enabled = true
-  for id in [aParamHints, aGotoDef]: a[id].enabled = ed != nil and not designer
-  for id in [aCodeComplete, aCodeTemplate]: a[id].enabled = writable and not designer
+  for id in [aParamHints, aGotoDef]: a[id].enabled = ed != nil and nimView
+  for id in [aCodeComplete, aCodeTemplate]: a[id].enabled = writable and nimView
   a[aFindUnit].enabled = writable
   a[aFindInFiles].enabled = hasProject
   a[aQuickOpen].enabled = hasProject
@@ -717,6 +739,8 @@ proc refreshActions*(ide: IdeForm) =
   a[aQuickFix].enabled = hasProject and ide.messages.firstWithFix() >= 0
   a[aToggleView].enabled = ed != nil and ed.isForm
   a[aSplitView].enabled = ed != nil and ed.isForm and ed.hasDesigner
+  a[aViewFormAsText].enabled = ed != nil and ed.isForm and not ed.isExternal
+  a[aViewFormAsText].checked = ed != nil and ed.textViewVisible
   a[aSplitView].checked = ed != nil and ed.splitView
   a[aAddToProject].enabled = hasProject
   a[aAddFont].enabled = hasProject
@@ -1253,13 +1277,15 @@ proc jumpToImpl(ide: IdeForm, file: string, line, col: int): bool =
   ## project opens as a read-only tab (`openExternalFile`).
   let name = ide.unitOfFile(file)
   if name.len == 0 and isFormFile(file) and ide.project != nil:
-    # a line of a form file: the form of that unit (there is no text view of it)
+    # a line of a form file: the text view of that unit's form, at the line
     let f = normalizedPath(file)
     for u in ide.project.units:
       if ide.project.nfmPathOf(u) == f:
         let ed = ide.openUnit(u.name)
         if ed == nil: return false
-        ed.showDesigner()
+        ed.gotoFormText(line, col)
+        ide.applyEditorOptions ed
+        ide.activeControl = ed.activeCode
         ide.say file.extractFilename & " line " & $line & ": the form of " & u.name
         return true
   if name.len == 0:
@@ -1338,7 +1364,7 @@ proc openRecentFiles*(ide: IdeForm): bool {.discardable.} =
       ide.recordNav()
       ide.pages.activePageIndex = i
       ide.bindActive()
-      if not (e.isForm and e.designerVisible): ide.activeControl = e.code
+      if not (e.isForm and e.designerVisible): ide.activeControl = e.activeCode
       ide.recordNav()
       return true
   ide.jumpTo(f, 1, 1)

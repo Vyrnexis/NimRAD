@@ -105,7 +105,8 @@ Clearing the text (or `Esc`) restores the full category tree.
 
 ![Code of the handler and a successful build](images/ide-code-build.png)
 
-`F12` switches between the form and its code (like Delphi).
+`F12` switches between the form and its code (like Delphi); `Alt+F12` shows
+the text of the form file (see "Form files").
 
 ## Working with forms
 
@@ -126,7 +127,8 @@ Clearing the text (or `Esc`) restores the full category tree.
 * **Right-click context menu** on any component or on the form surface gives
   direct access to **Cut**, **Copy**, **Paste**, **Delete**, **Bring to Front**,
   **Send to Back**, **Align...**, **Size...**, **Tab Order...**, **Revert to
-  Inherited** (on inherited components), and **View Code (`F12`)**.
+  Inherited** (on inherited components), **View Code (`F12`)** and **Toggle
+  Form/Text (`Alt+F12`)**.
 * **Edit > Align...** aligns the selected controls to the first one selected (left sides,
   centers, right sides, tops, bottoms), spaces three or more equally, or centers them in
   their parent. **Edit > Size...** shrinks them to the smallest, grows them to the largest,
@@ -359,6 +361,23 @@ round. Copy and paste of controls in the designer works between both.
     (caption "OK")
     (onClick Button1Click)))
 ```
+
+**View > Toggle Form/Text** (`Alt+F12`, also in the designer's right-click menu)
+shows the text of the form file in an editor, like Delphi's *View Form as Text*.
+Edit it and press `Alt+F12` again: the form is rebuilt from the text and marked
+modified (save it as usual). Text that is as it was just returns to the form. Text
+that does not build (a syntax error, an unknown class, property or handler) keeps
+the text view open with the caret at the error and the message in the status line;
+nothing is lost. `F12` goes on to the code, and **Split Form & Code** applies the
+text first; unapplied text counts as unsaved (the tab shows `*`). Saving applies
+it first too; if it does not build, the text is written to the form file as it is,
+as Delphi does, the designer is dropped (the unit is then like a form that failed
+to load, with its code and this text view) and fixing the text brings the form back.
+A form that failed to load can be repaired this way. An inherited form shows exactly
+its own file (only the differences from the ancestor) and applying it uses the same
+loading as opening the form. If the file changes on disk the unedited text follows
+it; with unapplied edits it is a conflict, as for edits made in the designer. A
+compiler error that points into a form file opens the text view at that line.
 
 **Tools > Options > Toolchain & Lint** chooses the format of *new* forms (New
 Application, New Form, New Inherited Form): NIF by default, or `.nfm`.
@@ -728,6 +747,7 @@ close the project. The same commands are in **Search > Toggle Bookmarks** and
 | `Ctrl+.` | Quick Fix of a compiler message (add a missing import, correct a name) |
 | `Shift+Ctrl+A` | Find Unit: add the import of the identifier at the caret |
 | `F12` | Toggle Form / Unit |
+| `Alt+F12` | Toggle Form / Text: the text of the form file (Delphi's View as Text) |
 | `F11` | Show or hide the Object Inspector |
 | `Ctrl+Alt+P` | Show or hide the Project Manager |
 | `Ctrl+Alt+C` | Search the component palette |

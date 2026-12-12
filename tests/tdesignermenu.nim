@@ -48,7 +48,7 @@ suite "form designer context menu":
       (true, aCut),
       (false, aRevertComponent),
       (true, aCut),
-      (false, aToggleView),
+      (false, aToggleView), (false, aViewFormAsText),
     ]
     check ide.designerMenu.items.count == expected.len
     for i, e in expected:

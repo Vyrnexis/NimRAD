@@ -1,0 +1,261 @@
+## View Form as Text (Alt+F12): the third view of a form unit, the text of its
+## form file. Entering it, applying edits (strictly), saving with text that does
+## not build, disk changes, `.nfm` and `.nif`, and inherited forms.
+import std/[unittest, os, strutils]
+import headless
+import nimvcl
+import nimvcl/dsl/props
+import ide/[project, uniteditor, actions, formfile, mainform, session, fileio]
+
+if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
+putEnv("SDL_RENDER_DRIVER", "software")
+
+let root = getTempDir() / ("nimrad-ftext-" & $getCurrentProcessId())
+suite "View Form as Text in the IDE":
+  let ide = newIdeForm(settingsFile = root / "settings.json")
+  ide.showWindow(1360, 860)
+  ide.askSave = proc(unitName: string): SaveChoice = scDiscard
+  doAssert ide.newApplication(root / "ide", "ide")
+
+  test "the action toggles the view and follows the active editor":
+    let e = ide.openUnit("unit1")
+    ide.refreshActions()
+    check ide.acts[aViewFormAsText].enabled and not ide.acts[aViewFormAsText].checked
+    discard ide.acts[aViewFormAsText].execute()
+    ide.refreshActions()
+    check e.textViewVisible and ide.acts[aViewFormAsText].checked
+    ide.editSelectAll()                      # edit commands act on the text view
+    check e.formText.hasSelection
+    discard ide.acts[aViewFormAsText].execute()
+    check e.designerVisible and not e.textViewVisible
+
+  test "a compiler error in the form file opens the text view at its line":
+    let e = ide.openUnit("unit1")
+    e.showCode()
+    check ide.jumpTo(root / "ide" / "unit1.nif", 3, 2)
+    check e.textViewVisible
+    check e.formText.caretPos.line == 2 and e.formText.caretPos.col == 1
+
+removeDir root
+createDir root
+
+Application.init()
+let host = newForm(nil, 1100, 700)
+host.show()
+host.syncMetrics()
+
+var messages: seq[string]
+
+func lf(s: string): string = s.replace("\r\n", "\n")
+
+proc open(p: Project, unit = "unit1"): UnitEditor =
+  result = newUnitEditor(p, unit, host)
+  result.onMessage = proc(e: UnitEditor, msg: string) = messages.add msg
+  check result.loadError == ""
+
+proc setText(e: UnitEditor, a, b: string) =
+  ## Replaces `a` by `b` in the text view (an edit like the user's).
+  let t = e.formText.text
+  check a in t
+  e.formText.text = t.replace(a, b)
+  e.formText.modified = true              # `text=` is not an edit; the user's typing is
+
+proc caption(e: UnitEditor): string =
+  let t = e.designNfmText
+  let i = t.find("caption")
+  if i < 0: "" else: t[i ..< t.find('\n', i)]
+
+proc roundTrip(format, ext: string) =
+  let dir = root / ("rt-" & format)
+  let proj = newApplicationProject(dir, "rt", format = format)
+  let path = dir / ("unit1" & ext)
+  let e = proj.open()
+  messages.setLen 0
+
+  check not e.textViewVisible and e.formText == nil
+  check e.viewFormAsText()
+  check e.textViewVisible and not e.designerVisible
+  check e.formText.text.lf == e.designNfmText.lf
+  check "Form1" in e.formText.text
+  check not e.modified
+  check not e.formText.canUndo
+
+  # no edits: back to the form, nothing changes
+  let before = e.designNfmText
+  check e.toggleFormText()
+  check e.designerVisible and not e.textViewVisible and not e.modified
+  check e.designNfmText == before
+
+  # an edited caption reaches the designer and marks the form modified
+  check e.viewFormAsText()
+  if ext == ".nif": e.setText("(caption \"Form1\")", "(caption \"Hello\")")
+  else: e.setText("caption = 'Form1'", "caption = 'Hello'")
+  check e.modified and e.designModified
+  check e.viewFormAsForm()
+  check e.designerVisible and not e.textViewVisible
+  check "Hello" in e.caption
+  check e.modified and e.designModified
+  e.save()
+  check not e.modified
+  check "Hello" in readFile(path)
+  check "Hello" in newUnitEditor(proj, "unit1", host).designNfmText
+
+  # a text that does not build: the text view stays, the caret is at the error
+  check e.viewFormAsText()
+  let t = e.formText.text
+  let lines = t.splitLines
+  e.setText(lines[1], lines[1] & "\n" & (if ext == ".nif": "  (nosuchprop 1)" else: "  nosuchprop = 1"))
+  messages.setLen 0
+  check not e.viewFormAsForm()
+  check e.textViewVisible and not e.designerVisible
+  check e.formText.caretPos.line == 2
+  check messages.len > 0 and "nosuchprop" in messages[^1].toLowerAscii
+  check "Hello" in e.caption                # the form is as it was
+  check e.modified                          # the edits are not lost
+  check not e.toggleFormText()              # again: same, still stays
+
+  # saving it writes the text as it is; the designer does not keep stale content
+  let bad = e.formText.text
+  e.save()
+  check readFile(path).lf == bad.lf
+  check not e.hasDesigner and e.loadError.len > 0
+  check e.textViewVisible and not e.modified
+  e.save()
+  check readFile(path).lf == bad.lf
+
+  # fix it in the text view: the form comes back
+  e.setText(lines[1] & "\n" & (if ext == ".nif": "  (nosuchprop 1)" else: "  nosuchprop = 1"), lines[1])
+  check e.viewFormAsForm()
+  check e.hasDesigner and e.loadError == "" and e.designerVisible
+  check e.modified
+  e.save()
+  check not e.modified
+  check "nosuchprop" notin readFile(path)
+
+suite "View Form as Text":
+  test ".nif form: enter, edit, apply, save, bad text":
+    roundTrip("nif", ".nif")
+  test ".nfm form: enter, edit, apply, save, bad text":
+    roundTrip("nfm", ".nfm")
+
+  test "F12 from the text view goes to the code; edits stay and apply on the way back":
+    let proj = newApplicationProject(root / "f12", "f12")
+    let e = proj.open()
+    check e.viewFormAsText()
+    e.setText("(caption \"Form1\")", "(caption \"Kept\")")
+    e.toggleView()
+    check not e.textViewVisible and not e.designerVisible and e.code.visible
+    check e.modified                         # the unapplied text is not forgotten
+    e.showDesigner()                         # applies it first
+    check e.designerVisible and "Kept" in e.caption
+    check e.modified
+
+  test "split view applies the text first":
+    let proj = newApplicationProject(root / "split", "split")
+    let e = proj.open()
+    check e.viewFormAsText()
+    e.setText("(caption \"Form1\")", "(caption \"Both\")")
+    check e.showSplitView()
+    check e.splitView and not e.textViewVisible and "Both" in e.caption
+    e.showCode()
+    check e.viewFormAsText()
+    e.setText("(caption \"Both\")", "(caption \"Both\"")
+    check not e.showSplitView()
+    check e.textViewVisible and not e.splitView
+
+  test "saving from the text view applies the edits":
+    let proj = newApplicationProject(root / "savetext", "savetext")
+    let e = proj.open()
+    check e.viewFormAsText()
+    e.setText("(caption \"Form1\")", "(caption \"Saved\")")
+    e.save()
+    check not e.modified and "Saved" in readFile(root / "savetext" / "unit1.nif")
+    check e.textViewVisible and e.hasDesigner and "Saved" in e.caption
+
+  test "a form that failed to load can be fixed in the text view":
+    let proj = newApplicationProject(root / "broken", "broken")
+    let path = root / "broken" / "unit1.nif"
+    writeFile(path, readFile(path).replace("(caption \"Form1\")", "(caption \"Form1\" 7)"))
+    let e = newUnitEditor(proj, "unit1", host)
+    check e.loadError.len > 0 and not e.hasDesigner
+    check e.viewFormAsText()
+    check "(caption \"Form1\" 7)" in e.formText.text
+    check not e.viewFormAsForm()             # unchanged but still broken: the error is shown
+    check e.textViewVisible
+    e.setText("(caption \"Form1\" 7)", "(caption \"Fixed\")")
+    check e.viewFormAsForm()
+    check e.hasDesigner and e.loadError == "" and e.modified
+    e.save()
+    check "Fixed" in readFile(path)
+
+  test "disk changes: an unedited text view follows, an edited one is a conflict":
+    let proj = newApplicationProject(root / "disk", "disk")
+    let path = root / "disk" / "unit1.nif"
+    let e = proj.open()
+    check e.viewFormAsText()
+    sleep 1100                               # the stamp is size and time
+    writeFile(path, readFile(path).replace("(caption \"Form1\")", "(caption \"Outside\")"))
+    check e.diskChanged.nfm and not e.diskConflict
+    check e.reloadCleanFromDisk.nfm
+    check e.textViewVisible and "Outside" in e.formText.text and not e.modified
+    # edited: nothing is reloaded, it is a conflict
+    e.setText("(caption \"Outside\")", "(caption \"Mine\")")
+    sleep 1100
+    writeFile(path, readFile(path).replace("(caption \"Outside\")", "(caption \"Again\")"))
+    check e.diskConflict
+    check not e.reloadCleanFromDisk.nfm
+    check "Mine" in e.formText.text
+    check e.changedOnDisk.len == 1
+    # an explicit reload takes the file and drops the edits
+    check e.reloadFromDisk(nim = false, nfm = true)
+    check "Again" in e.formText.text and not e.modified
+
+  test "an inherited form shows and applies exactly its own file":
+    let proj = newApplicationProject(root / "inh", "inh")
+    discard proj.newInheritedFormUnit("unit1")
+    let e = proj.open("unit2")
+    check e.isInherited
+    check e.viewFormAsText()
+    check "(ancestor \"unit1.nif\")" in e.formText.text
+    check "(object" notin e.formText.text or "(inherited" in e.formText.text
+    check e.formText.text.lf == readFile(root / "inh" / "unit2.nif").lf
+    e.setText("(ancestor \"unit1.nif\")", "(ancestor \"unit1.nif\")\n  (caption \"Child\")")
+    check e.viewFormAsForm()
+    check e.modified and "Child" in e.caption
+    e.save()
+    let text = readFile(root / "inh" / "unit2.nif")
+    check "(ancestor \"unit1.nif\")" in text and "Child" in text
+    check "(object :Button" notin text
+
+  test "Alt+F12 is listed in the shortcuts":
+    var found = false
+    for s in shortcutEntries():
+      if s.key == "Alt+F12": found = true
+    check found
+
+suite "View Form as Text in the IDE":
+  let ide = newIdeForm(settingsFile = root / "settings.json")
+  ide.showWindow(1360, 860)
+  ide.askSave = proc(unitName: string): SaveChoice = scDiscard
+  doAssert ide.newApplication(root / "ide", "ide")
+
+  test "the action toggles the view and follows the active editor":
+    let e = ide.openUnit("unit1")
+    ide.refreshActions()
+    check ide.acts[aViewFormAsText].enabled and not ide.acts[aViewFormAsText].checked
+    discard ide.acts[aViewFormAsText].execute()
+    ide.refreshActions()
+    check e.textViewVisible and ide.acts[aViewFormAsText].checked
+    ide.editSelectAll()                      # edit commands act on the text view
+    check e.formText.hasSelection
+    discard ide.acts[aViewFormAsText].execute()
+    check e.designerVisible and not e.textViewVisible
+
+  test "a compiler error in the form file opens the text view at its line":
+    let e = ide.openUnit("unit1")
+    e.showCode()
+    check ide.jumpTo(root / "ide" / "unit1.nif", 3, 2)
+    check e.textViewVisible
+    check e.formText.caretPos.line == 2 and e.formText.caretPos.col == 1
+
+removeDir root

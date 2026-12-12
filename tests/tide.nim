@@ -1619,7 +1619,7 @@ suite "Find in Files":
     check not ide.findInFilesCommand()
     check ide.messages.list.items.count == before
 
-  test "a hit in a form file opens the form":
+  test "a hit in a form file opens the text of the form at its line":
     check ide.saveAll()
     ide.askFindInFiles = proc(o: var FindOptions): bool =
       o = FindOptions(text: "object ", scope: fsFolder)
@@ -1632,7 +1632,8 @@ suite "Find in Files":
     check k >= 0
     check ide.closeAllEditors()
     m.jump k
-    check ide.activeEditor != nil and ide.activeEditor.designerVisible
+    check ide.activeEditor != nil and ide.activeEditor.textViewVisible
+    check ide.activeEditor.formText.caretPos.line + 1 == m.msgs[k].line
     check ide.closeAllEditors()
 
 suite "Code insight":
