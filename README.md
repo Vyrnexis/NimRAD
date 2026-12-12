@@ -83,7 +83,9 @@ control's properties, events, and examples. Source:
   **Introduce Variable** (`Shift+Ctrl+V`) & **Extract Proc** (`Shift+Ctrl+M`),
   **Navigate Back / Forward** (`Alt+Left` / `Alt+Right`), **Recent Files**
   (`Ctrl+E`), steady **Editor Breadcrumbs Bar**, **Messages Filter Bar**,
-  **Integrated Terminal** (`Shift+Alt+T`), clickable **Status Bar** (`Ln:Col` →
+  **Integrated Terminal** (`Shift+Alt+T`) with a per-project **command
+  history**, a **Clipboard History** panel (the last 30 copies from any
+  program, with a preview; `Alt+1`..`Alt+9` paste), clickable **Status Bar** (`Ln:Col` →
   Go to Line), automatic **Highlight Occurrences**, **Find Usages** (`Shift+F7`
   / `Alt+F7`), **Rename Symbol** (`F2`), clickable `hex"#rrggbb"` gutter color
   swatches, **Maximize Editor / Focus Mode** (`Shift+Ctrl+F12`), async **Git
