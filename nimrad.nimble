@@ -12,8 +12,11 @@ bin           = @["nimrad"]
 requires "nim >= 2.4.0"
 # nimvcl brings in the SDL3 binding itself. A version range, not a #tag:
 # nimble 0.22 leaves a #tag dependency off the compiler path when it is already installed. During development a sibling
-# checkout (../nimvcl) is preferred, see config.nims.
-requires "nimvcl >= 0.7.1"
+# checkout (../nimvcl) is preferred, see config.nims. Capped below the next minor
+# version: nimvcl is pre-1.0, so a minor release may break the IDE (as 0.7 did
+# for every NimRAD before 0.9), and an uncapped range would make this release
+# unbuildable then.
+requires "nimvcl >= 0.7.1 & < 0.8.0"
 
 task test, "Run the test suite headless":
   exec "bash scripts/test.sh"
