@@ -33,7 +33,7 @@
 import std/[strutils, algorithm, sets, sequtils, os, options]
 import nimvcl/dsl/[nfmsyntax, nifform]
 import nimvcl/controls/nimlexer
-import ./[formfile, mainfile, nimsource]
+import ./[mainfile, nimsource]
 
 const
   UnitImportsBlock* = "imports"
