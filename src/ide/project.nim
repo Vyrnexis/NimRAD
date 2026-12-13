@@ -211,6 +211,18 @@ proc unitOfFile*(p: Project, file: string): string =
       if canonicalPath(p.nimPathOf(u)) == cf: return u.name
     if canonicalPath(p.mainPath) == cf: return p.name
 
+proc unitOfFormFile*(p: Project, file: string): string =
+  ## The form unit whose form file is `file` ("" when none is). Compared like
+  ## `unitOfFile`: as text first, then through symlinks (a compiler may print
+  ## `/private/var/...` for a project opened as `/var/...`, as on macOS).
+  if file.len == 0: return ""
+  let f = normalizedPath(absolutePath(file))
+  for u in p.units:
+    if u.isForm and u.nfmPath.len > 0 and p.nfmPathOf(u) == f: return u.name
+  let cf = canonicalPath(file)
+  for u in p.units:
+    if u.isForm and u.nfmPath.len > 0 and canonicalPath(p.nfmPathOf(u)) == cf: return u.name
+
 # --------------------------------------------------------------- load / save
 
 proc str(j: JsonNode, key, default: string): string =

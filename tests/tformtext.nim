@@ -12,31 +12,6 @@ if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
 
 let root = getTempDir() / ("nimrad-ftext-" & $getCurrentProcessId())
-suite "View Form as Text in the IDE":
-  let ide = newIdeForm(settingsFile = root / "settings.json")
-  ide.showWindow(1360, 860)
-  ide.askSave = proc(unitName: string): SaveChoice = scDiscard
-  doAssert ide.newApplication(root / "ide", "ide")
-
-  test "the action toggles the view and follows the active editor":
-    let e = ide.openUnit("unit1")
-    ide.refreshActions()
-    check ide.acts[aViewFormAsText].enabled and not ide.acts[aViewFormAsText].checked
-    discard ide.acts[aViewFormAsText].execute()
-    ide.refreshActions()
-    check e.textViewVisible and ide.acts[aViewFormAsText].checked
-    ide.editSelectAll()                      # edit commands act on the text view
-    check e.formText.hasSelection
-    discard ide.acts[aViewFormAsText].execute()
-    check e.designerVisible and not e.textViewVisible
-
-  test "a compiler error in the form file opens the text view at its line":
-    let e = ide.openUnit("unit1")
-    e.showCode()
-    check ide.jumpTo(root / "ide" / "unit1.nif", 3, 2)
-    check e.textViewVisible
-    check e.formText.caretPos.line == 2 and e.formText.caretPos.col == 1
-
 removeDir root
 createDir root
 
@@ -324,5 +299,17 @@ suite "View Form as Text in the IDE":
     check ide.jumpTo(root / "ide" / "unit1.nif", 3, 2)
     check e.textViewVisible
     check e.formText.caretPos.line == 2 and e.formText.caretPos.col == 1
+
+  test "a form file named through a symlinked folder finds its unit":
+    # macOS: the project opened as /var/... and the compiler printing /private/var/...
+    when not defined(windows):
+      let link = root / "ide-link"
+      createSymlink(root / "ide", link)
+      defer: removeFile(link)
+      let e = ide.openUnit("unit1")
+      e.showCode()
+      check ide.jumpTo(link / "unit1.nif", 3, 2)
+      check e.textViewVisible
+      check e.formText.caretPos.line == 2
 
 removeDir root

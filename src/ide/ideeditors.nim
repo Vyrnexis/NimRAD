@@ -1285,16 +1285,15 @@ proc jumpToImpl(ide: IdeForm, file: string, line, col: int): bool =
   let name = ide.unitOfFile(file)
   if name.len == 0 and isFormFile(file) and ide.project != nil:
     # a line of a form file: the text view of that unit's form, at the line
-    let f = normalizedPath(file)
-    for u in ide.project.units:
-      if ide.project.nfmPathOf(u) == f:
-        let ed = ide.openUnit(u.name)
-        if ed == nil: return false
-        ed.gotoFormText(line, col)
-        ide.applyEditorOptions ed
-        ide.activeControl = ed.activeCode
-        ide.say file.extractFilename & " line " & $line & ": the form of " & u.name
-        return true
+    let formUnit = ide.project.unitOfFormFile(file)
+    if formUnit.len > 0:
+      let ed = ide.openUnit(formUnit)
+      if ed == nil: return false
+      ed.gotoFormText(line, col)
+      ide.applyEditorOptions ed
+      ide.activeControl = ed.activeCode
+      ide.say file.extractFilename & " line " & $line & ": the form of " & formUnit
+      return true
   if name.len == 0:
     # outside the project (nimvcl, the standard library...): a read-only tab
     let ext = file.splitFile.ext.toLowerAscii
