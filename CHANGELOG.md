@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.10.0 - 2026-12-14
+
+Requires nimvcl 0.8.0 (`>= 0.8.0 & < 0.9.0`) and Nim 2.4 or newer.
+
+- **OKLCH contrast & shade helpers for swatches and color schemes (`ide/colorswatch`, `ide/colorschemes`):** gutter `hex"#rrggbb"` color swatches now use perceptually contrasting outlines (`swatchOutline`) against the editor gutter background, plus `swatchIndicator`, `ensureReadableContrast`, `deriveSchemeAccent`, and `schemeTint` powered by `nimvcl` 0.8.0's OKLCH/WCAG color API.
+- **Keyboard sibling reordering in Object TreeView (`Alt+Up` / `Alt+Down`, `ide/treereorder`):** reorder a selected control earlier or later among its parent's siblings directly from the Object TreeView, updating Z-order, marking the form dirty, syncing the designer and tree selection, and announcing the move in the status bar.
+- **Headless IDE benchmark script (`scripts/bench_ide.nim`):** measures large `.nif` form loading (200 controls), `ObjectInspector` binding/refresh, 5,000-line `CodeEdit` highlighting, and `ide/fuzzy` quick-open search with optional `--check` budget verification.
+- **Updated `symbolindex.nim`:** regenerated for `nimvcl` 0.8.0 (`Oklch`, `VirtualExtentIndex`, `RasterSurface`, accessibility APIs).
+
 ## 0.9.1 - 2026-12-13
 
 Requires nimvcl 0.7.1 (`>= 0.7.1`) and Nim 2.4 or newer.
