@@ -158,3 +158,24 @@ suite "color schemes":
     check res.styles[tkComment] == base.styles[tkComment]
     check res.styles[tkType] == base.styles[tkType]
     check res.styles[tkText] == base.styles[tkText]
+
+  test "ensureReadableContrast keeps readable colors and fixes unreadable ones":
+    check ensureReadableContrast(clWhite, clBlack) == clWhite
+    for bg in [clBlack, clWhite, hex"#282a36", hex"#fdf6e3", hex"#777777"]:
+      for fg in [bg, hex"#ff0000", hex"#0000ff", hex"#ffff00", hex"#808080"]:
+        check contrastRatio(ensureReadableContrast(fg, bg), bg) >= 4.5'f32
+    check ensureReadableContrast(hex"#11111180", clBlack).a == 0x80
+    # a ratio nothing can reach ends at black or white
+    check ensureReadableContrast(hex"#ff0000", clBlack, 22'f32) == clWhite
+
+  test "scheme accent and tint are visible and keep text readable":
+    for s in builtinSchemes():
+      let bg = s.background
+      let text = s.styles[tkText].color
+      let accent = deriveSchemeAccent(s.styles, bg)
+      check contrastRatio(accent, bg) >= 3'f32
+      let tint = schemeTint(bg, text, accent)
+      check tint != bg
+      check contrastRatio(text, tint) >= min(4.5'f32, 0.9'f32 * contrastRatio(text, bg))
+    check schemeTint(clBlack, clWhite, hex"#ff0000", 0'f32) == clBlack
+

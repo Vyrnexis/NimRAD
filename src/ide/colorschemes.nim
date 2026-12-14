@@ -460,6 +460,36 @@ proc findScheme*(id: string): ColorScheme =
       return s
   BuiltinList[0]
 
+func ensureReadableContrast*(fg, bg: Color, minRatio = 4.5'f32): Color =
+  ## `fg` if its WCAG contrast on `bg` is at least `minRatio`, else `fg` with
+  ## its OKLCH lightness moved away from `bg` until it is. Falls back to black
+  ## or white when `minRatio` cannot be met that way. Keeps the alpha of `fg`.
+  let limit = bestContrast(bg)
+  let step = if limit == clWhite: 0.02'f32 else: -0.02'f32
+  result = fg
+  for i in 1 .. 50:
+    if contrastRatio(result, bg) >= minRatio: return
+    result = adjustLightness(fg, step * i.float32)
+  if contrastRatio(result, bg) < minRatio:
+    result = limit.withAlpha(fg.a.int)
+
+func deriveSchemeAccent*(styles: SyntaxStyles, bg: Color): Color =
+  ## The accent of a scheme: its keyword color, visible on `bg` (3:1).
+  ensureReadableContrast(styles[tkKeyword].color, bg, 3.0'f32)
+
+func schemeTint*(bg, text, accent: Color, strength = 0.25'f32): Color =
+  ## Opaque background tint (selection, occurrence, diagnostic): `bg` mixed
+  ## with `accent` in OKLCH. The strength is reduced where needed so `text`
+  ## stays at 4.5:1; schemes whose text is below that on `bg` may lose at most
+  ## a tenth of their contrast, so that the tint does not vanish.
+  let floor = min(4.5'f32, 0.9'f32 * contrastRatio(text, bg))
+  var t = clamp(strength, 0'f32, 1'f32)
+  for _ in 1 .. 8:
+    result = mixOklch(bg, accent, t)
+    if contrastRatio(text, result) >= floor: return
+    t *= 0.75'f32
+  result = bg
+
 proc resolveScheme*(
     id: string,
     theme: Theme,

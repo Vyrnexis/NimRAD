@@ -1,4 +1,5 @@
 import std/[unittest, tables]
+import nimvcl/graphics/color
 import ide/colorswatch
 
 suite "colorswatch":
@@ -92,3 +93,22 @@ let x5 = hex"#010203"
     check sw[0] == LineSwatch(line: 0, col: 5, rgb: (0x11'u8, 0x22'u8, 0x33'u8), raw: "#112233")
     check sw[1] == LineSwatch(line: 1, col: 25, rgb: (0x44'u8, 0x55'u8, 0x66'u8), raw: "#445566")
     check sw[2] == LineSwatch(line: 2, col: 23, rgb: (0x77'u8, 0x88'u8, 0x99'u8), raw: "#778899")
+
+  test "swatchOutline stays visible on dark and light backgrounds":
+    let fills: seq[SwatchRgb] = @[
+      (0'u8, 0'u8, 0'u8), (255'u8, 255'u8, 255'u8), (0x28'u8, 0x2c'u8, 0x34'u8),
+      (0xfd'u8, 0xf6'u8, 0xe3'u8), (0x80'u8, 0x80'u8, 0x80'u8),
+      (255'u8, 0'u8, 0'u8), (0'u8, 0'u8, 255'u8), (255'u8, 255'u8, 0'u8)]
+    for bg in [clBlack, clWhite, hex"#282c34", hex"#fdf6e3", hex"#777777"]:
+      for f in fills:
+        check contrastRatio(swatchOutline(f, bg), bg) >= SwatchEdgeContrast
+    # a fill that already stands out is its own outline
+    check swatchOutline((255'u8, 255'u8, 255'u8), clBlack) == clWhite
+
+  test "swatchIndicator contrasts with the fill":
+    check swatchIndicator((0'u8, 0'u8, 0'u8)) == clWhite
+    check swatchIndicator((255'u8, 255'u8, 255'u8)) == clBlack
+    check swatchIndicator((255'u8, 255'u8, 0'u8)) == clBlack
+    check swatchIndicator((0'u8, 0'u8, 0x80'u8)) == clWhite
+    check (0x11'u8, 0x22'u8, 0x33'u8).SwatchRgb.toColor == hex"#112233"
+

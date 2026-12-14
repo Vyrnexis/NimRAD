@@ -915,8 +915,9 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
       if line notin sw: return true
       let s = clamp(min(r.w, r.h) - 6'f32, 6'f32, 12'f32)
       let box = rectF(r.x + (r.w - s) * 0.5'f32 + 1.5'f32, r.y + (r.h - s) * 0.5'f32, s, s)
-      c.fillRect(box, sw[line])
-      c.frameRect(box, currentTheme().border, 1)
+      let col = sw[line]
+      c.fillRect(box, col)
+      c.frameRect(box, swatchOutline((r: col.r, g: col.g, b: col.b), currentTheme().surface), 1)
       return true
     let gd = ide.gitDiffs.getOrDefault(ed)
     if line notin gd: return true

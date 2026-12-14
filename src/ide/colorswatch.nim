@@ -1,7 +1,9 @@
 ## Pure scanner for `hex"#rrggbb"` (and `#rgb` / `#rrggbbaa`) color literals
-## in Nim source code, skipping comments, strings, and char literals.
+## in Nim source code, skipping comments, strings, and char literals, plus the
+## contrast colors for drawing a swatch of such a literal.
 
 import std/[strutils, tables]
+import nimvcl/graphics/color
 
 type
   SwatchRgb* = tuple[r, g, b: uint8]
@@ -13,6 +15,7 @@ type
     raw*: string     ## Raw color string inside `hex"..."`
 
 const
+  SwatchEdgeContrast* = 3.0'f32  ## WCAG 2.1 minimum for graphical objects
   IdentChars = {'A'..'Z', 'a'..'z', '0'..'9', '_'}
   IdentStartChars = {'A'..'Z', 'a'..'z', '_'}
   NumBodyChars = {'0'..'9', 'A'..'Z', 'a'..'z', '_', '.'}
@@ -192,3 +195,24 @@ proc lineColorMap*(src: string): Table[int, SwatchRgb] =
   for sw in scanColorSwatches(src):
     if sw.line notin result:
       result[sw.line] = sw.rgb
+
+func toColor*(rgb: SwatchRgb): Color =
+  ## The opaque fill color of a swatch.
+  Color(r: rgb.r, g: rgb.g, b: rgb.b, a: 255)
+
+func swatchOutline*(rgb: SwatchRgb, background: Color): Color =
+  ## Border color for a swatch drawn on `background`: the fill, lightened or
+  ## darkened (OKLCH) until its contrast with `background` reaches
+  ## `SwatchEdgeContrast`. A fill that already stands out is returned unchanged.
+  let limit = bestContrast(background)
+  let step = if limit == clWhite: 0.04'f32 else: -0.04'f32
+  let fill = rgb.toColor
+  result = fill
+  for i in 1 .. 25:
+    if contrastRatio(result, background) >= SwatchEdgeContrast: return
+    result = adjustLightness(fill, step * i.float32)
+  result = limit
+
+func swatchIndicator*(rgb: SwatchRgb): Color =
+  ## Black or white, whichever reads better for a mark drawn on top of the swatch.
+  bestContrast(rgb.toColor)
