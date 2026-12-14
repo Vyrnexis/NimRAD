@@ -2,11 +2,11 @@
 
 import nimvcl
 import nimvcl/controls/inspector
-import std/[os, strutils, tables]
+import std/[options, os, strutils, tables]
 import nimvcl/dsl/[props, props_std]
 import ./[bookmarks, project, messages, ideconfig, icons, actions, palette,
           projecttree, messagespanel, todopanel, terminalpanel, clippanel, codeexplorer, uniteditor, quickfix,
-          ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller,
+          ideform, idedialogs, ideeditors, designcmds, treereorder, projectcommands, buildcontroller,
           quickfixes, findcmds, codecmds, outlinecmds, lspcmds, navhistory]
 
 proc setDark*(ide: IdeForm, dark: bool) =
@@ -462,6 +462,47 @@ proc buildToolbars*(ide: IdeForm, parent: Container): ToolBar {.discardable.} =
   for id in [aTheme, aEditorOptions]: button(id)
   bar
 
+proc reorderTreeSelection*(ide: IdeForm, delta: int): bool {.discardable.} =
+  ## Moves the control selected in the Object TreeView earlier (`delta < 0`) or
+  ## later (`delta > 0`) among its parent's siblings, marks the active form
+  ## dirty, syncs the designer and tree selection, and announces the move in the
+  ## status bar.
+  let ed = ide.activeEditor
+  if ed == nil or not ed.isForm or not ed.hasDesigner or
+     ed.textViewVisible or ed.isExternal:
+    return false
+  let designRoot = ed.designedForm
+  if designRoot == nil: return false
+  var comp: Component = nil
+  let node = ide.objTree.selected
+  if node != nil and node.tag >= 0 and node.tag < ide.treeComps.len:
+    comp = ide.treeComps[node.tag]
+  elif ed.selection.len == 1:
+    comp = ed.selection[0]
+  if comp == nil or not (comp of Control) or comp of Form:
+    return false
+  let target = Control(comp)
+  if target == Control(designRoot) or not designRoot.isAncestorOf(target):
+    return false
+  let planOpt = reorderControlSibling(target, delta)
+  if planOpt.isNone:
+    return false
+  let plan = planOpt.get()
+  let d = ed.designer
+  d.refresh()
+  if d.onModified != nil:
+    d.onModified(d)
+  if d.primary != target or d.selection.len != 1:
+    ed.selectComponent(Component(target))
+  ide.refreshTree()
+  ide.treeDirty = false
+  ide.updateTabs()
+  ide.updateStatus()
+  ide.actionsDirty = true
+  let label = if target.name.len > 0: target.name else: classNameOfComp(Component(target))
+  ide.say(describeSiblingMove(label, plan))
+  true
+
 proc buildDocking*(ide: IdeForm) =
   let site = newDockSite(ide)
   site.align = alClient
@@ -479,6 +520,12 @@ proc buildDocking*(ide: IdeForm) =
     let ed = ide.activeEditor
     if ed != nil and node.tag >= 0 and node.tag < ide.treeComps.len:
       ed.selectComponent(ide.treeComps[node.tag])
+  ide.objTree.onKeyDown = proc(sender: Control, key: var Key, shift: ShiftState) =
+    if shift * {ssAlt, ssCtrl, ssShift, ssSuper} == {ssAlt} and
+       (key == keyUp or key == keyDown):
+      let delta = if key == keyUp: -1 else: 1
+      discard ide.reorderTreeSelection(delta)
+      key = Key(0)
   ide.inspector = newObjectInspector(nil)
   ide.inspector.onGetFontFamilies = proc(s: Control, t: Obj): seq[string] =
     if ide.project != nil: ide.project.fontFamilies else: @[]
