@@ -669,7 +669,9 @@ routines across the project; elsewhere the parameters and locals in scope for th
 routine, top-level declarations of the unit, exported declarations of other project units, the
 components, any `nimlangserver` (LSP) completions, the names nimvcl exports and the Nim
 keywords. Local candidates appear immediately and LSP completions merge into the open list as
-they arrive. Names match as in Nim (first letter exact, rest ignoring case and underscores) and
+they arrive. When neither `nimlangserver` nor `nimsuggest` answers (not running, failed, timed out,
+or empty), NimRAD falls back to words collected from all open files, ranked by prefix/fuzzy match,
+proximity to the caret, and frequency, and marked with `[word]`. Names match as in Nim (first letter exact, rest ignoring case and underscores) and
 also support camel-hump queries (for example `btnC` for `btnCancel`). `Up`, `Down`, `PageUp`
 and `PageDown` choose, `Enter` or `Tab` replace the typed word, `Esc` closes. Keep typing to
 narrow the list (`Backspace` widens it); any other key, a click elsewhere or leaving the window
