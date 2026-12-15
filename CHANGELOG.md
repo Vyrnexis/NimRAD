@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.10.1 - 2026-12-15
+
+Requires nimvcl 0.8.0 (`>= 0.8.0 & < 0.9.0`) and Nim 2.4 or newer.
+
+- **Save and close.** Check for outside changes to project metadata and to source files that a designer edit may update. The tab menu now uses the same conflict checks as Ctrl+S. Close and reopen a project to keep changes made outside NimRAD.
+- **Form text and event handlers.** Apply pending NIF edits before cleaning up bindings. Save preserves handwritten and exported procedures. Cancelling an overwrite leaves the form text and code intact.
+- **Rename.** Without a language-server result, F2 only changes unambiguous locals and parameters. Other matches are listed for review. Resolved renames check targets first and restore earlier writes on failure. Component renames check receiver types within each routine.
+- **Designer shortcuts.** Copy, Paste, Cut and Delete now use the designer's clipboard and dependency checks. Cut leaves unsupported controls in place.
+- **Move Unit to Trash.** Choose whether to save unsaved edits before moving a unit. If a file move fails, the tab stays open for recovery and the message lists remaining files.
+- **Build and Run.** Run uses the executable path captured when compilation starts, even if the output folder changes during the build. Use **Project > Options > Output folder** instead of compiler flags that redirect the program or disable linking. F9 saves only once before a rebuild.
+- **User guide.** Corrected the upgrade command and the Design, Split and Code toolbar options.
+
 ## 0.10.0 - 2026-12-14
 
 Requires nimvcl 0.8.0 (`>= 0.8.0 & < 0.9.0`) and Nim 2.4 or newer.
