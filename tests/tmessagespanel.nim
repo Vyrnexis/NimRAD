@@ -380,16 +380,105 @@ suite "Messages filter bar":
     check got == @["other.nim:6"]
     check panel.cursor == 3
 
-  test "the matches of Find in Files are filtered like messages":
+  test "the matches of Find in Files have their own filter":
+    discard panel.beginSearch()
     panel.addMatch("/p/needle.nim", 4, 1, "let x = 1")
     panel.addMatch("/p/hay.nim", 9, 1, "let needle = 2")
-    check panel.list.items.count == 2
-    panel.setFilterText("needle")
-    check panel.list.items.count == 2           # one by file name, one by text
-    panel.setFilterText("hay.nim")
-    check tags() == @[1]
+    check panel.searchList.items.count == 2
+    panel.setSearchFilterText("needle")
+    check panel.searchList.items.count == 2    # one by file name, one by text
+    panel.setSearchFilterText("hay.nim")
+    check panel.searchList.items.count == 1 and panel.searchList.items[0].tag == 1
+    panel.setFilterKind(mfErrors)               # the build filter does not touch them
+    check panel.searchList.items.count == 1
+    check panel.msgs.len == 0
+    panel.setSearchFilterText("")
+    panel.clearFilter()
+
+suite "Messages search results":
+  setup:
+    panel.clear()
+    panel.clearFilter()
+    discard panel.beginSearch()
+    panel.setSearchFilterText("")
+    panel.showMessages()
+
+  test "a search during a streaming build keeps the build feedback":
+    var quick = 0
+    panel.fixProvider = proc(m: Message): seq[QuickFix] =
+      inc quick
+      @[QuickFix(title: "Add import")]
     panel.setFilterKind(mfErrors)
-    check panel.list.items.count == 0
+    panel.feedLines(["a.nim(3, 5) Error: undeclared identifier: 'x'"])
+    panel.feed "a.nim(7, 1) Warning: unused"
+    panel.addOutput "raw output"
+    # the compiler line is still open when the search runs
+    panel.feed "b.nim(9, 2) Error: type mismatch"
+    let outputBefore = panel.output.lines.text
+    let gen = panel.beginSearch()
+    panel.addSearchNote("Find in Files: 'x'")
+    panel.addMatch("/p/c.nim", 4, 1, "let x = 1")
+    panel.addMatch("/p/d.nim", 8, 1, "x = 2")
+    panel.feed "c.nim(1, 1) Error: more"            # the build goes on
+    panel.finish()
+    check panel.isCurrentSearch(gen)
+    check panel.errorCount == 3 and panel.warningCount == 1
+    check panel.msgs.len == 4
+    check panel.fixesOf(0).len == 1 and panel.fixesOf(3).len == 1
+    check panel.output.lines.text.startsWith(outputBefore)
+    check panel.filterKind == mfErrors
+    check panel.list.items.count == 3                # the errors still listed
+    check panel.searchList.items.count == 3          # note + 2 hits, whatever the filter
+    check panel.root.activePageIndex == SearchPage
+    panel.fixProvider = nil
+
+  test "F8 goes through the search hits on the Search page, F8 elsewhere through the build":
+    var got: seq[string]
+    panel.onJump = proc(file: string, line, col: int) = got.add file.extractFilename & ":" & $line
+    panel.setFilterKind(mfErrors)
+    panel.feed "a.nim(3, 5) Error: boom"
+    panel.finish()
+    discard panel.beginSearch()
+    panel.addMatch("/p/c.nim", 4, 1, "let x = 1")
+    panel.addMatch("/p/d.nim", 8, 1, "x = 2")
+    check panel.hasJumpTarget()
+    check panel.jumpNext() and panel.jumpNext() and panel.jumpNext()
+    check got == @["c.nim:4", "d.nim:8", "c.nim:4"]      # wraps within the search
+    check panel.cursor == -1
+    got.setLen 0
+    panel.showMessages()
+    check panel.jumpNext()
+    check got == @["a.nim:3"]
+    check panel.searchCursor == 0
+
+  test "the hits are listed and F8 works with only search results":
+    panel.setFilterKind(mfErrors)
+    panel.showMessages()
+    discard panel.beginSearch()
+    panel.addMatch("/p/c.nim", 4, 1, "let x = 1")
+    check panel.nextJumpable() == -1
+    var got: seq[string]
+    panel.onJump = proc(file: string, line, col: int) = got.add file.extractFilename & ":" & $line
+    check panel.jumpNext()
+    check got == @["c.nim:4"]
+
+  test "a reply of an older search is stale":
+    let usages = panel.requestSearch()
+    let second = panel.requestSearch()
+    check not panel.isCurrentSearch(usages) and panel.isCurrentSearch(second)
+    let find = panel.beginSearch()                  # Find in Files supersedes the request
+    check not panel.isCurrentSearch(second) and panel.isCurrentSearch(find)
+
+  test "starting a search empties only the search results":
+    panel.feed "a.nim(3, 5) Error: boom"
+    panel.finish()
+    discard panel.beginSearch()
+    panel.addMatch("/p/c.nim", 4, 1, "x")
+    discard panel.beginSearch()
+    check panel.searchHits.len == 0 and panel.searchList.items.count == 0
+    check panel.searchCursor == -1
+    check panel.errorCount == 1 and panel.msgs.len == 1
+
 
 # ---------------------------------------------------------------------------
 # The context menus (Messages list and Output log)

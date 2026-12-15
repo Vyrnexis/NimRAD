@@ -1550,7 +1550,7 @@ suite "Bookmarks":
     check ide.closeAllEditors()
 
 suite "Find in Files":
-  test "the dialog's options search the units, the lines go to Messages and open on a double click":
+  test "the dialog's options search the units, the lines go to the Search page and open on a double click":
     check ide.closeAllEditors()
     let ed = ide.openUnit("unit1")
     ed.typeAtEnd "\n# zzfind here\nlet zzFind2 = 1\n"          # unsaved: it is what is searched
@@ -1566,24 +1566,24 @@ suite "Find in Files":
     check ide.findInFilesCommand()
     check ide.findOptions.text == "zzfind"
     let m = ide.messages
-    check m.list.items[0].caption.startsWith("Find in Files: 'zzfind'")
+    check m.searchList.items[0].caption.startsWith("Find in Files: 'zzfind'")
     var rows: seq[int]
-    for r in 0 ..< m.list.items.count:
-      if m.list.items[r].tag >= 0: rows.add m.list.items[r].tag
+    for r in 0 ..< m.searchList.items.count:
+      if m.searchList.items[r].tag >= 0: rows.add m.searchList.items[r].tag
     check rows.len == 2
-    check m.msgs[rows[0]].file.extractFilename == "unit1.nim"
-    check m.msgs[rows[1]].line == m.msgs[rows[0]].line + 1
-    check m.list.items[m.list.items.count - 1].caption == "2 lines in 1 files"
-    check m.list.itemIndex == m.rowOf(rows[0])             # the first one is selected
+    check m.searchHits[rows[0]].file.extractFilename == "unit1.nim"
+    check m.searchHits[rows[1]].line == m.searchHits[rows[0]].line + 1
+    check m.searchList.items[m.searchList.items.count - 1].caption == "2 lines in 1 files"
+    check m.searchList.itemIndex == m.searchRowOf(rows[0])             # the first one is selected
     # a double click opens the place
     ed.showDesigner()
-    m.list.onItemDblClick(m.list, m.rowOf(rows[1]), 0)
+    m.searchList.onItemDblClick(m.list, m.searchRowOf(rows[1]), 0)
     check ide.activeEditor.unitName == "unit1" and not ide.activeEditor.designerVisible
-    check ide.activeEditor.code.caretPos.line == m.msgs[rows[1]].line - 1
+    check ide.activeEditor.code.caretPos.line == m.searchHits[rows[1]].line - 1
     # F8 goes to the next one
     ide.refreshActions()
     ide.pressKey(keyF8)
-    check ide.activeEditor.code.caretPos.line == m.msgs[rows[0]].line - 1
+    check ide.activeEditor.code.caretPos.line == m.searchHits[rows[0]].line - 1
 
   test "the options: case, whole word, regular expression, folder; a bad pattern and no hit are said":
     let ed = ide.activeEditor
@@ -1594,26 +1594,26 @@ suite "Find in Files":
       o.wholeWord = true
       true
     check ide.findInFilesCommand()
-    check ide.messages.list.items[ide.messages.list.items.count - 1].caption == "1 lines in 1 files"
+    check ide.messages.searchList.items[ide.messages.searchList.items.count - 1].caption == "1 lines in 1 files"
     ide.askFindInFiles = proc(o: var FindOptions): bool =
       o = FindOptions(text: r"zz\w+\d", regex: true, scope: fsFolder)
       true
     check ide.findInFilesCommand()
-    check ide.messages.list.items.count == 3
+    check ide.messages.searchList.items.count == 3
     ide.askFindInFiles = proc(o: var FindOptions): bool =
       o = FindOptions(text: "(", regex: true)
       true
     check ide.findInFilesCommand()
-    check "bad regular expression" in ide.messages.list.items[0].caption
+    check "bad regular expression" in ide.messages.searchList.items[0].caption
     ide.askFindInFiles = proc(o: var FindOptions): bool =
       o = FindOptions(text: "no-such-text-anywhere-xyz")
       true
     check ide.findInFilesCommand()
-    check ide.messages.list.items[ide.messages.list.items.count - 1].caption.startsWith("Nothing found")
+    check ide.messages.searchList.items[ide.messages.searchList.items.count - 1].caption.startsWith("Nothing found")
     ide.askFindInFiles = proc(o: var FindOptions): bool = false
-    let before = ide.messages.list.items.count
+    let before = ide.messages.searchList.items.count
     check not ide.findInFilesCommand()
-    check ide.messages.list.items.count == before
+    check ide.messages.searchList.items.count == before
 
   test "a hit in a form file opens the text of the form at its line":
     check ide.saveAll()
@@ -1623,13 +1623,13 @@ suite "Find in Files":
     check ide.findInFilesCommand()
     let m = ide.messages
     var k = -1
-    for i, x in m.msgs:
+    for i, x in m.searchHits:
       if x.file.endsWith(".nif"): k = i
     check k >= 0
     check ide.closeAllEditors()
-    m.jump k
+    m.jumpSearch k
     check ide.activeEditor != nil and ide.activeEditor.textViewVisible
-    check ide.activeEditor.formText.caretPos.line + 1 == m.msgs[k].line
+    check ide.activeEditor.formText.caretPos.line + 1 == m.searchHits[k].line
     check ide.closeAllEditors()
 
 suite "Code insight":

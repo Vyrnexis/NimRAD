@@ -4,7 +4,7 @@
 
 import std/[os, strutils, tables]
 import nimvcl
-import ./[project, findinfiles, messagespanel, uniteditor, icons, ideform]
+import ./[project, findinfiles, messagespanel, uniteditor, icons, ideform, ideeditors]
 
 proc wordAt(line: string, col: int): string =
   proc isIdent(c: char): bool = c in IdentChars
@@ -61,29 +61,29 @@ proc editedText(ide: IdeForm): TextOf =
     except OSError: discard
 
 proc findInFilesRun*(ide: IdeForm, o: FindOptions): FindResult =
-  ## Searches and lists the lines found in Messages.
+  ## Searches and lists the lines found in the Search page of Messages.
   if ide.project == nil: return
   let files = ide.project.projectFiles(o.scope)
   result = findInFiles(files, o, ide.editedText)
   let m = ide.messages
-  m.clear()
-  m.showMessages()
+  if ide.pnlMessages != nil: ide.showPanel(ide.pnlMessages)
+  discard m.beginSearch()
   let what = "'" & o.text & "'"
   if result.error.len > 0:
-    m.addNote("Find in Files: bad regular expression: " & result.error, icError)
+    m.addSearchNote("Find in Files: bad regular expression: " & result.error, icError)
     ide.say "Find in Files: bad regular expression"
     return
-  m.addNote("Find in Files: " & what & " in " & (if o.scope == fsUnits: "the units of " else: "the folder of ") &
+  m.addSearchNote("Find in Files: " & what & " in " & (if o.scope == fsUnits: "the units of " else: "the folder of ") &
             ide.project.name & " (" & $result.scanned & " files)", icInfo)
-  m.bulk:
+  m.searchBulk:
     for h in result.hits: m.addMatch(h.file, h.line, h.col, h.text)
   var summary = $result.hits.len & " lines in " & $result.files & " files"
   if result.truncated: summary = "The first " & $MaxHits & " lines (there are more); narrow the search"
   if result.skipped > 0: summary.add "; " & $result.skipped & " files skipped (too big or unreadable)"
   if result.hits.len == 0: summary = "Nothing found for " & what
-  m.addNote(summary, if result.hits.len > 0: icSuccess else: icInfo)
+  m.addSearchNote(summary, if result.hits.len > 0: icSuccess else: icInfo)
   ide.say "Find in Files: " & summary
-  if result.hits.len > 0: m.select 0
+  if result.hits.len > 0: m.selectSearch 0
 
 proc findInFilesCommand*(ide: IdeForm): bool {.discardable.} =
   ## Search > Find in Files...: asks, then searches. False when cancelled.

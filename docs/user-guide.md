@@ -648,9 +648,10 @@ Type a file name or path fragment to jump straight to any project file, add `:li
 **Find in Files** (`Shift+Ctrl+F`, Search menu) searches every unit of the project or the
 whole project folder (`.nim` and `.nif` files; hidden folders, `nimcache`, the output
 folder, and anything ignored by `.gitignore` or `.git/info/exclude` are left out). The text starts as the selection or the word at the caret. Options:
-case sensitive, whole words only, regular expression. Every line found is a row in
-**Messages** with its file and line; double click it, or press `F8` for the next one, to
-open the place (a hit in a `.nif` opens the form of that unit). Units you have edited but
+case sensitive, whole words only, regular expression. Every line found is a row on the **Search**
+page of **Messages** (the dock opens if it was hidden; build messages and output are not
+touched) with its file and line; double click it, or press `F8` for the next one while that
+page is shown, to open the place (a hit in a `.nif` opens the form of that unit). Units you have edited but
 not saved are searched as they are in the editor. The list stops at 1000 lines and files
 over 2 MB are skipped.
 
@@ -709,7 +710,7 @@ when idle, past 500 MB RSS, or when the project closes), alongside the built-in 
   read-only `[RO]` tabs too).
 * **Find Usages** (`Shift+F7` / `Alt+F7`, Search menu): lists all references to the identifier
   at the caret across the project via `nimlangserver` (`textDocument/references`), `nimsuggest use`,
-  or a fast lexer-aware local fallback in **Messages** for one-click / `F8` jumping.
+  or a fast lexer-aware local fallback on the **Search** page of **Messages** for one-click / `F8` jumping.
 * **Rename Symbol** (`F2`, Edit menu) uses `nimlangserver` to rename symbols across
   the project. Undo works separately in each open editor. Closed files are saved to disk
   and editor Undo cannot restore them. Without a server result, NimRAD only renames

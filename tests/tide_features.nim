@@ -130,9 +130,9 @@ suite "3. Find Usages / References":
     # Line 14 (0-based): "  let s = greetUser(\"world\")" -> caret on `greetUser` (col 12)
     e1.code.caretPos = (14, 12)
     check ide.findUsages()
-    check ide.messages.msgs.len == 2
+    check ide.messages.searchHits.len == 2
     var files: seq[string]
-    for m in ide.messages.msgs:
+    for m in ide.messages.searchHits:
       files.add extractFilename(m.file)
     check "unit1.nim" in files
     check "helper.nim" in files
@@ -186,7 +186,7 @@ suite "4. Rename Symbol":
     check not ide.renameSymbol()
     check e1.code.text == before
     check readFile(helperPath) == helperBefore
-    check ide.messages.msgs.len == 2   # the usages, for review
+    check ide.messages.searchHits.len == 2   # the usages, for review
     check ide.status.panels[ord spMessage].text.startsWith("Rename not applied")
 
   test "exported name spelled in an unrelated closed file is not renamed (R3)":
@@ -210,7 +210,7 @@ suite "4. Rename Symbol":
     check not ide.renameSymbol()
     check ec.code.text == before
     check readFile(indepPath) == indepSrc
-    check ide.messages.msgs.len == 4   # counter.nim x2, independent.nim x2
+    check ide.messages.searchHits.len == 4   # counter.nim x2, independent.nim x2
 
   test "an unresolved top-level procedure needs the language server":
     let ec = ide.openUnit("counter")

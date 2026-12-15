@@ -452,19 +452,20 @@ proc collectProjectFiles(ide: IdeForm): seq[(string, string)] =
     try: result.add (f, readFile(f))
     except IOError, OSError: discard
 
-proc showUsagesInMessages(ide: IdeForm, name: string, hits: seq[RefHit], sourceLabel: string) =
-  ## Lists the usages in Messages (a double click or F8 jumps to one).
+proc showUsagesInMessages(ide: IdeForm, gen: int, name: string, hits: seq[RefHit], sourceLabel: string) =
+  ## Lists the usages in the Search page of Messages (a double click or F8 jumps
+  ## to one). A reply of an older search (`gen`) is dropped.
   let m = ide.messages
+  if not m.isCurrentSearch(gen): return
   if ide.pnlMessages != nil: ide.showPanel(ide.pnlMessages)
-  m.clear()
-  m.showMessages()
-  m.addNote("Usages of '" & name & "' (" & sourceLabel & ")", icInfo)
-  m.bulk:
+  m.showSearchResults()
+  m.addSearchNote("Usages of '" & name & "' (" & sourceLabel & ")", icInfo)
+  m.searchBulk:
     for h in hits: m.addMatch(h.file, h.line + 1, h.col + 1, h.lineText)
   let summary = if hits.len > 0: $hits.len & " usages found"
                 else: "No usages found for '" & name & "'"
-  m.addNote(summary, if hits.len > 0: icSuccess else: icInfo)
-  if hits.len > 0: m.select 0
+  m.addSearchNote(summary, if hits.len > 0: icSuccess else: icInfo)
+  if hits.len > 0: m.selectSearch 0
   ide.say "Find Usages: " & summary
 
 proc hitsOfLocations(ide: IdeForm, locs: seq[LspLocation], name: string): seq[RefHit] =
@@ -489,7 +490,7 @@ proc hitsOfSuggestions(ide: IdeForm, items: seq[SuggestItem], name: string): seq
 
 proc findUsages*(ide: IdeForm): bool {.discardable.} =
   ## Search > Find Usages (Shift+F7): lists every use of the identifier at the
-  ## caret in Messages. The language server answers (nimsuggest while it is not
+  ## caret in the Search page of Messages. The language server answers (nimsuggest while it is not
   ## ready); when neither can or has nothing, the identifier's occurrences in
   ## the project's files are listed (a lexer-aware search, at once).
   let ed = ide.activeCode
@@ -502,22 +503,23 @@ proc findUsages*(ide: IdeForm): bool {.discardable.} =
     return false
   let name = id.name
   let file = lspFileOf(ed)
+  let gen = ide.messages.requestSearch()     # a reply of an older request is dropped
 
   proc local(label: string) =
-    ide.showUsagesInMessages(name, findProjectReferences(ide.collectProjectFiles(), name), label)
+    ide.showUsagesInMessages(gen, name, findProjectReferences(ide.collectProjectFiles(), name), label)
 
   if lspReady() and file.len > 0:
     ide.lspSyncEditorNow(ed)
     lspRequestReferences(file, pos.line, utf8ColToUtf16(c.lineAt(pos.line), pos.col), true,
       proc(locs: seq[LspLocation]) =
-        if locs.len > 0: ide.showUsagesInMessages(name, ide.hitsOfLocations(locs, name), "language server")
+        if locs.len > 0: ide.showUsagesInMessages(gen, name, ide.hitsOfLocations(locs, name), "language server")
         else: local("local"))
     ide.say "Finding usages of '" & name & "'..."
     return true
   if ide.suggestFallback() and file.len > 0:
     let asked = suggestUsages(ide.project.mainPath, file, pos.line + 1, pos.col, dirtyTextOf(ed),
       proc(items: seq[SuggestItem]) =
-        if items.len > 0: ide.showUsagesInMessages(name, ide.hitsOfSuggestions(items, name), "nimsuggest")
+        if items.len > 0: ide.showUsagesInMessages(gen, name, ide.hitsOfSuggestions(items, name), "nimsuggest")
         else: local("local"),
       ide.suggestOptions)
     if asked:
@@ -690,8 +692,8 @@ proc renameSymbol*(ide: IdeForm): bool {.discardable.} =
     let plan = planRenameFallback(activeFile, c.text, pos.line, pos.col, newName)
     if plan.ambiguous:
       let projectFiles = ide.collectProjectFiles()
-      ide.showUsagesInMessages(oldName, findProjectReferences(projectFiles, oldName),
-                               "local; not renamed")
+      ide.showUsagesInMessages(ide.messages.requestSearch(), oldName,
+                               findProjectReferences(projectFiles, oldName), "local; not renamed")
       ide.say "Rename not applied: " & plan.err &
               ". Review the usages in Messages, or rename with the language server"
       return false

@@ -1,7 +1,13 @@
 import std/[unittest, os, strutils, sequtils]
-import ide/[project, findinfiles]
+import nimvcl
+import ide/[project, findinfiles, mainform, ideform, findcmds, messagespanel, uniteditor,
+            ideeditors, projectcommands, session]
+
+if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
+putEnv("SDL_RENDER_DRIVER", "software")
 
 let root = expandFilename(getTempDir()) / ("nimrad-fif-" & $getCurrentProcessId())
+
 removeDir root
 createDir root
 let dir = root / "app"
@@ -112,5 +118,39 @@ suite "find in files":
     check "auto.gen.nim" notin files
     check "ignored/skip.nim" notin files
     check "app.nim" in files
+
+suite "find in files in the IDE":
+  Application.init()
+  let ide = newIdeForm(settingsFile = root / "settings.json")
+  ide.showWindow(1360, 860)
+  ide.showError = proc(text: string) = discard
+  let proj = root / "ide"
+  doAssert ide.newApplication(proj, "ide")
+  let nif = proj / "unit1.nif"
+
+  proc run(text: string, scope = fsFolder) =
+    discard ide.findInFilesRun(FindOptions(text: text, scope: scope))
+
+  proc captions(): seq[string] =
+    for i in 0 ..< ide.messages.searchList.items.count:
+      result.add ide.messages.searchList.items[i].caption
+
+  test "search keeps the build messages and reveals the hidden dock":
+    ide.messages.setFilterKind(mfErrors)
+    ide.messages.feed "a.nim(3, 5) Error: boom"
+    ide.messages.finish()
+    ide.messages.addOutput "raw"
+    let out0 = ide.messages.output.lines.text
+    ide.pnlMessages.hide()
+    check ide.pnlMessages.state == dpHidden
+    run "Form1"
+    check ide.pnlMessages.state != dpHidden
+    check ide.messages.root.activePageIndex == SearchPage
+    check ide.messages.errorCount == 1 and ide.messages.msgs.len == 1
+    check ide.messages.output.lines.text == out0
+    check ide.messages.searchHits.len >= 1
+    check ide.messages.filterKind == mfErrors
+    ide.messages.setFilterKind(mfAll)
+    ide.messages.clear()
 
 removeDir root

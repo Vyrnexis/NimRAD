@@ -30,12 +30,20 @@
 ## `Live` only the live diagnostics. The filter only decides which rows are
 ## listed: `msgs`, the counters and the live diagnostics are untouched, `clear`
 ## keeps the filter and `jumpNext` skips the rows it hides.
+##
+## Search results (Find in Files, Find Usages) have a page of their own, "Search":
+## its own list (`searchHits`), text filter and cursor. A build (`clear`) never
+## touches them and a search never touches the build messages, the output, the
+## counts or the quick fixes. `beginSearch` starts a search and gives its number;
+## a reply for an older number is stale (`isCurrentSearch`). F8 (`jumpNext`) goes
+## through the page that is shown, else through the other one.
 
 import std/[os, strutils]
 import nimvcl
 import ./[messages, icons, quickfix]
 
 const
+  SearchPage* = 2            ## index of the "Search" page
   MaxOutputLines* = 5000     ## what the Output tab keeps
   OutputTrimStep = 500       ## trimmed in steps, not line by line
 
@@ -67,6 +75,13 @@ type
     errorCount*, warningCount*: int
     cursor*: int               ## index into `msgs` of the message last jumped to, -1 none
     liveDiags*: seq[Message]   ## the live (language server) diagnostics, listed first
+    searchList*: ListView
+    searchFilterEdit*: Edit
+    searchHits*: seq[Message]  ## the lines found by the last search (item.tag = index)
+    searchCursor*: int         ## index into `searchHits` of the hit last jumped to, -1 none
+    searchGen*: int            ## number of the last search started (`beginSearch`)
+    fSearchNeedle: string      ## the search filter, stripped and lower-cased
+    searchRows: seq[Row]       ## `msg` is an index into `searchHits`
     fShowHints: bool
     fFilterKind: MessagesFilterKind
     fFilterText: string
@@ -263,6 +278,8 @@ proc wanted(m: Message): bool =
 
 proc jump*(p: MessagesPanel, msgIndex: int)
 proc clear*(p: MessagesPanel)
+proc setSearchFilterText*(p: MessagesPanel, text: string)
+proc jumpSearch*(p: MessagesPanel, hitIndex: int)
 
 proc selectedText(p: MessagesPanel): string =
   ## The full text of the selected row ("" when none).
@@ -292,12 +309,13 @@ proc jumpSelected(p: MessagesPanel) =
 
 proc newMessagesPanel*(parent: Container, images: ImageList): MessagesPanel =
   ## `images` is the IDE icon list (`makeIdeIcons`).
-  result = MessagesPanel(cursor: -1, fShowHints: true)
+  result = MessagesPanel(cursor: -1, searchCursor: -1, fShowHints: true)
   let p = result
   p.root = newPageControl(parent)
   p.root.align = alClient
   let t1 = newTabSheet(p.root, "Messages")
   let t2 = newTabSheet(p.root, "Output")
+  let t3 = newTabSheet(p.root, "Search")
 
   p.filterBar = newPanel(t1)
   p.filterBar.align = alTop
@@ -359,6 +377,28 @@ proc newMessagesPanel*(parent: Container, images: ImageList): MessagesPanel =
     jumpItem.enabled = p.canJumpSelected()
     copyItem.enabled = p.list.itemIndex >= 0 and p.list.itemIndex < p.list.items.count
   p.list.popupMenu = pm
+
+  let sbar = newPanel(t3)
+  sbar.align = alTop
+  sbar.height = 30
+  sbar.borderStyle = pbNone
+  sbar.padding = spacing(4, 2, 4, 2)
+  p.searchFilterEdit = newEdit(sbar, "")
+  p.searchFilterEdit.align = alClient
+  p.searchFilterEdit.placeholder = "Filter search results..."
+  p.searchFilterEdit.onChange = proc(s: Control) =
+    p.setSearchFilterText(p.searchFilterEdit.text)
+  p.searchList = newListView(t3)
+  p.searchList.align = alClient
+  p.searchList.viewStyle = vsReport
+  p.searchList.smallImages = images
+  p.searchList.rowSelect = true
+  p.searchList.columns.add("Match", 560)
+  p.searchList.columns.add("File", 150)
+  p.searchList.columns.add("Line", 70)
+  p.searchList.onItemDblClick = proc(sender: Control, index, column: int) =
+    if index < 0 or index >= p.searchList.items.count: return
+    p.jumpSearch p.searchList.items[index].tag
 
   p.output = newMemo(t2)
   p.output.align = alClient
@@ -460,10 +500,118 @@ proc addNote*(p: MessagesPanel, text: string, icon = icInfo) =
   p.addItem r
   p.addOutput text
 
+proc searchShown(p: MessagesPanel, m: Message): bool =
+  p.fSearchNeedle.len == 0 or p.fSearchNeedle in m.text.toLowerAscii or
+    (m.file.len > 0 and p.fSearchNeedle in m.file.extractFilename.toLowerAscii)
+
+proc addSearchItem(p: MessagesPanel, r: Row) =
+  let l = p.searchList
+  if r.msg < 0:
+    if p.fSearchNeedle.len > 0 and p.fSearchNeedle notin r.text.toLowerAscii: return
+    let it = l.items.add(r.text)
+    it.imageIndex = r.icon
+    it.tag = -1
+    return
+  let m = p.searchHits[r.msg]
+  if not p.searchShown(m): return
+  let it = l.items.add(firstLine(m.text), m.file.extractFilename, $m.line & ":" & $m.col)
+  it.imageIndex = icInfo
+  it.tag = r.msg
+
+proc rebuildSearchList(p: MessagesPanel) =
+  p.searchList.beginUpdate()
+  try:
+    p.searchList.items.clear()
+    for r in p.searchRows: p.addSearchItem r
+  finally:
+    p.searchList.endUpdate()
+
+proc setSearchFilterText*(p: MessagesPanel, text: string) =
+  ## Lists only the search results that contain `text` (case-insensitive; in
+  ## the line, its file name or a note). The build messages are not affected.
+  let needle = text.strip.toLowerAscii
+  let changed = needle != p.fSearchNeedle
+  p.fSearchNeedle = needle
+  if p.searchFilterEdit != nil and p.searchFilterEdit.text != text:
+    p.searchFilterEdit.text = text
+  if changed: p.rebuildSearchList()
+
+func searchFilterText*(p: MessagesPanel): string = p.fSearchNeedle
+
+proc requestSearch*(p: MessagesPanel): int =
+  ## A search is asked for and answers later (Find Usages): returns its number
+  ## and makes every older search stale. Nothing is listed or changed yet.
+  inc p.searchGen
+  p.searchGen
+
+proc showSearchResults*(p: MessagesPanel) =
+  ## Empties the search results (the build messages stay) and shows the Search
+  ## page, for the answer of a search.
+  p.searchHits.setLen 0
+  p.searchRows.setLen 0
+  p.searchCursor = -1
+  p.rebuildSearchList()
+  p.root.activePageIndex = SearchPage
+
+proc beginSearch*(p: MessagesPanel): int =
+  ## A search starts at once (Find in Files): `requestSearch` and
+  ## `showSearchResults`. A reply of an older search is `not isCurrentSearch`.
+  result = p.requestSearch()
+  p.showSearchResults()
+
+func isCurrentSearch*(p: MessagesPanel, gen: int): bool = gen == p.searchGen
+
+proc addSearchNote*(p: MessagesPanel, text: string, icon = icInfo) =
+  ## A line of the IDE in the search results ("Find in Files: ...").
+  let r = Row(msg: -1, text: text, icon: icon)
+  p.searchRows.add r
+  p.addSearchItem r
+
 proc addMatch*(p: MessagesPanel, file: string, line, col: int, text: string) =
-  ## A line found by Find in Files: listed like a message (the file and line in
+  ## A line found by a search: listed in the Search page (the file and line in
   ## their columns); a double click or F8 jumps to it.
-  p.addRow Message(kind: MessageKind.mkInfo, file: file, line: line, col: col, text: text)
+  p.searchHits.add Message(kind: MessageKind.mkInfo, file: file, line: line, col: col, text: text)
+  let r = Row(msg: p.searchHits.high)
+  p.searchRows.add r
+  p.addSearchItem r
+
+template searchBulk*(p: MessagesPanel, body: untyped) =
+  ## Rows added in `body` cost one layout and one repaint of the search list.
+  p.searchList.beginUpdate()
+  try:
+    body
+  finally:
+    p.searchList.endUpdate()
+
+proc searchRowOf*(p: MessagesPanel, hitIndex: int): int =
+  for i in 0 ..< p.searchList.items.count:
+    if p.searchList.items[i].tag == hitIndex: return i
+  -1
+
+proc selectSearch*(p: MessagesPanel, hitIndex: int) =
+  let r = p.searchRowOf(hitIndex)
+  if r >= 0:
+    p.searchList.itemIndex = r
+    p.searchList.makeVisible(r)
+
+proc jumpSearch*(p: MessagesPanel, hitIndex: int) =
+  ## Does what a double click on that search result does.
+  if hitIndex >= 0 and hitIndex < p.searchHits.len and p.searchHits[hitIndex].hasLocation and
+     p.onJump != nil:
+    p.selectSearch hitIndex
+    p.searchCursor = hitIndex
+    let m = p.searchHits[hitIndex]
+    p.onJump(m.file, m.line, m.col)
+
+proc nextSearchJumpable*(p: MessagesPanel): int =
+  ## The next listed search result after `searchCursor`, wrapping; -1 when none.
+  let n = p.searchHits.len
+  for k in 1 .. n:
+    let i = (p.searchCursor + k + n) mod n
+    if p.searchHits[i].hasLocation and p.searchShown(p.searchHits[i]): return i
+  -1
+
+proc showSearch*(p: MessagesPanel) = p.root.activePageIndex = SearchPage
 
 proc firstError*(p: MessagesPanel): int =
   ## Index into `msgs` of the first error with a location, or -1.
@@ -510,9 +658,24 @@ proc nextJumpable*(p: MessagesPanel): int =
     if p.msgs[i].hasLocation and p.shown(p.msgs[i]): return i
   -1
 
+proc hasJumpTarget*(p: MessagesPanel): bool =
+  ## F8 has somewhere to go: a build message or a search result.
+  p.nextJumpable() >= 0 or p.nextSearchJumpable() >= 0
+
 proc jumpNext*(p: MessagesPanel): bool {.discardable.} =
-  ## F8: selects the next message and jumps to it (false: there is none).
-  let i = p.nextJumpable()
-  if i < 0: return false
-  p.jump i
-  true
+  ## F8: selects the next message and jumps to it (false: there is none). The
+  ## list that is shown goes first: the search results on the Search page, the
+  ## build messages elsewhere; when it has nothing, the other one.
+  let searchFirst = p.root.activePageIndex == SearchPage
+  for pass in 0 .. 1:
+    if (pass == 0) == searchFirst:
+      let i = p.nextSearchJumpable()
+      if i >= 0:
+        p.jumpSearch i
+        return true
+    else:
+      let i = p.nextJumpable()
+      if i >= 0:
+        p.jump i
+        return true
+  false
