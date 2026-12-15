@@ -16,7 +16,9 @@
 ## history is kept per project in `<historyDir>/<sha1 of the project folder>.txt`
 ## (one command per line, oldest first; `historyDir` defaults to
 ## `<configDir>/nimrad/history`, never the project folder) and is loaded by
-## `setHistoryProject`. Commands that contain a line break are not saved.
+## `setHistoryProject`. Commands that contain a line break are not saved, nor
+## are private commands (a leading space, as with bash `HISTCONTROL=ignorespace`),
+## nor any command while `recording` is off.
 ## File errors are ignored: the history is a convenience.
 ##
 ## The child is started on the UI thread; a reader thread streams its output
@@ -409,15 +411,21 @@ proc clearHistory*(p: TerminalPanel) =
   p.refreshHistoryList()
   p.saveHistory()
 
+proc isPrivateCommand*(cmd: string): bool =
+  ## A command typed with a leading space is private (the `HISTCONTROL=ignorespace`
+  ## convention of bash): it runs but is never remembered.
+  cmd.len > 0 and cmd[0] == ' '
+
 proc runCommand*(p: TerminalPanel, cmd: string): bool {.discardable.} =
   ## Runs `cmd` in the shell. False when it is empty, when a command is still
-  ## running, or when the shell could not be started.
+  ## running, or when the shell could not be started. A command with a leading
+  ## space is run but not recorded in the history (`isPrivateCommand`).
   let c = cmd.strip
   if c.len == 0: return false
   if p.running:
     p.appendLines ["[busy: a command is running - Stop it first]"]
     return false
-  p.recordHistory c
+  if not isPrivateCommand(cmd): p.recordHistory c
   p.appendLines ["> " & c]
   let dir = if p.workDir != nil: p.workDir() else: ""
   when defined(windows):

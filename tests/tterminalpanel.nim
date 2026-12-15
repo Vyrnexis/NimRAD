@@ -1,5 +1,5 @@
 ## The Terminal panel: layout, running a real command, history, stop, shutdown.
-import std/[unittest, os, strutils, times]
+import std/[unittest, os, strutils, times, sequtils]
 import nimvcl
 import ide/terminalpanel
 
@@ -92,6 +92,21 @@ suite "Terminal panel":
       check pumpUntil(proc(): bool = not term.isRunning)
     check term.history.len == MaxHistory
     check term.history[^1] == "echo n" & $(MaxHistory + 4)
+
+  test "a command with a leading space runs but is not recorded":
+    check isPrivateCommand(" echo x") and not isPrivateCommand("echo x") and not isPrivateCommand("")
+    let n = term.history.len
+    let last = term.history[^1]
+    check term.runCommand(" echo private_probe")
+    check pumpUntil(proc(): bool = not term.isRunning)
+    check "private_probe" in logText()                # it ran
+    check term.history.len == n and term.history[^1] == last
+    check not term.history.anyIt("private_probe" in it)
+    if fileExists(historyFilePath(term.historyDir, "")):
+      check "private_probe" notin readFile(historyFilePath(term.historyDir, ""))
+    check term.runCommand("echo public_probe")        # no space: recorded
+    check pumpUntil(proc(): bool = not term.isRunning)
+    check term.history[^1] == "echo public_probe"
 
   test "clear empties the log":
     term.clear()
