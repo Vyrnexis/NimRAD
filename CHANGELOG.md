@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.10.2 - 2026-12-15
+
+Requires nimvcl 0.8.1 (`>= 0.8.1 & < 0.9.0`) and Nim 2.4 or newer.
+
+- **Build with older sdl3 copies.** nimvcl 0.8.1 no longer needs the `sdl3_image` module, which some sdl3 1.1 installs lack ("cannot open file: sdl3_image").
+- **Files deleted outside NimRAD.** Save, Save All and F9 no longer recreate a unit whose files vanished (for example after a branch switch). Choose Recreate, Locate or Close.
+- **Closing a project.** Every save prompt is answered before any tab closes. Cancel or a failed save keeps all tabs, edits and undo history.
+- **New Form, Remove and import mode.** A failure at any step restores the files, project and tabs, and reports anything that could not be put back.
+- **Inherited forms.** Rename and Delete check unsaved code and form text in open descendants, and stop when a descendant cannot be read. Reverting an inherited Timer restores its place. Reverting a colour or font follows the parent again.
+- **Search.** Find in Files and Find Usages use a separate Search page, so build errors, output and quick fixes stay. Search reveals a hidden Messages dock, includes unsaved form text and reports skipped files when nothing is found.
+- **Live diagnostics.** An unsaved form only hides errors in its own unit and its descendants, and other errors on the same line stay visible.
+- **Introduce Variable.** Selections whose evaluation is conditional (after `and`/`or`, in an inline `if`) or order-sensitive are refused.
+- **Run and terminal.** A background process that keeps the output open no longer keeps Run or a terminal command busy.
+
 ## 0.10.1 - 2026-12-15
 
 Requires nimvcl 0.8.0 (`>= 0.8.0 & < 0.9.0`) and Nim 2.4 or newer.
