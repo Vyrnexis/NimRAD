@@ -45,6 +45,49 @@ suite "planIntroduceVariable":
     check not planIntroduceVariable(src, 6, 8, 6, 15, "v").ok
     check not planIntroduceVariable(src, 6, 18, 6, 24, "v").ok
 
+  test "refuses selections whose evaluation is conditional":
+    proc sel(line, needle: string): RefactorPlan =
+      let c = line.find(needle)
+      planIntroduceVariable(line & "\n", 0, c, 0, c + needle.len, "head")
+    for (line, needle) in [
+      ("  if xs.len > 0 and xs[0] > 1:", "xs[0]"),
+      ("  if xs.len == 0 or xs[0] > 1:", "xs[0]"),
+      ("  let v = if ok: xs[0] else: 0", "xs[0]"),
+      ("  let v = if ok: 1 else: xs[0]", "xs[0]"),
+      ("  let v = (case k of 1: xs[0] else: 0)", "xs[0]"),
+      ("  if ok: echo xs[0]", "xs[0]"),
+      ("  for x in ys: use(xs[0])", "xs[0]"),
+      ("  let f = (y: int) => y + xs[0]", "xs[0]"),
+      ("  let f = proc (): int = xs[0]", "xs[0]")]:
+      let p = sel(line, needle)
+      check not p.ok
+      check p.err.len > 0
+      check p.edits.len == 0
+
+  test "refuses a call after an earlier call on the line":
+    let a = "  total = pop(s) + pop(s)\n"
+    let c = a.rfind("pop(s)")
+    check not planIntroduceVariable(a, 0, c, 0, c + 6, "b").ok
+    let b = "  foo(next(it), next(it))\n"
+    let d = b.rfind("next(it)")
+    check not planIntroduceVariable(b, 0, d, 0, d + 8, "b").ok
+    # the first call may still be hoisted
+    let e = a.find("pop(s)")
+    check planIntroduceVariable(a, 0, e, 0, e + 6, "b").ok
+
+  test "still allows unconditional selections":
+    for (line, needle) in [
+      ("  if xs[0] > 1 and ok:", "xs[0]"),
+      ("  if xs[0] > 1 and ok:", "xs[0] > 1"),
+      ("  let v = a and b", "a and b"),
+      ("  let v = (if ok: 1 else: 2)", "(if ok: 1 else: 2)"),
+      ("  let t: int = xs[0] + 1", "xs[0]"),
+      ("  echo \"a and b\", xs[0]", "xs[0]"),
+      ("  x = f(g(1)) # and more", "g(1)"),
+      ("  let t = (a: 1, b: xs[0])", "xs[0]")]:
+      let c = line.find(needle)
+      check planIntroduceVariable(line & "\n", 0, c, 0, c + needle.len, "v").ok
+
   test "introduces variable on indented single-line expression and sets caret":
     let src =
       "proc calc(a, b: int): int =\n" &

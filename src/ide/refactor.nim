@@ -450,6 +450,103 @@ proc inferExtractedParams(fs: FileSyms, lines: openArray[string], firstLine, las
   for m in matched:
     result.add (m.name, m.typeName)
 
+func maskCode(s: string): string =
+  ## Blanks out string/char literals and trailing comments so keyword and
+  ## punctuation scans only see code.
+  result = s
+  var i = 0
+  let n = s.len
+  template blank(a, b: int) =
+    for k in a ..< min(b, n):
+      result[k] = ' '
+  while i < n:
+    case s[i]
+    of '"':
+      if i + 2 < n and s[i + 1] == '"' and s[i + 2] == '"':
+        var e = s.find("\"\"\"", i + 3)
+        e = if e < 0: n else: e + 3
+        blank(i, e)
+        i = e
+      else:
+        let raw = i > 0 and s[i - 1] in {'r', 'R'}
+        let res = stringEnd(s, i, raw)
+        let e = if res.closed: res.nextIdx else: n
+        blank(i, e)
+        i = e
+    of '\'':
+      let e = charEnd(s, i)
+      if e >= 0:
+        blank(i, e)
+        i = e
+      else:
+        inc i
+    of '#':
+      blank(i, n)
+      i = n
+    else:
+      inc i
+
+func introduceVariableRefusal(lineText: string, startCol, endCol: int): string =
+  ## Returns a reason when hoisting the selection to a `let` before its line
+  ## could change what gets evaluated or in which order; "" when it is safe.
+  let masked = maskCode(lineText)
+  let prefix = masked[0 ..< startCol]
+  let selection = masked[startCol ..< endCol]
+
+  var words: seq[string]
+  var depth = 0
+  var colonAtTop = false
+  var closedCallInPrefix = false
+  var callStack: seq[bool]  # per open bracket: was it a call paren
+  var i = 0
+  while i < prefix.len:
+    let c = prefix[i]
+    if c in IdentStartChars:
+      var j = i
+      while j < prefix.len and prefix[j] in IdentChars:
+        inc j
+      words.add prefix[i ..< j]
+      i = j
+      continue
+    case c
+    of '(', '[', '{':
+      callStack.add (c == '(' and i > 0 and prefix[i - 1] in IdentChars)
+      inc depth
+    of ')', ']', '}':
+      if callStack.len > 0:
+        if callStack[^1]:
+          closedCallInPrefix = true
+        callStack.setLen(callStack.len - 1)
+      dec depth
+    of ':':
+      if depth == 0:
+        colonAtTop = true
+    of '=':
+      if i + 1 < prefix.len and prefix[i + 1] == '>':
+        return "Cannot introduce a variable inside a closure body"
+    else: discard
+    inc i
+
+  const blockHeads = ["if", "when", "case", "for", "while", "try", "block",
+                      "elif", "else", "of", "except", "finally"]
+  for idx, w in words:
+    let lw = w.toLowerAscii
+    if lw in ["and", "or"]:
+      return "Cannot introduce a variable for an operand that is only " &
+        "evaluated conditionally (right of '" & lw & "')"
+    if idx > 0 and lw in ["if", "elif", "else", "when", "case", "of"]:
+      return "Cannot introduce a variable inside an inline '" & lw &
+        "' expression; its evaluation is conditional"
+    if lw in ["proc", "func", "iterator", "do", "lambda"]:
+      return "Cannot introduce a variable inside a closure body"
+  if words.len > 0 and words[0] in blockHeads and colonAtTop:
+    return "Cannot introduce a variable in a one-line block body; " &
+      "its evaluation is conditional"
+
+  if closedCallInPrefix and selection.contains('('):
+    return "Cannot introduce a variable for a call when an earlier call on " &
+      "the line could have side effects that change evaluation order"
+
 proc planIntroduceVariable*(src: string, startLine, startCol, endLine, endCol: int,
                             varName: string): RefactorPlan =
   ## Plans an Introduce Variable refactoring for a balanced single-line
@@ -475,6 +572,10 @@ proc planIntroduceVariable*(src: string, startLine, startCol, endLine, endCol: i
   for badHead in ["elif ", "elif:", "else:", "of ", "except ", "except:", "finally:", "while "]:
     if trimmedLine == badHead.strip() or trimmedLine.startsWith(badHead):
       return RefactorPlan(ok: false, err: "Cannot introduce variable on a '" & badHead.strip() & "' line")
+
+  let refusal = introduceVariableRefusal(lineText, startCol, endCol)
+  if refusal.len > 0:
+    return RefactorPlan(ok: false, err: refusal)
 
   let indent = leadingIndent(lineText)
   let edits = @[
