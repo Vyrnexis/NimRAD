@@ -273,6 +273,19 @@ suite "fallback to polling and clean shutdown":
     check pumpUntil(proc(): bool = "fromFallbackPoll" in ed.code.text)
     check ide.status.panels[ord spMessage].text == "Reloaded unit1 from disk"
 
+  test "a file outside the watched project keeps the normal poll":
+    check ide.startFileWatch()
+    ide.diskCheckDelay = 2.0
+    ide.safetyPollDelay = DefaultSafetyPollDelay
+    check ide.effectiveDiskCheckDelay == DefaultSafetyPollDelay
+    let outside = root / "outside.nim"
+    writeFile(outside, "let x = 1\n")
+    let ext = ide.openExternalFile(outside)
+    check ext != nil
+    check ide.effectiveDiskCheckDelay == 2.0         # the watcher cannot see it
+    check ide.closeEditor(ext, promptSave = false)
+    check ide.effectiveDiskCheckDelay == DefaultSafetyPollDelay
+
   test "shutdown joins the watcher thread cleanly and supports restart":
     fileWatchForceFail = false
     check ide.startFileWatch()

@@ -1195,12 +1195,25 @@ proc isCompiling(ide: IdeForm): bool =
   ide.buildPhase in {bpCompiling, bpCompilingForRun, bpRetrying,
                      bpRetryingForRun, bpChecking}
 
+proc hasUnwatchedFiles(ide: IdeForm): bool =
+  ## An open editor shows a file outside the watched project folder (an
+  ## external tab, a unit kept elsewhere): the watcher cannot see it change.
+  if ide.project == nil: return ide.editors.len > 0
+  let root = normalizedPath(absolutePath(ide.project.dir))
+  for ed in ide.editors:
+    for f in ed.watchedFiles:
+      let nf = normalizedPath(absolutePath(f))
+      if not (nf.len > root.len and nf[root.len] in {'/', '\\'} and
+              cmpPaths(nf[0 ..< root.len], root) == 0):
+        return true
+
 proc effectiveDiskCheckDelay*(ide: IdeForm): float =
   ## Effective periodic poll interval: `0.0` always means every idle; when OS
-  ## file watching is active, backs off to `safetyPollDelay` (slow safety poll);
-  ## otherwise uses `diskCheckDelay` (fallback polling).
+  ## file watching is active and covers every open file, backs off to
+  ## `safetyPollDelay` (slow safety poll); otherwise uses `diskCheckDelay`.
   if ide.diskCheckDelay <= 0.0: return 0.0
-  if ide.fileWatchActive: max(ide.diskCheckDelay, ide.safetyPollDelay)
+  if ide.fileWatchActive and not ide.hasUnwatchedFiles:
+    max(ide.diskCheckDelay, ide.safetyPollDelay)
   else: ide.diskCheckDelay
 
 proc editorMatchesWatchPaths(ed: UnitEditor, normPaths: seq[string]): bool =
