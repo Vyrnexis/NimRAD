@@ -2,7 +2,7 @@
 ## wired into `IdeForm`, `projectcommands`, `ideeditors`, `actions` and `ideui`.
 import std/[unittest, os, strutils]
 import nimvcl
-import ide/[mainform, project, projlock, osshell, projecttree, actions, session]
+import ide/[mainform, project, projlock, osshell, projecttree, actions, session, uniteditor]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -330,6 +330,69 @@ suite "delete unit to trash":
     check ide.closeProject()
     ide.sync()
     check not ide.acts[aDeleteUnit].enabled
+
+suite "closing a project asks everything first":
+  var answers: seq[SaveChoice]
+  var asked: seq[string]
+  proc scripted() =
+    ide.askSave = proc(unitName: string): SaveChoice =
+      asked.add unitName
+      if answers.len > 0:
+        result = answers[0]
+        answers.delete 0
+      else: result = scCancel
+
+  proc twoDirty(name: string): tuple[a, b: UnitEditor] =
+    ide.askSave = proc(unitName: string): SaveChoice = scDiscard
+    discard ide.closeProject()
+    doAssert ide.newApplication(root / name, name)
+    let a = ide.openUnit("unit1")
+    let b = ide.newForm()
+    a.code.insertAt((0, 0), "# edit a\n")
+    b.code.insertAt((0, 0), "# edit b\n")
+    asked.setLen 0
+    (a, b)
+
+  test "discard the first tab, cancel the second: nothing is closed":
+    let (a, b) = twoDirty("CancelSecond")
+    scripted()
+    let activeBefore = ide.activeEditor
+    answers = @[scDiscard, scCancel]
+    check not ide.closeProject()
+    check asked.len == 2
+    check ide.project != nil
+    check ide.editors.len >= 2
+    check ide.editorOf(a.unitName) == a and ide.editorOf(b.unitName) == b
+    check "# edit a" in a.code.text and "# edit b" in b.code.text
+    check a.modified and b.modified
+    check a.code.canUndo and b.code.canUndo
+    check ide.activeEditor == activeBefore
+
+  test "a save that fails keeps every tab and edit":
+    let (a, b) = twoDirty("FailedSave")
+    let dir = ide.project.nimPathOf(ide.project.units[ide.project.findUnit(b.unitName)]).parentDir
+    scripted()
+    errors.setLen 0
+    answers = @[scDiscard, scSave]
+    let perm = getFilePermissions(dir)
+    setFilePermissions(dir, {fpUserRead, fpUserExec})
+    defer: setFilePermissions(dir, perm)
+    check not ide.closeProject()
+    setFilePermissions(dir, perm)
+    check ide.project != nil
+    check ide.editorOf(a.unitName) == a and ide.editorOf(b.unitName) == b
+    check "# edit a" in a.code.text and "# edit b" in b.code.text
+    check a.code.canUndo and b.code.canUndo
+    check errors.len >= 1
+
+  test "everything chosen: saved in order, then closed":
+    let (a, b) = twoDirty("AllChosen")
+    scripted()
+    answers = @[scSave, scDiscard]
+    check ide.closeProject()
+    check ide.project == nil
+    check ide.editors.len == 0
+    ide.askSave = proc(unitName: string): SaveChoice = scDiscard
 
 discard ide.closeProject()
 removeDir root

@@ -1255,10 +1255,24 @@ proc closeEditor*(ide: IdeForm, ed: UnitEditor, promptSave = true): bool =
   ide.bindActive()
   true
 
+proc saveEditors*(ide: IdeForm, eds: seq[UnitEditor]): bool
+
 proc closeAllEditors*(ide: IdeForm): bool {.discardable.} =
-  ## Closes every unit (prompting for the modified ones); false on cancel.
+  ## Closes every unit. Like closing the window, every decision is gathered
+  ## first (Cancel at any prompt closes nothing), the chosen units are saved in
+  ## inheritance order (a failed save closes nothing) and only then are the tabs
+  ## disposed. False on cancel or a failed save, with every tab, edit and undo
+  ## history as it was.
+  var chosen: seq[UnitEditor]
+  for e in ide.editors:
+    if e.modified:
+      case ide.askSave(e.unitName)
+      of scCancel: return false
+      of scSave: chosen.add e
+      of scDiscard: discard
+  if chosen.len > 0 and not ide.saveEditors(chosen): return false
   while ide.editors.len > 0:
-    if not ide.closeEditor(ide.editors[^1]): return false
+    if not ide.closeEditor(ide.editors[^1], promptSave = false): return false
   true
 
 proc closeOtherEditors*(ide: IdeForm, keep: UnitEditor) =
