@@ -46,8 +46,12 @@ block externalProject:
   prompts.setLen 0
   doAssert not ide.saveAll()
   doAssert not ide.run()
+  let program = readFile(ide.project.mainPath)
+  doAssert ide.newForm() == nil
+  doAssert not fileExists(dir / "unit2.nim")
+  doAssert readFile(ide.project.mainPath) == program
   doAssert not ide.closeProject()
-  doAssert prompts.len == 3 and path.extractFilename in prompts[0]
+  doAssert prompts.len == 4 and path.extractFilename in prompts[0]
   doAssert readFile(path) == external
   doAssertRaises(ProjectError): ide.project.save()
   doAssertRaises(ProjectError): ide.project.renameProject("Renamed")

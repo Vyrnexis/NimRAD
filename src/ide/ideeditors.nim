@@ -1164,6 +1164,14 @@ proc beforeMainEdit*(ide: IdeForm): tuple[ok: bool, ed: UnitEditor] =
   ## `afterMainEdit`. `(true, nil)` when the main file is not open; `(false, nil)`
   ## when its save failed (reported): the caller must not edit the file then,
   ## or the editor's unsaved text and the file would disagree.
+  # Reject stale metadata before a command can create a unit or rewrite main.
+  # Project.save checks again at the write boundary.
+  try:
+    if ide.project != nil and ide.project.projectChangedOnDisk and not ide.trySaveProject():
+      return (false, nil)
+  except IOError, OSError:
+    ide.fail "Cannot check project changes: " & getCurrentExceptionMsg()
+    return (false, nil)
   let ed = ide.mainEditor
   if ed == nil: (true, nil)
   elif ide.trySave(ed): (true, ed)
