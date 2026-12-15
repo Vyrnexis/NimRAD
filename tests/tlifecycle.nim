@@ -1,8 +1,8 @@
 ## Project lifecycle locking (`projlock`) and OS file manager reveal (`osshell`)
 ## wired into `IdeForm`, `projectcommands`, `ideeditors`, `actions` and `ideui`.
-import std/[unittest, os, strutils]
+import std/[unittest, os, strutils, algorithm]
 import nimvcl
-import ide/[mainform, project, projlock, osshell, projecttree, actions, session, uniteditor]
+import ide/[mainform, project, projlock, osshell, projecttree, actions, session, uniteditor, fileio]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -393,6 +393,114 @@ suite "closing a project asks everything first":
     check ide.project == nil
     check ide.editors.len == 0
     ide.askSave = proc(unitName: string): SaveChoice = scDiscard
+
+suite "project updates are all or nothing":
+  var writes = 0
+  var failAt: seq[int]          ## the writes (counted from 1) that fail
+  var failed = 0
+
+  proc armWrites(at: varargs[int]) =
+    writes = 0
+    failed = 0
+    failAt = @at
+    atomicWriteHook = proc(path: string) =
+      inc writes
+      if writes in failAt:
+        inc failed
+        raise newException(IOError, "injected failure writing " & path.extractFilename)
+
+  proc disarm() =
+    atomicWriteHook = nil
+
+  type State = tuple[files: seq[(string, string)], units: seq[string],
+                     tabs: seq[string], active: string]
+
+  proc stateOf(): State =
+    for kind, f in walkDir(ide.project.dir):
+      if kind == pcFile: result.files.add (f.extractFilename, readFile(f))
+    result.files.sort(proc(a, b: (string, string)): int = cmp(a[0], b[0]))
+    for u in ide.project.units: result.units.add u.name
+    for e in ide.editors: result.tabs.add e.unitName
+    result.active = if ide.activeEditor != nil: ide.activeEditor.unitName else: ""
+
+  proc fresh(name: string) =
+    disarm()
+    ide.askSave = proc(unitName: string): SaveChoice = scDiscard
+    discard ide.closeProject()
+    doAssert ide.newApplication(root / name, name)
+
+  test "New Form: a failure at any write leaves files, project and tabs as they were":
+    fresh("AtomicNew")
+    for k in 1 .. 4:
+      let before = stateOf()
+      errors.setLen 0
+      armWrites(k)
+      check ide.newForm() == nil
+      disarm()
+      check failed == 1
+      check errors.len == 1
+      check "injected failure" in errors[0]
+      check "Could not put back" notin errors[0]
+      check stateOf() == before
+    # no failure: it works (the same four writes)
+    armWrites()
+    check ide.newForm() != nil
+    disarm()
+    check writes == 4
+
+  test "New Form: a rollback that fails is reported":
+    fresh("AtomicNewRb")
+    let before = stateOf()
+    errors.setLen 0
+    armWrites(4, 5)             # the project file, then putting the main file back
+    check ide.newForm() == nil
+    disarm()
+    check errors.len == 1
+    check "Could not put back" in errors[0] and "injected failure" in errors[0]
+    check ide.editors.len == before.tabs.len
+    check ide.project.units.len == before.units.len
+
+  test "Remove: a failure at the main file or the project file changes nothing":
+    fresh("AtomicRemove")
+    let kid = ide.newForm()
+    check kid != nil
+    ide.sync()
+    for k in 1 .. 2:
+      let before = stateOf()
+      errors.setLen 0
+      armWrites(k)
+      check not ide.removeFromProject(kid.unitName)
+      disarm()
+      check failed == 1
+      check errors.len == 1 and "Cannot remove" in errors[0]
+      check stateOf() == before
+      check ide.editorOf(kid.unitName) == kid
+    check ide.removeFromProject(kid.unitName)
+
+  test "import mode: a failure at any write puts sources, options and tabs back":
+    fresh("AtomicImports")
+    discard ide.newForm()
+    let startMode = ide.project.importAll
+    var injected = 0
+    for k in 1 .. 8:
+      let before = stateOf()
+      var o = ide.currentOptions
+      o.importAll = not startMode
+      errors.setLen 0
+      armWrites(k)
+      ide.applyOptions(o)
+      disarm()
+      if failed == 0:
+        check k > 2                 # more than one source file and the project
+        ide.applyOptions(ide.currentOptions)
+        break
+      inc injected
+      check errors.len >= 1
+      check ide.project.importAll == startMode
+      check stateOf() == before
+    check injected >= 2
+    disarm()
+
 
 discard ide.closeProject()
 removeDir root

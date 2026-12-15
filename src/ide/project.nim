@@ -665,23 +665,76 @@ proc removeUnit*(p: Project, name: string, deleteFiles = false) =
   if kids.len > 0:
     raise newException(ProjectError, "unit " & name & " is the ancestor of " &
                        kids.join(", ") & "; remove those forms first")
+  let unitsBefore = p.units
   p.units.delete i
-  p.removeFromMain(u)
+  try: p.removeFromMain(u)
+  except CatchableError:
+    p.units = unitsBefore             # the main file was not written: the unit stays
+    raise
   if deleteFiles:
     for f in [p.nimPathOf(u), p.nfmPathOf(u)]:
       if f.len > 0 and fileExists(f): removeFile f
 
-proc sourceFiles(p: Project): seq[string] =
+proc sourceFiles*(p: Project): seq[string] =
+  ## The program file and every unit's `.nim`.
   result.add p.mainPath
   for u in p.units: result.add p.nimPathOf(u)
 
 type Undo* = seq[proc() {.closure.}]
   ## What puts back the steps of a multi-file operation already done (run last to first).
 
-proc rollback*(undo: Undo) =
+proc rollback*(undo: Undo): seq[string] {.discardable.} =
+  ## Puts the steps back, last to first. Gives what could not be put back (one
+  ## message each); the callers report it with `failedAndRolledBack`.
   for i in countdown(undo.high, 0):
     try: undo[i]()
-    except CatchableError: discard
+    except CatchableError as e: result.add e.msg
+
+proc failedAndRolledBack*(e: ref CatchableError, undone: seq[string]) {.noreturn.} =
+  ## Re-raises `e` after a rollback; what could not be put back is named in the message.
+  if undone.len == 0: raise e
+  raise newException(ProjectError, e.msg & "\nCould not put back: " & undone.join("; "))
+
+type ProjectSnapshot* = object
+  ## What a multi-step project change must be able to return to: the content of
+  ## the named files (or that they were not there), the `.nimproj` as it was on
+  ## disk, and the units.
+  files: seq[tuple[path: string, existed: bool, content: string]]
+  units: seq[ProjectUnit]
+  project: tuple[exists: bool, text: string]
+  savedBytes, savedModel: string
+
+proc takeSnapshot*(p: Project, paths: openArray[string]): ProjectSnapshot =
+  for f in paths:
+    let ex = fileExists(f)
+    result.files.add (f, ex, if ex: readFile(f) else: "")
+  result.units = p.units
+  result.project = p.diskProject
+  result.savedBytes = p.savedBytes
+  result.savedModel = p.savedModel
+
+proc restore*(s: ProjectSnapshot, p: Project, created: openArray[string] = []): seq[string] =
+  ## Puts the files, the `.nimproj` and the units back; `created` are files the
+  ## change made that did not exist. Gives what could not be put back.
+  for f in created:
+    if fileExists(f):
+      try: removeFile f
+      except CatchableError as e: result.add f.extractFilename & ": " & e.msg
+  for (f, ex, content) in s.files:
+    try:
+      if ex:
+        if not fileExists(f) or readFile(f) != content: writeFileAtomic(f, content)
+      elif fileExists(f): removeFile f
+    except CatchableError as e: result.add f.extractFilename & ": " & e.msg
+  try:
+    let now = p.diskProject
+    if now != s.project and now.text == p.savedBytes:     # only what this change wrote
+      if s.project.exists: writeFileAtomic(p.filePath, s.project.text)
+      elif fileExists(p.filePath): removeFile p.filePath
+  except CatchableError as e: result.add p.filePath.extractFilename & ": " & e.msg
+  p.units = s.units
+  p.savedBytes = s.savedBytes
+  p.savedModel = s.savedModel
 
 proc writeTracked*(undo: var Undo, path, content: string) =
   ## Writes the file; `undo` can put the old content back.
@@ -888,10 +941,9 @@ proc createFormUnit(p: Project, unit, form, ancestor, nimSrc, formSrc: string): 
     undo.writeTracked(formPath, formSrc)
     result = p.addUnit(unit, unit & ".nim", unit & NifExt, true, form, ancestor)
     p.addToMain(result)
-  except CatchableError:
+  except CatchableError as e:
     p.units.keepItIf(it.name != unit)
-    rollback undo
-    raise
+    failedAndRolledBack(e, rollback undo)
 
 proc newFormUnit*(p: Project, name = ""): ProjectUnit =
   ## Adds `unitN.nim` / `unitN.nif` (form `FormN`) and registers it; `name` chooses another unit name (the form type is
@@ -982,9 +1034,8 @@ proc rewriteImports*(p: Project): seq[string] =
       if res != src:
         undo.writeTracked(f, res)
         result.add f
-  except CatchableError:
-    rollback undo
-    raise
+  except CatchableError as e:
+    failedAndRolledBack(e, rollback undo)
 
 proc nfmFormUnits*(p: Project): seq[ProjectUnit] =
   ## The units whose form file is a `.nfm` (what Convert Forms to NIF converts).

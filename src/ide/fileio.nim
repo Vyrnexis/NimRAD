@@ -31,11 +31,16 @@ proc canonicalPath*(path: string): string =
     except OSError: discard
   normalizedPath(absolutePath(path))
 
+var atomicWriteHook*: proc(path: string) {.closure.}
+  ## Tests only: called with the path before every `writeFileAtomic`; raising
+  ## from it simulates a write that fails.
+
 proc writeFileAtomic*(path, content: string) =
   ## Writes to a temporary file next to `path` and renames it over `path`. The
   ## file keeps its permissions, a symbolic link is written through (the link
   ## stays, its target is replaced), and the temporary name has the process id,
   ## so two instances of the IDE do not use the same one.
+  if atomicWriteHook != nil: atomicWriteHook(path)
   var target = path
   if symlinkExists(path):
     try: target = expandFilename(path)

@@ -184,19 +184,44 @@ proc newApplication*(ide: IdeForm, dir = "", name = ""): bool =
   ide.say "Created project " & ide.project.name & " in " & ide.project.dir
   true
 
-proc newForm*(ide: IdeForm): UnitEditor =
-  ## File > New Form: adds a form unit to the project and opens it.
-  if ide.project == nil: return nil
+proc undoneNote(failed: seq[string]): string =
+  if failed.len > 0: "\nCould not put back: " & failed.join("; ") else: ""
+
+proc createUnitAtomically(ide: IdeForm, make: proc(): ProjectUnit): UnitEditor =
+  ## Creates a unit (`make` adds its files, registers it and edits the main
+  ## file), saves the project, refreshes the editors and opens the new tab, as one
+  ## step: when any of them fails the files, the main file, the `.nimproj`, the
+  ## units and the tabs are as they were, and what could not be put back is
+  ## reported.
   let (ok, mainEd) = ide.beforeMainEdit()
   if not ok: return nil
+  let p = ide.project
+  let snap = p.takeSnapshot(@[p.mainPath])
+  var u: ProjectUnit
+  var made = false
   try:
-    let u = ide.project.newFormUnit()       # also imports and creates it in the main file
-    ide.project.save()
+    u = make()                               # also imports and creates it in the main file
+    made = true
+    p.save()
     ide.afterMainEdit(mainEd)
     ide.refreshProject()
     result = ide.openUnit(u.name)
+    if result == nil: raise newException(ProjectError, "cannot open " & u.name)
   except CatchableError as e:
-    ide.fail "Cannot create the form: " & e.msg
+    result = nil
+    if made:
+      let ed = ide.editorOf(u.name)
+      if ed != nil: discard ide.closeEditor(ed, promptSave = false)
+    let failed = snap.restore(p, if made: @[p.nimPathOf(u), p.nfmPathOf(u)] else: @[])
+    ide.afterMainEdit(mainEd)
+    ide.refreshProject()
+    ide.fail "Cannot create the form: " & e.msg & undoneNote(failed)
+
+proc newForm*(ide: IdeForm): UnitEditor =
+  ## File > New Form: adds a form unit to the project and opens it.
+  if ide.project == nil: return nil
+  let p = ide.project
+  ide.createUnitAtomically(proc(): ProjectUnit = p.newFormUnit())
 
 proc addToProject*(ide: IdeForm, path: string): bool =
   ## Adds an existing `.nim` unit (a form unit when a `.nif` of the same name
@@ -318,28 +343,14 @@ proc removeUnitFromProject(ide: IdeForm, u: ProjectUnit, ed: UnitEditor): bool =
   let (ok, mainEd) = ide.beforeMainEdit()
   if not ok: return false
   let p = ide.project
-  let unitsBefore = p.units
-  let path = p.mainPath
-  var original, changed: string
+  let snap = p.takeSnapshot(@[p.mainPath])
   try:
-    if fileExists(path):
-      original = readFile(path)
-      changed = mainfile.removeUnit(original, p.importPath(u, path.parentDir),
-                                    if u.isForm: u.formType else: "")
     p.removeUnit(u.name)
     p.save()
     result = true
   except CatchableError as e:
-    p.units = unitsBefore
-    var msg = "Cannot remove " & u.name & ": " & e.msg
-    if changed != original:
-      try:
-        let current = readFile(path)
-        if current == changed: writeFileAtomic(path, original)
-        elif current != original: msg.add "\nCheck " & path & " which changed during removal."
-      except CatchableError as restore:
-        msg.add "\nCannot restore " & path & ": " & restore.msg
-    ide.fail msg
+    let failed = snap.restore(p)
+    ide.fail "Cannot remove " & u.name & ": " & e.msg & undoneNote(failed)
   ide.afterMainEdit(mainEd)
   ide.refreshProject()
 
@@ -498,6 +509,7 @@ proc applyOptions*(ide: IdeForm, o: ProjectOptions) =
   let modeChanged = p.importAll != o.importAll
   if modeChanged:
     if not ide.saveAll(): return       # unsaved edits go to disk before the files are rewritten
+  let snap = if modeChanged: p.takeSnapshot(p.sourceFiles) else: ProjectSnapshot()
   let prevOutputDir = p.outputDir
   let prevNimFlags = p.nimFlags
   let prevDefines = p.defines
@@ -531,6 +543,12 @@ proc applyOptions*(ide: IdeForm, o: ProjectOptions) =
     for e in ide.editors: e.reloadFromDisk()
   if not ide.trySaveProject():
     restoreOptions()
+    if modeChanged:
+      # the sources were rewritten for a mode the project file does not name
+      let failed = snap.restore(p)
+      for e in ide.editors: e.reloadFromDisk()
+      if failed.len > 0:
+        ide.fail "Cannot change the import mode; could not put back" & ": " & failed.join("; ")
     return
   if modeChanged:
     ide.say(if p.importAll: "All units import nimvcl (" & $changed.len & " files changed)"
@@ -593,16 +611,8 @@ proc newInheritedForm*(ide: IdeForm, ancestor = ""): UnitEditor =
       return nil
     anc = ide.chooseUnit("New Inherited Form", formsOnly = true)
     if anc.len == 0: return nil
-  let (ok, mainEd) = ide.beforeMainEdit()
-  if not ok: return nil
-  try:
-    let u = ide.project.newInheritedFormUnit(anc)
-    ide.project.save()
-    ide.afterMainEdit(mainEd)
-    ide.refreshProject()
-    result = ide.openUnit(u.name)
-  except CatchableError as e:
-    ide.fail "Cannot create the form: " & e.msg
+  let p = ide.project
+  ide.createUnitAtomically(proc(): ProjectUnit = p.newInheritedFormUnit(anc))
 
 # save as ---------------------------------------------------------------
 
