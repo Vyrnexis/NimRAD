@@ -264,4 +264,4 @@ MIT, see [LICENSE](LICENSE).
 
 ### Third-party notices
 
-- `src/ide/wordindex.nim` is ported from [Araq/focim](https://github.com/Araq/focim) (`src/focim/wordindex.nim`), MIT License, Copyright (c) 2026 Andreas Rumpf.
+Parts of the terminal and the word completion fallback are ported from [Araq/focim](https://github.com/Araq/focim) (MIT). See [NOTICE](NOTICE).

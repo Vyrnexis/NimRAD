@@ -1,6 +1,6 @@
 ## wordindex.nim -- word-index completion fallback from open files.
 ##
-## Ported from `Araq/focim` (`src/focim/wordindex.nim`), MIT License.
+## Ported from `Araq/focim` (`src/focim/wordindex.nim`), MIT License, see NOTICE.
 ## Copyright (c) 2026 Andreas Rumpf
 ##
 ## Collects identifier-like words from open editor buffers (cached per buffer

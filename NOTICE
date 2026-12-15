@@ -1,5 +1,5 @@
-NimRAD's terminal adapts pty.nim, terminal.nim and ansi.nim from
-Araq/focim (https://github.com/Araq/focim, revision 34b7aaab698b0b71e968157628408acf33c7c021).
+NimRAD's terminal adapts pty.nim, terminal.nim and ansi.nim, and its word
+completion fallback adapts wordindex.nim, from Araq/focim (https://github.com/Araq/focim, revision 34b7aaab698b0b71e968157628408acf33c7c021).
 
 MIT License
 
