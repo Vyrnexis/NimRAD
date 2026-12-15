@@ -28,10 +28,12 @@
 ## modified since the build started are checked by hash only.
 
 import std/[os, json, times, strutils, sequtils, algorithm, tables, sets]
-{.push warning[Deprecated]: off.}
-import std/sha1   # file content stamps; std/sha1 is deprecated in favour of the checksums package, kept to avoid a dependency
-{.pop.}
-import ./[project, fileio]
+import ./[project, fileio, sha1hex]
+
+proc secureHashFile(path: string): string =
+  ## The file's SHA-1 in upper case, as `std/sha1` wrote it into older stamps,
+  ## so existing stamps stay valid. Callers keep files to `MaxHashSize` bytes.
+  sha1Hex(readFile(path)).toUpperAscii
 
 const
   StampName* = "nimrad-build.json"
@@ -95,8 +97,8 @@ proc sameFile(f: FileStamp): bool =
   except OSError: return false
   if fi.kind notin {pcFile, pcLinkToFile}: return false
   if fi.size == f.size and f.mtime != NoTime and nanos(fi.lastWriteTime) == f.mtime: return true
-  if f.hash.len == 0: return false
-  try: result = $secureHashFile(f.path) == f.hash
+  if f.hash.len == 0 or fi.size > MaxHashSize: return false
+  try: result = secureHashFile(f.path) == f.hash
   except CatchableError: result = false
 
 # ------------------------------------------------------------------ locations
@@ -223,7 +225,7 @@ proc takeSnapshot*(p: BuildPaths, args: seq[string], nimExe: string): Snapshot =
            old.mtime == st.mtime and marginNanos != NoTime and st.mtime < marginNanos:
           st.hash = old.hash
         elif hashed + st.size <= MaxHashTotal:
-          st.hash = $secureHashFile(f)
+          st.hash = secureHashFile(f)
           hashed += st.size
     except CatchableError: discard
     result.files.add st
@@ -293,7 +295,7 @@ proc recordBuild*(p: BuildPaths, snap: Snapshot): bool {.discardable.} =
       # a file replaced after the compiler read it (even with an older time, as
       # `cp -p` does) must not be stamped as current: compare with what was read
       if verified + st.size <= MaxHashTotal:
-        if $secureHashFile(path) != st.hash: return false
+        if secureHashFile(path) != st.hash: return false
         verified += st.size
       else:
         st.mtime = NoTime                                   # not verified: the hash decides later
