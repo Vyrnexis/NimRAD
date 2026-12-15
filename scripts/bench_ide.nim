@@ -4,11 +4,11 @@
 ##   SDL_VIDEO_DRIVER=offscreen SDL_RENDER_DRIVER=software \
 ##     nim c -d:release --hints:off --outdir:build/bench -r scripts/bench_ide.nim [--check]
 
-import std/[os, strutils, times, monotimes]
+import std/[algorithm, os, strutils, tempfiles, times, monotimes]
 import nimvcl
 import nimvcl/dsl/nfm
 import nimvcl/controls/[inspector, codeedit]
-import ide/fuzzy
+import ide/[fuzzy, mainform, session, uniteditor]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -118,6 +118,43 @@ proc padLeft(s: string, width: int): string =
   if s.len >= width: return s
   repeat(' ', width - s.len) & s
 
+proc typingLatency(): BenchResult =
+  # Match the review probe: real change and caret hooks, excluding paint,
+  # idle work and server responses. Only the first edit is a warm-up.
+  let root = createTempDir("nimrad-typing-", "")
+  defer: removeDir(root)
+  let ide = newIdeForm(settingsFile = root / "settings.json")
+  ide.settings.lspEnabled = false
+  ide.showWindow(1360, 860)
+  ide.askSave = proc(name: string): SaveChoice = scDiscard
+  doAssert ide.newApplication(root / "Bench", "Bench")
+  let unit = ide.activeEditor
+  doAssert unit.isForm
+  unit.showCode()
+  let code = unit.code
+  ide.activeControl = code
+  var src = ""
+  for i in 0 ..< 3000:
+    src.add "proc compute" & $i & "*(value: int): int =\n" &
+      "  let doubled = value * 2\n  let offset = doubled + 1\n  result = offset\n\n"
+  src.add "let finalValue = 42"
+  code.text = src
+  doAssert code.lineCount == 15_001
+  code.caretPos = (15_000, "let final".len)
+  var samples: array[20, float]
+  doAssert code.replaceRange(code.caretPos, code.caretPos, "x")
+  for sample in samples.mitems:
+    let pos = code.caretPos
+    let start = getMonoTime()
+    let changed = code.replaceRange(pos, pos, "x")
+    sample = elapsedMsSince(start)
+    doAssert changed
+  samples.sort()
+  result = BenchResult(name: "Typing at end of 15,001-line file (p95)",
+                       elapsedMs: samples[18], budgetMs: 10.0,
+                       detail: "20 single-char edits")
+  ide.close()
+
 proc main() =
   let checkBudgets = "--check" in commandLineParams()
 
@@ -205,6 +242,8 @@ proc main() =
     budgetMs: 500.0,
     detail: $matchCount & " matches"
   )
+
+  results.add typingLatency()
 
   # Print aligned Markdown table
   let wName = 46
