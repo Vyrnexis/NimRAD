@@ -1250,19 +1250,22 @@ proc designNfmText*(e: UnitEditor): string =
   ## ("" when the form is not loaded).
   e.designNfm
 
+proc mayWriteForm*(e: UnitEditor): bool =
+  ## Pruning a newly generated stub also clears the binding in the form.
+  e.designModified or e.generatedStubs.len > 0
+
 proc changedOnDisk*(e: UnitEditor): seq[string] =
   ## The names of the files `save` is about to write that were changed (or made)
   ## by someone else since this editor read or wrote them. A file that is gone is
   ## not a change: saving makes it again. None for an external editor (it writes
   ## nothing).
   if e.isExternal: return
-  if e.fDesigner != nil and e.fDesignDirty or e.fDesigner == nil and e.fPendingNfm.len > 0 or
-     e.textPending:
+  if e.mayWriteForm:
     let f = e.project.nfmPathOf(e.fUnit)
     let st = fileStamp(f)
     if st.len > 0 and st != e.fNfmStamp: result.add f.extractFilename
   # Even clean code can be rewritten when the designer syncs managed imports.
-  if e.fCode.modified or e.designModified or not fileExists(e.project.nimPathOf(e.fUnit)):
+  if e.fCode.modified or e.mayWriteForm or not fileExists(e.project.nimPathOf(e.fUnit)):
     let f = e.project.nimPathOf(e.fUnit)
     let st = fileStamp(f)
     if st.len > 0 and st != e.fNimStamp: result.add f.extractFilename
@@ -1353,8 +1356,7 @@ proc removeEmptyHandlers*(e: UnitEditor) =
   ## are cleared first, so the form still compiles. A handler with any
   ## content of the user, one still used by an inherited component, by other
   ## code or by a descendant form (open ones as they are in memory) is kept.
-  ## `save` does it first; the IDE calls it before it compares the files with
-  ## the disk, so the text that is checked is the text that is written.
+  ## Called after the IDE has confirmed any disk conflicts and applied form text.
   if e.generatedStubs.len == 0 or e.fDesigner == nil or not e.fUnit.isForm: return
   var removed = false
   for handler in emptyHandlers(e.codeOf, e.fUnit.formType):
@@ -1371,12 +1373,13 @@ proc removeEmptyHandlers*(e: UnitEditor) =
     removed = true
   if removed:
     e.touchDesign()
+    if e.textViewVisible: e.refreshFormText()
     e.refreshInspector()
 
 proc applyTextForSave(e: UnitEditor)
   ## Makes the text view's unapplied edits part of what `save` writes.
 
-proc save*(e: UnitEditor, prune = true) =
+proc save*(e: UnitEditor) =
   ## Writes the form file (when the form changed) and the `.nim` (when the code
   ## changed); both are clean afterwards. The control imports between the
   ## `nimrad: imports` markers of the `.nim` follow the classes of the form
@@ -1385,7 +1388,7 @@ proc save*(e: UnitEditor, prune = true) =
   ## A no-op for an external (read-only) editor.
   if e.isExternal: return
   e.applyTextForSave()
-  if prune: e.removeEmptyHandlers()
+  e.removeEmptyHandlers()
   # the unsaved form, or the changes kept when it could not be rebuilt
   let nfm =
     if e.fDesigner != nil and e.fDesignDirty: e.designNfm

@@ -1077,7 +1077,7 @@ proc openDescendants(ide: IdeForm, unitName: string): seq[tuple[ed: UnitEditor, 
     if k != nil and k.isForm and k.unitName != unitName:
       result.add (k, k.pendingDesign())
 
-proc saveEditor*(ide: IdeForm, ed: UnitEditor, prune = true) =
+proc saveEditor*(ide: IdeForm, ed: UnitEditor) =
   ## Saves one unit. When its form file is about to change, the open forms that
   ## inherit from it are rebuilt on top of the new file afterwards (see
   ## `UnitEditor.rebaseOnAncestor`); their own unsaved form changes are taken
@@ -1088,11 +1088,10 @@ proc saveEditor*(ide: IdeForm, ed: UnitEditor, prune = true) =
     let r = ide.formatEditor(ed)   # a failure never blocks the save
     if not r.ok: ide.say "Not formatted: " & r.error.splitLines()[0]
   let wasModified = ed.modified
-  # pruning first: it can change the form, and the descendants' snapshots
-  # below must be taken against what is written
-  if prune: ed.removeEmptyHandlers()
-  let kids = if ed.isForm and ed.designModified: ide.openDescendants(ed.unitName) else: @[]
-  ed.save(prune = false)
+  # Snapshot before the ancestor changes. UnitEditor applies pending form text
+  # before it reconciles handler bindings and code.
+  let kids = if ed.isForm and ed.mayWriteForm: ide.openDescendants(ed.unitName) else: @[]
+  ed.save()
   ide.todoDirty = true
   ide.refreshGitDiff ed
   ide.lspNotifySaved ed
@@ -1148,19 +1147,13 @@ proc trySave*(ide: IdeForm, ed: UnitEditor): bool =
   ## read is only overwritten when `askOverwrite` agrees; if not, nothing is
   ## written and the answer is false (a failed save).
   if ed.isExternal: return true         # read-only: there is nothing to save
-  # the empty handlers go first, so the check below sees every file the save
-  # writes (pruning can make the code or the form modified)
-  try: ed.removeEmptyHandlers()
-  except CatchableError as e:
-    ide.fail "Cannot save " & ed.unitName & ": " & e.msg
-    return false
   let changed = ed.changedOnDisk
-  if changed.len > 0 and ide.askOverwrite != nil and
-     not ide.askOverwrite(changed.join(" and ") & " changed on disk. Overwrite?"):
+  if changed.len > 0 and (ide.askOverwrite == nil or
+     not ide.askOverwrite(changed.join(" and ") & " changed on disk. Overwrite?")):
     ide.say "Not saved: " & changed.join(" and ") & " changed on disk"
     return false
   try:
-    ide.saveEditor(ed, prune = false)
+    ide.saveEditor(ed)
     result = true
   except CatchableError as e:
     ide.fail "Cannot save " & ed.unitName & ": " & e.msg

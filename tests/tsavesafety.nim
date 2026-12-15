@@ -1,7 +1,7 @@
 ## Save commands must agree on conflicts, even before the idle disk poll.
 import std/[os, strutils, tempfiles, assertions]
 import nimvcl
-import ide/[mainform, project, uniteditor, session]
+import ide/[mainform, project, uniteditor, session, builder]
 
 let root = createTempDir("nimrad-save-", "")
 Application.init()
@@ -91,6 +91,33 @@ block generatedImports:
   doAssert ide.checkDiskChanges(force = true) == 1
   doAssert ide.trySave(ed)
   doAssert "# outside" in readFile(path) and "controls/button" in readFile(path)
+  doAssert ide.closeProject()
+
+block pendingFormText:
+  let dir = root / "Bindings"
+  doAssert ide.newApplication(dir, "Bindings")
+  let ed = ide.openUnit("unit1")
+  doAssert ide.dropComponent("Button")
+  ide.settle()
+  ide.doubleClick ed.designedForm.children[0].controlCenter
+  doAssert ed.viewFormAsText()
+  ed.formText.text = ed.formText.text.replace("(caption \"Form1\")", "(caption \"Changed\")")
+  ed.formText.modified = true
+  let path = dir / "unit1.nim"
+  let original = readFile(path)
+  writeFile(path, original & "# external\n")
+  let code = ed.code.text
+  let text = ed.formText.text
+  doAssert "Button1Click" in code and "Button1Click" in text
+  doAssert not ide.trySave(ed)
+  doAssert ed.code.text == code and ed.formText.text == text and ed.textPending
+  ide.askOverwrite = proc(text: string): bool = true
+  doAssert ide.saveAll()
+  doAssert "Changed" in readFile(dir / "unit1.nif")
+  doAssert "Button1Click" notin readFile(path)
+  doAssert "Button1Click" notin readFile(dir / "unit1.nif")
+  doAssert "Button1Click" notin ed.formText.text
+  doAssert ide.project.compileProjectSync().ok
   doAssert ide.closeProject()
 
 removeDir(root)
