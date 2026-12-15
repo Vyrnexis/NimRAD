@@ -70,7 +70,7 @@ proc matchClass(p: string; i: int; c: char): tuple[ok: bool, next: int] =
       matched = true
   (false, -1)
 
-proc wildMatch(p, s: string): bool =
+proc wildMatch(p: string, s: openArray[char]): bool =
   ## Matches one path segment `s` against one pattern segment `p` (no `/`).
   var pi, si = 0
   var starP = -1
@@ -128,13 +128,16 @@ proc matchSegs(p: seq[string]; pi: int; s: openArray[string]; si: int): bool =
 
 proc isIgnored*(ign: Ignores; key: string; isDir: bool): bool =
   ## Returns whether the file or folder at `key` is ignored.
-  let key = fold(key)
-  let name = key[key.rfind('/') + 1 .. ^1]
+  when IgnoreCase:
+    let k = key.toLowerAscii
+  else:
+    template k: untyped = key
+  let nameStart = k.rfind('/') + 1
   var parts: seq[string]
   for fi in countdown(ign.high, 0):
     let f = ign[fi]
     if f.dir.len > 0 and
-       not (key.len > f.dir.len and key.startsWith(f.dir) and key[f.dir.len] == '/'):
+       not (k.len > f.dir.len and k.startsWith(f.dir) and k[f.dir.len] == '/'):
       continue
     let skipSegs = if f.dir.len == 0: 0 else: f.dir.count('/') + 1
     for ri in countdown(f.rules.high, 0):
@@ -142,9 +145,9 @@ proc isIgnored*(ign: Ignores; key: string; isDir: bool): bool =
       if r.dirOnly and not isDir: continue
       let hit =
         if r.anchored:
-          if parts.len == 0: parts = key.split('/')
+          if parts.len == 0: parts = k.split('/')
           matchSegs(r.segs, 0, parts.toOpenArray(skipSegs, parts.high), 0)
-        else: wildMatch(r.segs[0], name)
+        else: wildMatch(r.segs[0], k.toOpenArray(nameStart, k.high))
       if hit: return not r.negated
   false
 

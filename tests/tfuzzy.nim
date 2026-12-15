@@ -1,4 +1,4 @@
-import std/unittest
+import std/[unittest, strutils]
 import ide/fuzzy
 
 suite "fuzzy matcher":
@@ -99,3 +99,20 @@ suite "fuzzy matcher":
     check pathMatch("IdeForm", "src/ide/ideform.nim").ok
     check pathMatch("ide\\idef", "src/ide/ideform.nim").ok
     check fuzzyMatch("HS", "HTTPServer", strict = true).ok
+
+  test "zero-alloc score helpers match fuzzyMatch and pathMatch scores":
+    let patterns = ["", "   ", "but", "But", "cTW", "CTW", "a b", "a*b", "ws/ma",
+                    "ws\\ma", "  /  ", "a / ", " / b", "IDE/FORM", "zz"]
+    let cands = ["Button", "compileToWasm", "workspace/main.nim", "src/ide/ideform.nim",
+                 "a/b", "abc", ""]
+    for p in patterns:
+      for c in cands:
+        let fm = fuzzyMatch(p, c)
+        let fs = fuzzyScore(p, c)
+        check fs.ok == fm.ok and fs.score == fm.score
+        let fml = fuzzyMatch(p.toLowerAscii, c)
+        let fsl = fuzzyScoreLower(p, c)
+        check fsl.ok == fml.ok and fsl.score == fml.score
+        let pm = pathMatch(p, c)
+        let ps = pathScore(p, c)
+        check ps.ok == pm.ok and ps.score == pm.score

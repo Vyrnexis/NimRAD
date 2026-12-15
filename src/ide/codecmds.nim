@@ -126,7 +126,16 @@ proc cancelAutoComplete*() =
   ## Forgets a pending auto-popup (tab switch, project closed, Ctrl+Space).
   pending.ed = nil
 
-var projSymsCache: Table[string, tuple[stamp: string, syms: FileSyms]]
+type
+  SymCacheEntry = object
+    isModel: bool
+    modelPtr: pointer
+    version: int
+    mtimeNs: int64
+    size: int64
+    syms: FileSyms
+
+var projSymsCache: Table[string, SymCacheEntry]
   ## the declarations of a project file by its normalized path, and the stamp
   ## of the text they were read from
 
@@ -138,12 +147,13 @@ proc resetAutoComplete*() =
   lastSeen = (nil, 0, 0)
   projSymsCache.clear()
 
-proc cachedDiskSyms(file, stamp: string): FileSyms =
-  ## The declarations of `file` for `stamp`: cached, else read from disk.
+proc cachedDiskSyms(file: string, mtimeNs, size: int64): FileSyms =
+  ## The declarations of `file` for `(mtimeNs, size)`: cached, else read from disk.
   projSymsCache.withValue(file, e):
-    if e.stamp == stamp: return e.syms
+    if not e.isModel and e.mtimeNs == mtimeNs and e.size == size:
+      return e.syms
   result = extractNimSyms(readFile(file))
-  projSymsCache[file] = (stamp, result)
+  projSymsCache[file] = SymCacheEntry(isModel: false, mtimeNs: mtimeNs, size: size, syms: result)
 
 proc editorNimFile(ed: UnitEditor): string =
   ## The normalized `.nim` path of `ed`, including the project's main program file.
@@ -152,6 +162,9 @@ proc editorNimFile(ed: UnitEditor): string =
   if result.len == 0 and ed.project != nil and not ed.isExternal and
      sameIdent(ed.unitName, ed.project.name):
     result = normalizedPath(absolutePath(ed.project.mainPath))
+
+proc normAbsPath(path: string): string {.inline.} =
+  if path.isAbsolute: path else: normalizedPath(absolutePath(path))
 
 proc projectUnitSyms*(ide: IdeForm, skip = ""): seq[(string, FileSyms)] =
   ## The declarations of every `.nim` of the project (the units and the
@@ -166,9 +179,10 @@ proc projectUnitSyms*(ide: IdeForm, skip = ""): seq[(string, FileSyms)] =
       let f = editorNimFile(e)
       if f.len > 0 and f notin openByFile:
         openByFile[f] = e
-  var files: seq[string]
-  for u in p.units: files.add normalizedPath(absolutePath(p.nimPathOf(u)))
-  files.add normalizedPath(absolutePath(p.mainPath))
+  var files = newSeqOfCap[string](p.units.len + 1)
+  for u in p.units: files.add normAbsPath(p.nimPathOf(u))
+  files.add normAbsPath(p.mainPath)
+  result = newSeqOfCap[(string, FileSyms)](files.len)
   for file in files:
     if file == skip: continue
     let ed = openByFile.getOrDefault(file, nil)
@@ -177,8 +191,8 @@ proc projectUnitSyms*(ide: IdeForm, skip = ""): seq[(string, FileSyms)] =
     else:
       try:
         let info = getFileInfo(file)
-        let stamp = $info.lastWriteTime.toUnixFloat & "|" & $info.size
-        result.add (file, cachedDiskSyms(file, stamp))
+        let mtimeNs = toUnix(info.lastWriteTime) * 1_000_000_000 + info.lastWriteTime.nanosecond
+        result.add (file, cachedDiskSyms(file, mtimeNs, info.size))
       except IOError, OSError:
         discard
 
@@ -989,7 +1003,8 @@ proc openQuickOpen*(ide: IdeForm, initialQuery = ""): bool {.discardable.} =
   var files: seq[string]
   let projectDir = if ide.project != nil: ide.project.dir else: ""
   var syms: seq[(string, FileSyms)]
-  var loadedProject = false
+  var loadedFiles = false
+  var loadedSyms = false
   var acts: seq[QuickActionInfo]
   let activeEd = ide.activeEditor
   let activeFile = editorNimFile(activeEd)
@@ -1005,11 +1020,16 @@ proc openQuickOpen*(ide: IdeForm, initialQuery = ""): bool {.discardable.} =
       enabled: act.enabled
     )
   let picked = ide.askQuickOpen(initialQuery, proc(q: string): seq[QuickOpenItem] =
-    let mode = parseQuickQuery(q).mode
-    if not loadedProject and ide.project != nil and mode notin {qmActions, qmFileSymbols}:
-      loadedProject = true
-      files = projectFiles(ide.project, fsFolder)
-      syms = ide.projectUnitSyms()
+    let parsed = parseQuickQuery(q)
+    let mode = parsed.mode
+    if ide.project != nil:
+      if not loadedFiles and mode == qmAll:
+        loadedFiles = true
+        files = projectFiles(ide.project, fsFolder)
+      if not loadedSyms and (mode == qmSymbols or
+          (mode == qmAll and parsed.text.len >= 2 and parsed.line == 0)):
+        loadedSyms = true
+        syms = ide.projectUnitSyms()
     if mode == qmFileSymbols and not activeSymsLoaded:
       activeSymsLoaded = true
       if activeEd != nil and activeFile.len > 0: activeSyms = extractNimSyms(activeEd.code.text)

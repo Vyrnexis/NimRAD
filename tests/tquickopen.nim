@@ -122,6 +122,21 @@ proc helperSub(a: int): int = a - 1
     let res = queryQuickOpen("", files, projDir, syms, acts, limit = 2)
     check res.len == 2
 
+  test "bounded top-K limit matches full sorted prefix across modes and ties":
+    let tieFiles = @[
+      projDir / "a/same.nim",
+      projDir / "b/same.nim",
+      projDir / "c/z.nim",
+      projDir / "d/ab.nim",
+      projDir / "e/longname.nim",
+      projDir / "f/unit1.nim"
+    ]
+    for q in ["", "same", "unit", "compute", "@", "@compute", ">", ">s"]:
+      let full = queryQuickOpen(q, tieFiles, projDir, syms, acts, limit = 0)
+      if full.len > 2:
+        let top2 = queryQuickOpen(q, tieFiles, projDir, syms, acts, limit = 2)
+        check top2 == full[0 ..< 2]
+
   let activeFile = projDir / "src/unit1.nim"
   let activeSrc = """
 const magicFlag = 42
@@ -270,7 +285,19 @@ proc computeSum*(a, b: int): int =
     check ide.openQuickOpen(">")
     check ide.isDark != darkBefore
 
-    # 4. Cancel returns false
+    # 4. Transitioning from empty/action queries lazily loads files and symbols
+    ide.askQuickOpen = proc(initialQuery: string,
+                            search: proc(q: string): seq[QuickOpenItem]): tuple[ok: bool, item: QuickOpenItem] =
+      let actItems = search(">Dark Theme")
+      check actItems.len >= 1
+      let fileItems = search("")
+      check fileItems.anyIt(it.kind == qkFile and it.label == "helper.nim")
+      let symItems = search("computeSum")
+      check symItems.anyIt(it.kind == qkSymbol and it.label == "computeSum")
+      (false, QuickOpenItem())
+    check not ide.openQuickOpen(">")
+
+    # 5. Cancel returns false
     ide.askQuickOpen = proc(initialQuery: string,
                             search: proc(q: string): seq[QuickOpenItem]): tuple[ok: bool, item: QuickOpenItem] =
       (false, QuickOpenItem())

@@ -16,7 +16,7 @@
 
 import std/[os, algorithm, strutils, sets]
 import nimvcl/controls/[codemodel, search]
-import ./[project, gitignore, formfile]
+import ./[project, gitignore]
 
 const
   MaxHits* = 1000
@@ -59,6 +59,11 @@ func containsPath(paths: seq[string], target: string): bool =
   for p in paths:
     if samePath(p, target): return true
 
+func isSourceExt(name: string): bool {.inline.} =
+  name.len > 4 and name[^4] == '.' and
+    name[^3] in {'n', 'N'} and name[^2] in {'i', 'I'} and
+    name[^1] in {'m', 'M', 'f', 'F'}
+
 proc projectFiles*(p: Project, scope: FindScope): seq[string] =
   ## The files `findInFiles` reads, in a stable order.
   case scope
@@ -76,15 +81,15 @@ proc projectFiles*(p: Project, scope: FindScope): seq[string] =
     let (rootIgn, lead) = workspaceIgnores(top)
     proc keyOf(rel: string): string =
       if lead.len == 0: rel elif rel.len == 0: lead else: lead & "/" & rel
-    proc walk(dir, rel: string, outer: Ignores, acc: var seq[string]) =
-      let real = pathKey(canonical(dir))
+    proc walk(dir, realDir, rel: string, outer: Ignores, acc: var seq[string]) =
+      let real = pathKey(realDir)
       if visited.containsOrIncl(real): return
       var entries: seq[(PathComponent, string, string)]
       try:
         for kind, path in walkDir(dir): entries.add (kind, path, path.extractFilename)
       except OSError:
         return                             # an unreadable folder is skipped
-      entries.sort(proc(a, b: (PathComponent, string, string)): int = cmp(a[1], b[1]))
+      entries.sort(proc(a, b: (PathComponent, string, string)): int = cmp(a[2], b[2]))
       var hasGitignore, isRepo = false
       for (kind, path, name) in entries:
         if name == ".gitignore" and kind in {pcFile, pcLinkToFile}:
@@ -98,16 +103,20 @@ proc projectFiles*(p: Project, scope: FindScope): seq[string] =
         if acc.len >= MaxFiles: return
         let childRel = if rel.len == 0: name else: rel & "/" & name
         case kind
-        of pcDir, pcLinkToDir:
+        of pcDir:
           if name.startsWith(".") or name == "nimcache" or samePath(path, skipDir): continue
           if ign.len > 0 and isIgnored(ign, keyOf(childRel), isDir = true): continue
-          walk(path, childRel, ign, acc)
+          let nextReal = when defined(posix): realDir / name else: canonical(path)
+          walk(path, nextReal, childRel, ign, acc)
+        of pcLinkToDir:
+          if name.startsWith(".") or name == "nimcache" or samePath(path, skipDir): continue
+          if ign.len > 0 and isIgnored(ign, keyOf(childRel), isDir = true): continue
+          walk(path, canonical(path), childRel, ign, acc)
         of pcFile, pcLinkToFile:
-          let ext = name.splitFile.ext.toLowerAscii
-          if ext == ".nim" or ext == NifExt:
+          if isSourceExt(name):
             if ign.len > 0 and isIgnored(ign, keyOf(childRel), isDir = false): continue
             acc.add path
-    walk(p.dir, "", rootIgn, result)
+    walk(p.dir, top, "", rootIgn, result)
 
 proc cut(line: string): string =
   result = line.strip
