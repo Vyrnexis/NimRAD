@@ -50,6 +50,20 @@ suite "options":
     check ide.newApplication(root / "Proj", "Proj")
     check ide.project != nil
 
+  test "project options reject output overrides before changing any settings":
+    let before = ide.currentOptions()
+    let original = readFile(ide.project.filePath)
+    var opts = before
+    opts.outputDir = "newfolder"
+    opts.importAll = not before.importAll
+    for flag in ["--out:elsewhere", "--compileOnly", "-c", "--noLinking:on", "--genScript"]:
+      opts.flags = "--opt:speed " & flag
+      ide.applyOptions(opts)
+      check errors.len == 1 and flag in errors[0]
+      check ide.currentOptions() == before
+      check readFile(ide.project.filePath) == original
+      errors.setLen 0
+
   test "color schemes on an open editor: Catppuccin Mocha, One Dark, Delphi Classic, Default":
     let ed = ide.openMain()
     check ed != nil and not ed.isForm

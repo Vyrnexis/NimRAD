@@ -4,7 +4,7 @@
 
 import nimvcl
 import std/[os, strutils, sequtils]
-import ./[cmdargs, fileio, terminalpanel, project, formfile, icons, ideconfig, messagespanel, uniteditor, mainfile,
+import ./[buildcheck, cmdargs, fileio, terminalpanel, project, formfile, icons, ideconfig, messagespanel, uniteditor, mainfile,
           ideform, ideeditors, lspcmds, codecmds, projlock, nimsuggest, osshell, navhistory, recentfiles]
 
 proc lockDir(ide: IdeForm): string =
@@ -490,6 +490,11 @@ proc applyOptions*(ide: IdeForm, o: ProjectOptions) =
   ## Project > Options, after OK: stores the options and saves the project.
   if ide.project == nil: return
   let p = ide.project
+  let flags = splitArgs(o.flags)
+  let conflict = conflictingOutputFlag(flags)
+  if conflict.len > 0:
+    ide.fail outputFlagError(conflict)
+    return
   let modeChanged = p.importAll != o.importAll
   if modeChanged:
     if not ide.saveAll(): return       # unsaved edits go to disk before the files are rewritten
@@ -509,7 +514,7 @@ proc applyOptions*(ide: IdeForm, o: ProjectOptions) =
     p.autoImports = prevAutoImports
     p.importAll = prevImportAll
   p.outputDir = if o.outputDir.strip.len > 0: o.outputDir.strip else: "build"
-  p.nimFlags = splitArgs(o.flags)       # a quoted flag keeps its spaces
+  p.nimFlags = flags
   p.defines = splitDefines(o.defines)
   p.title = o.title.strip
   p.version = o.version.strip

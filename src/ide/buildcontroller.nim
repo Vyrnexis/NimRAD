@@ -47,11 +47,19 @@ proc markErrors(ide: IdeForm) =
 
 proc forRun(phase: BuildPhase): bool = phase in {bpCompilingForRun, bpRetryingForRun}
 
-proc compileDone(ide: IdeForm, ok: bool)
+proc compileDone(ide: IdeForm, ok: bool, exe: string)
 
-proc startProgram(ide: IdeForm) =
+proc startProgram(ide: IdeForm, exe: string) =
   let p = ide.project
-  ide.messages.addOutput "--- running " & p.exePath.extractFilename & " ---"
+  if p == nil: return
+  if exe.len == 0 or not fileExists(exe):
+    let msg = if exe.len > 0: "Cannot start built program: executable not found at " & exe
+              else: "Cannot start program: build did not produce an executable"
+    ide.messages.addNote(msg, icError)
+    ide.fail msg
+    ide.refreshActions()
+    return
+  ide.messages.addOutput "--- running " & exe.extractFilename & " ---"
   # the program's stdout and stderr arrive line by line while it runs
   ide.messages.isOwnFile = proc(file: string): bool = ide.unitOfFile(file).len > 0
   let onLines = proc(lines: seq[string]) = ide.messages.feedRuntimeLines(lines)
@@ -68,7 +76,7 @@ proc startProgram(ide: IdeForm) =
     ide.say "Program " & how & " (exit code " & $code & ")"
     ide.updateCaption()
     ide.refreshActions()
-  let started = runProject(p, onLines, onExit)
+  let started = runProject(p, exe, onLines, onExit)
   if started:
     ide.buildPhase = bpRunning
     ide.messages.showOutput()
@@ -76,7 +84,7 @@ proc startProgram(ide: IdeForm) =
     ide.say "Running " & p.name
     ide.updateCaption()
   else:
-    ide.fail "Cannot start " & p.exePath
+    ide.fail "Cannot start " & exe
   ide.refreshActions()
 proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
                 force = false, saveFirst = true): bool =
@@ -89,7 +97,23 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
   ide.clearErrorMarkers()
   ide.messages.showMessages()
   for n in notes: ide.messages.addNote(n)
+  let beforePhase = ide.buildPhase
+  let beforeForce = ide.buildForce
+  ide.buildPhase = phase
+  ide.buildForce = force
+  let opts = ide.buildOptions
+  let flagErr = ide.project.buildFlagError(opts)
+  if flagErr.len > 0:
+    ide.buildPhase = beforePhase
+    ide.buildForce = beforeForce
+    if phase != bpChecking: ide.lastBuildOk = false
+    ide.messages.addNote(flagErr, icError)
+    ide.say flagErr
+    ide.refreshActions()
+    return false
   if ide.project.nimvclSrc.len == 0:
+    ide.buildPhase = beforePhase
+    ide.buildForce = beforeForce
     ide.messages.addNote(NimvclNotFound, icError)
     ide.say "nimvcl was not found"
     return false
@@ -104,14 +128,10 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
       ide.buildPhase = bpIdle
       ide.setPart(spState, "Ready")
       ide.refreshActions()
-    else: ide.compileDone(ok)
-  # the options read the phase and the force flag
-  let beforeForce = ide.buildForce
-  ide.buildPhase = phase
-  ide.buildForce = force
+    else: ide.compileDone(ok, exe)
   var started = false
   try:
-    started = compileProject(ide.project, onLines, onDone, ide.buildOptions)
+    started = compileProject(ide.project, onLines, onDone, opts)
   except CatchableError as e:
     ide.buildPhase = bpIdle
     ide.buildForce = beforeForce
@@ -158,14 +178,16 @@ proc run*(ide: IdeForm): bool =
   ## at any doubt it is).
   if ide.project == nil or ide.busy: return false
   if not ide.saveAll(): return false
-  if ide.project.isUpToDate(ide.buildOptions):
+  let opts = ide.buildOptions
+  let exe = ide.project.exePath
+  if ide.project.isUpToDate(opts):
     ide.messages.clear()
     ide.clearErrorMarkers()
     ide.messages.showMessages()
     ide.messages.addNote("Up to date: " & ide.project.name & " is not built again", icSuccess)
     ide.say "Up to date"
     ide.lastBuildOk = true
-    ide.startProgram()
+    ide.startProgram(exe)
     return true
   ide.startBuild(bpCompilingForRun)
 
@@ -190,7 +212,7 @@ proc checkDone(ide: IdeForm, ok: bool) =
     if first >= 0: ide.messages.jump first
   ide.refreshActions()
 
-proc compileDone(ide: IdeForm, ok: bool) =
+proc compileDone(ide: IdeForm, ok: bool, exe: string) =
   let phase = ide.buildPhase
   ide.buildPhase = bpIdle
   if phase == bpChecking:
@@ -212,7 +234,7 @@ proc compileDone(ide: IdeForm, ok: bool) =
     ide.messages.addNote("Build succeeded: " & ide.project.name & " (" & $ide.messages.warningCount &
                          " warnings, " & secs(dt) & ")", icSuccess)
     ide.say "Build succeeded"
-    if phase.forRun: ide.startProgram()
+    if phase.forRun: ide.startProgram(exe)
   else:
     if phase in {bpCompiling, bpCompilingForRun}:
       let added = ide.autoAddImports()

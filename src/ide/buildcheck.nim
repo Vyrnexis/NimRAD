@@ -233,6 +233,42 @@ proc takeSnapshot*(p: Project, args: seq[string], nimExe: string): Snapshot =
 
 # ------------------------------------------------------------------- the stamp
 
+func isOutputFlag*(flag: string): bool =
+  ## Options that redirect the binary or let Nim succeed without linking.
+  let f = flag.strip()
+  if not f.startsWith("-"): return false
+  let parts = f.strip(chars = {'-'}, trailing = false).split({':', '='}, maxsplit = 1)
+  case parts[0].normalize
+  of "o", "out", "outdir", "usenimcache": true
+  of "c", "compileonly", "nolinking", "genscript":
+    parts.len == 1 or parts[1].normalize notin ["off", "false", "0"]
+  else: false
+
+func conflictingOutputFlag*(flags: openArray[string]): string =
+  ## First compiler flag in `flags` that conflicts with NimRAD's managed output
+  ## path, or "" when none is present.
+  for f in flags:
+    if isOutputFlag(f): return f
+
+func outputFlagError*(flag: string): string =
+  ## Actionable message explaining why a conflicting output flag was rejected.
+  if flag.len == 0: return ""
+  "Remove '" & flag & "' from Compiler flags. NimRAD needs a linked program " &
+    "at the path set by Project > Options > Output folder."
+
+func hasUnexpectedOutputFlag(p: BuildPaths, args: seq[string]): bool =
+  ## True when `args` contains any output-redirecting flag other than the single
+  ## `--outdir:<p.outputPath>` and `--out:<p.exePath>` pair owned by NimRAD.
+  let wantOutDir = "--outdir:" & p.outputPath
+  let wantOut = "--out:" & p.exePath
+  var outDirCount, outCount = 0
+  for a in args:
+    if not isOutputFlag(a): continue
+    if a == wantOutDir: inc outDirCount
+    elif a == wantOut: inc outCount
+    else: return true
+  outDirCount != 1 or outCount != 1
+
 proc recordBuild*(p: BuildPaths, snap: Snapshot): bool {.discardable.} =
   ## After a successful build: writes the stamp. False (and no stamp) when the
   ## compiler did not leave the list of the files it read.
@@ -241,7 +277,8 @@ proc recordBuild*(p: BuildPaths, snap: Snapshot): bool {.discardable.} =
   if sp.len == 0 or cj.len == 0: return false
   try: removeFile sp
   except OSError: discard
-  if snap.tooMany or not fileExists(cj) or not fileExists(p.exePath): return false
+  if snap.tooMany or hasUnexpectedOutputFlag(p, snap.args) or
+     not fileExists(cj) or not fileExists(p.exePath): return false
   try:
     let j = parseFile(cj)
     if j.kind != JObject or not j.hasKey("depfiles") or j["depfiles"].kind != JArray or
@@ -279,17 +316,10 @@ proc recordBuild*(p: BuildPaths, snap: Snapshot): bool {.discardable.} =
 proc recordBuild*(p: Project, snap: Snapshot): bool {.discardable.} =
   recordBuild(p.buildPaths, snap)
 
-func movesProgram(flags: seq[string]): bool =
-  ## `--out`, `-o` or `--outdir` among the user's flags: the program is not where
-  ## `exePath` says, so it cannot be checked.
-  for f in flags:
-    let name = f.strip(chars = {'-'}, trailing = false).split({':', '='})[0]
-    if f.startsWith('-') and name in ["o", "out", "outdir"]: return true
-
-proc isUpToDate*(p: Project, args: seq[string], nimExe: string): bool =
-  ## Whether building with `args` would produce the program that is there.
-  if movesProgram(p.nimFlags): return false
-  let sp = p.stampPath(args)
+proc isUpToDate*(p: BuildPaths, args: seq[string], nimExe: string): bool =
+  ## Whether building with `args` would produce the program at `p.exePath`.
+  if hasUnexpectedOutputFlag(p, args): return false
+  let sp = stampPath(p, args)
   if sp.len == 0 or not fileExists(sp) or not fileExists(p.exePath): return false
   try:
     let j = parseFile(sp)
@@ -305,7 +335,7 @@ proc isUpToDate*(p: Project, args: seq[string], nimExe: string): bool =
       if not d.fileStamp.sameFile: return false
     # the project folder: the same files, each unchanged
     var tooMany = false
-    let now = projectFiles(p.buildPaths, args, tooMany)
+    let now = projectFiles(p, args, tooMany)
     if tooMany: return false
     let recorded = j["files"].getElems.mapIt(it.fileStamp)
     if recorded.len != now.len: return false
@@ -319,3 +349,8 @@ proc isUpToDate*(p: Project, args: seq[string], nimExe: string): bool =
     result = true
   except CatchableError:
     result = false
+
+proc isUpToDate*(p: Project, args: seq[string], nimExe: string): bool =
+  ## Whether building with `args` would produce the program that is there.
+  if conflictingOutputFlag(p.nimFlags).len > 0: return false
+  isUpToDate(p.buildPaths, args, nimExe)

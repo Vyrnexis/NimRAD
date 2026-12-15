@@ -1,7 +1,8 @@
 import std/[unittest, os, strutils, times, sequtils]
 when defined(posix): import std/posix
 import nimvcl
-import ide/[project, builder, proctree, messages, buildcheck]
+import ide/[project, builder, proctree, messages, buildcheck, mainform, ideform,
+            buildcontroller, messagespanel, session]
 
 let root = getTempDir() / ("nimrad-build-" & $getCurrentProcessId())
 removeDir root
@@ -106,7 +107,7 @@ suite "sync":
     let a = p.compileArgs()
     check a[0] == "c"
     for x in ["--colors:off", "--listFullPaths:on", "--hints:off", "-d:release", "--errorMax:100",
-              "--outdir:" & p.outputPath]:
+              "--outdir:" & p.outputPath, "--out:" & p.exePath]:
       check x in a
     check a[^1] == p.mainPath
     check a.anyIt(it.startsWith("--path:")) == (p.nimvclSrc.len > 0)
@@ -147,6 +148,77 @@ suite "sync":
     let r = p.compileProjectSync(nil, o)
     check not r.ok
     check "cannot start" in r.lines[0]
+
+  test "R5: conflicting output flags are rejected even when a stale binary exists":
+    let p = mkProject("r5syncflags", "echo \"OLD\"\n")
+    let r0 = p.compileProjectSync()
+    check r0.ok and runCapture(r0.exe).lines == @["OLD"]
+
+    writeFile(p.mainPath, "echo \"NEW\"\n")
+    for flag in ["-o:renamed", "-o=renamed", "-o", "--out:renamed", "--out=renamed",
+                 "--OUT:renamed", "--outdir:other", "--outDir:other", "--usenimcache"]:
+      p.nimFlags = @[flag]
+      var streamed: seq[string]
+      check not p.isUpToDate()
+      let r = p.compileProjectSync(proc(l: string) = streamed.add l)
+      check not r.ok and r.exitCode == -1 and r.exe == ""
+      check r.lines.len == 1 and streamed == r.lines
+      check flag in r.lines[0] and "Output folder" in r.lines[0]
+      check not fileExists(p.outputPath / "renamed")
+    p.nimFlags = @[]
+    var extraOpts = defaultBuildOptions()
+    extraOpts.extraArgs = @["--out:renamed"]
+    check not p.isUpToDate(extraOpts)
+    let rx = p.compileProjectSync(opts = extraOpts)
+    check not rx.ok and rx.exe == "" and "--out:renamed" in rx.lines[0]
+    let r1 = p.compileProjectSync()
+    check r1.ok and r1.exe == p.exePath
+    check runCapture(r1.exe).lines == @["NEW"]
+
+  test "R5: nim.cfg output flags cannot hijack the compiled executable":
+    let p = mkProject("r5nimcfg", "echo \"OLD\"\n")
+    let r0 = p.compileProjectSync()
+    check r0.ok and runCapture(r0.exe).lines == @["OLD"]
+
+    writeFile(p.mainPath, "echo \"NEW\"\n")
+    writeFile(p.dir / "nim.cfg", "--out:hijacked\n--outdir:elsewhere\n--compileOnly\n--noLinking\n--genScript\n")
+    let r1 = p.compileProjectSync()
+    check r1.ok and r1.exe == p.exePath
+    check runCapture(r1.exe).lines == @["NEW"]
+    check not fileExists(p.outputPath / "hijacked")
+    check not dirExists(p.dir / "elsewhere")
+
+  test "R5: sync compile preserves captured output path across mid-build outputDir change":
+    let p = mkProject("r5syncmid", "echo \"OLD\"\n")
+    p.outputDir = "alt"
+    let rOld = p.compileProjectSync()
+    check rOld.ok and runCapture(rOld.exe).lines == @["OLD"]
+
+    writeFile(p.mainPath, "echo \"NEW\"\n")
+    p.outputDir = "build"
+    let expectedExe = p.exePath
+    var opts = defaultBuildOptions()
+    opts.hints = true
+    var changed = false
+    let rNew = p.compileProjectSync(proc(l: string) =
+      if not changed:
+        changed = true
+        p.outputDir = "alt", opts)
+    check changed
+    check rNew.ok and rNew.exe == expectedExe
+    check runCapture(rNew.exe).lines == @["NEW"]
+
+  when defined(posix):
+    test "R5: compile exiting 0 without producing expected executable fails cleanly":
+      let p = mkProject("r5noexe", okSrc)
+      let fakeNim = root / "fake-nim-noexe.sh"
+      writeFile(fakeNim, "#!/bin/sh\necho pretend ok\nexit 0\n")
+      setFilePermissions(fakeNim, {fpUserRead, fpUserWrite, fpUserExec})
+      var o = defaultBuildOptions()
+      o.nimExe = fakeNim
+      let r = p.compileProjectSync(opts = o)
+      check not r.ok and r.exe == ""
+      check r.lines.anyIt("expected executable" in it)
 
 suite "async":
   test "compile ok streams lines and reports the exe":
@@ -454,6 +526,133 @@ while true:
       stopProject()
       check pumpUntil(proc(): bool = exitCalls > 0, 20)
       check buildState() == bsIdle
+
+  test "R5: async compile rejects conflicting -o/--out flags without launching stale exe":
+    let p = mkProject("r5asyncflags", "echo \"OLD\"\n")
+    check p.compileProjectSync().ok
+    writeFile(p.mainPath, "echo \"NEW\"\n")
+    for flag in ["-o:renamed", "--out:renamed"]:
+      reset()
+      p.nimFlags = @[flag]
+      check compileProject(p, addLine, onDone)
+      check pumpUntil(proc(): bool = doneCalls > 0)
+      check not doneOk and doneExe == ""
+      check lines.len == 1 and flag in lines[0] and "Output folder" in lines[0]
+      check buildState() == bsIdle
+      # empty explicit exe must never fall back to the stale p.exePath
+      check not runProject(p, doneExe, addLine, onExit)
+
+  test "R5: async compile and explicit runProject preserve captured exe across mid-build change":
+    let p = mkProject("r5asyncmid", "echo \"OLD\"\n")
+    p.outputDir = "alt"
+    check p.compileProjectSync().ok
+    writeFile(p.mainPath, "echo \"NEW\"\n")
+    p.outputDir = "build"
+    let expectedExe = p.exePath
+    reset()
+    check compileProject(p, addLine, onDone)
+    # Mutate project settings while the compiler is running:
+    p.outputDir = "alt"
+    p.nimFlags = @["--out:renamed"]
+    check pumpUntil(proc(): bool = doneCalls > 0)
+    check doneOk and doneExe == expectedExe and doneExe != p.exePath
+    let builtExe = doneExe
+    reset()
+    check runProject(p, builtExe, addLine, onExit)
+    check pumpUntil(proc(): bool = exitCalls > 0)
+    check exitCode == 0 and lines == @["NEW"]
+
+suite "R5: buildcontroller F9 single output and rejection":
+  let ide = newIdeForm(settingsFile = root / "ide-settings.json")
+  ide.projectLockDir = root / "locks"
+  ide.showWindow(800, 600)
+  var ideErrors: seq[string]
+  ide.showError = proc(text: string) = ideErrors.add text
+  ide.askSave = proc(unitName: string): SaveChoice = scSave
+
+  proc ideNoteCaptions(): seq[string] =
+    for i in 0 ..< ide.messages.list.items.count:
+      result.add ide.messages.list.items[i].caption
+
+  test "F9 rejects conflicting -o/--out flags instead of launching a stale OLD binary":
+    let p = mkProject("r5ctrlflags", "echo \"OLD\"\n")
+    check ide.openProject(p.filePath)
+    check ide.run()
+    check ide.waitIdle(120)
+    check ide.lastBuildOk
+    check "OLD" in ide.messages.output.text
+
+    writeFile(ide.project.mainPath, "echo \"NEW\"\n")
+    for flag in ["--out:renamed", "-o:renamed", "--outdir:other", "--usenimcache",
+                 "-c", "--compileOnly", "--noLinking:on", "--genScript"]:
+      ideErrors.setLen 0
+      ide.project.nimFlags = @[flag]
+      check not ide.run()
+      check ide.buildPhase == bpIdle and not ide.lastBuildOk
+      check "OLD" notin ide.messages.output.text
+      check ideNoteCaptions().anyIt(flag in it and "Output folder" in it)
+      check flag in ide.status.panels[ord spMessage].text
+
+    ide.project.nimFlags = @[]
+    check ide.run()
+    check ide.waitIdle(120)
+    check ide.lastBuildOk
+    check "NEW" in ide.messages.output.text
+    check "OLD" notin ide.messages.output.text
+    check ide.closeProject()
+
+  test "F9 launches the newly built binary when outputDir changes mid-build":
+    let p = mkProject("r5ctrlmid", "echo \"STALE_IN_NEW_DIR\"\n")
+    p.outputDir = "out_new"
+    p.save()
+    check ide.openProject(p.filePath)
+    check ide.run()
+    check ide.waitIdle(120)
+    check ide.lastBuildOk
+    check "STALE_IN_NEW_DIR" in ide.messages.output.text
+
+    writeFile(ide.project.mainPath, "echo \"FRESH_FROM_ORIG\"\n")
+    ide.project.outputDir = "out_orig"
+    ideErrors.setLen 0
+    check ide.run()
+    check ide.buildPhase == bpCompilingForRun
+    # Change outputDir to the directory holding the stale binary (and add a bad flag) mid-build:
+    ide.project.outputDir = "out_new"
+    ide.project.nimFlags = @["--out:ignored_midbuild"]
+    check ide.waitIdle(120)
+    check ide.lastBuildOk
+    check "FRESH_FROM_ORIG" in ide.messages.output.text
+    check "STALE_IN_NEW_DIR" notin ide.messages.output.text
+    check ideErrors.len == 0
+
+    # Next F9 sees the conflicting flag and stops instead of launching the stale out_new binary:
+    check not ide.run()
+    check not ide.lastBuildOk
+    check "STALE_IN_NEW_DIR" notin ide.messages.output.text
+
+    # Clearing the bad flag rebuilds into out_new and launches the fresh binary:
+    ide.project.nimFlags = @[]
+    check not ide.project.isUpToDate(ide.currentBuildOptions)
+    check ide.run()
+    check ide.waitIdle(120)
+    check ide.lastBuildOk
+    check "FRESH_FROM_ORIG" in ide.messages.output.text
+    check "STALE_IN_NEW_DIR" notin ide.messages.output.text
+
+    # Also check switching mid-build to a directory with no executable at all:
+    writeFile(ide.project.mainPath, "echo \"FRESH_EMPTY_TARGET\"\n")
+    ide.project.outputDir = "out_a"
+    ideErrors.setLen 0
+    check ide.run()
+    check ide.buildPhase == bpCompilingForRun
+    ide.project.outputDir = "out_never_built"
+    check ide.waitIdle(120)
+    check ide.lastBuildOk
+    check "FRESH_EMPTY_TARGET" in ide.messages.output.text
+    check ideErrors.len == 0
+    check ide.closeProject()
+
+  ide.close()
 
 shutdownBuilder()
 Application.shutdown()

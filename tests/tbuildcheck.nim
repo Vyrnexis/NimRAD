@@ -149,15 +149,76 @@ suite "up to date":
     check q.compileProjectSync().ok
     check not q.isUpToDate()
 
-  test "--out, -o or --outdir in the flags always builds":
+  test "conflicting output flags (-o, --out, --outdir, --usenimcache) are never up to date and are rejected":
     let keep = p.nimFlags
-    for f in ["-o:app", "--out=app", "--outdir:build"]:
-      p.nimFlags = keep & @[f]
-      check build()
-      check not current()
-    p.nimFlags = keep
     check build()
     check current()
+    for f in ["-o:app", "-o:renamed", "-o", "--out=app", "--out:renamed", "--OUT:renamed",
+              "--outdir:build", "--outDir:other", "--usenimcache", "--useNimCache:on"]:
+      p.nimFlags = keep & @[f]
+      check not current()
+      let r = p.compileProjectSync()
+      check not r.ok and r.exe == ""
+      check r.lines.len == 1 and f in r.lines[0] and "Output folder" in r.lines[0]
+      check not current()
+    p.nimFlags = keep
+    for f in ["-o:renamed", "--out:renamed", "--outdir:other", "--usenimcache"]:
+      var o = defaultBuildOptions()
+      o.extraArgs = @[f]
+      check not p.isUpToDate(o)
+      let r = p.compileProjectSync(opts = o)
+      check not r.ok and r.exe == ""
+      check r.lines.len == 1 and f in r.lines[0]
+    check build()
+    check current()
+
+  test "R5: isOutputFlag distinguishes output-redirecting flags from ordinary flags":
+    for bad in ["-o:x", "-o=x", "-o", "--o:x", "--out:x", "--out=x", "--out", "-out:x",
+                "--OUT:x", "--o_u_t:x", "--outdir:x", "--outDir=x", "--out_dir:x",
+                "-outdir:x", "--usenimcache", "--useNimCache:on", "--use_nim_cache=true",
+                " --out:x "]:
+      check isOutputFlag(bad)
+    for ok in ["--opt:speed", "-d:out=1", "-d:outdir=build", "--passL:-o:foo",
+               "--passC:-O2", "--stdout:on", "--nimcache:build/cache", "-f", "--", "-", "",
+               "--compileOnly:off", "--noLinking:off", "--genScript:off"]:
+      check not isOutputFlag(ok)
+
+  test "R5: mid-build outputDir change stamps original output and keeps new outputDir stale":
+    let d3 = root / "r5switch"
+    createDir d3
+    writeFile d3 / "sw.nim", "echo \"OLD\"\n"
+    let q = Project(filePath: d3 / "sw.nimproj", name: "sw", mainFile: "sw.nim",
+                    outputDir: "alt")
+    q.save()
+    let staleRes = q.compileProjectSync()
+    check staleRes.ok and q.isUpToDate()
+    check runCapture(staleRes.exe).lines == @["OLD"]
+
+    writeFile d3 / "sw.nim", "echo \"NEW\"\n"
+    q.outputDir = "build"
+    let expectedExe = q.exePath
+    var opts = defaultBuildOptions()
+    opts.hints = true
+    var switched = false
+    let r = q.compileProjectSync(proc(line: string) =
+      if not switched:
+        switched = true
+        q.outputDir = "alt", opts)
+    check switched
+    check r.ok and r.exe == expectedExe
+    check runCapture(r.exe).lines == @["NEW"]
+    # Current outputDir is now "alt", whose binary is still stale OLD:
+    check not q.isUpToDate()
+    # Original outputDir "build" was stamped cleanly:
+    q.outputDir = "build"
+    check q.isUpToDate(opts)
+    # Switching back to "alt" requires rebuilding to replace the stale binary:
+    q.outputDir = "alt"
+    check not q.isUpToDate()
+    let r2 = q.compileProjectSync()
+    check r2.ok and r2.exe == q.exePath
+    check runCapture(r2.exe).lines == @["NEW"]
+    check q.isUpToDate()
 
   test "the program that is skipped is the one that runs":
     let r = runCapture(p.exePath)

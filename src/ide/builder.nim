@@ -58,13 +58,21 @@ proc sdlLinkArgs(): seq[string] =
     for l in SdlLibs: result.add "--dynlibOverride:" & l
     result.add "--passL:" & sdlPassL()
 
-proc compileArgs*(p: Project, opts = defaultBuildOptions()): seq[string] =
-  ## Arguments of the `nim` command (without the executable itself).
+proc buildFlagError*(p: Project, opts = defaultBuildOptions()): string =
+  ## Non-empty actionable error when `p.nimFlags` or `opts.extraArgs` contains
+  ## a compiler flag that conflicts with NimRAD's single managed output path.
+  var bad = conflictingOutputFlag(p.nimFlags)
+  if bad.len == 0:
+    bad = conflictingOutputFlag(opts.extraArgs)
+  outputFlagError(bad)
+
+proc compileArgsFor(p: Project, paths: BuildPaths, mainPath: string,
+                    opts: BuildOptions): seq[string] =
   result = @["c", "--colors:off", "--listFullPaths:on"]
   # the compiler leaves the list of the files it read next to its cache, which
   # is what `isUpToDate` works from (see buildcheck)
   result.add "-d:nimBetterRun"
-  result.add "--nimcache:" & (p.outputPath / "nimcache")
+  result.add "--nimcache:" & (paths.outputPath / "nimcache")
   if not opts.hints: result.add "--hints:off"
   if opts.styleCheck: result.add "--styleCheck:hint"
   result.add "--errorMax:100"             # list all the errors, as Delphi does (nimFlags may override)
@@ -76,9 +84,17 @@ proc compileArgs*(p: Project, opts = defaultBuildOptions()): seq[string] =
   let src = p.nimvclSrc
   if src.len > 0: result.add "--path:" & src
   result.add sdlLinkArgs()
-  result.add "--outdir:" & p.outputPath
   result.add opts.extraArgs
-  result.add p.mainPath
+  # A project's nim.cfg can suppress linking and still return success, leaving
+  # a previous binary at the expected path. A Run build always needs a link.
+  result.add ["--genScript:off", "--compileOnly:off", "--noLinking:off"]
+  result.add "--outdir:" & paths.outputPath
+  result.add "--out:" & paths.exePath
+  result.add mainPath
+
+proc compileArgs*(p: Project, opts = defaultBuildOptions()): seq[string] =
+  ## Arguments of the `nim` command (without the executable itself).
+  compileArgsFor(p, p.buildPaths, p.mainPath, opts)
 
 proc applyCommandOpts(args: seq[string], opts: BuildOptions): seq[string] =
   result = args
@@ -195,7 +211,11 @@ proc streamProcess(exe: string, args: seq[string], workDir: string,
 proc isUpToDate*(p: Project, opts = defaultBuildOptions()): bool =
   ## Whether the program of the last successful build is still what building
   ## now would give (see `buildcheck`); false at any doubt.
-  fileExists(p.exePath) and buildcheck.isUpToDate(p, p.compileArgs(opts), resolveNimExe(opts.nimExe))
+  if p.buildFlagError(opts).len > 0: return false
+  let paths = p.buildPaths
+  let mainPath = p.mainPath
+  let args = compileArgsFor(p, paths, mainPath, opts)
+  fileExists(paths.exePath) and buildcheck.isUpToDate(paths, args, resolveNimExe(opts.nimExe))
 
 proc collectLines(lines: ref seq[string], onLine: LineProc): proc(ls: seq[string]) {.gcsafe.} =
   ## The `emit` of `streamProcess` that keeps every line and passes it on.
@@ -209,15 +229,32 @@ proc compileProjectSync*(p: Project, onLine: LineProc = nil,
                          opts = defaultBuildOptions()): CompileResult =
   ## Compiles on the calling thread; `onLine` (optional) gets each line, and
   ## all lines are also returned in `lines`.
-  createDir p.outputPath
-  let lines = new seq[string]
-  let args = p.compileArgs(opts)
+  let flagErr = p.buildFlagError(opts)
+  if flagErr.len > 0:
+    if onLine != nil: onLine(flagErr)
+    return CompileResult(ok: false, exitCode: -1, lines: @[flagErr], exe: "")
+  let paths = p.buildPaths
+  let mainPath = p.mainPath
+  let args = compileArgsFor(p, paths, mainPath, opts)
   let nimExe = resolveNimExe(opts.nimExe)
-  let snap = takeSnapshot(p, args, nimExe)
-  let code = streamProcess(nimExe, applyCommandOpts(args, opts), p.dir, collectLines(lines, onLine), nil)
-  if code == 0 and not opts.check: recordBuild(p, snap)
-  result = CompileResult(ok: code == 0, exitCode: code, lines: lines[],
-                         exe: if code == 0 and not opts.check: p.exePath else: "")
+  createDir paths.outputPath
+  let lines = new seq[string]
+  let snap = takeSnapshot(paths, args, nimExe)
+  let code = streamProcess(nimExe, applyCommandOpts(args, opts), paths.dir,
+                           collectLines(lines, onLine), nil)
+  var ok = code == 0
+  var outExe = ""
+  if ok and not opts.check:
+    if fileExists(paths.exePath):
+      outExe = paths.exePath
+      recordBuild(paths, snap)
+    else:
+      ok = false
+      let msg = "Build completed without producing expected executable: " & paths.exePath
+      lines[].add msg
+      if onLine != nil: onLine(msg)
+  result = CompileResult(ok: ok, exitCode: if ok: code elif code == 0: -1 else: code,
+                         lines: lines[], exe: outExe)
 
 proc runCapture*(exe: string, args: seq[string] = @[], workDir = "",
                  onLine: LineProc = nil): tuple[exitCode: int, lines: seq[string]] =
@@ -301,6 +338,7 @@ proc worker(a: JobArgs) {.thread.} =
   let kind = a.kind
   let gen = a.gen
   var code = -1
+  var outExe = a.outExe
   let emit = proc(ls: seq[string]) {.gcsafe.} =
     # let the UI catch up instead of piling batches into its queue; once
     # stopped, drop further output instead of flooding `runOnUi` during kill grace
@@ -320,14 +358,20 @@ proc worker(a: JobArgs) {.thread.} =
       else:
         code = streamProcess(a.exe, a.args, a.dir, emit, addr ctls[kind])
         if kind == jkCompile and a.recordStamp and code == 0 and not ctls[kind].stop.load:
-          recordBuild(a.paths, snap)
+          if fileExists(a.outExe):
+            recordBuild(a.paths, snap)
+          else:
+            code = -1
+            outExe = ""
+            emit @["Build completed without producing expected executable: " & a.outExe]
   except CatchableError as e:
     code = -1
+    outExe = ""
     try: emit @["internal error: " & e.msg]
     except CatchableError: discard
   finally:
     # the IDE leaves its busy state only through this message: it is always sent
-    runOnUi(DoneMsg(kind: kind, gen: gen, code: code, exe: a.outExe), deliverDone)
+    runOnUi(DoneMsg(kind: kind, gen: gen, code: code, exe: outExe), deliverDone)
 
 proc startJob(kind: JobKind, a: JobArgs, onLines: LinesProc) =
   if threadUsed[kind]:
@@ -360,17 +404,35 @@ proc compileProject*(p: Project, onLines: LinesProc, onDone: DoneProc,
   ## when a build or program is already running. `onLines` and `onDone` run on
   ## the UI thread; `onDone(ok, exe)` gets `exe = ""` when the build failed.
   if gState != bsIdle: return false
+  let flagErr = p.buildFlagError(opts)
+  if flagErr.len > 0:
+    if threadUsed[jkCompile]:
+      joinThread threads[jkCompile]
+      threadUsed[jkCompile] = false
+    inc curGen[jkCompile]
+    let gen = curGen[jkCompile]
+    gState = bsCompiling
+    gCancelled = false
+    gOnLines[jkCompile] = onLines
+    gOnCompileDone = onDone
+    backlog.store 1
+    runOnUi(LinesMsg(kind: jkCompile, gen: gen, lines: @[flagErr]), deliverLines)
+    runOnUi(DoneMsg(kind: jkCompile, gen: gen, code: -1, exe: ""), deliverDone)
+    return true
   gState = bsCompiling
   gOnCompileDone = onDone
   try:
-    createDir p.outputPath
+    let paths = p.buildPaths
+    let mainPath = p.mainPath
+    createDir paths.outputPath
     let nimExe = resolveNimExe(opts.nimExe)
-    let cArgs = p.compileArgs(opts)
+    let cArgs = compileArgsFor(p, paths, mainPath, opts)
     startJob(jkCompile, JobArgs(kind: jkCompile, exe: nimExe, args: applyCommandOpts(cArgs, opts),
                                 compileArgs: if opts.check: @[] else: cArgs,
-                                paths: if opts.check: BuildPaths() else: p.buildPaths,
+                                paths: if opts.check: BuildPaths() else: paths,
                                 recordStamp: not opts.check,
-                                dir: p.dir, outExe: p.exePath), onLines)
+                                dir: paths.dir,
+                                outExe: if opts.check: "" else: paths.exePath), onLines)
     true
   except CatchableError:
     gState = bsIdle
@@ -381,24 +443,33 @@ proc compileProject*(p: Project, onLine: LineProc, onDone: DoneProc,
                      opts = defaultBuildOptions()): bool =
   compileProject(p, eachLine(onLine), onDone, opts)
 
-proc runProject*(p: Project, onLines: LinesProc, onExit: ExitProc): bool =
-  ## Starts the built program (`exePath`) with the project's `runArgs`; its
-  ## output goes to `onLines`, and `onExit(code)` is called when it ends (also
-  ## after `stopProject`). Returns false when busy or when there is no program.
-  if gState != bsIdle or not fileExists(p.exePath): return false
+proc runProject*(p: Project, exe: string, onLines: LinesProc, onExit: ExitProc): bool =
+  ## Starts `exe` with the project's `runArgs`; its output goes to `onLines`,
+  ## and `onExit(code)` is called when it ends (also after `stopProject`).
+  ## Returns false when busy or when `exe` is empty or does not exist.
+  if gState != bsIdle or exe.len == 0 or not fileExists(exe): return false
   gState = bsRunning
   gOnExit = onExit
   try:
-    startJob(jkRun, JobArgs(kind: jkRun, exe: p.exePath, args: p.runArgs, dir: p.dir,
-                            outExe: p.exePath), onLines)
+    startJob(jkRun, JobArgs(kind: jkRun, exe: exe, args: p.runArgs, dir: p.dir,
+                            outExe: exe), onLines)
     true
   except CatchableError:
     gState = bsIdle
     gOnExit = nil
     raise
 
+proc runProject*(p: Project, exe: string, onLine: LineProc, onExit: ExitProc): bool =
+  runProject(p, exe, eachLine(onLine), onExit)
+
+proc runProject*(p: Project, onLines: LinesProc, onExit: ExitProc): bool =
+  ## Starts the built program (`exePath`) with the project's `runArgs`; its
+  ## output goes to `onLines`, and `onExit(code)` is called when it ends (also
+  ## after `stopProject`). Returns false when busy or when there is no program.
+  runProject(p, p.exePath, onLines, onExit)
+
 proc runProject*(p: Project, onLine: LineProc, onExit: ExitProc): bool =
-  runProject(p, eachLine(onLine), onExit)
+  runProject(p, p.exePath, eachLine(onLine), onExit)
 
 proc stopJob(kind: JobKind) =
   if addr(ctls[kind]).requestStop(): gCancelled = true

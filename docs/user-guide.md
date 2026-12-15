@@ -275,7 +275,8 @@ The compiler runs `nim c` with the options of **Project > Options** (the
 output folder, extra flags, conditional defines, application title and
 version). Set **Output folder** here to change where the executable goes.
 Remove `-o`, `--out`, `--outdir` and `--usenimcache` from **Compiler flags**.
-NimRAD manages the executable path and stops the build if these flags conflict.
+NimRAD manages the executable path and needs to link the program. It rejects
+flags that skip linking, including `-c`, `--compileOnly`, `--noLinking` and `--genScript`.
 You can keep editing while the status bar shows `Compiling...`.
 
 Errors, warnings and hints appear in **Messages**, each kind with its own icon
