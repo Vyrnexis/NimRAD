@@ -18,3 +18,4 @@
    - Guard `0 ..< DMON_MAX_WATCHES` with `watch != NULL`, release `watch->queue` in `_dmon_unwatch`, and roll back on `dmon_watch` failure.
 3. **Windows / ReadDirectoryChangesW**:
    - Check `hEvent == NULL || hEvent == INVALID_HANDLE_VALUE` after `CreateEvent`.
+   - Cast `&_dmon.quit` to `volatile LONG*` for the `Interlocked*` calls (MinGW GCC 14 rejects `uint32_t*`).
