@@ -4,7 +4,7 @@
 
 import nimvcl
 import std/[os, strutils, sequtils]
-import ./[cmdargs, terminalpanel, project, formfile, icons, ideconfig, messagespanel, uniteditor, mainfile,
+import ./[cmdargs, fileio, terminalpanel, project, formfile, icons, ideconfig, messagespanel, uniteditor, mainfile,
           ideform, ideeditors, lspcmds, codecmds, projlock, nimsuggest, osshell, navhistory, recentfiles]
 
 proc lockDir(ide: IdeForm): string =
@@ -304,18 +304,42 @@ proc validateUnitRemovable(ide: IdeForm, unitName: string, u: var ProjectUnit): 
     return false
   true
 
-proc removeUnitFromProject(ide: IdeForm, unitName: string, promptSave = true): bool =
+proc removeUnitFromProject(ide: IdeForm, u: ProjectUnit, ed: UnitEditor): bool =
+  ## Resolve unsaved edits before removing the unit, but leave the tab open
+  ## until the caller has completed any file moves.
+  if ed != nil and ed.modified:
+    if ide.askSave == nil: return false
+    case ide.askSave(u.name)
+    of scCancel: return false
+    of scSave:
+      if not ide.trySave(ed): return false
+      ide.updateTabs()
+    of scDiscard: discard
   let (ok, mainEd) = ide.beforeMainEdit()
   if not ok: return false
-  let ed = ide.editorOf(unitName)
-  if ed != nil and not ide.closeEditor(ed, promptSave = promptSave) and promptSave:
-    return false
+  let p = ide.project
+  let unitsBefore = p.units
+  let path = p.mainPath
+  var original, changed: string
   try:
-    ide.project.removeUnit(unitName)       # also drops its import and create line from the main file
-    ide.project.save()
+    if fileExists(path):
+      original = readFile(path)
+      changed = mainfile.removeUnit(original, p.importPath(u, path.parentDir),
+                                    if u.isForm: u.formType else: "")
+    p.removeUnit(u.name)
+    p.save()
     result = true
   except CatchableError as e:
-    ide.fail "Cannot remove " & unitName & ": " & e.msg
+    p.units = unitsBefore
+    var msg = "Cannot remove " & u.name & ": " & e.msg
+    if changed != original:
+      try:
+        let current = readFile(path)
+        if current == changed: writeFileAtomic(path, original)
+        elif current != original: msg.add "\nCheck " & path & " which changed during removal."
+      except CatchableError as restore:
+        msg.add "\nCannot restore " & path & ": " & restore.msg
+    ide.fail msg
   ide.afterMainEdit(mainEd)
   ide.refreshProject()
 
@@ -325,39 +349,60 @@ proc removeFromProject*(ide: IdeForm, unitName: string): bool =
   if ide.project == nil: return false
   var u: ProjectUnit
   if not ide.validateUnitRemovable(unitName, u): return false
-  ide.removeUnitFromProject(unitName, promptSave = true)
+  let ed = ide.editorOf(unitName)
+  if not ide.removeUnitFromProject(u, ed): return false
+  ed == nil or ide.closeEditor(ed, promptSave = false)
+
+proc collectUnitFiles(p: Project, u: ProjectUnit): seq[string] =
+  let nimPath = p.nimPathOf(u)
+  if fileExists(nimPath): result.add nimPath
+  if u.isForm:
+    let nfmPath = p.nfmPathOf(u)
+    if nfmPath.len > 0 and fileExists(nfmPath): result.add nfmPath
 
 proc deleteUnitToTrash*(ide: IdeForm, unitName = ""): bool =
   ## Removes a unit from the project (`.nimproj` and main file) and moves its
   ## existing `.nim` (and the form file of a form unit) files to the OS Trash / Recycle
-  ## Bin after user confirmation via `askTrash`. Refused while a build/program
-  ## is running, and never deletes the main program file, an external `[RO]`
-  ## tab, the main form, or an ancestor form that still has descendants.
+  ## Bin after user confirmation via `askTrash`. Dirty units prompt `askSave`
+  ## (Save and Move via `trySave`, Discard and Move, or Cancel) and keep the
+  ## open editor recoverable until the project update and all file moves succeed.
+  ## Refused while a build/program is running, and never deletes the main program
+  ## file, an external `[RO]` tab, the main form, or an ancestor form that still
+  ## has descendants.
   if ide.refuseWhileBusy("delete a unit"): return false
   if ide.project == nil: return false
   let target = ide.trashTargetUnit(unitName)
   if target.len == 0: return false
   var u: ProjectUnit
   if not ide.validateUnitRemovable(target, u): return false
-  var files: seq[string]
-  let nimPath = ide.project.nimPathOf(u)
-  if fileExists(nimPath): files.add nimPath
-  if u.isForm:
-    let nfmPath = ide.project.nfmPathOf(u)
-    if nfmPath.len > 0 and fileExists(nfmPath): files.add nfmPath
-  if ide.askTrash == nil or not ide.askTrash(target, files):
+  if ide.askTrash == nil or not ide.askTrash(target, ide.project.collectUnitFiles(u)):
     return false
-  if not ide.removeUnitFromProject(target, promptSave = false): return false
-  var trashErrors: seq[string]
+  let ed = ide.editorOf(target)
+  if not ide.removeUnitFromProject(u, ed): return false
+  let files = ide.project.collectUnitFiles(u)  # saving may have created a file
+  var trashErrors, failedFiles: seq[string]
   for f in files:
     try:
       if ide.trashPath != nil: ide.trashPath(f)
       else: moveToTrash(f)
-    except OSError as e:
+    except CatchableError as e:
       trashErrors.add f.extractFilename & ": " & e.msg
+      failedFiles.add f
   if trashErrors.len > 0:
-    ide.fail "Cannot move " & target & " to Trash: " & trashErrors.join("; ")
+    var remaining: seq[string]
+    for f in files:
+      if fileExists(f) or f in failedFiles:
+        let name = f.extractFilename
+        if name notin remaining: remaining.add name
+    let targetTrash = when defined(windows): "Recycle Bin" else: "Trash"
+    var msg = target & " was removed from the project, but moving files to " & targetTrash &
+              " failed: " & trashErrors.join("; ")
+    if remaining.len > 0:
+      msg.add " (remaining files: " & remaining.join(", ") & ")"
+    ide.fail msg
     return false
+  if ed != nil:
+    discard ide.closeEditor(ed, promptSave = false)
   ide.say "Moved " & target & " to Trash"
   true
 
