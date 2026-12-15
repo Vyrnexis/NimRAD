@@ -65,6 +65,8 @@ Independent documentation and CI changes can ship alongside the reliability fixe
 - [ ] **Release size.** Trial stripped Linux builds with separate debug symbols. Verify startup, design, build, run and symbol resolution before adopting the smaller package.
 - [ ] **CI diagnostics.** Print failing log tails or publish failed logs in the Linux job. Deliberately fail a disposable test and confirm the assertion is visible. Verify which nimvcl checkout each matrix job compiles against.
 - [ ] **sdl3 1.2.** nimvcl 0.8.1 declares the four SDL3_image functions it uses because nim-lang/sdl3 added `sdl3_image` without raising its version from 1.1 ([nim-lang/sdl3#21](https://github.com/nim-lang/sdl3/pull/21) proposes 1.2). Once 1.2 is released, require `>= 1.2` in nimvcl, delete `nimvcl/private/sdlimage.nim` and import `sdl3_image` again.
+- [ ] **CI efficiency.** Add a `concurrency` group with `cancel-in-progress` so a newer push cancels the older run on the same branch, and limit `push` runs to `main` and tags so a pull request branch is not built twice. Check the macOS queue no longer backs up.
+- [ ] **Ignore agent worktrees.** Add `.claude/` to `.gitignore` so a "commit all" cannot stage local agent worktrees as gitlinks.
 - [ ] **Maintenance.** Replace deprecated `std/sha1` usage without losing existing terminal history. Test a known project path and history filename and check release-build warnings.
 
 ### Additional checks from the review
@@ -81,17 +83,26 @@ Turn each reproduction into a failing regression test first, including the two s
 
 ## Feature roadmap
 
-The seven proposals below follow the reliability work. Each milestone describes the first useful version. Effort includes implementation and testing.
+Changes collect on `main` and ship together once the roadmap items are finished. Bump a version only when needed, for example to tag a nimvcl change that NimRAD CI must build against.
+
+Code from [drift](https://github.com/drift-editor/drift) is AGPL-3.0 and must not be copied into NimRAD or nimvcl (both MIT). Use it for ideas only. Its focim-derived parts come from [Araq/focim](https://github.com/Araq/focim), which is MIT and can be ported with attribution.
+
+The proposals below follow the reliability work. Each milestone describes the first useful version. Effort includes implementation and testing.
 
 | Order | Feature | First milestone and dependencies | Effort |
 |---|---|---|---|
 | Next | Recovery and local history | After R1, R2 and R19, compare interrupted edits with disk and recover code and form text to a copy. Allow retention limits and cleanup. | Medium |
 | Next | Review changes before applying | Build on R3. Preview Rename by file with diffs and unresolved matches. Cancel leaves everything untouched. Add multi-file undo after rollback tests pass. | Medium–large |
 | Next | Project health check | Identify the active Nim compiler, nimvcl source and version, SDL, formatter and language server. Link to settings and export a report with local paths redacted. | Small–medium |
+| Next | Full terminal (PTY and ANSI) | Port focim's `pty.nim`, `terminal.nim` and `ansi.nim` ([Araq/focim](https://github.com/Araq/focim), MIT, keep attribution). Run the shell in a real pseudo-terminal on Linux and macOS, keep a screen buffer that interprets ANSI/VT codes, and draw it in the Terminal panel. REPLs, prompts, colours and full-screen tools must work. Windows keeps pipe mode until ConPTY. | Medium–large |
+| Next | Event-based file watching | Replace the disk poll in `checkDiskChanges` with change events from dmon ([septag/dmon](https://github.com/septag/dmon) via [elcritch/dmon-nim](https://github.com/elcritch/dmon-nim), BSD-2-Clause). Keep polling as the fallback. Branch switches and outside edits must reach R12's missing-file and reload paths at once. | Medium |
+| Next | Word-index completion fallback | Port focim's `wordindex.nim` (MIT, keep attribution) to offer words from open files when neither the language server nor nimsuggest answers. | Small |
 | Then | Designer preview and accessibility checks | Preview different scales and longer captions. Flag clipping, missing keyboard paths and duplicate mnemonics. Jump to each affected component. | Medium–large |
 | Then | Named build and run profiles | After R5, switch among Debug, Release and custom profiles with separate outputs, caches, flags and arguments. Show the exact executable beside Run. | Medium |
 | Then | Test explorer | Reuse R16's separate results model. Discover tests, run a file, rerun failures and jump to assertions while retaining build output. | Medium |
-| Later | Debugger integration | After R16 and R18, start with a Linux Debug Adapter Protocol session supporting breakpoints, stepping, stack and locals. Verify Stop and restart with child processes before adding watches. | Large |
+| Then | Sticky scroll | Pin the enclosing `proc`, `type` and block headers at the top of the editor while scrolling. Cache the header lookup per text version so large files stay fast. Design reference: drift's `sticky_scroll.nim` (ideas only, AGPL). | Small–medium |
+| Then | Side-by-side diff | Open a changed file against `HEAD` in two synchronised panes with character-level highlights. Reuse it for "Review changes before applying". Design reference: drift's `diff_engine.nim` and `diff_view.nim` (ideas only, AGPL). | Medium |
+| Later | Debugger integration | After R16 and R18, start with a Linux Debug Adapter Protocol session supporting breakpoints, stepping, stack and locals. Verify Stop and restart with child processes before adding watches. Design reference: drift's `dap_thread.nim` thread and request split (ideas only, AGPL). | Large |
 
 ## Completed
 
