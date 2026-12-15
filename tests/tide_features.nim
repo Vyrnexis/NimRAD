@@ -11,7 +11,7 @@
 import std/[unittest, os, strutils, tables]
 import nimvcl
 import ide/[mainform, session, actions, uniteditor, messagespanel, quickopen,
-            gitdiff, navhistory, fileio, ideform, codecmds, codepicker, occurrences]
+            gitdiff, navhistory, fileio, ideform, codecmds, codepicker, occurrences, lspproto]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -433,6 +433,70 @@ suite "Typing in the IDE":
     ide.flushAutoComplete()
     check codepicker.isOpen()
     ide.pressKey(keyEscape)
+
+  test "idle scans use only the final text and caret, preserving live diagnostics":
+    let ed = ide.openUnit("unit1")
+    ed.showCode()
+    let c = ed.code
+    c.text = "let shade = hex\"#abc\"\nproc render() =\n  echo shade"
+    c.caretPos = (2, 9)
+    ide.sync()
+    ide.pnlExplorer.show()
+    ide.refreshExplorer()
+    check c.decorations(OccurrencesLayer).len == 2
+    check c.hasMarker(0, MarkerKind.mkUser1)
+    check ide.breadcrumbsLabel.caption.endsWith("render")
+    ide.lspDiagnostics(lspFileOf(ed), @[
+      LspDiag(line: 1, col: 5, endLine: 1, endCol: 11, severity: 1, message: "edited"),
+      LspDiag(line: 2, col: 2, endLine: 2, endCol: 6, severity: 2, message: "kept")])
+    ide.outlineDelay = 60
+    c.replaceRange((1, 5), (1, 11), "paint")
+    check c.decorations(LspDecoLayer).len == 1
+    check c.decorations(OccurrencesLayer).len == 0
+    c.insertAt((0, 0), "#[\n")
+    c.insertAt((1, 0), "let hidden = hex\"#fff\"\n]#\n")
+    c.replaceRange((3, 17), (3, 20), "123")
+    c.caretPos = (5, 9)
+    ide.flush()
+    ide.flushOutline()
+    check ide.bcVersion != c.model.version
+    check ide.outlineVersion != c.model.version
+    ide.outlineDelay = 0
+    ide.flush()
+    ide.flushOutline()
+    check ide.bcVersion == c.model.version
+    check ide.breadcrumbsLabel.caption.endsWith("paint")
+    check ide.explorer.items.len == 2
+    check ide.explorer.items[1].name == "paint"
+    check ide.explorer.items[1].line == 5
+    check c.markerLines(MarkerKind.mkUser1) == @[3]
+    check ide.colorSwatches[ed][3] == rgb(0x11, 0x22, 0x33)
+    check c.decorations(OccurrencesLayer).len == 2
+    check c.decorations(LspDecoLayer)[0].startPos == (5, 2)
+    check c.decorations(LspDecoLayer)[0].tip == "kept"
+    check ide.gotoDefinition()
+    check c.caretPos == (3, 4)
+    ide.lspDiagnostics(lspFileOf(ed), @[])
+
+  test "reload restores unchanged swatches and closing a pending tab cancels its scans":
+    let ed = ide.openUnit("unit1")
+    let text = "let shade = hex\"#abc\""
+    ed.code.text = text
+    ide.sync()
+    ed.code.text = text
+    ide.outlineDelay = 0
+    ide.flush()
+    check ed.code.hasMarker(0, MarkerKind.mkUser1)
+    ide.outlineDelay = 60
+    ed.code.insertAt((0, 0), "#")
+    check ide.closeEditor(ed, promptSave = false)
+    let next = ide.openUnit("helper")
+    next.showCode()
+    ide.outlineDelay = 0
+    ide.flush()
+    check ed notin ide.pendingScans
+    check ed notin ide.colorSwatches
+    check ide.breadcrumbsLabel.caption.startsWith("helper.nim")
 
 shutdownGitDiff()
 ide.close()

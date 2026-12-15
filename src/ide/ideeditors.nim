@@ -4,7 +4,7 @@
 
 import nimvcl
 import nimvcl/controls/inspector
-import std/[os, strutils, algorithm, times, tables]
+import std/[os, strutils, algorithm, times, tables, monotimes, sequtils]
 import nimvcl/dsl/[props, props_std]
 import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
           projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker,
@@ -506,7 +506,11 @@ proc refreshColorSwatches*(ide: IdeForm, ed: UnitEditor) =
   for line, rgb in lineColorMap(ed.code.text):
     m[line] = rgba(rgb.r.int, rgb.g.int, rgb.b.int, 255)
   let known = ed in ide.colorSwatches
-  if known and ide.colorSwatches[ed] == m: return
+  if known and ide.colorSwatches[ed] == m:
+    # A reload or a burst of line edits can move/drop markers even when the
+    # final colors are identical to the last scan.
+    let lines = ed.code.markerLines(MarkerKind.mkUser1)
+    if lines.len == m.len and lines.allIt(it in m): return
   if not known and m.len == 0: return
   ide.colorSwatches[ed] = m
   ed.code.clearMarkers(MarkerKind.mkUser1)
@@ -784,9 +788,28 @@ proc refreshActions*(ide: IdeForm) =
   a[aTheme].checked = ide.isDark
   ide.syncViewSwitch()
 
+proc flushEditorScans(ide: IdeForm, force = false) =
+  # Read the live buffer and caret only when due. No text snapshots or
+  # results from an earlier version survive a second edit or a tab switch.
+  let active = ide.activeEditor
+  if ide.pendingScans.len > 0:
+    let now = getMonoTime()
+    for ed in ide.editors:
+      if ed notin ide.pendingScans: continue
+      if not force and (now - ide.pendingScans[ed]).inNanoseconds.float < ide.outlineDelay * 1e9:
+        continue
+      ide.pendingScans.del ed
+      ide.refreshColorSwatches(ed)
+      if ed == active: ide.refreshOccurrences(ed)
+  # View changes can happen without a caret event. Keep the design trail
+  # current even when a scan of the code view is pending.
+  if active == nil or active notin ide.pendingScans or not active.codeShown:
+    ide.updateBreadcrumbs()
+
 proc sync*(ide: IdeForm) =
   ## Brings all the derived UI state up to date at once (scripts and tests;
   ## the idle hook only does what changed, see `flush`).
+  ide.flushEditorScans(force = true)
   ide.refreshTree()
   ide.refreshActions()
   ide.updateStatus()
@@ -816,7 +839,7 @@ proc flush*(ide: IdeForm) =
     ide.actionsDirty = true
   ide.updateStatus()
   ide.syncViewSwitch()          # the view can change without an event of ours (F12, a jump)
-  ide.updateBreadcrumbs()       # ... and so does the trail that goes with it
+  ide.flushEditorScans()
   if ide.treeDirty:
     ide.treeDirty = false
     ide.refreshTree()
@@ -873,8 +896,10 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
     (true, nfm, o.code.text)
   ed.code.onCaretMove = proc(s: Control, line, col: int) =
     ide.updateStatus()
-    ide.refreshOccurrences(ed)
-    ide.updateBreadcrumbs()
+    # CodeEdit reports the change first, then the resulting caret move.
+    if ed notin ide.pendingScans:
+      ide.refreshOccurrences(ed)
+      ide.updateBreadcrumbs()
     ide.lspShowLineDiag(ed)
     if tipOpen() and (line >= ed.code.lineCount or callAt(ed.code.lineAt(line), col).name != tipKey()):
       hideTip()                  # the caret left the call the parameter hint is about
@@ -888,9 +913,8 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
     ide.lspHover(ed, pos, area)
   ed.code.onHoverEnd = proc(e: CodeEdit) = ide.lspHoverEnd(ed)
   ed.code.onChange = proc(s: Control) =
-    ide.refreshColorSwatches(ed)
-    ide.refreshOccurrences(ed)
-    ide.updateBreadcrumbs()
+    ide.pendingScans[ed] = getMonoTime()
+    ed.code.clearDecorations(OccurrencesLayer)
     if ide.onCodeEdit != nil: ide.onCodeEdit(ed)
   ed.code.onGutterClick = proc(s: Control, line: int, area: GutterArea,
                                button: MouseButton, handled: var bool) =
@@ -1241,6 +1265,7 @@ proc closeEditor*(ide: IdeForm, ed: UnitEditor, promptSave = true): bool =
   ide.lspCloseEditor ed
   if ide.occEd == ed: ide.occEd = nil
   if ide.bcEd == ed: ide.bcEd = nil
+  ide.pendingScans.del ed
   ide.colorSwatches.del ed
   ide.gitDiffs.del ed
   ide.editors.delete i

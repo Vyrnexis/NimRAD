@@ -10,7 +10,7 @@
 
 import nimvcl
 import nimvcl/controls/inspector
-import std/[os, tables, strutils]
+import std/[monotimes, os, tables, strutils]
 import ./[project, builder, ideconfig, actions, palette, projecttree,
           messagespanel, uniteditor, findinfiles, todopanel, codeexplorer,
           projlock, osshell, colorschemes, terminalpanel]
@@ -157,7 +157,8 @@ type
     outlineVersion*: int        ## the text version it was made from
     outlineSeen*: int           ## the last version noticed (a change restarts the delay)
     outlineChanged*: float      ## when `outlineSeen` was noticed (`epochTime`)
-    outlineDelay*: float        ## seconds without edits before the Code Explorer follows (0.3)
+    outlineDelay*: float        ## seconds without edits before editor scans and Code Explorer (0.3)
+    pendingScans*: Table[UnitEditor, MonoTime]  ## time of the last edit, by open tab
     diskCheckDelay*: float      ## seconds between looks at the files of the open editors (2.0; 0 = every idle)
     lastDiskCheck*: float       ## when they were last looked at (`epochTime`)
     todoDirty*: bool            ## the To-Do List is out of date (shown again at the next idle)
