@@ -80,3 +80,12 @@ the same code. The few modal dialogs are hooks (`askSave`, `askOverwrite`, `askL
 The designer and the Object Inspector are nimvcl's (`FormDesigner`,
 `ObjectInspector`, the property editor dialogs); see the nimvcl
 [documentation](https://github.com/Vyrnexis/nimvcl/blob/main/docs/README.md).
+
+## Stripped Linux release build
+
+`scripts/release_strip.sh [outdir] [extra nim flags...]` compiles `src/nimrad.nim`
+with `-d:release`, extracts debug symbols into `<outdir>/nimrad.debug` via
+`objcopy --only-keep-debug`, strips the executable with `strip --strip-unneeded`,
+and links the separate symbol file back via `objcopy --add-gnu-debuglink=nimrad.debug`
+(reducing the Linux release binary from ~11.8 MB to ~9.7 MB, ~17% smaller, while
+preserving crash-report symbol resolution when `nimrad.debug` is kept alongside it).
