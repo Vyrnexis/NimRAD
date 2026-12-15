@@ -562,7 +562,7 @@ proc buildDocking*(ide: IdeForm) =
   let tabAll = tabPm.addItem("Close All", proc(s: MenuItem) = discard ide.closeAllEditors())
   tabPm.addSeparator()
   let tabSave = tabPm.addItem("Save", proc(s: MenuItem) =
-    if popupTarget != nil: ide.saveEditor(popupTarget))
+    if popupTarget != nil and ide.trySave(popupTarget): ide.updateTabs())
   let tabCopyPath = tabPm.addItem("Copy File Path", proc(s: MenuItem) =
     let f = if popupTarget != nil: ide.editorFilePath(popupTarget) else: ""
     if f.len > 0: Application.clipboard = f)
