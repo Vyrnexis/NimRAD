@@ -20,6 +20,13 @@ when defined(macosx):
 elif defined(linux) or defined(freebsd):
   {.passL: "-lpthread".}
 
+const FileWatchSupported* = not defined(windows) or defined(nimradDmonWindows)
+  ## Windows uses polling for now: the dmon thread crashed the Windows CI test
+  ## programs. `-d:nimradDmonWindows` turns it on there for testing.
+
+when defined(windows) and defined(nimradDmonWindows):
+  {.passC: "-DNIMRAD_DMON_WINDOWS".}
+
 {.compile: "third_party/dmon/dmon_shim.c".}
 
 type
@@ -161,7 +168,7 @@ proc startFileWatch*(dir: string, extraIgnore = ""): bool =
   ## Starts watching `dir` recursively, stopping any previous watch first.
   ## Returns `false` if watching cannot start (caller should keep polling).
   gWatchedDir = ""
-  if fileWatchForceFail or dir.len == 0 or not dirExists(dir):
+  if not FileWatchSupported or fileWatchForceFail or dir.len == 0 or not dirExists(dir):
     nimrad_dmon_stop()
     return false
   let absDir = normalizedPath(absolutePath(dir))

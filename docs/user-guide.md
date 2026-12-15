@@ -736,8 +736,9 @@ when idle, past 500 MB RSS, or when the project closes), alongside the built-in 
   auto-detect), and `"lspTimeoutMs"` (default `15000`, clamped to `1000..120000`).
 
 **External disk changes.** NimRAD watches the open project folder recursively using the OS file
-watcher (falling back to 2-second polling if watching cannot start, alongside a slow 30-second
-safety poll for external `[RO]` files and missed events). Outside edits and branch switches are
+watcher on Linux and macOS (Windows, and any system where watching cannot start, uses 2-second
+polling). Files outside the project, such as external `[RO]` tabs, are still polled every 2
+seconds, and a slow 30-second safety poll catches missed events. Outside edits and branch switches are
 picked up immediately: an unmodified `.nim`, form file (`.nif`), or `[RO]` tab reloads
 automatically from disk (preserving caret, scroll, and numbered bookmarks, and rebasing open
 inherited forms when an ancestor form file changes); a tab with unsaved edits keeps your changes

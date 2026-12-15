@@ -106,7 +106,7 @@ The proposals below follow the reliability work. Each milestone describes the fi
 ## Completed
 
 - **Full terminal (PTY and ANSI):** on Linux and macOS each command runs in a pseudo-terminal with a VT screen (colours, cursor control, alternate screen, scroll regions, resize), ported from Araq/focim. Windows keeps pipe mode until ConPTY. Still to check by hand on a real Mac.
-- **Event-based file watching:** dmon (vendored, BSD-2-Clause) reports project file changes at once; polling remains the fallback and still covers files outside the project. Still to check by hand on macOS and Windows.
+- **Event-based file watching:** dmon (vendored, BSD-2-Clause) reports project file changes at once; polling remains the fallback and still covers files outside the project. Windows polls for now: the watcher crashed the Windows CI tests, so it is behind `-d:nimradDmonWindows` until it can be debugged on a Windows machine. Still to check by hand on macOS.
 - **Word-index completion fallback:** with no language server or nimsuggest answer, completion offers words from the open files, marked `[word]` (from Araq/focim).
 
 - **Auto-refresh stale `nimvcl` paths in project `nim.cfg`:** `project.syncNimCfg` updates stale `nimvcl-*` `--path:` lines automatically on project open before starting `nimlangserver`.

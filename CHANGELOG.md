@@ -7,7 +7,7 @@
 Requires nimvcl 0.8.2 (`>= 0.8.2 & < 0.9.0`) and Nim 2.4 or newer. nimvcl 0.8.2 brings 21 fixes from a full review (timers, popups and menus, IME, list and tree selection, inspector input, docking, NIF loading).
 
 - **Full terminal.** On Linux and macOS each command runs in a pseudo-terminal with colours, cursor control, the alternate screen and resizing, so REPLs, prompts and full-screen tools such as `less`, Vim and `htop` work. Keys and paste go to the program. Windows keeps the plain output view. Ported from Araq/focim (see `NOTICE`).
-- **Instant file watching.** Changes to project files (another editor, `git checkout`, a coding agent) are noticed at once instead of on the next poll; deleted files reach Recreate, Locate or Close straight away. Polling remains the fallback. Uses dmon (BSD-2-Clause).
+- **Instant file watching.** Changes to project files (another editor, `git checkout`, a coding agent) are noticed at once instead of on the next poll; deleted files reach Recreate, Locate or Close straight away. Polling remains the fallback, and Windows uses polling for now. Uses dmon (BSD-2-Clause).
 - **Word completion fallback.** When the unit, the language server and nimsuggest have nothing to offer, completion lists words from the open files, marked `[word]`.
 - **Faster typing.** Edits in a 15,001-line file now take about 0.1 ms at the 95th percentile (was 34 ms): completion triggers are checked first, symbols are shared per text version and expensive scans wait for a pause.
 - **Format Unit and toolchain off the UI thread.** Formatting and the search for the Nim toolchain run in the background; Format on Save gives up after 3 seconds and saves the text as typed. The status bar says when Format Unit waits for the toolchain.

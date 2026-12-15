@@ -17,7 +17,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#if defined(_WIN32) || defined(_WIN64)
+#if (defined(_WIN32) || defined(_WIN64)) && defined(NIMRAD_DMON_WINDOWS)
 #  define NIMRAD_DMON_SUPPORTED 1
 #  define NIMRAD_DMON_WIN 1
 #  ifndef UNICODE
