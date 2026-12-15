@@ -195,6 +195,14 @@ proc handlerNames*(src, formType: string): seq[string] =
 proc hasProc*(src, name: string): bool =
   parseProcsCached(src, split(src)).findProc(name) >= 0
 
+proc uniqueProcText*(src, name: string): string =
+  ## Exact declaration and body, or empty when there is no unique match.
+  let s = split(src)
+  for p in parseProcsCached(src, s):
+    if sameIdent(p.name, name):
+      if result.len > 0: return ""
+      result = s.lines[p.first .. p.last].join("\n")
+
 proc firstBodyCol(s: Src, p: ProcInfo): int =
   if p.bodyLine <= p.last:
     result = leadingIndent(s.lines[p.bodyLine]).len

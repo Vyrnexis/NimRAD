@@ -58,6 +58,7 @@ type
     fDesigner: FormDesigner
     fDesignerMenu: PopupMenu
     fCode: CodeEdit
+    generatedStubs: Table[string, string]  ## exact stubs inserted since the last save
     fFormText: CodeEdit            ## the text of the form file, made on first use (see `viewFormAsText`)
     fTextBase: string              ## the form text `fFormText` was filled with; edits are measured against it
     fTextProblem: string           ## why the last `applyText` could not build the form
@@ -473,7 +474,9 @@ proc createHandler(e: UnitEditor, target: Component, event, handler: string,
     if ancIdx >= 0: ancType = e.project.units[ancIdx].formType
   result = ensureHandlerFor(e.codeOf, e.fUnit.formType,
                             if ci != nil: ci.name else: "", event, handler, ancType)
-  if result.inserted: e.setCodeText(result.text)
+  if result.inserted:
+    e.setCodeText(result.text)
+    e.generatedStubs[handler] = uniqueProcText(result.text, handler)
 
 proc openHandler(e: UnitEditor, target: Component, event: string) =
   ## Names a handler for `event` of `target` when it has none, creates its stub
@@ -1352,15 +1355,17 @@ proc removeEmptyHandlers*(e: UnitEditor) =
   ## code or by a descendant form (open ones as they are in memory) is kept.
   ## `save` does it first; the IDE calls it before it compares the files with
   ## the disk, so the text that is checked is the text that is written.
-  if e.fDesigner == nil or not e.fUnit.isForm: return
+  if e.generatedStubs.len == 0 or e.fDesigner == nil or not e.fUnit.isForm: return
   var removed = false
   for handler in emptyHandlers(e.codeOf, e.fUnit.formType):
     let h = handler
+    let stub = e.generatedStubs.getOrDefault(h)
+    if stub.len == 0 or uniqueProcText(e.codeOf, h) != stub: continue
     var bound: seq[(Component, string)]
     e.walkNames(proc(c: Component) =
       for (ev, name) in c.handlerNames:
         if name == h: bound.add (c, ev))
-    if e.handlerKept(h, bound): continue
+    if bound.len == 0 or e.handlerKept(h, bound): continue
     e.setCodeText(removeEmptyHandler(e.codeOf, h))
     for (c, ev) in bound: setProp(Obj(c), ev, pvEvent(""))
     removed = true
@@ -1406,6 +1411,7 @@ proc save*(e: UnitEditor, prune = true) =
     e.fCode.saveCopyTo(target)
     e.fNimStamp = fileStamp(path)
     e.fCode.modified = false
+  e.generatedStubs.clear()
   e.fDiskNotified = ""
   e.checkModified()
 
@@ -1521,6 +1527,7 @@ proc reloadCode(e: UnitEditor, path: string): bool =
   let stamp = fileStamp(path)             # before reading: a change meanwhile is noticed
   try: e.fCode.loadFromFile(path)
   except IOError, OSError: return false
+  e.generatedStubs.clear()
   e.fNimStamp = stamp
   let maxLine = max(0, e.fCode.lineCount - 1)
   if e.bookmarks != nil and e.fCode.lineCount > 0:

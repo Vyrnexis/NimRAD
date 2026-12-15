@@ -435,6 +435,24 @@ suite "unit editor":
     check defaultEvent(newButton(nil, "x")) == "onClick"
     check defaultEvent(newTimer(nil)) == "onTimer"
 
+  test "save preserves handwritten placeholders and an exported generated handler":
+    let r = rig("publicstub")
+    let b = r.dropButton()
+    r.host.click(b.center, 2)
+    r.ed.editCode(proc(src: string): string =
+      src.replace("proc Button1Click(", "proc Button1Click*(") &
+        "\nproc externalApi*(self: Form1) = discard\nproc placeholder(self: Form1) = discard\n")
+    r.ed.save()
+    let saved = readFile(r.proj.dir / "unit1.nim")
+    check "proc externalApi*" in saved
+    check "proc placeholder" in saved
+    check "proc Button1Click*" in saved
+    check "(onClick Button1Click)" in readFile(r.proj.dir / "unit1.nif")
+    let main = r.proj.mainPath
+    writeFile(main, readFile(main).replace("  # nimrad: forms end",
+        "  # nimrad: forms end\n  mainForm.externalApi()"))
+    check r.proj.compiles()
+
   test "save removes a handler that is still the generated stub":
     let r = rig("emptyh")
     let b = r.dropButton()
