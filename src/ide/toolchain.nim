@@ -6,22 +6,34 @@
 ##
 ## `toolExe` takes the executable from `nim dump`'s `prefixdir`
 ## (`<prefixdir>/bin/<name>`) when it exists there, else falls back to PATH.
-## `nim dump` runs once per process on the first call and is cached under a
-## lock and refreshed when `nim` on PATH, its mtime, or (for a choosenim shim
-## under `.nimble/bin`) the mtime of `~/.choosenim/current` changes. `nim dump`
-## runs through `proctree.runChildCapture` (O_CLOEXEC, process group / job
-## object, 10 s timeout), so a hung shim cannot hold the lock forever.
+## `nim dump` is cached together with the key it was computed for (`nim` on
+## PATH, its mtime, and for a choosenim shim under `.nimble/bin` the mtime of
+## `~/.choosenim/current`); an entry whose key no longer matches is ignored.
+## `nim dump` runs through `proctree.runChildCapture` (O_CLOEXEC, process
+## group / job object, 10 s timeout) and never under the lock.
+##
+## `toolExe` and `nimLibPath` block until discovery is done: for worker
+## threads. UI code uses `toolExeCached`: it answers at once from the cache
+## (else from PATH) and starts discovery in a background thread
+## (`warmToolchain`). A discovery result is stored only when its key is still
+## the current one, so a result computed before `nim` changed is dropped.
 
-import std/[os, strutils, json, locks, times]
+import std/[os, strutils, json, locks, times, monotimes, atomics]
 import ./proctree
+
+type
+  CacheKey = object
+    nim: string
+    mtime, choose: Time
 
 var
   lock: Lock
-  known: bool              ## guarded by lock
-  cachedNim: string        ## guarded by lock: `findExe("nim")` when cached
-  cachedMtime: Time        ## guarded by lock: mtime of `cachedNim` when cached
-  cachedChoose: Time       ## guarded by lock: mtime of choosenim's `current` when cached
+  haveEntry: bool          ## guarded by lock
+  entryKey: CacheKey       ## guarded by lock: what `prefix` and `lib` were computed for
   prefix, lib: string      ## guarded by lock: from `nim dump`, "" if unknown
+  warming: Atomic[bool]    ## a discovery thread is running
+  warmThread: Thread[void]
+  warmUsed: bool           ## guarded by lock
 
 initLock(lock)
 
@@ -41,55 +53,132 @@ proc fileMtime(path: string): Time =
   try: getLastModificationTime(path)
   except OSError: Time()
 
-proc dump() =
-  ## Fills `prefix` and `lib`, refreshing automatically if `nim` on PATH or its
-  ## mtime changed (e.g. after `choosenim <version>`). Call with `lock` held.
+proc currentKey(): CacheKey =
+  ## The key of `nim` as it is now: a PATH lookup and one or two `stat`s.
   let nim = findExe("nim")
-  if nim.len == 0:
-    known = true
-    cachedNim = ""
-    cachedMtime = Time()
-    cachedChoose = Time()
-    prefix = ""
-    lib = ""
-    return
-  let mtime = fileMtime(nim)
-  let choose = if isNimbleShim(nim): fileMtime(chooseCurrentFile()) else: Time()
-  if known and nim == cachedNim and mtime == cachedMtime and choose == cachedChoose: return
-  known = true
-  cachedNim = nim
-  cachedMtime = mtime
-  cachedChoose = choose
-  prefix = ""
-  lib = ""
+  if nim.len == 0: return
+  result.nim = nim
+  result.mtime = fileMtime(nim)
+  if isNimbleShim(nim): result.choose = fileMtime(chooseCurrentFile())
+
+proc sameKey(a, b: CacheKey): bool =
+  a.nim == b.nim and a.mtime == b.mtime and a.choose == b.choose
+
+proc runDump(key: CacheKey): tuple[prefix, lib: string] =
+  ## `nim dump` of the toolchain `key` names; ("", "") when it says nothing.
+  if key.nim.len == 0: return
   try:
-    let r = runChildCapture(nim, ["dump", "--dump.format:json", "--hints:off",
-                                  "--colors:off", "--skipProjCfg", "--skipParentCfg", "."],
+    let r = runChildCapture(key.nim, ["dump", "--dump.format:json", "--hints:off",
+                                      "--colors:off", "--skipProjCfg", "--skipParentCfg", "."],
                             getTempDir(), timeoutMs = DumpTimeoutMs)
     let start = r.output.find('{')
     if r.ok and r.exitCode == 0 and start >= 0:
       let j = parseJson(r.output[start .. ^1])
-      prefix = j{"prefixdir"}.getStr
-      lib = j{"libpath"}.getStr
+      result = (j{"prefixdir"}.getStr, j{"libpath"}.getStr)
   except CatchableError:
     discard
 
-proc toolExe*(name: string): string {.gcsafe.} =
-  ## The real executable `name` ("nim", "nimsuggest"): from the toolchain's
-  ## `bin` folder, else from PATH; "" if neither has it.
-  if name.len == 0: return ""
+proc cachedFor(key: CacheKey, p, l: var string): bool =
+  ## Whether the cache holds the answer for `key`. No `nim` needs no dump.
+  if key.nim.len == 0:
+    p = ""
+    l = ""
+    return true
   {.cast(gcsafe).}:
     withLock lock:
-      dump()
-      if prefix.len > 0:
-        let exe = prefix / "bin" / addFileExt(name, ExeExt)
-        if fileExists(exe): return exe
-  findExe(name)
+      if haveEntry and sameKey(entryKey, key):
+        p = prefix
+        l = lib
+        return true
+  false
+
+proc discover(p, l: var string) =
+  ## Blocking discovery for the current `nim`. The result is stored only when
+  ## `nim` is still the one it was computed for.
+  let key = currentKey()
+  if cachedFor(key, p, l): return
+  let r = runDump(key)
+  p = r.prefix
+  l = r.lib
+  if sameKey(currentKey(), key):
+    {.cast(gcsafe).}:
+      withLock lock:
+        haveEntry = true
+        entryKey = key
+        prefix = p
+        lib = l
+
+proc warmMain() {.thread.} =
+  var p, l: string
+  try:
+    {.cast(gcsafe).}:
+      discover(p, l)
+  except CatchableError:
+    discard
+  finally:
+    warming.store false
+
+proc warmToolchain*() {.gcsafe.} =
+  ## Starts discovery in a background thread unless the cache is current or a
+  ## discovery is running. Returns at once.
+  var p, l: string
+  if cachedFor(currentKey(), p, l): return
+  var expected = false
+  if not warming.compareExchange(expected, true): return
+  {.cast(gcsafe).}:
+    withLock lock:
+      if warmUsed: joinThread warmThread     # the previous one has finished or is about to
+      warmUsed = false
+      try:
+        createThread(warmThread, warmMain)
+        warmUsed = true
+      except CatchableError:
+        warming.store false
+
+proc toolchainWarming*(): bool =
+  ## Whether a background discovery is running.
+  warming.load
+
+proc waitToolchain*(timeoutMs = DumpTimeoutMs + 1000): bool =
+  ## Waits for a running background discovery (for tests and shutdown);
+  ## false when it is still running after `timeoutMs`.
+  let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
+  while warming.load:
+    if getMonoTime() >= deadline: return false
+    sleep 5
+  true
+
+proc inToolchain(p, name: string): string =
+  if p.len > 0:
+    let exe = p / "bin" / addFileExt(name, ExeExt)
+    if fileExists(exe): return exe
+
+proc toolExe*(name: string): string {.gcsafe.} =
+  ## The real executable `name` ("nim", "nimsuggest"): from the toolchain's
+  ## `bin` folder, else from PATH; "" if neither has it. Blocks while `nim
+  ## dump` runs (up to 10 s): call it from worker threads only.
+  if name.len == 0: return ""
+  var p, l: string
+  discover(p, l)
+  result = inToolchain(p, name)
+  if result.len == 0: result = findExe(name)
+
+proc toolExeCached*(name: string): string {.gcsafe.} =
+  ## Like `toolExe` but never waits: while the toolchain is not discovered it
+  ## answers from PATH (a choosenim shim at worst) and starts the discovery in
+  ## the background (`warmToolchain`). For the UI thread.
+  if name.len == 0: return ""
+  var p, l: string
+  if cachedFor(currentKey(), p, l):
+    result = inToolchain(p, name)
+  else:
+    warmToolchain()
+  if result.len == 0: result = findExe(name)
 
 proc resolveNimExe*(exe: string): string {.gcsafe.} =
   ## Resolves bare `"nim"` (or `"nim.exe"`) via `toolExe("nim")` so proxy shims
   ## are bypassed. Explicit paths or custom/fake executables are returned
-  ## unchanged.
+  ## unchanged. Blocks like `toolExe`: not for the UI thread.
   let isBareNim =
     when defined(windows):
       exe.cmpIgnoreCase("nim") == 0 or exe.cmpIgnoreCase("nim.exe") == 0
@@ -100,20 +189,29 @@ proc resolveNimExe*(exe: string): string {.gcsafe.} =
     if resolved.len > 0: return resolved
   exe
 
+proc resolveNimExeCached*(exe: string): string {.gcsafe.} =
+  ## `resolveNimExe` that never waits (see `toolExeCached`), for the UI thread.
+  let isBareNim =
+    when defined(windows):
+      exe.cmpIgnoreCase("nim") == 0 or exe.cmpIgnoreCase("nim.exe") == 0
+    else:
+      exe == "nim" or exe == "nim.exe"
+  if isBareNim:
+    let resolved = toolExeCached("nim")
+    if resolved.len > 0: return resolved
+  exe
+
 proc nimLibPath*(): string {.gcsafe.} =
-  ## The stdlib folder (`libpath`), "" if `nim dump` didn't say.
-  {.cast(gcsafe).}:
-    withLock lock:
-      dump()
-      result = lib
+  ## The stdlib folder (`libpath`), "" if `nim dump` didn't say. Blocks like
+  ## `toolExe`.
+  var p: string
+  discover(p, result)
 
 proc resetToolchainCache*() {.gcsafe.} =
   ## Clears the cached `nim dump` result (for unit tests).
   {.cast(gcsafe).}:
     withLock lock:
-      known = false
-      cachedNim = ""
-      cachedMtime = Time()
-      cachedChoose = Time()
+      haveEntry = false
+      entryKey = CacheKey()
       prefix = ""
       lib = ""

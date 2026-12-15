@@ -233,7 +233,7 @@ proc isUpToDate*(p: Project, opts = defaultBuildOptions()): bool =
   let paths = p.buildPaths
   let mainPath = p.mainPath
   let args = compileArgsFor(p, paths, mainPath, opts)
-  fileExists(paths.exePath) and buildcheck.isUpToDate(paths, args, resolveNimExe(opts.nimExe))
+  fileExists(paths.exePath) and buildcheck.isUpToDate(paths, args, resolveNimExeCached(opts.nimExe))
 
 proc collectLines(lines: ref seq[string], onLine: LineProc): proc(ls: seq[string]) {.gcsafe.} =
   ## The `emit` of `streamProcess` that keeps every line and passes it on.
@@ -368,13 +368,14 @@ proc worker(a: JobArgs) {.thread.} =
     runOnUi(LinesMsg(kind: kind, gen: gen, lines: ls), deliverLines)
   try:
     {.cast(gcsafe).}:
+      let exe = if kind == jkCompile: resolveNimExe(a.exe) else: a.exe
       var snap: Snapshot
-      if kind == jkCompile and a.recordStamp:
-        snap = takeSnapshot(a.paths, a.compileArgs, a.exe)
+      if kind == jkCompile and a.recordStamp and not ctls[kind].stop.load:
+        snap = takeSnapshot(a.paths, a.compileArgs, exe)
       if ctls[kind].stop.load:
         addr(ctls[kind]).release()
       else:
-        code = streamProcess(a.exe, a.args, a.dir, emit, addr ctls[kind])
+        code = streamProcess(exe, a.args, a.dir, emit, addr ctls[kind])
         if kind == jkCompile and a.recordStamp and code == 0 and not ctls[kind].stop.load:
           if fileExists(a.outExe):
             recordBuild(a.paths, snap)
@@ -443,9 +444,9 @@ proc compileProject*(p: Project, onLines: LinesProc, onDone: DoneProc,
     let paths = p.buildPaths
     let mainPath = p.mainPath
     createDir paths.outputPath
-    let nimExe = resolveNimExe(opts.nimExe)
     let cArgs = compileArgsFor(p, paths, mainPath, opts)
-    startJob(jkCompile, JobArgs(kind: jkCompile, exe: nimExe, args: applyCommandOpts(cArgs, opts),
+    # the worker resolves a bare `nim` (it may run `nim dump`), not the UI thread
+    startJob(jkCompile, JobArgs(kind: jkCompile, exe: opts.nimExe, args: applyCommandOpts(cArgs, opts),
                                 compileArgs: if opts.check: @[] else: cArgs,
                                 paths: if opts.check: BuildPaths() else: paths,
                                 recordStamp: not opts.check,

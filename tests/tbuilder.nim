@@ -2,7 +2,7 @@ import std/[unittest, os, strutils, times, sequtils]
 when defined(posix): import std/posix
 import nimvcl
 import ide/[project, builder, proctree, messages, buildcheck, mainform, ideform,
-            buildcontroller, messagespanel, session]
+            buildcontroller, messagespanel, session, toolchain]
 
 let root = getTempDir() / ("nimrad-build-" & $getCurrentProcessId())
 removeDir root
@@ -452,6 +452,37 @@ suite "async":
     check buildState() == bsIdle
     if wasCancelled():
       check not doneOk and doneExe == ""
+
+  when defined(posix):
+    test "a slow nim dump does not block the UI thread and a cancel is honoured":
+      reset()
+      let fakeDir = root / "slowtc" / "bin"
+      let prefix = root / "slowtc" / "prefix"
+      createDir fakeDir
+      createDir prefix / "bin"
+      let compiler = prefix / "bin" / "nim"
+      writeFile(compiler, "#!/bin/sh\necho compiled-by-fake\nexit 1\n")
+      setFilePermissions(compiler, {fpUserRead, fpUserWrite, fpUserExec})
+      writeFile(fakeDir / "nim", "#!/bin/sh\nsleep 2\necho '{\"prefixdir\": \"" & prefix &
+                "\", \"libpath\": \"" & prefix & "/lib\"}'\n")
+      setFilePermissions(fakeDir / "nim", {fpUserRead, fpUserWrite, fpUserExec})
+      let oldPath = getEnv("PATH")
+      putEnv("PATH", fakeDir & ":" & oldPath)
+      defer:
+        putEnv("PATH", oldPath)
+        resetToolchainCache()
+      resetToolchainCache()
+      let p = mkProject("slowdump", okSrc)
+      let t0 = epochTime()
+      check compileProject(p, addLine, onDone)
+      check epochTime() - t0 < 0.5           # discovery runs in the worker
+      check buildState() == bsCompiling
+      cancelCompile()
+      check pumpUntil(proc(): bool = doneCalls > 0, 20)
+      check wasCancelled()
+      check not doneOk and doneExe == ""
+      check "compiled-by-fake" notin lines.join("\n")   # cancelled before the compiler started
+      check buildState() == bsIdle
 
   when defined(posix):
     test "C1: startChild works when stdio fds 0 and 1 are closed":

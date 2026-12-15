@@ -641,7 +641,7 @@ proc suggestAvailable*(): bool =
   ## defaults exists, or (outside headless tests) the toolchain has one.
   let o = defaults
   if o.exe.len > 0: return fileExists(o.exe) or findExe(o.exe).len > 0
-  defaultSuggestAutoStart() and toolExe("nimsuggest").len > 0
+  defaultSuggestAutoStart() and toolExeCached("nimsuggest").len > 0
 
 proc lastSuggestMessage*(): string =
   ## Why the last answer delivered on the UI thread had no items ("" when

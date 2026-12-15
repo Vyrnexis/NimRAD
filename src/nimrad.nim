@@ -12,7 +12,7 @@
 
 import std/os
 import nimvcl
-import ide/[mainform, nimvclpath, ideconfig]
+import ide/[mainform, nimvclpath, ideconfig, toolchain]
 
 const usage = """NimRAD
   nimrad              start the IDE
@@ -33,6 +33,7 @@ proc main() =
   else:
     for problem in commandLineProblems(args): stderr.writeLine "nimrad: " & problem
     discard migrateLegacySettings()
+    warmToolchain()                  # `nim dump` runs in the background, not on first use
     Application.init()
     let ide = newIdeForm()
     ide.installErrorHandler()        # an unhandled error is reported, the work stays
