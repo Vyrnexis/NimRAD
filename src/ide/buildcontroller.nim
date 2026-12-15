@@ -189,7 +189,7 @@ proc run*(ide: IdeForm): bool =
     ide.lastBuildOk = true
     ide.startProgram(exe)
     return true
-  ide.startBuild(bpCompilingForRun)
+  ide.startBuild(bpCompilingForRun, saveFirst = false)  # saved before the freshness check
 
 proc checkDone(ide: IdeForm, ok: bool) =
   ide.messages.finish()
