@@ -620,7 +620,9 @@ Linux is what NimRAD is built and tested on. Windows and macOS are experimental
 
 `Ctrl+F` find, `Ctrl+H` replace, `F3` next match, `Alt+G` go to line,
 `Shift+Alt+F` (**Edit > Format Unit**) formats the active unit with `nimpretty`
-or `nph` in a single undo step. The code editor has Nim highlighting, folding,
+or `nph` in a single undo step. Formatting runs in the background; if you edit
+the unit before it finishes, the result is dropped. Format on save waits at most
+3 seconds and then saves the unformatted text. The code editor has Nim highlighting, folding,
 bracket matching, indent guides and auto indent.
 
 **Tools > Options...** opens a five-tab dialog (with **Reset Defaults**) whose
