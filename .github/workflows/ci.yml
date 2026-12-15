@@ -2,9 +2,15 @@ name: CI
 
 on:
   push:
+    branches: [main]
+    tags: ['v*']
   pull_request:
   schedule:
     - cron: "0 6 * * 1"   # weekly: catch nimvcl main breaking the IDE early
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   linux:
