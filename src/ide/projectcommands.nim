@@ -53,7 +53,7 @@ proc closeProject*(ide: IdeForm): bool =
   ## Closes the project and its editors (false: cancelled at the save prompt,
   ## or refused while a build or program is running).
   if ide.refuseWhileBusy("close the project"): return false
-  if not ide.trySaveProject(): return false
+  if not ide.trySaveProject(closing = true): return false
   ide.rememberOpenUnits()      # before the editors go
   if not ide.closeAllEditors(): return false
   resetAutoComplete()

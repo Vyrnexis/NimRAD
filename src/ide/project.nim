@@ -83,6 +83,7 @@ const
 
 type
   ProjectError* = object of CatchableError
+  ProjectConflict* = object of ProjectError
 
   ProjectUnit* = object
     name*: string        ## module name, `unit1`
@@ -106,6 +107,8 @@ type
 
   Project* = ref object
     filePath*: string    ## absolute path of the .nimproj
+    savedBytes: string   ## exact last read/write, including unknown fields and formatting
+    savedModel: string   ## normalized model at that point, for close without saving
     name*: string
     mainFile*: string
     units*: seq[ProjectUnit]
@@ -270,13 +273,28 @@ proc toJson*(p: Project): JsonNode =
   if p.importAll: result["importAll"] = %true
   result.addExtra p.extra
 
-proc save*(p: Project) =
-  ## Writes the `.nimproj`; a file that already has this content is left alone.
+proc projectModified*(p: Project): bool =
+  p.toJson.pretty & "\n" != p.savedModel
+
+proc diskProject(p: Project): tuple[exists: bool, text: string] =
+  if fileExists(p.filePath): (true, readFile(p.filePath))
+  else: (false, "")
+
+proc projectChangedOnDisk*(p: Project): bool =
+  p.diskProject != (p.savedBytes.len > 0, p.savedBytes)
+
+proc save*(p: Project, confirmOverwrite: proc(): bool = nil) =
+  ## Direct callers cannot silently replace metadata from another editor.
   let text = p.toJson.pretty & "\n"
-  try:
-    if readFile(p.filePath) == text: return
-  except IOError: discard
-  writeFileAtomic(p.filePath, text)
+  let disk = p.diskProject
+  if disk.text != text:
+    if disk != (p.savedBytes.len > 0, p.savedBytes):
+      if confirmOverwrite == nil or not confirmOverwrite() or p.diskProject != disk:
+        raise newException(ProjectConflict, p.filePath.extractFilename &
+          " changed on disk. Reopen the project to load the changes.")
+    writeFileAtomic(p.filePath, text)
+  p.savedBytes = text
+  p.savedModel = text
 
 proc loadProject*(path: string): Project =
   ## Raises `ProjectError` when the file is missing or not a project. The
@@ -284,8 +302,10 @@ proc loadProject*(path: string): Project =
   ## with the ones the compiler prints.
   let abs = canonicalPath(path)
   var j: JsonNode
+  var raw: string
   try:
-    j = parseJson(readFile(abs))
+    raw = readFile(abs)
+    j = parseJson(raw)
   except CatchableError as e:
     raise newException(ProjectError, "cannot read project " & abs & ": " & e.msg)
   if j.kind != JObject:
@@ -330,6 +350,8 @@ proc loadProject*(path: string): Project =
       let f = ProjectFont(file: toPosixPath(e.str("file", "")), family: e.str("family", ""),
                           style: e.str("style", "regular"), extra: e.unknownKeys(FontKeys))
       if f.file.len > 0 and f.family.len > 0: result.fonts.add f
+  result.savedBytes = raw
+  result.savedModel = result.toJson.pretty & "\n"
 
 # ------------------------------------------------------------------- editing
 
@@ -761,6 +783,9 @@ proc renameProject*(p: Project, newName: string) =
     raise newException(ProjectError, newProj & " already exists")
   if renameMain and fileExists(newMain) and not isAlias(caseOnly, p.mainPath, newMain):
     raise newException(ProjectError, newMain & " already exists")
+  if p.projectChangedOnDisk:
+    raise newException(ProjectConflict, "Project changed on disk. Reopen it before renaming.")
+  let oldBytes = p.savedBytes
   let (oldProj, oldName, oldMainFile) = (p.filePath, p.name, p.mainFile)
   var undo: Undo
   try:
@@ -773,15 +798,15 @@ proc renameProject*(p: Project, newName: string) =
       undo.renameAlias(oldProj, newProj)
     p.name = newName
     p.filePath = newProj
+    if not projAlias: p.savedBytes = ""
     p.save()                                  # the new file exists before the old one goes
   except CatchableError:
     p.name = oldName
     p.filePath = oldProj
+    p.savedBytes = oldBytes
     p.mainFile = oldMainFile
     rollback undo
-    if not projAlias:
-      try: removeFile newProj
-      except OSError: discard
+    # Atomic save leaves no partial file. A new target may belong to another writer.
     raise
   if fileExists(oldProj) and not (fileExists(newProj) and sameFile(oldProj, newProj)):
     try: removeFile oldProj
@@ -906,7 +931,9 @@ proc newApplicationProject*(dir, name: string, nimvclPath = ""): Project =
     undo.writeTracked(d / result.mainFile,
                       expand(tmplMain, {"name": name, "unit": u.name, "form": u.formType}))
     undo.writeTracked(d / "nim.cfg", expand(tmplCfg, {"nimvclPath": cfgPath, "sdlLink": sdlCfgBlock()}))
-    undo.writeTracked(result.filePath, result.toJson.pretty & "\n")
+    result.savedBytes = result.toJson.pretty & "\n"
+    result.savedModel = result.savedBytes
+    undo.writeTracked(result.filePath, result.savedBytes)
   except CatchableError:
     rollback undo
     raise

@@ -268,6 +268,7 @@ suite "renaming is all or nothing":
     p.save()
     let mainBefore = readFile(p.mainPath)
     let before = p.units
+    let metadata = readFile(p.filePath)
     # the `.nimproj` turned into a (non-empty) folder: it can't be written, also as root
     removeFile p.filePath
     createDir p.filePath
@@ -279,7 +280,9 @@ suite "renaming is all or nothing":
     check fileExists(app / "foo.nim") and not fileExists(app / "bar.nim")
     check readFile(p.mainPath) == mainBefore
     check p.units == before and p.findUnit("foo") >= 0 and p.findUnit("bar") < 0
-    # and when it can, the rename saves the project file itself
+    # External deletion must not implicitly recreate metadata. Restore it before retry.
+    expect ProjectConflict: p.renameUnit("foo", "bar")
+    writeFile(p.filePath, metadata)
     p.renameUnit("foo", "bar")
     check loadProject(p.filePath).findUnit("bar") >= 0
 

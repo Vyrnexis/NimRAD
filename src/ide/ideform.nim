@@ -257,12 +257,27 @@ proc fail*(ide: IdeForm, text: string) =
   ide.say text
   ide.showError text
 
-proc trySaveProject*(ide: IdeForm): bool =
+proc trySaveProject*(ide: IdeForm, closing = false): bool =
   ## Saves the project file; a failure is reported and gives false.
   if ide.project == nil: return true
   try:
-    ide.project.save()
+    let p = ide.project
+    let name = p.filePath.extractFilename
+    if closing and p.projectChangedOnDisk:
+      # Reopen must be possible without forcing an overwrite of the newer file.
+      if not p.projectModified:
+        return ide.askOverwrite != nil and ide.askOverwrite(name &
+          " changed on disk. Close and keep the disk version?")
+      case ide.askSave(name & " (changed on disk)")
+      of scCancel: return false
+      of scDiscard: return true
+      of scSave: discard
+    p.save(proc(): bool =
+      ide.askOverwrite != nil and ide.askOverwrite(name &
+        " changed on disk. Cancel and reopen to load it, or overwrite with this project's settings?"))
     result = true
+  except ProjectConflict as e:
+    ide.say "Not saved: " & e.msg
   except CatchableError as e:
     ide.fail "Cannot save the project " & ide.project.name & ": " & e.msg
 

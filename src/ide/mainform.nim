@@ -247,7 +247,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
           return
         of scSave: chosen.add e
         of scDiscard: discard
-    if not (ide.saveEditors(chosen) and ide.trySaveProject()):
+    if not (ide.saveEditors(chosen) and ide.trySaveProject(closing = true)):
       canClose = false                   # a failed save counts as Cancel
       return
     ide.programReset()

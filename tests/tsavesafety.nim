@@ -1,7 +1,7 @@
 ## Save commands must agree on conflicts, even before the idle disk poll.
 import std/[os, strutils, tempfiles, assertions]
 import nimvcl
-import ide/[mainform, uniteditor, session]
+import ide/[mainform, project, uniteditor, session]
 
 let root = createTempDir("nimrad-save-", "")
 Application.init()
@@ -33,6 +33,41 @@ block saveFromOtherTab:
   doAssert prompts.len == 1 and "unit1.nim" in prompts[0]
   doAssert ed.modified and ed.code.text.startsWith("# mine")
   doAssert readFile(path) == "# theirs\n"
+  doAssert ide.closeProject()
+
+block externalProject:
+  let dir = root / "Settings"
+  doAssert ide.newApplication(dir, "Settings")
+  let path = ide.project.filePath
+  let original = readFile(path)
+  let external = original.replace("\"defines\": []", "\"defines\": [\"outside\"]")
+  doAssert external != original
+  writeFile(path, external)
+  prompts.setLen 0
+  doAssert not ide.saveAll()
+  doAssert not ide.run()
+  doAssert not ide.closeProject()
+  doAssert prompts.len == 3 and path.extractFilename in prompts[0]
+  doAssert readFile(path) == external
+  doAssertRaises(ProjectError): ide.project.save()
+  doAssertRaises(ProjectError): ide.project.renameProject("Renamed")
+  doAssert readFile(path) == external
+  ide.askOverwrite = proc(text: string): bool = true
+  doAssert ide.closeProject()
+  doAssert readFile(path) == external
+  doAssert ide.openProject(path)
+  doAssert ide.project.defines == @["outside"]
+  writeFile(path, original)
+  ide.project.defines.add "mine"
+  ide.askOverwrite = proc(text: string): bool =
+    writeFile(path, original & " ")
+    true
+  doAssert not ide.saveAll()  # the confirmation was for the earlier version
+  doAssert readFile(path) == original & " "
+  ide.askOverwrite = proc(text: string): bool = true
+  doAssert ide.saveAll()
+  doAssert loadProject(path).defines == @["outside", "mine"]
+  ide.project.save()
   doAssert ide.closeProject()
 
 removeDir(root)
