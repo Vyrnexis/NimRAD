@@ -17,6 +17,11 @@ for f in tests/t*.nim; do
     echo "ok    $name"
   else
     echo "FAIL  $name  (see $out/$name.log)"; fail=1
+    # CI keeps no artifacts: show why it failed (the failed checks and the end)
+    if [ -n "${CI:-}" ]; then
+      grep -n -B2 -A12 '\[FAILED\]\|Check failed\|Error:' "$out/$name.log" | head -80
+      echo "----- last 40 lines of $name.log -----"; tail -n 40 "$out/$name.log"
+    fi
   fi
 done
 if [ $fail = 0 ]; then rm -rf "$out"; fi
