@@ -196,6 +196,17 @@ proc isExternal*(e: UnitEditor): bool = e.externalPath.len > 0
   ## standard library...). Not a unit of the project: it is not saved, not
   ## remembered in the session and `project` is nil.
 
+proc watchedFiles*(e: UnitEditor): seq[string] =
+  ## Absolute paths of the files backing this editor (`.nim` and, for forms,
+  ## the form file; for an external editor, `externalPath`).
+  if e.isExternal:
+    if e.externalPath.len > 0: result.add e.externalPath
+    return
+  if e.project == nil: return
+  result.add e.project.nimPathOf(e.fUnit)
+  if e.fUnit.isForm and e.fUnit.nfmPath.len > 0:
+    result.add e.project.nfmPathOf(e.fUnit)
+
 func normEol(s: string): string = s.replace("\r\n", "\n")
 
 proc formTextNow(e: UnitEditor): string =

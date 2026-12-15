@@ -27,6 +27,7 @@ from ./nimsuggest import stopSuggest
 from ./terminalpanel import shutdown
 from ./gitdiff import GitDiffReply, GitBranchReply, setGitPosters, deliverGitDiff,
                       deliverGitBranch, shutdownGitDiff
+from ./filewatch import setWatchPoster, deliverWatchSignal
 import ./[ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, quickopen, ideui]
 export ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, quickopen, ideui
 
@@ -36,7 +37,14 @@ proc postGitDiffReply(r: sink GitDiffReply) {.nimcall, gcsafe.} =
 proc postGitBranchReply(r: sink GitBranchReply) {.nimcall, gcsafe.} =
   runOnUi(r, deliverGitBranch)
 
+proc postWatchSignal() {.nimcall, gcsafe, raises: [].} =
+  try:
+    runOnUi(deliverWatchSignal)
+  except Exception:
+    discard
+
 setGitPosters(postGitDiffReply, postGitBranchReply)
+setWatchPoster(postWatchSignal)
 
 proc rememberWindow*(ide: IdeForm) =
   ## Puts the window's position and size (and whether it is maximized) into the
@@ -114,6 +122,8 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   ## `diskCheckDelay` is how often the idle hook looks for open files that
   ## changed on disk (`checkDiskChanges`).
   let ide = IdeForm(outlineDelay: 0.3, diskCheckDelay: diskCheckDelay,
+                    safetyPollDelay: DefaultSafetyPollDelay,
+                    watchDebounceMs: DefaultWatchDebounceMs,
                     projectLockDir: defaultLockDir())
   ide.lsp.autoStart = defaultLspAutoStart()
   ide.initForm()
@@ -253,6 +263,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
       canClose = false                   # a failed save counts as Cancel
       return
     ide.programReset()
+    ide.stopFileWatch(shutdown = true)
     if ide.terminal != nil: ide.terminal.shutdown()
     shutdownFormatJob()                  # kills a running formatter before proctree's escalator stops
     shutdownGitDiff()                    # stop git worker before proctree's escalator
@@ -266,6 +277,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
     ide.saveLayout()
     ide.projectLock.release()
   ide.onClose = proc(sender: Form, action: var CloseAction) =
+    ide.stopFileWatch(shutdown = true)
     for name in ["ide-sync", "ide-outline", "ide-lsp", "ide-disk",
                  "ide-autocomplete", "ide-checkonsave"]:
       Application.removeIdleHook(name)
@@ -275,7 +287,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   Application.addIdleHook("ide-sync", proc() = ide.flush())
   Application.addIdleHook("ide-outline", proc() = ide.flushOutline())
   Application.addIdleHook("ide-lsp", proc() = ide.lspFlushChanges())
-  Application.addIdleHook("ide-disk", proc() = discard ide.checkDiskChanges())
+  Application.addIdleHook("ide-disk", proc() = ide.pollDiskIdle())
   Application.addIdleHook("ide-autocomplete", proc() = ide.flushAutoComplete())
   Application.addIdleHook("ide-checkonsave", proc() = discard ide.runCheckOnSave())
   ide

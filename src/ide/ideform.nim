@@ -35,6 +35,12 @@ const
   AppName* = "NimRAD"
   AppVersion* = versionOf(staticRead("../../nimrad.nimble"))
     ## From nimrad.nimble at compile time.
+  DefaultSafetyPollDelay* = 30.0
+    ## Slow safety poll interval (seconds) while OS file watching is active.
+  DefaultWatchDebounceMs* = 60
+    ## Coalesce window (ms) for bursts of filesystem watcher events.
+  DefaultWatchMaxCoalesceMs* = 250
+    ## Upper bound (ms) before flushing a continuous burst of watcher events.
 
 static: doAssert AppVersion.len > 0, "no version found in nimrad.nimble"
 
@@ -159,8 +165,20 @@ type
     outlineChanged*: float      ## when `outlineSeen` was noticed (`epochTime`)
     outlineDelay*: float        ## seconds without edits before editor scans and Code Explorer (0.3)
     pendingScans*: Table[UnitEditor, MonoTime]  ## time of the last edit, by open tab
-    diskCheckDelay*: float      ## seconds between looks at the files of the open editors (2.0; 0 = every idle)
+    diskCheckDelay*: float      ## seconds between fallback polls of open files (2.0; 0 = every idle)
+    safetyPollDelay*: float     ## slow safety poll interval (seconds) while OS file watching is active (30.0)
     lastDiskCheck*: float       ## when they were last looked at (`epochTime`)
+    fileWatchActive*: bool      ## true when dmon is actively watching the open project directory
+    watchDebounceMs*: int       ## burst coalesce delay (ms) before running `checkDiskChanges`
+    watchDebounceTimer*: Timer  ## single-shot debounce timer for watcher bursts
+    diskPollTimer*: Timer       ## periodic fallback / slow safety poll timer
+    watchPendingPaths*: seq[string]  ## normalized absolute paths awaiting debounce flush
+    watchPendingAll*: bool      ## burst overflowed or git state changed: check all open editors
+    watchPendingGit*: bool      ## `.git/` ref/HEAD changed: also refresh git branch indicator
+    watchFirstEventAt*: float   ## `epochTime` of first event in current debounce window (0 = none)
+    watchDeferred*: bool        ## watcher batch arrived while compiling or inside a modal disk check
+    checkingDiskChanges*: bool  ## re-entrancy guard around `checkDiskChanges`
+    diskCheckRuns*: int         ## total disk-check passes executed (for tests/diagnostics)
     todoDirty*: bool            ## the To-Do List is out of date (shown again at the next idle)
     pages*: PageControl
     status*: StatusBar

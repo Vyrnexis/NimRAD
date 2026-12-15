@@ -57,6 +57,7 @@ proc closeProject*(ide: IdeForm): bool =
   ide.rememberOpenUnits()      # before the editors go
   if not ide.closeAllEditors(): return false
   resetAutoComplete()
+  ide.stopFileWatch()
   ide.stopProjectLsp()
   stopSuggest()                # no nimsuggest outlives its project
   ide.clearGitState()
@@ -104,6 +105,7 @@ proc activateProject(ide: IdeForm) =
   if not ide.restoreOpenUnits() and ide.project.units.len > 0:
     discard ide.openUnit(ide.project.units[0].name)
   ide.refreshGitBranch()
+  discard ide.startFileWatch()
 
 proc openProject*(ide: IdeForm, path: string): bool =
   ## Opens a `.nimproj` (the current project is closed first). Refused while a
@@ -551,6 +553,8 @@ proc applyOptions*(ide: IdeForm, o: ProjectOptions) =
       if failed.len > 0:
         ide.fail "Cannot change the import mode; could not put back" & ": " & failed.join("; ")
     return
+  if p.outputDir != prevOutputDir:
+    discard ide.startFileWatch()
   if modeChanged:
     ide.say(if p.importAll: "All units import nimvcl (" & $changed.len & " files changed)"
             else: "Units import the prelude and their controls (" & $changed.len & " files changed)")

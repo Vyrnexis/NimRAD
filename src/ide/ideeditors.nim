@@ -4,12 +4,12 @@
 
 import nimvcl
 import nimvcl/controls/inspector
-import std/[os, strutils, algorithm, times, tables, monotimes, sequtils]
+import std/[os, strutils, algorithm, times, tables, monotimes, sequtils, math]
 import nimvcl/dsl/[props, props_std]
 import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
           projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker,
           lspcmds, osshell, formatter, formatjob, navhistory, colorswatch, occurrences, gitdiff,
-          recentfiles, breadcrumbs, fuzzy, formfile]
+          recentfiles, breadcrumbs, fuzzy, formfile, filewatch]
 from ./quickopen import QuickOpenItem, QuickOpenKind
 from ./lspclient import lspReady
 
@@ -1191,23 +1191,53 @@ proc resolveMissing*(ide: IdeForm, ed: UnitEditor): bool =
   of mcCancel:
     ide.say ed.unitName & " is missing on disk: not saved"
 
-proc checkDiskChanges*(ide: IdeForm, force = false): int =
-  ## The idle hook: looks (at most every `diskCheckDelay` seconds, never while
-  ## the program builds or runs, unless `force`) for open files that someone else
-  ## changed on disk (another editor, `git checkout`, a coding agent). An editor
-  ## without unsaved edits of the file takes it ("Reloaded X from disk": the
-  ## caret stays, the open forms that inherit from a reloaded form are rebuilt
-  ## on it, the tree, the actions, the Code Explorer, the To-Do List and the
-  ## language server follow). One with unsaved edits keeps them and says so once
-  ## per change. Gives how many editors were reloaded.
+proc isCompiling(ide: IdeForm): bool =
+  ide.buildPhase in {bpCompiling, bpCompilingForRun, bpRetrying,
+                     bpRetryingForRun, bpChecking}
+
+proc effectiveDiskCheckDelay*(ide: IdeForm): float =
+  ## Effective periodic poll interval: `0.0` always means every idle; when OS
+  ## file watching is active, backs off to `safetyPollDelay` (slow safety poll);
+  ## otherwise uses `diskCheckDelay` (fallback polling).
+  if ide.diskCheckDelay <= 0.0: return 0.0
+  if ide.fileWatchActive: max(ide.diskCheckDelay, ide.safetyPollDelay)
+  else: ide.diskCheckDelay
+
+proc editorMatchesWatchPaths(ed: UnitEditor, normPaths: seq[string]): bool =
+  for f in ed.watchedFiles:
+    let nf = normalizedPath(absolutePath(f))
+    for p in normPaths:
+      if cmpPaths(nf, p) == 0: return true
+      # Directory move/delete: event path `p` is an ancestor directory of `nf`
+      if nf.len > p.len and nf[p.len] in {'/', '\\'} and
+         cmpPaths(nf[0 ..< p.len], p) == 0:
+        return true
+  false
+
+proc checkDiskChanges*(ide: IdeForm, force = false, onlyPaths: seq[string] = @[]): int =
+  ## Checks open files for external changes (another editor, `git checkout`,
+  ## a coding agent). Driven immediately (debounced) by the OS file watcher,
+  ## by fallback polling when watching cannot start, and by a slow safety poll.
+  ## When `onlyPaths` is non-empty, only editors whose files match those paths
+  ## are inspected; the reload/conflict/R12 missing-file logic is shared.
+  ## Gives how many editors were reloaded.
+  if ide.checkingDiskChanges: return 0
   let now = epochTime()
-  let compiling = ide.buildPhase in {bpCompiling, bpCompilingForRun, bpRetrying,
-                                     bpRetryingForRun, bpChecking}
-  if not force and (compiling or now - ide.lastDiskCheck < ide.diskCheckDelay): return 0
-  ide.lastDiskCheck = now
+  let compiling = ide.isCompiling
+  let delay = ide.effectiveDiskCheckDelay
+  if not force and (compiling or now - ide.lastDiskCheck < delay): return 0
+  if onlyPaths.len == 0:
+    ide.lastDiskCheck = now
+  inc ide.diskCheckRuns
+  ide.checkingDiskChanges = true
+  defer: ide.checkingDiskChanges = false
+  var normPaths: seq[string]
+  for p in onlyPaths:
+    if p.len > 0: normPaths.add normalizedPath(absolutePath(p))
   let eds = ide.editors
   for ed in eds:
     if ide.editors.find(ed) < 0: continue            # closed meanwhile
+    if normPaths.len > 0 and not editorMatchesWatchPaths(ed, normPaths): continue
     if ed.newlyVanished.len > 0:
       # remembered so a branch switch cannot bring the files back unnoticed
       if ide.resolveMissing(ed) and ide.editors.find(ed) >= 0: discard ide.trySave(ed)
@@ -1236,6 +1266,152 @@ proc checkDiskChanges*(ide: IdeForm, force = false): int =
       ide.say "Reloaded " & ed.unitName & " from disk"
     if ed.diskConflict:
       ide.say ed.unitName & " changed on disk (unsaved edits kept)"
+
+proc syncDiskPollTimer*(ide: IdeForm) =
+  ## Keeps `ide.diskPollTimer` aligned with `effectiveDiskCheckDelay` (fallback
+  ## polling when watching is inactive, or the slow safety poll while active).
+  ## Disabled when delay <= 0 or when no project/editor is open.
+  let delay = ide.effectiveDiskCheckDelay
+  if delay <= 0.0 or (ide.project == nil and ide.editors.len == 0):
+    if ide.diskPollTimer != nil: ide.diskPollTimer.enabled = false
+    return
+  let ms = clamp(int(round(delay * 1000.0)), 50, 3_600_000)
+  if ide.diskPollTimer == nil:
+    ide.diskPollTimer = newTimer(nil, ms)
+    ide.diskPollTimer.onTimer = proc(s: Timer) =
+      ide.syncDiskPollTimer()
+      discard ide.checkDiskChanges()
+  elif ide.diskPollTimer.interval != ms:
+    ide.diskPollTimer.interval = ms
+  if not ide.diskPollTimer.enabled:
+    try: ide.diskPollTimer.enabled = true
+    except CatchableError: discard
+
+proc flushFileWatch*(ide: IdeForm) =
+  ## Runs the coalesced watcher batch through `checkDiskChanges` (and refreshes
+  ## git branch state when `.git/` changed). Deferred while compiling or while
+  ## another disk check (e.g. a modal missing-file prompt) is already running.
+  if ide.watchDebounceTimer != nil:
+    ide.watchDebounceTimer.enabled = false
+  if not ide.watchPendingAll and not ide.watchPendingGit and ide.watchPendingPaths.len == 0:
+    ide.watchDeferred = false
+    ide.watchFirstEventAt = 0.0
+    return
+  if ide.isCompiling or ide.checkingDiskChanges:
+    ide.watchDeferred = true
+    return
+  let all = ide.watchPendingAll or ide.watchPendingGit
+  let gitChanged = ide.watchPendingGit
+  let paths = move ide.watchPendingPaths
+  ide.watchPendingPaths.setLen 0
+  ide.watchPendingAll = false
+  ide.watchPendingGit = false
+  ide.watchDeferred = false
+  ide.watchFirstEventAt = 0.0
+  if all:
+    discard ide.checkDiskChanges(force = true)
+  elif paths.len > 0:
+    discard ide.checkDiskChanges(force = true, onlyPaths = paths)
+  if gitChanged:
+    ide.refreshGitBranch()
+
+proc onFileWatchBatch*(ide: IdeForm, batch: WatchBatch) =
+  ## UI-thread consumer for dmon batches: merges paths and arms/restarts the
+  ## short debounce timer (capped at `DefaultWatchMaxCoalesceMs`).
+  if ide.project == nil: return
+  let root = ide.project.dir
+  if batch.overflow: ide.watchPendingAll = true
+  if batch.gitChanged: ide.watchPendingGit = true
+  if not ide.watchPendingAll:
+    for rel in batch.paths:
+      if rel.len == 0: continue
+      if isRelevantGitPath(rel):
+        ide.watchPendingGit = true
+        continue
+      let absPath = normalizedPath(root / rel)
+      if absPath notin ide.watchPendingPaths:
+        ide.watchPendingPaths.add absPath
+        if ide.watchPendingPaths.len > 128:
+          ide.watchPendingAll = true
+          ide.watchPendingPaths.setLen 0
+          break
+  if not ide.watchPendingAll and not ide.watchPendingGit and ide.watchPendingPaths.len == 0:
+    return
+  let now = epochTime()
+  if ide.watchFirstEventAt == 0.0:
+    ide.watchFirstEventAt = now
+  let debounceMs = max(ide.watchDebounceMs, 0)
+  let elapsedMs = int((now - ide.watchFirstEventAt) * 1000.0)
+  if debounceMs == 0 or elapsedMs >= DefaultWatchMaxCoalesceMs:
+    ide.flushFileWatch()
+    return
+  let waitMs = min(debounceMs, max(DefaultWatchMaxCoalesceMs - elapsedMs, 10))
+  if ide.watchDebounceTimer == nil:
+    ide.watchDebounceTimer = newTimer(nil, waitMs)
+    ide.watchDebounceTimer.onTimer = proc(s: Timer) =
+      ide.flushFileWatch()
+  else:
+    ide.watchDebounceTimer.enabled = false
+    ide.watchDebounceTimer.interval = waitMs
+  try:
+    ide.watchDebounceTimer.enabled = true
+  except CatchableError:
+    ide.flushFileWatch()
+
+proc extraIgnoreForProject(p: Project): string =
+  if p == nil or p.outputDir.len == 0: return ""
+  let outDir = p.outputDir.strip()
+  if outDir.len == 0 or isAbsolute(outDir): return ""
+  let norm = normalizeWatchRel(outDir)
+  if norm.len == 0 or norm == "." or norm.startsWith(".."): return ""
+  norm
+
+proc stopFileWatch*(ide: IdeForm, shutdown = false) =
+  ## Stops watching the project directory and clears pending watch state.
+  ## When `shutdown` is true, also frees timers and joins dmon's thread.
+  if ide.watchDebounceTimer != nil:
+    ide.watchDebounceTimer.enabled = false
+    if shutdown:
+      ide.watchDebounceTimer.free()
+      ide.watchDebounceTimer = nil
+  if ide.diskPollTimer != nil:
+    ide.diskPollTimer.enabled = false
+    if shutdown:
+      ide.diskPollTimer.free()
+      ide.diskPollTimer = nil
+  ide.watchPendingPaths.setLen 0
+  ide.watchPendingAll = false
+  ide.watchPendingGit = false
+  ide.watchFirstEventAt = 0.0
+  ide.watchDeferred = false
+  ide.fileWatchActive = false
+  setWatchHandler(nil)
+  if shutdown:
+    shutdownFileWatch()
+  else:
+    filewatch.stopFileWatch()
+
+proc startFileWatch*(ide: IdeForm): bool {.discardable.} =
+  ## Starts recursive OS watching on the open project directory. Falls back to
+  ## periodic polling (`fileWatchActive == false`) when unavailable or failed.
+  ide.stopFileWatch(shutdown = false)
+  if ide.project == nil:
+    ide.syncDiskPollTimer()
+    return false
+  setWatchHandler(proc(batch: WatchBatch) = ide.onFileWatchBatch(batch))
+  let ok = filewatch.startFileWatch(ide.project.dir, extraIgnoreForProject(ide.project))
+  ide.fileWatchActive = ok
+  if not ok:
+    setWatchHandler(nil)
+  ide.syncDiskPollTimer()
+  ok
+
+proc pollDiskIdle*(ide: IdeForm) =
+  ## Idle hook: flushes watch events deferred during a build or modal check,
+  ## and runs the fallback / slow safety poll when due.
+  if ide.watchDeferred and not ide.isCompiling and not ide.checkingDiskChanges:
+    ide.flushFileWatch()
+  discard ide.checkDiskChanges()
 
 proc trySave*(ide: IdeForm, ed: UnitEditor): bool =
   ## `saveEditor`, but a failure (read-only file, disk full) is reported and
