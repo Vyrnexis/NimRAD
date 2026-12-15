@@ -334,31 +334,143 @@ proc renameHandler*(src, oldName, newName: string): string =
   s.applyEdits edits
   s.join
 
-proc receivers(src: string, s: Src, formType: string): seq[string] =
-  result.add "self"
-  for p in parseProcsCached(src, s):
-    if sameIdent(p.firstType, formType) and p.firstParam.len > 0 and not result.anyIt(sameIdent(it, p.firstParam)):
-      result.add p.firstParam
+const RoutineKw = ["proc", "func", "method", "iterator", "template", "macro", "converter", "do"]
 
-proc renameComponentRefs*(src, oldName, newName: string, formType = ""): string =
-  ## Renames `self.oldName` / `f.oldName`. With `formType` the receiver must be
-  ## `self` or the name of the first parameter of a proc of that form type;
-  ## without it any `x.oldName` is renamed. Strings and comments are skipped,
-  ## and only whole identifiers match. Token level: a receiver that is not a plain
-  ## name (`Form1(x).oldName`) or an alias (`let f = self; f.oldName`) is not found.
+proc formReceivers(s: Src, toks: seq[Tok], lo, hi: int, formType, unitName: string):
+    tuple[names: seq[string], bodyStart: int] =
+  ## The parameters of the routine whose header starts at token `lo` that are of
+  ## `formType` (`self: Form1`, `f: var Form1`, `a: Other, b: Form1`), and the index
+  ## of the first token after the parameter list.
+  result.bodyStart = hi + 1
+  var i = lo
+  while i <= hi and not (toks[i].kind == tkPunct and s.text(toks[i]) == "("):
+    if toks[i].kind == tkOperator and s.text(toks[i]) == "=": return   # no parameters
+    inc i
+  var depth = 0
+  var names, typ: seq[string]
+  var inType, inDefault = false
+  template flush() =
+    let offset = int(typ.len > 0 and typ[0] == "var")
+    if inType and ((typ.len == offset + 1 and sameIdent(typ[^1], formType)) or
+        (typ.len == offset + 3 and typ[offset+1] == "." and
+         sameIdent(typ[offset], unitName) and sameIdent(typ[^1], formType))):
+      result.names.add names
+    names.setLen 0
+    typ.setLen 0
+    inType = false
+    inDefault = false
+  while i <= hi:
+    let t = toks[i]
+    let tx = s.text(t)
+    inc i
+    if t.kind in {tkPunct, tkOperator}:
+      if tx in ["(", "[", "{"]: inc depth
+      elif tx in [")", "]", "}"]:
+        dec depth
+        if depth <= 0:
+          flush()
+          result.bodyStart = i
+          return
+      elif depth == 1 and tx == ":" and not inDefault: inType = true
+      elif depth == 1 and tx in [",", ";"]: flush()
+      elif depth == 1 and tx == "=": inDefault = true
+      elif depth == 1 and inType and not inDefault and tx == ".": typ.add tx
+    elif depth == 1 and not inDefault and t.kind in {tkIdent, tkKeyword, tkType}:
+      if inType: typ.add tx
+      elif t.kind == tkIdent: names.add tx
+
+proc shadowed(s: Src, toks: seq[Tok], lo, hi: int, name: string): bool =
+  ## Whether `name` is declared again in the tokens `lo .. hi`: by `let`/`var`/
+  ## `const`/`for`, as a parameter of a nested routine, `do` or `=>` lambda, or by
+  ## `as`. Scope is not tracked: any redeclaration in the routine counts.
+  var decl, hdr = false        # in a declaration list / a nested routine header
+  var depth = 0
+  var prevLine = -1
+  var prevText = ""
+  for i in lo .. min(hi, toks.high):
+    let t = toks[i]
+    if t.kind in {tkText, tkComment, tkDocComment, tkString, tkChar, tkPragma, tkNumber}: continue
+    let tx = s.text(t)
+    if (decl or hdr) and t.line != prevLine and depth <= 0 and prevText notin [",", "let", "var", "const"]:
+      decl = false
+      hdr = false
+    prevLine = t.line
+    prevText = tx
+    if t.kind == tkKeyword:
+      if tx in ["let", "var", "const", "for"]:
+        if not hdr:
+          decl = true
+          depth = 0
+        continue
+      if tx in RoutineKw:
+        hdr = true
+        decl = false
+        depth = 0
+        continue
+      if tx == "as":
+        var j = i + 1
+        while j <= hi and j < toks.len and toks[j].kind == tkText: inc j
+        if j <= hi and j < toks.len and toks[j].kind == tkIdent and sameIdent(s.text(toks[j]), name):
+          return true
+      if tx == "in": decl = false
+    if decl or hdr:
+      if tx in ["(", "[", "{"]: inc depth
+      elif tx in [")", "]", "}"]: dec depth
+      elif tx == "=" and depth <= 0:
+        decl = false
+        hdr = false
+      elif tx == ":" and depth <= 0 and decl: decl = false
+      elif t.kind == tkIdent and sameIdent(tx, name): return true
+    if tx == "=>":
+      var j = i - 1
+      while j >= lo and toks[j].line == t.line:
+        if toks[j].kind == tkIdent and sameIdent(s.text(toks[j]), name): return true
+        dec j
+
+proc renameComponentRefs*(src, oldName, newName: string, formType = "", unitName = ""): string =
+  ## Renames `self.oldName` / `f.oldName`. With `formType` the receiver is resolved
+  ## routine by routine: it must be a parameter of that routine whose type is
+  ## `formType` (`self: Form1`, `f: var Form1`). The same name used in another
+  ## routine for another type, a name outside any routine, and a name the routine
+  ## declares again (`let f = ...`, `for f in`, a nested routine's or lambda's
+  ## parameter, `as f`) are left alone. Without `formType` any `x.oldName` is
+  ## renamed. Strings and comments are skipped, and only whole identifiers match.
+  ## Token level: a receiver that is not a plain name (`Form1(x).oldName`) or an
+  ## alias (`let f = self; f.oldName`) is not found, and only top-level routines
+  ## (column 0) are looked at.
   var s = split(src)
-  let recv = if formType.len > 0: receivers(src, s, formType) else: @[]
+  let toks = tokenize(s)
   var edits: seq[Edit]
-  for t in tokenize(s):
-    if t.kind != tkIdent or not sameIdent(s.text(t), oldName) or t.start == 0: continue
-    let l = s.lines[t.line]
-    if l[t.start - 1] != '.': continue
-    var e = t.start - 1                       # end of the receiver
-    var b = e
-    while b > 0 and isIdentByte(l[b - 1]): dec b
-    if b == e or (b > 0 and l[b - 1] == '.'): continue   # chained: a.b.old is not ours
-    if formType.len > 0 and not recv.anyIt(sameIdent(it, l[b ..< e])): continue
-    edits.add (t.line, t.start, t.len, newName)
+
+  proc scan(lo, hi: int, recv: seq[string]) =
+    for i in lo .. hi:
+      let t = toks[i]
+      if t.kind != tkIdent or t.start == 0 or not sameIdent(s.text(t), oldName): continue
+      let l = s.lines[t.line]
+      if l[t.start - 1] != '.': continue
+      var e = t.start - 1                       # end of the receiver
+      var b = e
+      while b > 0 and isIdentByte(l[b - 1]): dec b
+      if b == e or (b > 0 and l[b - 1] == '.'): continue   # chained: a.b.old is not ours
+      if formType.len > 0 and not recv.anyIt(sameIdent(it, l[b ..< e])): continue
+      edits.add (t.line, t.start, t.len, newName)
+
+  if formType.len == 0:
+    scan(0, toks.high, @[])
+  else:
+    var cursor = 0
+    for p in parseProcsCached(src, s):
+      while cursor < toks.len and toks[cursor].line < p.first: inc cursor
+      var hi = cursor
+      while hi < toks.len and toks[hi].line <= p.last: inc hi
+      dec hi
+      if hi < cursor: continue
+      let hdr = formReceivers(s, toks, cursor, hi, formType, unitName)
+      var recv: seq[string]
+      for n in hdr.names:
+        if not shadowed(s, toks, hdr.bodyStart, hi, n): recv.add n
+      if recv.len > 0: scan(hdr.bodyStart, hi, recv)
+      cursor = hi + 1
   s.applyEdits edits
   s.join
 

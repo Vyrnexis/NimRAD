@@ -410,7 +410,7 @@ proc descendantsUsing*(p: Project, unitName, component: string): seq[string] =
         uses = parseFormText(readFile(p.nfmPathOf(u)), p.nfmPathOf(u)).hasInheritedObject(component)
       if not uses and fileExists(p.nimPathOf(u)):
         let src = readFile(p.nimPathOf(u))
-        uses = renameComponentRefs(src, component, component & "_", u.formType) != src
+        uses = renameComponentRefs(src, component, component & "_", u.formType, u.name) != src
     except CatchableError: discard
     if uses: result.add d
 

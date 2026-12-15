@@ -139,8 +139,49 @@ suite "renameComponentRefs":
     let src = "proc a(f: Form1, sender: Control) =\n  f.label1.left = 3\n  self.label1.top = 1\n  other.label1.left = 2\n"
     let r = renameComponentRefs(src, "label1", "title", "Form1")
     check "  f.title.left = 3" in r
-    check "  self.title.top = 1" in r
+    check "  self.label1.top = 1" in r          # `self` is not a parameter here: unresolved
     check "  other.label1.left = 2" in r
+
+  test "the same receiver name in routines of unrelated types":
+    let src = "proc a(f: Form1) =\n  f.Button1.caption = \"x\"\n\n" &
+              "proc b(f: Other) =\n  f.Button1.caption = \"y\"\n\n" &
+              "proc c(self: Form1, f: Other) =\n  self.Button1.left = 1\n  f.Button1.left = 2\n\n" &
+              "proc d(x: int, g: var Form1) =\n  g.Button1.top = 3\n\n" &
+              "f.Button1.top = 4\n"
+    let r = renameComponentRefs(src, "Button1", "OkButton", "Form1")
+    check "proc a(f: Form1) =\n  f.OkButton.caption" in r
+    check "proc b(f: Other) =\n  f.Button1.caption" in r
+    check "  self.OkButton.left = 1" in r
+    check "  f.Button1.left = 2" in r
+    check "  g.OkButton.top = 3" in r
+    check "\nf.Button1.top = 4" in r           # outside any routine
+
+  test "a multi-line parameter list and a qualified type":
+    let src = "proc a(\n  sender: Control,\n  f: unit1.Form1) =\n  f.Button1.left = 1\n"
+    check "f.OkButton.left" in renameComponentRefs(src, "Button1", "OkButton", "Form1", "unit1")
+    for typ in ["other.Form1", "varForm1"]:
+      let unrelated = src.replace("unit1.Form1", typ)
+      check renameComponentRefs(unrelated, "Button1", "OkButton", "Form1", "unit1") == unrelated
+
+  test "a receiver declared again in the routine is left alone":
+    for decl in ["let f = other()", "var f = other()", "for f in items():",
+                 "for i, f in pairs(items()):", "let (a, f) = other()",
+                 "let g = proc (f: Other) = discard", "let g = (f: Other) => f.Button1",
+                 "items.apply do (f: Other):", "try: discard\n  except CatchableError as f: discard"]:
+      let src = "proc a(f: Form1) =\n  " & decl & "\n  f.Button1.left = 1\n"
+      check renameComponentRefs(src, "Button1", "OkButton", "Form1") == src
+
+  test "a nested routine's own parameter shadows; self elsewhere still renames":
+    let src = "proc a(self: Form1, f: Form1) =\n  proc inner(f: Other) =\n    f.Button1.left = 1\n" &
+              "  inner(nil)\n  self.Button1.top = 2\n  f.Button1.top = 3\n"
+    let r = renameComponentRefs(src, "Button1", "OkButton", "Form1")
+    check "  self.OkButton.top = 2" in r
+    check "    f.Button1.left = 1" in r
+    check "  f.Button1.top = 3" in r             # `f` is ambiguous in this routine
+
+  test "names that merely contain the receiver word do not shadow":
+    let src = "proc a(self: Form1) =\n  let fx = 1\n  self.Button1.left = fx\n"
+    check "self.OkButton.left" in renameComponentRefs(src, "Button1", "OkButton", "Form1")
 
 suite "imports":
   test "renameImport":

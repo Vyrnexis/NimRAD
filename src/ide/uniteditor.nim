@@ -709,7 +709,7 @@ proc applyRename(e: UnitEditor, c: Component) =
   let nw = c.name
   if old == nw: return
   if old.len > 0:
-    e.setCodeText(renameComponentRefs(e.codeOf, old, nw, e.fUnit.formType))
+    e.setCodeText(renameComponentRefs(e.codeOf, old, nw, e.fUnit.formType, e.unitName))
   e.fNames[c] = nw
   if e.onStructureChanged != nil: e.onStructureChanged(e)
   let t = e.tileOf(c)
