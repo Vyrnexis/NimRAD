@@ -163,5 +163,28 @@ suite "Terminal history recording":
     check term.history.len == 0
     term.recording = true
 
+suite "Terminal history clearing":
+  test "clearing deletes the saved file and survives a restart":
+    let proj = dir / "projClear"
+    createDir proj
+    term.recording = true
+    term.setHistoryProject(proj)
+    term.recordHistory "gone soon"
+    check fileExists(historyFilePath(dir, proj))
+    term.clearHistory()
+    check not fileExists(historyFilePath(dir, proj))
+    check term.history.len == 0 and rows().len == 0
+    term.setHistoryProject(proj)
+    check term.history.len == 0
+    term.clearHistory()                       # nothing saved: no error
+    check not fileExists(historyFilePath(dir, proj))
+
+  test "removing the last command deletes the file too":
+    let proj = dir / "projClear"
+    term.setHistoryProject(proj)
+    term.recordHistory "only"
+    term.removeHistory(0)
+    check not fileExists(historyFilePath(dir, proj))
+
 term.shutdown()
 removeDir dir

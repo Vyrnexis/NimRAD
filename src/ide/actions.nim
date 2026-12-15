@@ -22,7 +22,7 @@ type
     aToggleBookmark0, aToggleBookmark1, aToggleBookmark2, aToggleBookmark3, aToggleBookmark4, aToggleBookmark5, aToggleBookmark6, aToggleBookmark7, aToggleBookmark8, aToggleBookmark9,
     aGotoBookmark0, aGotoBookmark1, aGotoBookmark2, aGotoBookmark3, aGotoBookmark4, aGotoBookmark5, aGotoBookmark6, aGotoBookmark7, aGotoBookmark8, aGotoBookmark9,
     aPasteClip1, aPasteClip2, aPasteClip3, aPasteClip4, aPasteClip5, aPasteClip6, aPasteClip7, aPasteClip8, aPasteClip9,
-    aCommandPalette, aEditorOptions, aKeybinds, aAbout
+    aCommandPalette, aEditorOptions, aClearTerminalHistory, aClearClipboardHistory, aKeybinds, aAbout
 
   IdeActions* = ref object
     list*: ActionList
@@ -149,6 +149,8 @@ const defs: array[ActId, ActDef] = [
   (aPasteClip9, "Paste Clipboard Row &9", "Paste row 9 of the Clipboard History (while the window is shown) without changing the clipboard", "Alt+9", -1),
   (aCommandPalette, "Command &Palette...", "Search and run any IDE command", "Shift+Ctrl+P", -1),
   (aEditorOptions, "&Options...", "Editor, syntax colors, code insight, language server, compiler and formatter options", "", icOptions),
+  (aClearTerminalHistory, "Clear &Terminal History", "Forget the Terminal commands of this project and delete their saved file", "", -1),
+  (aClearClipboardHistory, "Clear Clip&board History", "Forget every text of the Clipboard History", "", -1),
   (aKeybinds, "&Keyboard Shortcuts...", "Show all NimRAD keyboard shortcuts", "", icHelp),
   (aAbout, "&About NimRAD", "About", "", icHelp)]
 

@@ -270,6 +270,8 @@ proc connectActions*(ide: IdeForm) =
   for i in 0 ..< 9: ide.connectClipPaste i
   on aCommandPalette: discard ide.openQuickOpen(">")
   on aEditorOptions: ide.editorOptions()
+  on aClearTerminalHistory: ide.terminal.clearHistory()
+  on aClearClipboardHistory: ide.clipboard.clearAll()
   on aKeybinds: showKeybindsDialog(ide)
   on aAbout:
     messageDlg(AppName & " " & AppVersion & "\n\nA Delphi-style IDE for building windowed\n" &
@@ -376,6 +378,8 @@ proc buildMenu*(ide: IdeForm) =
   tools.addAct a[aCommandPalette]
   tools.addSeparator()
   tools.addAct a[aEditorOptions]
+  tools.addSeparator()
+  for id in [aClearTerminalHistory, aClearClipboardHistory]: tools.addAct a[id]
   let help = m.addItem("&Help")
   help.addAct a[aKeybinds]
   help.addSeparator()

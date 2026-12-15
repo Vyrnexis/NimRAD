@@ -223,6 +223,17 @@ suite "IDE wiring":
     ide.settings.clipboardMaxBytes = DefaultClipboardMaxBytes
     ide.applyPrivacy()
 
+  test "the Tools commands clear the clipboard and terminal histories":
+    ide.refreshActions()
+    check ide.acts[aClearClipboardHistory].enabled and ide.acts[aClearTerminalHistory].enabled
+    ide.clipboard.add "to-clear"
+    ide.terminal.recordHistory "echo to-clear"
+    check ide.clipboard.entries.len > 0 and ide.terminal.history.len > 0
+    ide.acts[aClearClipboardHistory].onExecute(ide.acts[aClearClipboardHistory])
+    check ide.clipboard.entries.len == 0 and ide.clipboard.list.count == 0
+    ide.acts[aClearTerminalHistory].onExecute(ide.acts[aClearTerminalHistory])
+    check ide.terminal.history.len == 0
+
   test "pasting a row inserts the text, keeps the clipboard, is one undo":
     ed.showCode()
     ide.activeControl = ed.code

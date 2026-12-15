@@ -623,7 +623,7 @@ Linux is what NimRAD is built and tested on. Windows and macOS are experimental
 or `nph` in a single undo step. The code editor has Nim highlighting, folding,
 bracket matching, indent guides and auto indent.
 
-**Tools > Options...** opens a four-tab dialog (with **Reset Defaults**) whose
+**Tools > Options...** opens a five-tab dialog (with **Reset Defaults**) whose
 settings apply immediately to every open editor and persist in `settings.json`:
 
 * **Editor:** font family and size, tab width (1–16), insert spaces for Tab,
@@ -639,6 +639,8 @@ settings apply immediately to every open editor and persist in `settings.json`:
 * **Toolchain & Lint:** configure the `nim` compiler path, `--styleCheck:hint`
   style linting, `nim check` on save (when LSP is off), formatter (`nimpretty`,
   `nph`, or `None`) and format on save.
+* **Privacy:** remember Terminal commands, remember clipboard texts, and the
+  largest clipboard text kept (see *Privacy* below).
 
 ![Code editor with the Catppuccin Mocha syntax color scheme](images/ide-code-catppuccin.png)
 
@@ -746,6 +748,28 @@ close the project. The same commands are in **Search > Toggle Bookmarks** and
 **View > Dark Theme** switches the whole IDE. It is remembered.
 
 ![The IDE in the dark theme](images/ide-dark.png)
+
+## Privacy
+
+Two histories can hold sensitive text, so recording is a setting of its own,
+separate from whether the list is shown (**Tools > Options > Privacy**; both on
+by default, saved in `settings.json` as `recordTerminalHistory`,
+`recordClipboardHistory` and `clipboardMaxBytes`, and still off after a restart):
+
+* **Terminal commands** are saved per project in `~/.config/nimrad/history/`,
+  outside the project folder, even while the History list is hidden. With
+  recording off nothing new is remembered or written, shown or not. A command
+  typed with a **leading space** is private: it runs but is never recorded (the
+  bash `HISTCONTROL=ignorespace` convention).
+* **Clipboard texts** are kept in memory only, even while the Clipboard History
+  is hidden. With recording off nothing new is remembered. A text larger than the
+  byte limit (64 KiB by default, 1 KiB to 16 MiB in KiB steps in the dialog) is
+  never recorded.
+* **Clear:** **Tools > Clear Terminal History** forgets the commands of the open
+  project and deletes their saved file; **Tools > Clear Clipboard History**
+  empties the clipboard list. The right-click menus of the two lists (**Clear
+  History**, **Clear All**) do the same. Turning recording off does not erase
+  what was already recorded: clear it as well.
 
 ## Keyboard shortcuts
 

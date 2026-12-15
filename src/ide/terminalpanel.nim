@@ -348,9 +348,13 @@ proc refreshHistoryList(p: TerminalPanel) =
   p.historyList.itemIndex = -1
 
 proc saveHistory*(p: TerminalPanel) =
-  ## Writes the history of the current project. Errors are ignored.
+  ## Writes the history of the current project; an empty history deletes the
+  ## file instead of leaving an empty one. Errors are ignored.
   if p.historyDir.len == 0: return
   try:
+    if p.history.len == 0:
+      removeFile historyFilePath(p.historyDir, p.historyKey)
+      return
     var body = ""
     for c in p.history:
       if '\n' notin c and '\r' notin c: body.add c & "\n"   # a break would split the entry
@@ -404,7 +408,7 @@ proc removeHistory*(p: TerminalPanel, idx: int) =
   p.saveHistory()
 
 proc clearHistory*(p: TerminalPanel) =
-  ## Forgets every command.
+  ## Forgets every command of the current project and deletes its saved file.
   p.history.setLen 0
   p.histPos = 0
   p.draft = ""
