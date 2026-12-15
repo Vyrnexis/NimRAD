@@ -70,4 +70,27 @@ block externalProject:
   ide.project.save()
   doAssert ide.closeProject()
 
+block generatedImports:
+  let dir = root / "Imports"
+  doAssert ide.newApplication(dir, "Imports")
+  let ed = ide.openUnit("unit1")
+  doAssert ide.dropComponent("Button")
+  doAssert ed.designModified and not ed.code.modified
+  let path = dir / "unit1.nim"
+  let form = readFile(dir / "unit1.nif")
+  let external = readFile(path) & "\n# outside\n"
+  writeFile(path, external)
+  ide.askOverwrite = proc(text: string): bool =
+    prompts.add text
+    false
+  prompts.setLen 0
+  doAssert not ide.trySave(ed)
+  doAssert prompts.len == 1 and "unit1.nim" in prompts[0]
+  doAssert readFile(path) == external and readFile(dir / "unit1.nif") == form
+  doAssert ed.designModified and not ed.code.modified
+  doAssert ide.checkDiskChanges(force = true) == 1
+  doAssert ide.trySave(ed)
+  doAssert "# outside" in readFile(path) and "controls/button" in readFile(path)
+  doAssert ide.closeProject()
+
 removeDir(root)

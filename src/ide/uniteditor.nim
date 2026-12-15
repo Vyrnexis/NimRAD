@@ -1258,7 +1258,8 @@ proc changedOnDisk*(e: UnitEditor): seq[string] =
     let f = e.project.nfmPathOf(e.fUnit)
     let st = fileStamp(f)
     if st.len > 0 and st != e.fNfmStamp: result.add f.extractFilename
-  if e.fCode.modified or not fileExists(e.project.nimPathOf(e.fUnit)):
+  # Even clean code can be rewritten when the designer syncs managed imports.
+  if e.fCode.modified or e.designModified or not fileExists(e.project.nimPathOf(e.fUnit)):
     let f = e.project.nimPathOf(e.fUnit)
     let st = fileStamp(f)
     if st.len > 0 and st != e.fNimStamp: result.add f.extractFilename
