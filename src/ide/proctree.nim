@@ -206,6 +206,15 @@ when defined(posix):
     while waitid(cPPID, Id(c.pid), info, cWEXITED or cWNOWAIT) < 0:
       if errno != EINTR: return
 
+  proc hasExited*(c: Child): bool =
+    ## Whether the child has ended (not reaped), without waiting. A descendant
+    ## that still holds the output pipe does not matter here.
+    if c.pid <= 0: return true
+    var info: SigInfo
+    while waitid(cPPID, Id(c.pid), info, cWEXITED or WNOHANG or cWNOWAIT) < 0:
+      if errno != EINTR: return true
+    info.si_pid != 0
+
   proc readable*(c: Child, ms: int): bool =
     ## Whether a read would not block within `ms` milliseconds (the end counts).
     if c.fd < 0: return true
@@ -640,6 +649,11 @@ elif defined(windows):
     if c.pid <= 0: return
     waitProcess(c.procHandle, c.exitFlag, c.exitStatus)
 
+  proc hasExited*(c: Child): bool =
+    ## Whether the child has ended, without waiting.
+    if c.pid <= 0 or c.exitFlag or not validHandle(c.procHandle): return true
+    waitForSingleObject(c.procHandle, 0) == 0
+
   proc readable*(c: Child, ms: int): bool =
     ## Whether a read would not block within `ms` milliseconds (the end and a
     ## broken pipe count): polls `PeekNamedPipe` in short sleeps.
@@ -786,6 +800,8 @@ else:
     if c.process != nil: discard c.process.waitForExit()
 
   proc readable*(c: Child, ms: int): bool = true      # a read simply blocks
+
+  proc hasExited*(c: Child): bool = false             # the read ends with the pipe
 
   proc waitChild*(c: var Child): int =
     if c.process == nil: return -1

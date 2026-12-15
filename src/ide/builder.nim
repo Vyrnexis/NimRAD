@@ -19,7 +19,7 @@
 ## flood the event queue nor use up memory. Stopping kills the whole process
 ## tree (see `proctree`).
 
-import std/[os, strutils, atomics, locks]
+import std/[os, strutils, atomics, locks, monotimes, times]
 import nimvcl
 import ./[project, proctree, buildcheck, toolchain]
 when defined(macosx): import ./sdllink
@@ -144,6 +144,10 @@ proc requestStop(ctl: ptr JobCtl): bool =
       killTree(ctl.pid, ctl.job)
       result = true
 
+const
+  DrainQuietMs = 50      ## after the child ended: this long without output ends the read
+  DrainMaxMs = 1000      ## ... and this long at most, however much a descendant writes
+
 const MaxLineLen* = 65536      ## cap on a single line without '\n' before hard-wrapping
 
 proc streamProcess(exe: string, args: seq[string], workDir: string,
@@ -163,11 +167,25 @@ proc streamProcess(exe: string, args: seq[string], workDir: string,
     var buf = newString(16384)
     var acc = ""
     var scanStart = 0
+    var exited = false
+    var drainEnd = getMonoTime()
     while true:
-      if acc.len > 0 and acc[^1] != '\r' and not child.readable(200):
-        emit @[acc]                      # a partial line (a prompt) must not wait for its newline
-        acc.setLen 0
-        scanStart = 0
+      if not child.readable(if exited: DrainQuietMs else: 100):
+        if acc.len > 0 and acc[^1] != '\r':
+          emit @[acc]                    # a partial line (a prompt) must not wait for its newline
+          acc.setLen 0
+          scanStart = 0
+        if exited: break                 # the child is gone and the pipe went quiet
+        if child.hasExited:
+          # A descendant may keep the pipe open for good: read what is left for
+          # a short while instead of waiting for the end of the pipe.
+          exited = true
+          drainEnd = getMonoTime() + initDuration(milliseconds = DrainMaxMs)
+        continue
+      if not exited and child.hasExited:  # a descendant that never pauses must not hide the exit
+        exited = true
+        drainEnd = getMonoTime() + initDuration(milliseconds = DrainMaxMs)
+      if exited and getMonoTime() > drainEnd: break
       let n = child.readSome(buf)
       if n <= 0: break
       let oldLen = acc.len

@@ -158,4 +158,49 @@ suite "Terminal panel":
     check not term.isRunning
     term.shutdown()          # idempotent
     Application.processMessages(0)
+when not defined(windows):
+  suite "Terminal panel with a descendant holding the output":
+    const orphanCmd = "echo parent_done; printf tail_no_newline; sleep 4 &"
+    let host2 = newForm(nil, 700, 400)
+    host2.show()
+    let term = newTerminalPanel(host2)           # the first panel was shut down above
+    term.historyDir = getTempDir() / ("nimrad_tp_hist2_" & $getCurrentProcessId())
+    term.workDir = proc(): string = getTempDir()
+    host2.syncMetrics()
+    proc logText(): string = term.output.lines.text
+
+    test "the command ends promptly and keeps the last partial line":
+      let t0 = epochTime()
+      check term.runCommand(orphanCmd)
+      check pumpUntil(proc(): bool = not term.isRunning, 3.5)
+      check epochTime() - t0 < 3.0
+      let t = logText()
+      check "parent_done" in t
+      check "tail_no_newline" in t
+      check "[done (0)]" in t
+
+    test "the panel accepts another command afterwards":
+      check term.runCommand("echo next_command")
+      check pumpUntil(proc(): bool = not term.isRunning)
+      check "next_command" in logText()
+
+    test "a long-running command still streams":
+      check term.runCommand("echo first_chunk; sleep 1; echo second_chunk")
+      check pumpUntil(proc(): bool = "first_chunk" in logText(), 0.9)
+      check term.isRunning
+      check pumpUntil(proc(): bool = not term.isRunning)
+      check "second_chunk" in logText()
+
+    test "stop and shutdown do not hang":
+      check term.runCommand("sleep 4 & sleep 30")
+      let t0 = epochTime()
+      term.stop()
+      check not term.isRunning
+      check term.runCommand("echo after_stop2")
+      check pumpUntil(proc(): bool = not term.isRunning)
+      check term.runCommand(orphanCmd)
+      term.shutdown()
+      check not term.isRunning
+      check epochTime() - t0 < 10.0
+
 removeDir term.historyDir

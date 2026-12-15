@@ -69,6 +69,13 @@ echo "ready"
 stdout.flushFile
 sleep(60000)
 """
+const orphanSrc = """
+import std/[os, osproc]
+# exits at once, leaving a helper that keeps our stdout open for a while
+discard startProcess("/bin/sleep", args = ["4"], options = {poParentStreams})
+echo "parent done"
+stdout.flushFile
+"""
 const stubbornSrc = """
 import std/[os, posix]
 signal(SIGTERM, SIG_IGN)
@@ -348,6 +355,44 @@ suite "async":
     check not wasCancelled()
 
   when defined(posix):
+    test "a descendant that keeps stdout open does not hold runCapture":
+      let t0 = epochTime()
+      let r = runCapture("sh", @["-c", "echo hi; printf tail; sleep 4 &"])
+      check epochTime() - t0 < 2.5
+      check r.exitCode == 0
+      check r.lines == @["hi", "tail"]            # the last partial line is kept
+
+    test "a long-running program still streams until it ends":
+      let t0 = epochTime()
+      var firstAt = -1.0
+      let r = runCapture("sh", @["-c", "echo one; sleep 1.2; echo two; sleep 0.5; echo three"], "",
+        proc(l: string) =
+          if firstAt < 0: firstAt = epochTime() - t0)
+      check r.exitCode == 0
+      check r.lines == @["one", "two", "three"]
+      check firstAt in 0.0 .. 0.9
+      check epochTime() - t0 >= 1.6
+
+    test "a descendant holding the pipe does not keep Run busy or block shutdown":
+      reset()
+      let p = mkProject("orphan", orphanSrc)
+      check p.compileProjectSync().ok
+      let t0 = epochTime()
+      check runProject(p, addLine, onExit)
+      check pumpUntil(proc(): bool = exitCalls > 0, 20)
+      check epochTime() - t0 < 3.0
+      check "parent done" in lines
+      check buildState() == bsIdle
+      reset()
+      check runProject(p, addLine, onExit)              # the IDE accepts another command
+      check pumpUntil(proc(): bool = exitCalls > 0, 20)
+      reset()
+      check runProject(p, addLine, onExit)
+      let t1 = epochTime()
+      shutdownBuilder()
+      check epochTime() - t1 < 2.5
+      check buildState() == bsIdle
+
     test "a partial line is delivered without waiting for its newline":
       let t0 = epochTime()
       var promptAt = -1.0

@@ -26,7 +26,7 @@
 ## (or a new run) older messages are dropped. All procs must be called from the
 ## UI thread. Call `shutdown` on IDE exit (before `shutdownBuilder`).
 
-import std/[os, strutils, atomics, locks, tables]
+import std/[os, strutils, atomics, locks, tables, monotimes, times]
 import std/sha1   # std/sha1 is deprecated for the checksums package, kept to avoid a dependency (as in buildcheck)
 import nimvcl
 import ./[proctree, fileio]
@@ -145,6 +145,10 @@ proc deliverDone(m: DoneMsg) =
 
 # --------------------------------------------------------------- reader
 
+const
+  DrainQuietMs = 50      ## after the command ended: this long without output ends the read
+  DrainMaxMs = 1000      ## ... and this long at most, however much a descendant writes
+
 proc reader(job: TermJob) {.thread.} =
   var child = job.child
   let ctl = job.ctl
@@ -163,14 +167,25 @@ proc reader(job: TermJob) {.thread.} =
     ctl.publish child
     var buf = newString(8192)
     var acc = ""
+    var exited = false
+    var drainEnd = getMonoTime()
     while true:
       if ctl.stop.load: break
-      if not child.readable(150):
+      if not child.readable(if exited: DrainQuietMs else: 150):
         if acc.len > 0 and acc[^1] != '\r':
           emit @[acc]                     # a prompt without newline must not wait
           acc.setLen 0
+        if exited: break                  # the command is gone and the pipe went quiet
+        if child.hasExited:
+          # a descendant may keep the pipe open for good: read what is left for
+          # a short while instead of waiting for the end of the pipe
+          exited = true
+          drainEnd = getMonoTime() + initDuration(milliseconds = DrainMaxMs)
         continue
-      if ctl.stop.load: break
+      if not exited and child.hasExited:  # a descendant that never pauses must not hide the exit
+        exited = true
+        drainEnd = getMonoTime() + initDuration(milliseconds = DrainMaxMs)
+      if ctl.stop.load or (exited and getMonoTime() > drainEnd): break
       let n = child.readSome(buf)
       if n <= 0: break
       let oldLen = acc.len
