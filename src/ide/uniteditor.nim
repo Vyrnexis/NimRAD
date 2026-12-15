@@ -942,6 +942,10 @@ proc revertComponent*(e: UnitEditor, c: Component): int =
   if (c.designLeft != oc.designLeft or c.designTop != oc.designTop) and c != Component(e.fForm):
     c.designLeft = oc.designLeft
     c.designTop = oc.designTop
+    # the tile and the model move together: the designer copies the tile's place
+    # back into the component when it refreshes
+    let t = e.tileOf(c)
+    if t != nil: t.setBounds(float32(oc.designLeft), float32(oc.designTop), t.width, t.height)
     inc result
   if result > 0: e.refreshAfterRevert(c)
 

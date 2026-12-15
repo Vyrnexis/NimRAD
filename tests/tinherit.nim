@@ -473,6 +473,42 @@ suite "Revert to Inherited in the IDE":
     discard ancEd
     ide.showWindow()
 
+suite "Revert to Inherited of a nonvisual tile":
+  test "a moved Timer goes back to the ancestor's place, in memory and after reopening":
+    let p = newApplicationProject(root / "revtimer", "revtimer")
+    let anc = newUnitEditor(p, "unit1", host)
+    anc.beginCreate "Timer"
+    host.click(pointF(anc.designedForm.formOrigin.x + 60, anc.designedForm.formOrigin.y + 60))
+    check anc.designer.nonVisuals.len == 1
+    let at = (anc.designer.nonVisuals[0].left, anc.designer.nonVisuals[0].top)
+    anc.save()
+    let u = p.newInheritedFormUnit("unit1")
+    p.save()
+    var des = newUnitEditor(p, u.name, host)
+    var tile = des.designer.nonVisuals[0]
+    check (tile.left, tile.top) == at
+    check tile.component.inherited
+    # the inherited tile is fixed in the designer: the override is made in the model
+    tile.setBounds(200, 120, tile.width, tile.height)
+    des.designer.refresh()                           # the model takes the tile's place
+    check (tile.component.designLeft, tile.component.designTop) == (200, 120)
+    check des.canRevertComponent(tile.component)
+    check des.revertComponent(tile.component) > 0
+    check (tile.left, tile.top) == at
+    check (tile.component.designLeft, tile.component.designTop) == (int(at[0]), int(at[1]))
+    check not des.canRevertComponent(tile.component)
+    des.designer.refresh()                           # nothing copies the old place back
+    check not des.canRevertComponent(tile.component)
+    des.save()
+    check "designLeft" notin readFile(p.nfmPathOf(u)) and "designTop" notin readFile(p.nfmPathOf(u))
+    des.dispose()
+    des = newUnitEditor(p, u.name, host)
+    tile = des.designer.nonVisuals[0]
+    check (tile.left, tile.top) == at
+    check not des.canRevertComponent(tile.component)
+    des.dispose()
+    anc.dispose()
+
 suite "an ancestor that is saved while its descendants are open":
   let ide = newIdeForm(settingsFile = root / "settings-live.json")
   ide.showWindow(1360, 860)
