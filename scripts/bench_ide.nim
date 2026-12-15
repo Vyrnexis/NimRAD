@@ -8,7 +8,7 @@ import std/[algorithm, os, strutils, tempfiles, times, monotimes]
 import nimvcl
 import nimvcl/dsl/nfm
 import nimvcl/controls/[inspector, codeedit]
-import ide/[fuzzy, mainform, session, uniteditor]
+import ide/[fuzzy, mainform, quickopen, session, uniteditor]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -109,6 +109,55 @@ proc generateFuzzyQueries(numQueries: int): seq[string] =
   result = newSeqOfCap[string](numQueries)
   for i in 0 ..< numQueries:
     result.add baseQueries[i mod baseQueries.len]
+
+proc generateQuickOpenProject(root: string, numFiles, numUnits, ignoredFiles: int): string =
+  ## Creates a synthetic NimRAD project with `numFiles` `.nim` files in nested
+  ## folders, `numUnits` registered project units, and an ignored `node_modules`
+  ## tree with `ignoredFiles` files. Returns the `.nimproj` path.
+  removeDir root
+  createDir root
+  writeFile(root / ".gitignore", "node_modules/\nbuild/\n*.tmp.nim\n")
+  createDir(root / "build")
+  writeFile(root / "build" / "stale.nim", "proc stale*() = discard\n")
+
+  var unitBody = ""
+  for k in 0 ..< 12:
+    unitBody.add "proc helperStep" & $k & "*(a, b: int): int =\n"
+    unitBody.add "  let tmp = a + b\n"
+    unitBody.add "  result = tmp * " & $(k + 1) & "\n\n"
+
+  var unitEntries = newSeqOfCap[string](numUnits)
+  for i in 0 ..< numFiles:
+    let pkg = i div 100
+    let sub = (i div 10) mod 10
+    let dir = root / "src" / ("pkg" & $pkg) / ("sub" & $sub)
+    createDir(dir)
+    let rel = "src/pkg" & $pkg & "/sub" & $sub & "/mod_" & $i & ".nim"
+    var code = "## generated module " & $i & "\n"
+    code.add "type\n  ItemRecord" & $i & "* = object\n    id*: int\n\n"
+    code.add "proc computeValue" & $i & "*(x: int): int = x + 1\n\n"
+    if i < numUnits:
+      code.add unitBody
+      unitEntries.add """{"name": "mod_""" & $i & """", "nim": """" & rel & """", "nfm": "", "isForm": false}"""
+    writeFile(root / rel, code)
+
+  writeFile(root / "benchproj.nim", "## main entry\necho \"bench\"\n")
+  result = root / "benchproj.nimproj"
+  writeFile(result, """{
+  "formatVersion": 1,
+  "name": "benchproj",
+  "mainFile": "benchproj.nim",
+  "outputDir": "build",
+  "units": [""" & unitEntries.join(",\n    ") & """]
+}""")
+
+  let nPkgs = 50
+  let perPkg = max(1, ignoredFiles div nPkgs)
+  for pkg in 0 ..< nPkgs:
+    let ndir = root / "node_modules" / ("dep" & $pkg) / "lib"
+    createDir(ndir)
+    for f in 0 ..< perPkg:
+      writeFile(ndir / ("ignored_" & $f & ".nim"), "proc ignored" & $f & "*() = discard\n")
 
 proc padRight(s: string, width: int): string =
   if s.len >= width: return s
@@ -243,14 +292,47 @@ proc main() =
     detail: $matchCount & " matches"
   )
 
+  # 5. Quick Open cold: first results on 5,000-file project
+  let qoRoot = getTempDir() / ("nimrad-bench-qo-" & $getCurrentProcessId())
+  let projPath = generateQuickOpenProject(qoRoot, 5000, 200, 5000)
+  var rows0, rows1: seq[string]
+  var ms5 = 0.0
+  let ide = newIdeForm(settingsFile = qoRoot / "settings.json")
+  try:
+    ide.lsp.autoStart = false
+    ide.show()
+    ide.syncMetrics()
+    ide.showError = proc(text: string) = discard
+    doAssert ide.openProject(projPath)
+    resetAutoComplete()
+    ide.askQuickOpen = proc(initialQuery: string,
+                            search: proc(q: string): seq[QuickOpenItem]): tuple[ok: bool, item: QuickOpenItem] =
+      for it in search(initialQuery):
+        rows0.add formatQuickRow(it)
+      for it in search("compute"):
+        rows1.add formatQuickRow(it)
+      (false, QuickOpenItem())
+    let t5 = getMonoTime()
+    discard ide.openQuickOpen("")
+    ms5 = elapsedMsSince(t5)
+    discard ide.closeProject()
+  finally:
+    removeDir(qoRoot)
+  doAssert rows0.len == 100 and rows1.len == 100
+  results.add BenchResult(
+    name: "Quick Open cold: first results on 5,000-file project",
+    elapsedMs: ms5,
+    budgetMs: 100.0,
+    detail: $rows0.len & "+" & $rows1.len & " visible rows"
+  )
   results.add typingLatency()
 
   # Print aligned Markdown table
-  let wName = 46
+  let wName = 54
   let wTime = 11
   let wBudget = 11
   let wStatus = 8
-  let wDetail = 22
+  let wDetail = 24
 
   echo "| " & padRight("Benchmark", wName) &
        " | " & padLeft("Time (ms)", wTime) &
