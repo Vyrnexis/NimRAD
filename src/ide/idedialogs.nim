@@ -97,6 +97,10 @@ proc askTrashDefault*(unitName: string, files: seq[string]): bool =
             target & "?" & list
   messageDlg(msg, mtWarning, {mbYes, mbCancel}, mbCancel, "Move Unit to " & target) == mrYes
 
+proc askClearAllHistoryDefault*(): bool =
+  messageDlg("Forget the Terminal commands of every project and delete their saved files?",
+             mtWarning, {mbYes, mbCancel}, mbCancel, "Clear Terminal History") == mrYes
+
 proc askConvertFormsDefault*(forms: seq[string], target: string, atOpen = false): bool =
   ## `atOpen`: asked when a project that still has `.nfm` forms is opened.
   let list = if forms.len > 0: "\n\n" & forms.join("\n") else: ""

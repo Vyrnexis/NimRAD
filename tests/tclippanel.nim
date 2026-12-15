@@ -233,6 +233,14 @@ suite "IDE wiring":
     check ide.clipboard.entries.len == 0 and ide.clipboard.list.count == 0
     ide.acts[aClearTerminalHistory].onExecute(ide.acts[aClearTerminalHistory])
     check ide.terminal.history.len == 0
+    ide.terminal.recordHistory "echo all"
+    var asked = 0
+    ide.askClearAllHistory = proc(): bool = (inc asked; false)
+    ide.acts[aClearAllTerminalHistory].onExecute(ide.acts[aClearAllTerminalHistory])
+    check asked == 1 and ide.terminal.history == @["echo all"]   # cancelled: kept
+    ide.askClearAllHistory = proc(): bool = (inc asked; true)
+    ide.acts[aClearAllTerminalHistory].onExecute(ide.acts[aClearAllTerminalHistory])
+    check asked == 2 and ide.terminal.history.len == 0
 
   test "pasting a row inserts the text, keeps the clipboard, is one undo":
     ed.showCode()

@@ -789,7 +789,9 @@ by default, saved in `settings.json` as `recordTerminalHistory`,
   byte limit (64 KiB by default, 1 KiB to 16 MiB in KiB steps in the dialog) is
   never recorded.
 * **Clear:** **Tools > Clear Terminal History** forgets the commands of the open
-  project and deletes their saved file; **Tools > Clear Clipboard History**
+  project and deletes their saved file; **Tools > Clear Terminal History of All
+  Projects** (after a confirmation) does so for every project; **Tools > Clear
+  Clipboard History**
   empties the clipboard list. The right-click menus of the two lists (**Clear
   History**, **Clear All**) do the same. Turning recording off does not erase
   what was already recorded: clear it as well.

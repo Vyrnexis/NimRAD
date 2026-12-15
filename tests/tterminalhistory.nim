@@ -186,5 +186,27 @@ suite "Terminal history clearing":
     term.removeHistory(0)
     check not fileExists(historyFilePath(dir, proj))
 
+  test "clearing all projects deletes every history file and nothing else":
+    term.recording = true
+    let projA = dir / "allA"
+    let projB = dir / "allB"
+    createDir projA
+    createDir projB
+    term.setHistoryProject(projA)
+    term.recordHistory "echo a"
+    term.setHistoryProject(projB)
+    term.recordHistory "echo b"
+    term.setHistoryProject("")
+    term.recordHistory "echo none"
+    writeFile(dir / "notes.txt", "keep")             # not a history file
+    check fileExists(historyFilePath(dir, projA)) and fileExists(historyFilePath(dir, projB))
+    term.setHistoryProject(projA)
+    check term.clearAllHistory() == 3
+    check term.history.len == 0
+    check not fileExists(historyFilePath(dir, projA))
+    check not fileExists(historyFilePath(dir, projB))
+    check not fileExists(historyFilePath(dir, ""))
+    check fileExists(dir / "notes.txt")
+
 term.shutdown()
 removeDir dir

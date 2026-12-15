@@ -367,6 +367,25 @@ proc clearHistory*(p: TerminalPanel) =
   p.refreshHistoryList()
   p.saveHistory()
 
+proc isHistoryFileName(name: string): bool =
+  ## `<40 hex digits>.txt` or the no-project file: only what `saveHistory` writes.
+  if name == NoProjectFile: return true
+  name.len == 44 and name.endsWith(".txt") and
+    name[0 ..< 40].allCharsInSet({'0'..'9', 'a'..'f'})
+
+proc clearAllHistory*(p: TerminalPanel): int {.discardable.} =
+  ## Forgets the commands of the current project and deletes the saved history
+  ## of every project in `historyDir`. Gives how many files were deleted.
+  ## Other files in the folder are left alone. Errors are ignored.
+  p.clearHistory()
+  if p.historyDir.len == 0 or not dirExists(p.historyDir): return
+  for kind, path in walkDir(p.historyDir):
+    if kind == pcFile and isHistoryFileName(extractFilename(path)):
+      try:
+        removeFile path
+        inc result
+      except OSError: discard
+
 proc isPrivateCommand*(cmd: string): bool =
   ## A command typed with a leading space is private (the `HISTCONTROL=ignorespace`
   ## convention of bash): it runs but is never remembered.

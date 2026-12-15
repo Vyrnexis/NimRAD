@@ -271,6 +271,10 @@ proc connectActions*(ide: IdeForm) =
   on aCommandPalette: discard ide.openQuickOpen(">")
   on aEditorOptions: ide.editorOptions()
   on aClearTerminalHistory: ide.terminal.clearHistory()
+  on aClearAllTerminalHistory:
+    if ide.askClearAllHistory == nil or ide.askClearAllHistory():
+      let n = ide.terminal.clearAllHistory()
+      ide.say "Cleared the terminal history of " & $n & (if n == 1: " project" else: " projects")
   on aClearClipboardHistory: ide.clipboard.clearAll()
   on aKeybinds: showKeybindsDialog(ide)
   on aAbout:
@@ -379,7 +383,7 @@ proc buildMenu*(ide: IdeForm) =
   tools.addSeparator()
   tools.addAct a[aEditorOptions]
   tools.addSeparator()
-  for id in [aClearTerminalHistory, aClearClipboardHistory]: tools.addAct a[id]
+  for id in [aClearTerminalHistory, aClearAllTerminalHistory, aClearClipboardHistory]: tools.addAct a[id]
   let help = m.addItem("&Help")
   help.addAct a[aKeybinds]
   help.addSeparator()

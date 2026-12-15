@@ -235,6 +235,8 @@ type
       ## Opens the OS file manager on `path` (default: `osshell.revealInFileManager`).
     askTrash*: proc(unitName: string, files: seq[string]): bool
       ## Confirmation dialog before moving a unit's files to the Trash / Recycle Bin.
+    askClearAllHistory*: proc(): bool
+      ## Confirmation before deleting the terminal history of every project.
     askConvertForms*: proc(forms: seq[string], target: string, atOpen: bool): bool
       ## Confirmation before Project > Convert Forms to NIF (the form files, where the old ones go).
     trashPath*: proc(path: string)
