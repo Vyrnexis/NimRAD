@@ -66,6 +66,7 @@ proc closeProject*(ide: IdeForm): bool =
     ide.project.unregisterFonts()
   ide.projectLock.release()
   ide.project = nil
+  ide.checkOnSavePending = false
   if ide.terminal != nil: ide.terminal.setHistoryProject("")
   ide.messages.clear()
   ide.refreshProject()

@@ -1153,8 +1153,8 @@ proc saveEditor*(ide: IdeForm, ed: UnitEditor) =
   ide.todoDirty = true
   ide.refreshGitDiff ed
   ide.lspNotifySaved ed
-  if wasModified and ide.settings.checkOnSave and not lspReady() and not ide.busy:
-    ide.checkOnSavePending = true      # `runCheckOnSave` at the next idle
+  if wasModified and ide.settings.checkOnSave and not lspReady():
+    ide.checkOnSavePending = true      # `runCheckOnSave` once the IDE is idle
   for (k, pending) in kids: k.rebaseOnAncestor(pending)
 
 proc closeEditor*(ide: IdeForm, ed: UnitEditor, promptSave = true): bool

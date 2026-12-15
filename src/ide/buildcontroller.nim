@@ -168,8 +168,11 @@ proc runCheckOnSave*(ide: IdeForm): bool {.discardable.} =
   ## (`IdeForm.checkOnSavePending`); it runs when nothing else is building and
   ## the language server (which checks as you type) is not running.
   if not ide.checkOnSavePending: return false
+  if not ide.settings.checkOnSave or lspReady() or ide.project == nil:
+    ide.checkOnSavePending = false
+    return false
+  if ide.busy: return false
   ide.checkOnSavePending = false
-  if not ide.settings.checkOnSave or lspReady() or ide.busy or ide.project == nil: return false
   ide.startBuild(bpChecking, saveFirst = false)
 
 proc run*(ide: IdeForm): bool =
@@ -181,6 +184,7 @@ proc run*(ide: IdeForm): bool =
   let opts = ide.buildOptions
   let exe = ide.project.exePath
   if ide.project.isUpToDate(opts):
+    ide.checkOnSavePending = false
     ide.messages.clear()
     ide.clearErrorMarkers()
     ide.messages.showMessages()

@@ -1,10 +1,10 @@
 ## Tools > Options: color schemes and token overrides on open editors (and on a
 ## theme switch), Edit > Format Unit, format/check on save, the `editorOptions`
 ## hook, `styleCheck` in the build options and the dialog's live preview.
-import std/[unittest, os, strutils, tables, times]
+import std/[unittest, os, strutils, tables, times, sequtils]
 import nimvcl
 import ide/[mainform, session, project, ideconfig, uniteditor, actions, colorschemes,
-            formatter, formatjob, builder]
+            formatter, formatjob, builder, messagespanel, messages, lspclient]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -316,6 +316,73 @@ suite "options":
         check readFile(ide.project.mainPath) == "let foo = 3\n")
       ed.code.text = ""
 
+  test "check on save while a build is busy checks the latest saved version once idle":
+    let ed = ide.openMain()
+    check not lspReady()
+    ide.settings.formatOnSave = false
+    ide.settings.checkOnSave = true
+    defer:
+      ide.settings.checkOnSave = false
+      ide.checkOnSavePending = false
+    typeIn(ed, "echo \"clean\"\n")
+    check ide.trySave(ed)
+    ide.checkOnSavePending = false
+
+    # Start a build; while busy, save an edit, then save a newer edit.
+    check ide.compile()
+    check ide.busy
+    typeIn(ed, "let firstBusyErr: int = \"one\"\n")
+    check ide.trySave(ed)
+    check ide.checkOnSavePending
+    check not ide.runCheckOnSave()          # still busy: must not drop pending check
+    check ide.checkOnSavePending
+    typeIn(ed, "echo \"ok\"\nlet latestBusyErr: int = \"two\"\n")
+    check ide.trySave(ed)
+    check ide.checkOnSavePending
+
+    # Once the build ends, idle runs Syntax Check on the latest saved version.
+    var sawChecking = false
+    for _ in 0 ..< 6000:
+      if ide.buildPhase == bpChecking: sawChecking = true
+      Application.processMessages(20)
+      if ide.buildPhase == bpChecking: sawChecking = true
+      if not ide.busy and not ide.checkOnSavePending:
+        Application.processMessages(0)
+        if ide.buildPhase == bpChecking: sawChecking = true
+        if not ide.busy and not ide.checkOnSavePending: break
+    check sawChecking
+    check not ide.busy and not ide.checkOnSavePending
+    check ide.messages.errorCount >= 1
+    check ide.messages.msgs.anyIt(it.kind == MessageKind.mkError and it.line == 2)
+    check not ide.messages.msgs.anyIt(it.kind == MessageKind.mkError and it.line == 1)
+    var notes: seq[string]
+    for i in 0 ..< ide.messages.list.items.count:
+      if ide.messages.list.items[i].tag < 0: notes.add ide.messages.list.items[i].caption
+    check notes.anyIt("Syntax check found" in it)
+
+    # Fixing the error and saving while another build is busy checks the clean version once idle.
+    check ide.compile()
+    check ide.busy
+    typeIn(ed, "echo \"clean again\"\n")
+    check ide.trySave(ed)
+    check ide.checkOnSavePending
+    sawChecking = false
+    for _ in 0 ..< 6000:
+      if ide.buildPhase == bpChecking: sawChecking = true
+      Application.processMessages(20)
+      if ide.buildPhase == bpChecking: sawChecking = true
+      if not ide.busy and not ide.checkOnSavePending:
+        Application.processMessages(0)
+        if ide.buildPhase == bpChecking: sawChecking = true
+        if not ide.busy and not ide.checkOnSavePending: break
+    check sawChecking
+    check not ide.busy and not ide.checkOnSavePending
+    check ide.messages.errorCount == 0
+    notes.setLen 0
+    for i in 0 ..< ide.messages.list.items.count:
+      if ide.messages.list.items[i].tag < 0: notes.add ide.messages.list.items[i].caption
+    check notes.anyIt("Syntax check passed" in it)
+
   test "the editorOptions hook updates the settings and the open editors at once":
     let ed = ide.openMain()
     var seen: EditorOptions
@@ -456,4 +523,5 @@ suite "options":
     check ide.closeAllEditors()
     check errors.len == 0
 
+shutdownBuilder()
 removeDir root
