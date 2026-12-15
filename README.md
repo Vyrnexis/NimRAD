@@ -264,4 +264,4 @@ MIT, see [LICENSE](LICENSE).
 
 ### Third-party notices
 
-Parts of the terminal and the word completion fallback are ported from [Araq/focim](https://github.com/Araq/focim) (MIT). See [NOTICE](NOTICE).
+Parts of the terminal and the word completion fallback are ported from [Araq/focim](https://github.com/Araq/focim) (MIT), and file watching uses [septag/dmon](https://github.com/septag/dmon) (BSD-2-Clause). See [NOTICE](NOTICE).
