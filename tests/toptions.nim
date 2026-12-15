@@ -294,10 +294,12 @@ suite "options":
       check o.recordTerminalHistory and o.recordClipboardHistory
       o.recordTerminalHistory = false
       o.recordClipboardHistory = false
+      o.clipboardMaxBytes = 8 * 1024
       true
     check ide.editorOptions()
     check not ide.settings.recordTerminalHistory and not ide.settings.recordClipboardHistory
     check not ide.terminal.recording and not ide.clipboard.recording
+    check ide.clipboard.maxBytes == 8 * 1024
     check not loadSettings(settingsFile).recordTerminalHistory
     ide.askEditorOptions = proc(o: var EditorOptions): bool =
       check not o.recordTerminalHistory
@@ -349,8 +351,11 @@ suite "options":
     d.styleCheck.checked = true
     check d.recordTerminal.checked and d.recordClipboard.checked
     d.recordTerminal.checked = false
+    check d.clipLimit.value == DefaultClipboardMaxBytes div 1024
+    d.clipLimit.value = 128
     let got = d.collect()
     check not got.recordTerminalHistory and got.recordClipboardHistory
+    check got.clipboardMaxBytes == 128 * 1024
     check got.colorScheme == last.id and got.formatter == "nph" and got.styleCheck
     check got.fontSize == o.fontSize and got.tabWidth == o.tabWidth
     # Reset Defaults
@@ -359,6 +364,7 @@ suite "options":
     check back.colorScheme == "default" and back.formatter == "nimpretty" and not back.styleCheck
     check back.fontSize == DefaultFontSize and back.lspEnabled and back.nimPath == "nim"
     check back.recordTerminalHistory and back.recordClipboardHistory
+    check back.clipboardMaxBytes == DefaultClipboardMaxBytes
     check not d.preview.hasCustomSyntaxStyles
     d.form.free()
 

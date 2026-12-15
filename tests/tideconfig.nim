@@ -91,6 +91,21 @@ suite "settings":
     check loadSettings(path).recordTerminalHistory
     removeFile path
 
+  test "clipboard byte limit: default, round trip, clamping and bad values":
+    check defaultSettings().clipboardMaxBytes == 64 * 1024
+    let path = getTempDir() / ("nimrad-cl-" & $getCurrentProcessId() & ".json")
+    var s = defaultSettings()
+    s.clipboardMaxBytes = 4096
+    check saveSettings(s, path)
+    check loadSettings(path).clipboardMaxBytes == 4096
+    writeFile(path, """{"clipboardMaxBytes": 1}""")
+    check loadSettings(path).clipboardMaxBytes == MinClipboardMaxBytes
+    writeFile(path, """{"clipboardMaxBytes": 99999999999}""")
+    check loadSettings(path).clipboardMaxBytes == MaxClipboardMaxBytes
+    writeFile(path, """{"clipboardMaxBytes": "big"}""")
+    check loadSettings(path).clipboardMaxBytes == DefaultClipboardMaxBytes
+    removeFile path
+
   test "editor options: defaults, round trip, old files and bad values":
     let d = defaultSettings()
     check d.editorTabWidth == 2 and d.editorInsertSpaces and d.editorLineNumbers and d.editorFontFamily == ""

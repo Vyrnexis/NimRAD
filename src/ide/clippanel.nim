@@ -8,6 +8,7 @@
 ## Below `PreviewMinWidth` pixels the preview and the splitter are hidden (the
 ## list then fills the panel) and come back when the panel is wide enough.
 ##
+## Texts longer than `maxBytes` (64 KiB by default; a setting) are not recorded.
 ## The list lives in memory only: clipboards carry passwords, so nothing is
 ## ever written to disk. The entry logic (`addClipEntry`, `clipLabel`,
 ## `clipRowLabel`) is plain procs on strings, usable without any UI.
@@ -18,6 +19,7 @@ import nimvcl/dsl/nifform
 
 const
   MaxClipEntries* = 30
+  DefaultMaxClipBytes* = 64 * 1024   ## longer texts are not recorded
   MaxClipLabel* = 120         ## characters of a row's text
   ClipMark = "(.nif27)\n(form :nvclipboard Panel"   ## the designer's clip (`uniteditor`)
   PreviewMinWidth* = 420'f32  ## narrower than this, the preview is hidden
@@ -32,6 +34,7 @@ type
     nimHl: Highlighter
     sized: bool                      ## the list width was set from the first real width
     entries*: seq[string]            ## full texts, newest first
+    maxBytes*: int                   ## a text longer than this is not recorded
     recording*: bool                 ## new texts are remembered (the window may be hidden)
     onChanged*: proc()               ## the entries changed
     onPaste*: proc(text: string)     ## paste `text` into the editor (the IDE decides where)
@@ -149,7 +152,7 @@ proc refreshList(p: ClipPanel, keepText: string, select = -2) =
 
 proc add*(p: ClipPanel, text: string) =
   ## A new clipboard text (newest first, no duplicates); ignored while `recording` is off.
-  if not p.recording: return
+  if not p.recording or text.len > p.maxBytes: return
   let keep = p.selectedText()
   addClipEntry(p.entries, text)
   p.refreshList(keep)
@@ -177,7 +180,7 @@ proc copyRow*(p: ClipPanel, index: int) =
     Application.clipboard = p.entries[index]
 
 proc newClipPanel*(parent: Container): ClipPanel =
-  result = ClipPanel(recording: true)
+  result = ClipPanel(recording: true, maxBytes: DefaultMaxClipBytes)
   let p = result
   p.root = newPanel(parent)
   p.root.align = alClient

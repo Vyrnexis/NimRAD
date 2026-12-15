@@ -253,6 +253,7 @@ type
     formatter*: ComboBox
     # privacy
     recordTerminal*, recordClipboard*: CheckBox
+    clipLimit*: SpinEdit        ## KiB
     resetDefaults*: Button
     loading: bool               ## controls are being filled by code (no events)
 
@@ -326,6 +327,7 @@ proc load*(d: OptionsDialog, o: EditorOptions) =
   d.formatOnSave.checked = o.formatOnSave
   d.recordTerminal.checked = o.recordTerminalHistory
   d.recordClipboard.checked = o.recordClipboardHistory
+  d.clipLimit.value = max(o.clipboardMaxBytes div 1024, 1)
   d.loading = false
   d.refreshPreview()
 
@@ -360,6 +362,7 @@ proc collect*(d: OptionsDialog): EditorOptions =
   result.formatOnSave = d.formatOnSave.checked
   result.recordTerminalHistory = d.recordTerminal.checked
   result.recordClipboardHistory = d.recordClipboard.checked
+  result.clipboardMaxBytes = d.clipLimit.value * 1024
 
 proc spin(parent: Container, value, lo, hi: int, left, top: float32, width = 96'f32): SpinEdit =
   result = newSpinEdit(parent, value, left, top, width, 24)
@@ -466,8 +469,11 @@ proc newOptionsDialog*(o: EditorOptions): OptionsDialog =
                                  false, 16, 16, 560)
   d.recordClipboard = newCheckBox(pv, "Remember clipboard texts (kept in memory only)",
                                   false, 16, 48, 560)
-  let pvNote = newLabel(pv, "Recording is separate from showing the lists: with it off, nothing new is stored even while the list is hidden or shown.",
-                        16, 86, 560)
+  newLabel(pv, "Largest clipboard text kept (KiB):", 36, 86, 250)
+  d.clipLimit = spin(pv, max(o.clipboardMaxBytes div 1024, 1), MinClipboardMaxBytes div 1024,
+                     MaxClipboardMaxBytes div 1024, 300, 82, 110)
+  let pvNote = newLabel(pv, "Recording is separate from showing the lists: with it off, nothing new is stored even while the list is hidden or shown. Longer clipboard texts are never kept.",
+                        16, 124, 560)
   pvNote.muted = true
 
   # ----------------------------------------------------------- buttons

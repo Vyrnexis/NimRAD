@@ -2,7 +2,7 @@
 ## row without touching the system clipboard, and the IDE wiring.
 import std/[unittest, os, strutils]
 import nimvcl
-import ide/[clippanel, mainform, session, actions, uniteditor, terminalpanel]
+import ide/[clippanel, mainform, session, actions, uniteditor, terminalpanel, ideconfig]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -144,6 +144,18 @@ suite "clip preview":
     cp.list.itemIndex = 0
     check cp.preview.highlighter != nil
 
+  test "a text over the byte limit is not recorded":
+    let big = newClipPanel(host)
+    check big.maxBytes == DefaultMaxClipBytes and DefaultMaxClipBytes == 64 * 1024
+    big.maxBytes = 10
+    big.add "0123456789"            # exactly the limit: kept
+    big.add "0123456789X"           # one byte over: dropped
+    big.add "\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9"   # 12 bytes, 6 characters: bytes count
+    check big.entries == @["0123456789"]
+    big.maxBytes = 11
+    big.add "0123456789X"
+    check big.entries == @["0123456789X", "0123456789"]
+
   test "a narrow panel hides the preview and the splitter":
     check cp.preview.visible
     cp.root.width = 300                   # the resize event runs the layout rule
@@ -194,10 +206,22 @@ suite "IDE wiring":
     check not ide2.settings.recordTerminalHistory
     check not ide2.terminal.recording
     check not ide2.clipboard.recording
+    Application.onClipboardChange = proc(text: string) = ide.clipboard.add text   # ide2 took the hook
     ide.settings.recordTerminalHistory = true
     ide.settings.recordClipboardHistory = true
     ide.applyPrivacy()
     ide.saveSettings()
+
+  test "the settings limit reaches the panel and the Clipboard hook":
+    ide.settings.clipboardMaxBytes = 2048
+    ide.applyPrivacy()
+    check ide.clipboard.maxBytes == 2048
+    Application.clipboard = repeat('x', 2049)
+    check repeat('x', 2049) notin ide.clipboard.entries
+    Application.clipboard = repeat('y', 2048)
+    check ide.clipboard.entries[0] == repeat('y', 2048)
+    ide.settings.clipboardMaxBytes = DefaultClipboardMaxBytes
+    ide.applyPrivacy()
 
   test "pasting a row inserts the text, keeps the clipboard, is one undo":
     ed.showCode()

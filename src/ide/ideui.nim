@@ -23,6 +23,7 @@ proc applyPrivacy*(ide: IdeForm) =
   ## The recording settings reach the panels (visibility is separate).
   if ide.terminal != nil: ide.terminal.recording = ide.settings.recordTerminalHistory
   if ide.clipboard != nil: ide.clipboard.recording = ide.settings.recordClipboardHistory
+  if ide.clipboard != nil: ide.clipboard.maxBytes = ide.settings.clipboardMaxBytes
 
 proc currentEditorOptions*(ide: IdeForm): EditorOptions =
   ## The settings as the Options dialog shows them.
@@ -42,7 +43,8 @@ proc currentEditorOptions*(ide: IdeForm): EditorOptions =
                 nimPath: s.nimPath, styleCheck: s.styleCheck, checkOnSave: s.checkOnSave,
                 formatter: s.formatter, formatOnSave: s.formatOnSave,
                 recordTerminalHistory: s.recordTerminalHistory,
-                recordClipboardHistory: s.recordClipboardHistory)
+                recordClipboardHistory: s.recordClipboardHistory,
+                clipboardMaxBytes: s.clipboardMaxBytes)
 
 proc editorOptions*(ide: IdeForm): bool {.discardable.} =
   ## Tools > Options: the dialog gives the new values, which are kept in the
@@ -79,6 +81,7 @@ proc editorOptions*(ide: IdeForm): bool {.discardable.} =
   s.formatOnSave = o.formatOnSave
   s.recordTerminalHistory = o.recordTerminalHistory
   s.recordClipboardHistory = o.recordClipboardHistory
+  s.clipboardMaxBytes = clamp(o.clipboardMaxBytes, MinClipboardMaxBytes, MaxClipboardMaxBytes)
   ide.settings = s
   ide.applyPrivacy()
   ide.applyEditorFont()

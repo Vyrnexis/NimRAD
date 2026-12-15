@@ -94,6 +94,7 @@ type
     # privacy
     recordTerminalHistory*: bool = true
     recordClipboardHistory*: bool = true
+    clipboardMaxBytes*: int = DefaultClipboardMaxBytes
 
   WatchedState* = tuple[msgs, units: int, state: BuildState, prop: string,
                         hasSel, designer: bool]

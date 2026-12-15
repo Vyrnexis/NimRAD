@@ -5,7 +5,7 @@
 ## {"recentProjects": ["/home/me/app/app.nimproj"], "theme": "light",
 ##  "editorFontSize": 13, "editorFontFamily": "", "editorTabWidth": 2,
 ##  "editorInsertSpaces": true, "editorLineNumbers": true, "nimPath": "nim", "layout": "", "showHints": false, "terminalHistory": false,
-##  "recordTerminalHistory": true, "recordClipboardHistory": true,
+##  "recordTerminalHistory": true, "recordClipboardHistory": true, "clipboardMaxBytes": 65536,
 ##  "lspEnabled": true, "lspPath": "", "lspTimeoutMs": 15000,
 ##  "autoComplete": true, "autoCompleteDelayMs": 150, "autoCompleteMinChars": 2,
 ##  "editorShowIndentGuides": true, "editorShowWhitespace": false,
@@ -61,6 +61,9 @@ const
   DefaultColorScheme* = "default"
   DefaultFormatter* = "nimpretty"
   MinAutoCompleteMinChars* = 1
+  DefaultClipboardMaxBytes* = 64 * 1024   ## larger clipboard texts are not recorded
+  MinClipboardMaxBytes* = 1024
+  MaxClipboardMaxBytes* = 16 * 1024 * 1024
   MaxAutoCompleteMinChars* = 8
 
 type
@@ -78,6 +81,7 @@ type
     terminalHistory*: bool         ## the Terminal shows its history list
     recordTerminalHistory*: bool   ## commands are remembered (and saved), shown or not
     recordClipboardHistory*: bool  ## clipboard texts are remembered (in memory), shown or not
+    clipboardMaxBytes*: int        ## a longer clipboard text is not remembered (`MinClipboardMaxBytes .. MaxClipboardMaxBytes`)
     lspEnabled*: bool              ## use the language server (nimlangserver)
     lspPath*: string               ## the language server to run ("" = look for nimlangserver)
     lspTimeoutMs*: int             ## a request gives up after this long (`MinLspTimeoutMs .. MaxLspTimeoutMs`)
@@ -114,7 +118,8 @@ proc defaultSettings*(): Settings =
            editorInsertSpaces: true, editorLineNumbers: true, nimPath: "nim",
            lspEnabled: true, lspPath: "", lspTimeoutMs: DefaultLspTimeoutMs,
            terminalHistory: false, recordTerminalHistory: true,
-           recordClipboardHistory: true, autoComplete: true, autoCompleteDelayMs: DefaultAutoCompleteDelayMs,
+           recordClipboardHistory: true,
+           clipboardMaxBytes: DefaultClipboardMaxBytes, autoComplete: true, autoCompleteDelayMs: DefaultAutoCompleteDelayMs,
            autoCompleteMinChars: DefaultAutoCompleteMinChars,
            editorShowIndentGuides: true, editorShowWhitespace: false,
            editorHighlightCurrentLine: true, editorHighlightBrackets: true,
@@ -241,6 +246,9 @@ proc loadSettings*(path = settingsPath()): Settings =
     result.lspPath = j["lspPath"].getStr.strip
   if j.hasKey("lspTimeoutMs") and j["lspTimeoutMs"].kind == JInt:
     result.lspTimeoutMs = j["lspTimeoutMs"].getBiggestInt.clamp(MinLspTimeoutMs.BiggestInt, MaxLspTimeoutMs.BiggestInt).int
+  if j.hasKey("clipboardMaxBytes") and j["clipboardMaxBytes"].kind == JInt:
+    result.clipboardMaxBytes = j["clipboardMaxBytes"].getBiggestInt.clamp(
+      MinClipboardMaxBytes.BiggestInt, MaxClipboardMaxBytes.BiggestInt).int
   if j.hasKey("autoCompleteDelayMs") and j["autoCompleteDelayMs"].kind == JInt:
     result.autoCompleteDelayMs = j["autoCompleteDelayMs"].getBiggestInt.clamp(
       MinAutoCompleteDelayMs.BiggestInt, MaxAutoCompleteDelayMs.BiggestInt).int
@@ -327,6 +335,7 @@ proc saveSettings*(s: Settings, path = settingsPath()): bool =
                "layout": s.layout, "showHints": s.showHints, "terminalHistory": s.terminalHistory,
                "recordTerminalHistory": s.recordTerminalHistory,
                "recordClipboardHistory": s.recordClipboardHistory,
+               "clipboardMaxBytes": s.clipboardMaxBytes,
                "lspEnabled": s.lspEnabled, "lspPath": s.lspPath, "lspTimeoutMs": s.lspTimeoutMs,
                "autoComplete": s.autoComplete, "autoCompleteDelayMs": s.autoCompleteDelayMs,
                "autoCompleteMinChars": s.autoCompleteMinChars,
