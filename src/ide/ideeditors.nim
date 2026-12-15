@@ -12,6 +12,7 @@ import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
           recentfiles, breadcrumbs, fuzzy, formfile, filewatch]
 from ./quickopen import QuickOpenItem, QuickOpenKind
 from ./lspclient import lspReady
+from ./toolchain import toolchainWarming
 
 
 # object tree -----------------------------------------------------------
@@ -1120,7 +1121,12 @@ proc formatActiveUnit*(ide: IdeForm): bool =
   if not started:
     ide.say "Still formatting " & formatJobTag()
     return false
-  ide.say "Formatting " & name & "..."
+  # nimpretty is looked up through the toolchain discovery, which can take a
+  # few seconds on the first use: say so instead of a bare "Formatting..."
+  if kind == fkNimpretty and toolchainWarming():
+    ide.say "Finding the Nim toolchain, then formatting " & name & "..."
+  else:
+    ide.say "Formatting " & name & "..."
   true
 
 proc openDescendants(ide: IdeForm, unitName: string): seq[tuple[ed: UnitEditor, pending: string]] =
