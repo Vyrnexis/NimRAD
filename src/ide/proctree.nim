@@ -118,6 +118,10 @@ when defined(posix):
   var cPPID {.importc: "P_PID", header: "<sys/wait.h>".}: cint
   var cFDupFdCloexec {.importc: "F_DUPFD_CLOEXEC", header: "<fcntl.h>".}: cint
 
+  proc adoptChild*(pid: Pid): Child =
+    ## Track a process group spawned with its own I/O (e.g. forkpty).
+    Child(pid: int(pid), fd: -1)
+
   proc startChild*(exe: string, args: seq[string], workDir: string): Child =
     ## Raises `OSError` when the program cannot be started.
     var cmd = resolveExe(exe)
