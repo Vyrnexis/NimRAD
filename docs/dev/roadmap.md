@@ -56,26 +56,28 @@ Use `tproject`, `tlifecycle`, `tdiskreload` and `tinherit`. Give dependent comma
 
 Independent documentation and CI changes can ship alongside the reliability fixes. Use the [review measurements](review-2026-12-15.md#performance-and-size) as the baseline for optimization.
 
-- [ ] **Privacy.** Separate recording from visibility for terminal and clipboard histories. Add private commands, a clipboard byte limit and clear-history controls. Verify disabled recording across restart in `tterminalhistory`, `tclippanel` and `tideconfig`.
+- [x] **Privacy.** Separate recording from visibility for terminal and clipboard histories. Add private commands, a clipboard byte limit and clear-history controls. Verify disabled recording across restart in `tterminalhistory`, `tclippanel` and `tideconfig`.
 - [ ] **Onboarding.** The [upgrade instructions](../user-guide.md) and toolbar table were corrected in 0.10.1. Verify a clean upgrade and refresh the screenshot to show Design, Split and Code.
-- [ ] **Typing latency.** Add the review's release-mode edit workload to [the benchmarks](../../scripts/bench_ide.nim). Profile callbacks, reuse per-version symbols and lexical state, check completion triggers early and defer expensive scans. Aim for p95 below 10 ms at 15,001 lines on the review machine, down from 29.53 ms. Verify highlights, swatches and navigation after rapid edits.
-- [ ] **Build and save responsiveness.** F9 now skips the second Save All on stale builds. Verify the notification count with a live language server. Move tool discovery and formatting off the UI thread. With deliberately slow tools, verify cancellation, continued input, rejection of stale results and correct save-before-build ordering.
-- [ ] **Quick Open.** Measure cold folder traversal, symbol loading and ranking through first visible results on a large project. Optimize the measured bottleneck and record before/after timings.
-- [ ] **Repository size.** Remove the tracked `tests/tnif` and `tests/tsymbolindex` executables, retain both Nim tests and send local test builds to ignored `build/`. Verify a clean checkout stays clean after testing.
-- [ ] **Release size.** Trial stripped Linux builds with separate debug symbols. Verify startup, design, build, run and symbol resolution before adopting the smaller package.
-- [ ] **CI diagnostics.** Print failing log tails or publish failed logs in the Linux job. Deliberately fail a disposable test and confirm the assertion is visible. Verify which nimvcl checkout each matrix job compiles against.
+- [x] **Typing latency.** Add the review's release-mode edit workload to [the benchmarks](../../scripts/bench_ide.nim). Profile callbacks, reuse per-version symbols and lexical state, check completion triggers early and defer expensive scans. Aim for p95 below 10 ms at 15,001 lines on the review machine, down from 29.53 ms. Verify highlights, swatches and navigation after rapid edits.
+- [x] **Build and save responsiveness.** F9 now skips the second Save All on stale builds. Verify the notification count with a live language server. Move tool discovery and formatting off the UI thread. With deliberately slow tools, verify cancellation, continued input, rejection of stale results and correct save-before-build ordering.
+- [x] **Quick Open.** Measure cold folder traversal, symbol loading and ranking through first visible results on a large project. Optimize the measured bottleneck and record before/after timings.
+- [x] **Repository size.** Remove the tracked `tests/tnif` and `tests/tsymbolindex` executables, retain both Nim tests and send local test builds to ignored `build/`. Verify a clean checkout stays clean after testing.
+- [x] **Release size.** Trial stripped Linux builds with separate debug symbols. Verify startup, design, build, run and symbol resolution before adopting the smaller package.
+- [x] **CI diagnostics.** Print failing log tails or publish failed logs in the Linux job. Deliberately fail a disposable test and confirm the assertion is visible. Verify which nimvcl checkout each matrix job compiles against.
 - [ ] **sdl3 1.2.** nimvcl 0.8.1 declares the four SDL3_image functions it uses because nim-lang/sdl3 added `sdl3_image` without raising its version from 1.1 ([nim-lang/sdl3#21](https://github.com/nim-lang/sdl3/pull/21) proposes 1.2). Once 1.2 is released, require `>= 1.2` in nimvcl, delete `nimvcl/private/sdlimage.nim` and import `sdl3_image` again.
-- [ ] **CI efficiency.** Add a `concurrency` group with `cancel-in-progress` so a newer push cancels the older run on the same branch, and limit `push` runs to `main` and tags so a pull request branch is not built twice. Check the macOS queue no longer backs up.
-- [ ] **Ignore agent worktrees.** Add `.claude/` to `.gitignore` so a "commit all" cannot stage local agent worktrees as gitlinks.
-- [ ] **Maintenance.** Replace deprecated `std/sha1` usage without losing existing terminal history. Test a known project path and history filename and check release-build warnings.
+- [x] **CI efficiency.** Add a `concurrency` group with `cancel-in-progress` so a newer push cancels the older run on the same branch, and limit `push` runs to `main` and tags so a pull request branch is not built twice. Check the macOS queue no longer backs up.
+- [x] **Ignore agent worktrees.** Add `.claude/` to `.gitignore` so a "commit all" cannot stage local agent worktrees as gitlinks.
+- [x] **Maintenance.** Replace deprecated `std/sha1` usage without losing existing terminal history. Test a known project path and history filename and check release-build warnings.
+
+Implemented on `main` (no release yet). Still to do by hand: Onboarding, the language-server notification count, and the stripped build on a real package. The sdl3 1.2 item waits on nim-lang/sdl3#21.
 
 ### Additional checks from the review
 
 These cases need confirmation before scheduling a fix.
 
-- [ ] Save while a build is busy with check-on-save enabled and no language server. Verify the latest saved version gets checked once the IDE is idle.
-- [ ] Force an automatic import retry to fail at compiler startup. Verify the original diagnostics, count and navigation remain available.
-- [ ] Measure test-runner time, interrupt cleanup and Windows Bash selection. Preserve failed logs and isolate caches before trialling parallel runs.
+- [x] Save while a build is busy with check-on-save enabled and no language server. Verify the latest saved version gets checked once the IDE is idle.
+- [x] Force an automatic import retry to fail at compiler startup. Verify the original diagnostics, count and navigation remain available.
+- [x] Measure test-runner time, interrupt cleanup and Windows Bash selection. Preserve failed logs and isolate caches before trialling parallel runs.
 
 ### How to verify each change
 
