@@ -18,6 +18,12 @@ block splitReads:
   doAssert s.row(0)[3].style.fg == rgb(255, 95, 0)
   doAssert s.row(0)[3].style.bg == rgb(1, 2, 3)
 
+block columnWidths:
+  var s = initTermScreen(8, 2)
+  s.feed("e\u0301界.")
+  doAssert s.cx == 4
+  doAssert s.row(0).text == "e\u0301界."
+
 block movementAndErasing:
   var s = initTermScreen(10, 3)
   s.feed("working\rOK\e[K\e[2;4Hword\e[2D\e[P\e[1@!")

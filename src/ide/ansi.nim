@@ -18,6 +18,7 @@ type
     bold*, italic*, underline*, inverse*, strike*, hidden*: bool
   TermCell* = object
     ch*: Rune                   ## zero is an erased cell
+    accent: Rune
     continuation*: bool
     style*: TermStyle
   TermRow* = seq[TermCell]
@@ -35,6 +36,7 @@ type
     cols*, height*: int
     grid, primary: Grid
     history: Deque[TermRow]
+    scrolled*: int              ## cumulative even when the deque is full
     alternate*, cursorVisible*, appCursor*, bracketedPaste*: bool
     autoWrap, origin, insert: bool
     state: ParseState
@@ -110,6 +112,7 @@ proc row*(s: TermScreen, y: int): lent TermRow =
 func glyph*(cell: TermCell): string =
   if cell.continuation: ""
   elif cell.ch == Rune(0): " "
+  elif cell.accent != Rune(0): cell.ch.toUTF8 & cell.accent.toUTF8
   else: cell.ch.toUTF8
 
 func text*(row: TermRow, first = 0, past = high(int)): string =
@@ -120,6 +123,7 @@ func text*(row: TermRow, first = 0, past = high(int)): string =
 proc remember(s: var TermScreen, row: sink TermRow) =
   if s.history.len >= MaxTerminalLines: discard s.history.popFirst()
   s.history.addLast(move row)
+  inc s.scrolled
 
 proc resize*(s: var TermScreen, cols, rows: int) =
   let w = max(cols, 1)
@@ -192,7 +196,12 @@ proc put(s: var TermScreen, ch: Rune) =
   if cursor.graphics and int(ch) in 0x60..0x7e:
     const graphics = "◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·".toRunes
     r = graphics[int(ch)-0x60]
-  if r.isCombining: return
+  if r.isCombining:
+    var prev = if s.grid.pendingWrap: cursor.x else: cursor.x - 1
+    if prev in 0..<line.len:
+      if line[prev].continuation: dec prev
+      if prev >= 0: line[prev].accent = r
+    return
   let wide = s.cols > 1 and (int(r) in 0x1100..0x115f or int(r) in 0x2e80..0xa4cf or
     int(r) in 0xac00..0xd7a3 or int(r) in 0xf900..0xfaff or int(r) in 0xff01..0xff60 or
     int(r) in 0x1f300..0x1faff or int(r) in 0x20000..0x3fffd)
