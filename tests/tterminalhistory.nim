@@ -114,5 +114,27 @@ suite "Terminal history":
     term.historyPrev(); check term.cmdEdit.text == "x2"
     term.historyNext(); check term.cmdEdit.text == "x3"
 
+  test "historyFilePath preserves legacy std/sha1 filenames":
+    # Standard FIPS 180-4 SHA-1 vectors
+    check sha1Hex("") == "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+    check sha1Hex("abc") == "a9993e364706816aba3e25717850c26c9cd0d89d"
+    check sha1Hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") ==
+      "84983e441c3bd26ebaae4aa1f95129e5e54670f1"
+    check sha1Hex("/nimrad-known-project-path/demo") ==
+      "7f17b2177af00f60e37a3479687b63aa10df29ac"
+
+    check historyFilePath(dir, "") == dir / "_noproject.txt"
+    when not defined(windows):
+      # Pinned against the pre-replacement std/sha1 output across 1-block,
+      # 55/56-byte padding boundary, and multi-block paths.
+      check historyFilePath(dir, "/nimrad-known-project-path/demo") ==
+        dir / "7f17b2177af00f60e37a3479687b63aa10df29ac.txt"
+      check historyFilePath(dir, "/nimrad-known-project-path/exactly-fifty-five-bytes-pad") ==
+        dir / "2b00c6ccc5690dcc68214ccaf2cb54001a82fe6c.txt"
+      check historyFilePath(dir, "/nimrad-known-project-path/exactly-fifty-six-bytes-paddd") ==
+        dir / "8e5e2475270ae27113ebff4f8f5e428495af6b8c.txt"
+      check historyFilePath(dir, "/nimrad-known-project-path/with/a/much/longer/nested/directory/name/project") ==
+        dir / "9f91020880c7373eccb59226d2a7a4e916496e4d.txt"
+
 term.shutdown()
 removeDir dir
