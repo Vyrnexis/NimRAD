@@ -128,6 +128,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   if ws.maximized: ide.windowState = wsMaximized      # applied when the window is shown
   ide.askSave = askSaveDefault
   ide.askOverwrite = askOverwriteDefault
+  ide.askMissing = askMissingDefault
   ide.askLocked = askLockedDefault
   ide.revealPath = proc(path: string): RevealResult = revealInFileManager(path)
   ide.askTrash = askTrashDefault

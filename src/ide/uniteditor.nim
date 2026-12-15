@@ -80,6 +80,7 @@ type
     fAncChecked: float             ## when the stamp was last compared with the file (`epochTime`)
     fNimStamp, fNfmStamp: string   ## size and time of the `.nim` / form file when read or last written
     fDiskNotified: string          ## the disk stamps a conflict with unsaved edits was last reported for
+    fGoneNotified: string          ## the vanished files the idle poll last asked about
     fBusy: bool                    ## ignore designer callbacks while rebuilding
 
   DesignTitle = ref object of Panel
@@ -1322,6 +1323,37 @@ proc diskChanged*(e: UnitEditor): tuple[nim, nfm: bool] =
   if e.fUnit.isForm and e.fUnit.nfmPath.len > 0 and not isNfmFile(e.fUnit.nfmPath):
     let f = fileStamp(e.project.nfmPathOf(e.fUnit))
     result.nfm = f.len > 0 and f != e.fNfmStamp
+
+proc vanishedFiles*(e: UnitEditor): seq[string] =
+  ## The files this editor read or wrote that are gone now (deleted outside the
+  ## IDE, or removed by a branch switch). A file that was never on disk (a new
+  ## unsaved unit) has no stamp and is not listed. Nothing for an external editor.
+  if e.isExternal: return
+  let nim = e.project.nimPathOf(e.fUnit)
+  if e.fNimStamp.len > 0 and not fileExists(nim): result.add nim
+  if e.fUnit.isForm and e.fUnit.nfmPath.len > 0:
+    let f = e.project.nfmPathOf(e.fUnit)
+    if e.fNfmStamp.len > 0 and not fileExists(f): result.add f
+
+proc newlyVanished*(e: UnitEditor): seq[string] =
+  ## `vanishedFiles`, once per set of vanished files (the idle poll asks about
+  ## each loss a single time).
+  result = e.vanishedFiles
+  let key = result.join(";")
+  if key == e.fGoneNotified: return @[]
+  e.fGoneNotified = key
+
+proc recreateVanished*(e: UnitEditor) =
+  ## The user agreed to write the vanished files again: they count as new, so
+  ## the next `save` writes them (a form file from the designer).
+  let gone = e.vanishedFiles
+  for f in gone:
+    if f == e.project.nimPathOf(e.fUnit): e.fNimStamp = ""
+    else:
+      e.fNfmStamp = ""
+      if e.fDesigner != nil: e.fDesignDirty = true
+  e.fGoneNotified = ""
+  e.checkModified()
 
 proc diskConflict*(e: UnitEditor): bool =
   ## A file changed on disk that this editor cannot take because it holds unsaved

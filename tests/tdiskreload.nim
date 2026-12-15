@@ -19,6 +19,7 @@ ide.showWindow(1000, 700)
 var errors: seq[string]
 ide.showError = proc(text: string) = errors.add text
 ide.askSave = proc(unitName: string): SaveChoice = scCancel
+ide.askMissing = proc(unitName: string, files: seq[string]): MissingChoice = mcCancel
 
 proc bump(path: string) =
   ## Another program wrote `path` a while ago: a different time even on a coarse clock.
@@ -128,7 +129,8 @@ suite "idle disk-change polling":
     check not ed.diskChanged.nim
     check ide.checkDiskChanges(force = true) == 0
     check ed.code.text == text
-    writeFile(path, keep)                                 # a later save makes it again
+    check ed.vanishedFiles == @[path]                     # a save asks first (see below)
+    writeFile(path, keep)
     bump path
 
   test "a modified unit keeps its edits and is told about once per change":
@@ -261,5 +263,84 @@ suite "idle disk-change polling":
     check ed.bookmarks.lineOf(3) == 2
     check ed.bookmarks.lineOf(7) == 2
     check ed.code.hasMarker(2, MarkerKind.mkBookmark)
+
+suite "files removed outside the IDE":
+  var kidName = ""
+  var ed: UnitEditor
+  var nimP, nfmP: string
+
+  proc setup() =
+    ed = ide.openUnit("unit1")
+    let u = ide.project.units[ide.project.findUnit("unit1")]
+    nimP = ide.project.nimPathOf(u)
+    nfmP = ide.project.nfmPathOf(u)
+    check ed.modified == false
+
+  proc vanish() =
+    removeFile nimP
+    removeFile nfmP
+
+  test "a loaded unit that vanishes is told apart from a new unsaved one":
+    setup()
+    check ed.vanishedFiles.len == 0
+    vanish()
+    check ed.vanishedFiles.len == 2
+
+  test "Save All and F9 do not silently recreate the files; Cancel keeps them gone":
+    var asked = 0
+    ide.askMissing = proc(unitName: string, files: seq[string]): MissingChoice =
+      inc asked
+      mcCancel
+    check not ide.saveAll()
+    check asked >= 1
+    check not fileExists(nimP) and not fileExists(nfmP)
+    ide.askMissing = nil                                  # no hook: Cancel
+    check not ide.saveAll()
+    check not fileExists(nimP) and not fileExists(nfmP)
+
+  test "the idle poll asks once per loss":
+    var asked = 0
+    ide.askMissing = proc(unitName: string, files: seq[string]): MissingChoice =
+      inc asked
+      mcCancel
+    discard ide.checkDiskChanges(force = true)
+    discard ide.checkDiskChanges(force = true)
+    check asked == 1
+    check not fileExists(nimP)
+
+  test "Recreate writes the source and the form again":
+    ide.askMissing = proc(unitName: string, files: seq[string]): MissingChoice = mcRecreate
+    check ide.saveAll()
+    check fileExists(nimP) and fileExists(nfmP)
+    check ed.vanishedFiles.len == 0
+
+  test "Locate restores a copy and the editor takes it":
+    let keep = readFile(nimP)
+    vanish()
+    let copy = root / "elsewhere.nim"
+    writeFile(copy, keep & "\n# located\n")
+    ide.askMissing = proc(unitName: string, files: seq[string]): MissingChoice = mcLocate
+    ide.pickFile = proc(title: string, filters: seq[(string, string)]): string =
+      if title.endsWith(nimP.extractFilename): copy else: ""
+    discard ide.trySave(ed)
+    check not fileExists(nfmP)               # the form was not located: nothing invented
+    removeFile nimP
+    ide.pickFile = proc(title: string, filters: seq[(string, string)]): string =
+      if title.endsWith(nimP.extractFilename): copy
+      else: root / "elsewhere.nif"
+    writeFile(root / "elsewhere.nif", "(.nif27)\n")
+    discard ide.trySave(ed)
+    check fileExists(nimP)
+    ide.pickFile = nil
+
+  test "Close drops the tab without writing anything":
+    let n = ide.editors.len
+    vanish()
+    ide.askMissing = proc(unitName: string, files: seq[string]): MissingChoice = mcClose
+    discard ide.checkDiskChanges(force = true)
+    check ide.editors.len == n - 1
+    check not fileExists(nimP) and not fileExists(nfmP)
+    ide.askMissing = proc(unitName: string, files: seq[string]): MissingChoice = mcCancel
+
 
 removeDir root

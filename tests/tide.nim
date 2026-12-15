@@ -38,6 +38,7 @@ ide.askSave = proc(unitName: string): SaveChoice =
 var
   overwrites: seq[string]
   overwrite = true
+ide.askMissing = proc(unitName: string, files: seq[string]): MissingChoice = mcCancel
 ide.askOverwrite = proc(text: string): bool =
   overwrites.add text
   overwrite
@@ -298,6 +299,9 @@ suite "closing":
     createDir path                       # a directory in the way: the rename fails
     answer = scSave
     errors.setLen 0
+    # the file counts as gone: Recreate is what then fails to write it
+    ide.askMissing = proc(unitName: string, files: seq[string]): MissingChoice = mcRecreate
+    defer: ide.askMissing = proc(unitName: string, files: seq[string]): MissingChoice = mcCancel
     var can = true
     ide.onCloseQuery(ide, can)
     check not can
@@ -689,7 +693,10 @@ suite "main program file":
     removeFile path
     createDir path                       # a directory in the way: the save fails
     let n = errors.len
+    # the file is "gone" (a directory is in its place): recreating it is what fails
+    ide.askMissing = proc(unitName: string, files: seq[string]): MissingChoice = mcRecreate
     let (ok, mainEd) = ide.beforeMainEdit()
+    ide.askMissing = proc(unitName: string, files: seq[string]): MissingChoice = mcCancel
     check not ok and mainEd == nil
     check errors.len == n + 1 and ed.modified and "# unsaved" in ed.code.text
     removeDir path

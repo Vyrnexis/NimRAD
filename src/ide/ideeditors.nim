@@ -1099,6 +1099,40 @@ proc saveEditor*(ide: IdeForm, ed: UnitEditor) =
     ide.checkOnSavePending = true      # `runCheckOnSave` at the next idle
   for (k, pending) in kids: k.rebaseOnAncestor(pending)
 
+proc closeEditor*(ide: IdeForm, ed: UnitEditor, promptSave = true): bool
+proc trySave*(ide: IdeForm, ed: UnitEditor): bool
+
+proc resolveMissing*(ide: IdeForm, ed: UnitEditor): bool =
+  ## A unit whose files were loaded and have vanished from disk (deleted outside,
+  ## a branch switch) is never written again silently: asks Recreate, Locate or
+  ## Close (`askMissing`; no hook counts as Cancel). True only when the files may
+  ## be written now (Recreate); the editor is then ready for `save`. Locate puts
+  ## a copy at the expected path and lets the disk poll take it; Close drops the
+  ## tab and its unsaved edits.
+  let gone = ed.vanishedFiles
+  if gone.len == 0: return true
+  let choice = if ide.askMissing == nil: mcCancel else: ide.askMissing(ed.unitName, gone)
+  case choice
+  of mcRecreate:
+    ed.recreateVanished()
+    result = true
+  of mcLocate:
+    if ide.pickFile == nil: return false
+    for f in gone:
+      let src = ide.pickFile("Locate " & f.extractFilename, @[("All files", "*")])
+      if src.len == 0: return false
+      try:
+        createDir f.parentDir
+        copyFile(src, f)
+      except CatchableError as e:
+        ide.fail "Cannot restore " & f.extractFilename & ": " & e.msg
+        return false
+    ide.say "Located " & ed.unitName
+  of mcClose:
+    discard ide.closeEditor(ed, promptSave = false)
+  of mcCancel:
+    ide.say ed.unitName & " is missing on disk: not saved"
+
 proc checkDiskChanges*(ide: IdeForm, force = false): int =
   ## The idle hook: looks (at most every `diskCheckDelay` seconds, never while
   ## the program builds or runs, unless `force`) for open files that someone else
@@ -1116,6 +1150,10 @@ proc checkDiskChanges*(ide: IdeForm, force = false): int =
   let eds = ide.editors
   for ed in eds:
     if ide.editors.find(ed) < 0: continue            # closed meanwhile
+    if ed.newlyVanished.len > 0:
+      # remembered so a branch switch cannot bring the files back unnoticed
+      if ide.resolveMissing(ed) and ide.editors.find(ed) >= 0: discard ide.trySave(ed)
+      if ide.editors.find(ed) < 0: continue
     let ch = ed.diskChanged
     if not (ch.nim or ch.nfm): continue
     # unsaved form changes of a descendant are taken before the ancestor is read
@@ -1147,6 +1185,9 @@ proc trySave*(ide: IdeForm, ed: UnitEditor): bool =
   ## read is only overwritten when `askOverwrite` agrees; if not, nothing is
   ## written and the answer is false (a failed save).
   if ed.isExternal: return true         # read-only: there is nothing to save
+  if ed.vanishedFiles.len > 0:
+    # Recreate saves below; Locate, Close and Cancel write nothing
+    if not ide.resolveMissing(ed): return false
   let changed = ed.changedOnDisk
   if changed.len > 0 and (ide.askOverwrite == nil or
      not ide.askOverwrite(changed.join(" and ") & " changed on disk. Overwrite?")):

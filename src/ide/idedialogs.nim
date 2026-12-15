@@ -33,6 +33,33 @@ proc askSaveDefault*(unitName: string): SaveChoice =
              of mrNo: scDiscard
              else: scCancel
 
+proc askMissingDefault*(unitName: string, files: seq[string]): MissingChoice =
+  var names: seq[string]
+  for f in files: names.add extractFilename(f)
+  let d = newForm(nil, 480, 190)
+  d.caption = "File removed"
+  d.borderStyle = bsSingle
+  d.position = poScreenCenter
+  newLabel(d, unitName & " was removed from disk (" & names.join(", ") &
+           "). Recreate it from the editor, locate a copy, or close the tab " &
+           "(unsaved edits are lost).", 24, 24, 430)
+  let re = newButton(d, "&Recreate", 24, 130, 96, 32)
+  re.modalResult = mrYes
+  re.isDefault = true
+  let loc = newButton(d, "&Locate...", 128, 130, 96, 32)
+  loc.modalResult = mrRetry
+  let cl = newButton(d, "Close &Tab", 232, 130, 104, 32)
+  cl.modalResult = mrNo
+  let cancel = newButton(d, "Cancel", 344, 130, 96, 32)
+  cancel.modalResult = mrCancel
+  cancel.isCancel = true
+  withModal(d):
+    result = case dlgResult
+             of mrYes: mcRecreate
+             of mrRetry: mcLocate
+             of mrNo: mcClose
+             else: mcCancel
+
 proc pickItemDefault*(title: string, items: seq[string], selected: int): int =
   let d = newForm(nil, 380, 380)
   d.caption = title

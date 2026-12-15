@@ -39,6 +39,7 @@ ide.askTrash = proc(unitName: string, files: seq[string]): bool =
 ide.askSave = proc(unitName: string): SaveChoice =
   saveAsks.add unitName
   saveAnswer
+ide.askMissing = proc(unitName: string, files: seq[string]): MissingChoice = mcCancel
 ide.askOverwrite = proc(text: string): bool =
   overwriteAsks.add text
   overwriteAnswer
@@ -259,6 +260,9 @@ suite "R4 move unit to trash":
     check "# recoverable code" in ed.code.text
     check ed.textPending
     check "RecoverableForm" in ed.formText.text
+    check not ide.trySave(ed)                     # the file left for the Trash is not recreated silently
+    check not fileExists(nimPath)
+    ide.askMissing = proc(unitName: string, files: seq[string]): MissingChoice = mcRecreate
     check ide.trySave(ed)
     check fileExists(nimPath)
     check "# recoverable code" in readFile(nimPath)

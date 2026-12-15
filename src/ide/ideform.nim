@@ -41,6 +41,8 @@ static: doAssert AppVersion.len > 0, "no version found in nimrad.nimble"
 
 type
   SaveChoice* = enum scSave, scDiscard, scCancel
+  MissingChoice* = enum mcRecreate, mcLocate, mcClose, mcCancel
+    ## What to do with a loaded unit whose files were removed outside the IDE.
 
   HorzAlign* = enum
     haNoChange, haLeftSides, haCenters, haRightSides, haSpaceEqually, haCenterInWindow
@@ -203,6 +205,9 @@ type
     askSave*: proc(unitName: string): SaveChoice
     askOverwrite*: proc(text: string): bool
       ## "X changed on disk. Overwrite?"; false = leave the file alone (the save fails)
+    askMissing*: proc(unitName: string, files: seq[string]): MissingChoice
+      ## "X was removed from disk": Recreate it from the editor, Locate a copy,
+      ## Close the tab, or Cancel. Without a hook the answer is Cancel.
     askLocked*: proc(projectName: string, pid: int): bool
       ## "<projectName> is already open in another window (PID <pid>). Open anyway?"
     revealPath*: proc(path: string): RevealResult
