@@ -34,7 +34,7 @@ type
       ## The set or the names of the components changed (the Object TreeView follows).
     onMessage*: proc(e: UnitEditor, msg: string)
       ## A problem or hint for the status line (a refused rename, ...).
-    openDescendant*: proc(unitName: string): tuple[open: bool, nfm, code: string]
+    openDescendant*: DescendantLookup
       ## The in-memory form text and code of an open editor of the unit
       ## `unitName` (`open` false when there is none). Empty-handler pruning
       ## asks it so that an unsaved binding in an open descendant form keeps
@@ -709,9 +709,12 @@ proc refreshInspector(e: UnitEditor) =
 proc descendantProblem(e: UnitEditor, name: string): string =
   ## Why the component `name` cannot change or go: forms that inherit from this
   ## one use it ("" when none does).
-  let users = e.project.descendantsUsing(e.unitName, name)
+  let (users, unreadable) = e.project.descendantDependencies(e.unitName, name, e.openDescendant)
   if users.len > 0:
     "`" & name & "` is used by " & users.join(", ") & ", which inherit from this form"
+  elif unreadable.len > 0:
+    "cannot check whether `" & name & "` is used by " & unreadable.join(", ") &
+      ", which inherit from this form: its files cannot be read"
   else: ""
 
 proc nameProblem(e: UnitEditor, c: Component, nw: string): string =

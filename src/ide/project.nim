@@ -398,21 +398,46 @@ proc hasInheritedObject(n: NfmNode, name: string): bool =
   for c in n.children:
     if (c.inherited and c.name == name) or c.hasInheritedObject(name): return true
 
-proc descendantsUsing*(p: Project, unitName, component: string): seq[string] =
+type
+  LiveForm* = tuple[open: bool, nfm, code: string]
+    ## What an open editor holds for a unit (saved or not); `nfm` is "" when it
+    ## has no designer.
+  DescendantLookup* = proc(unitName: string): LiveForm
+
+proc descendantDependencies*(p: Project, unitName, component: string,
+                             live: DescendantLookup = nil): tuple[users, unreadable: seq[string]] =
   ## The forms inheriting from `unitName`'s form that depend on its component
   ## `component`: they list it as an `inherited` object or use it in their code.
-  ## Renaming or deleting the component would break them.
+  ## An open descendant is read from its editor (`live`: unsaved text, pending
+  ## form text and design changes first), else from disk. `unreadable` lists the
+  ## ones that exist but whose form or code cannot be read, so the dependency
+  ## cannot be ruled out.
   for d in p.descendantsOf(unitName):
     let u = p.units[p.findUnit(d)]
     var uses = false
+    var unread = false
+    let o = if live != nil: live(d) else: (false, "", "")
     try:
-      if u.nfmPath.len > 0 and fileExists(p.nfmPathOf(u)):
+      if o.open and o.nfm.len > 0:
+        uses = parseFormText(o.nfm, p.nfmPathOf(u)).hasInheritedObject(component)
+      elif u.nfmPath.len > 0 and fileExists(p.nfmPathOf(u)):
         uses = parseFormText(readFile(p.nfmPathOf(u)), p.nfmPathOf(u)).hasInheritedObject(component)
-      if not uses and fileExists(p.nimPathOf(u)):
-        let src = readFile(p.nimPathOf(u))
-        uses = renameComponentRefs(src, component, component & "_", u.formType, u.name) != src
-    except CatchableError: discard
-    if uses: result.add d
+    except CatchableError: unread = true
+    try:
+      if not uses:
+        if o.open:
+          uses = renameComponentRefs(o.code, component, component & "_", u.formType, u.name) != o.code
+        elif fileExists(p.nimPathOf(u)):
+          let src = readFile(p.nimPathOf(u))
+          uses = renameComponentRefs(src, component, component & "_", u.formType, u.name) != src
+    except CatchableError: unread = true
+    if uses: result.users.add d
+    elif unread: result.unreadable.add d
+
+proc descendantsUsing*(p: Project, unitName, component: string,
+                       live: DescendantLookup = nil): seq[string] =
+  ## `descendantDependencies`' users alone.
+  p.descendantDependencies(unitName, component, live).users
 
 # --------------------------------------------------------------------- fonts
 

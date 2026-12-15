@@ -688,6 +688,79 @@ suite "empty handlers and an open, unsaved descendant":
     check d.designModified
     check errors.len == 0
 
+suite "ancestor changes and live or unreadable descendants":
+  let ide = newIdeForm(settingsFile = root / "settings-live.json")
+  ide.showWindow(1360, 860)
+  var errors: seq[string]
+  ide.showError = proc(text: string) = errors.add text
+  ide.askOverwrite = proc(text: string): bool = true
+  var a, d, g: UnitEditor
+
+  test "setup: an ancestor with a button, a descendant and a grandchild, all saved":
+    check ide.newApplication(root / "live2", "live2")
+    a = ide.openUnit("unit1")
+    check ide.dropComponent("Button")
+    check ide.saveAll()
+    d = ide.newInheritedForm("unit1")
+    check d != nil
+    g = ide.newInheritedForm(d.unitName)
+    check g != nil
+    check ide.saveAll()
+    check ide.project.descendantsOf("unit1").len == 2
+
+  test "an unsaved use in a grandchild blocks Delete and Rename, by menu and keyboard":
+    g.editCode(proc(src: string): string =
+      src & "\nproc useButton(self: Form3) = echo self.Button1.caption\n")
+    check g.modified
+    discard ide.openUnit("unit1")
+    ide.settle()
+    let b = a.find("Button1")
+    require b != nil
+    a.selectComponent(b)
+    check not a.deleteSelection()                     # the menu command
+    check a.find("Button1") != nil
+    ide.click b.controlCenter
+    a.designer.select(b)
+    ide.pressKey(keyDelete)                           # the key in the designer
+    check a.find("Button1") != nil
+    ide.pressKey(key('x'), {ssCtrl})
+    check a.find("Button1") != nil
+    a.bindInspector(insp)
+    a.selectComponent(b)
+    insp.setValue("name", pvString("OkBtn"))
+    check b.name == "Button1" and "unit3" in insp.lastError
+    check readFile(root / "live2" / "unit3.nim").find("self.Button1") < 0   # still only in memory
+
+  test "the unsaved use going away lets the component go":
+    g.editCode(proc(src: string): string =
+      src.replace("\nproc useButton(self: Form3) = echo self.Button1.caption\n", "\n"))
+    let b = a.find("Button1")
+    a.selectComponent(b)
+    check a.deleteSelection()
+    check a.find("Button1") == nil
+
+  test "a descendant form that cannot be read blocks Delete":
+    let p = newApplicationProject(root / "unread2", "unread2")
+    let e1 = newUnitEditor(p, "unit1", host)
+    e1.beginCreate "Button"
+    host.click(pointF(e1.designedForm.formOrigin.x + 40, e1.designedForm.formOrigin.y + 40))
+    e1.save()
+    let u2 = p.newInheritedFormUnit("unit1")
+    p.save()
+    check p.descendantsUsing("unit1", "Button1").len == 0
+    writeFile(p.nfmPathOf(u2), "((( not a form")
+    e1.bindInspector(insp)
+    let b = e1.find("Button1")
+    e1.selectComponent(b)
+    check not e1.deleteSelection()
+    check e1.find("Button1") != nil
+    insp.setValue("name", pvString("OkBtn"))
+    check b.name == "Button1" and u2.name in insp.lastError
+    e1.dispose()
+
+  test "no errors were reported":
+    check errors.len == 0
+
 suite "a form whose file cannot be loaded, in the IDE":
   let ide = newIdeForm(settingsFile = root / "settings-brk.json")
   ide.showWindow(1360, 860)
