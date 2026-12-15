@@ -22,6 +22,7 @@ import nimvcl/controls/[inspector, propeditors]
 import ./[project, codegen, fileio, formfile, nimsource, unitimports, bookmarks]
 from ./ideconfig import DefaultTabWidth
 from ./fastsyms import FileSyms, extractNimSyms
+from ./wordindex import FileWordIndex, buildFileWordIndex
 
 type
   UnitEditor* = ref object of RootObj
@@ -61,6 +62,8 @@ type
     fCode: CodeEdit
     symbolVersion: int
     symbols: FileSyms
+    wordVersion: int
+    wordCache: FileWordIndex
     generatedStubs: Table[string, string]  ## exact stubs inserted since the last save
     fFormText: CodeEdit            ## the text of the form file, made on first use (see `viewFormAsText`)
     fTextBase: string              ## the form text `fFormText` was filled with; edits are measured against it
@@ -154,6 +157,14 @@ proc codeSymbols*(e: UnitEditor): lent FileSyms =
     e.symbols = extractNimSyms(e.fCode.text)
     e.symbolVersion = version
   e.symbols
+
+proc codeWords*(e: UnitEditor): lent FileWordIndex =
+  ## Cached per-version word index of `e.fCode.text` for completion fallback.
+  let version = e.fCode.model.version
+  if e.wordVersion != version:
+    e.wordCache = buildFileWordIndex(e.fCode.text)
+    e.wordVersion = version
+  e.wordCache
 
 proc designer*(e: UnitEditor): FormDesigner = e.fDesigner
 proc hasDesigner*(e: UnitEditor): bool = e.fDesigner != nil

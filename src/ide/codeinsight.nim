@@ -35,7 +35,7 @@ const
 
 type
   CandKind* = enum
-    ckMember, ckUnit, ckComponent, ckLsp, ckSymbol, ckKeyword   ## in order of preference
+    ckMember, ckUnit, ckComponent, ckLsp, ckSymbol, ckKeyword, ckWord   ## in order of preference
 
   Candidate* = object
     text*: string

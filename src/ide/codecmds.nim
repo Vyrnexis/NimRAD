@@ -33,12 +33,12 @@
 ## and, with neither the server nor nimsuggest at hand, Go to Definition
 ## work at once, without asking anything.
 
-import std/[os, strutils, sequtils, monotimes, times, tables, algorithm]
+import std/[os, strutils, sequtils, monotimes, times, tables, algorithm, sets]
 import nimvcl
 import nimvcl/dsl/props
 import ./[ideconfig, nimsource, uniteditor, ideform, ideeditors, codeinsight, codepicker,
           lspproto, lspcmds, project, nimsuggest, fastsyms, findinfiles, actions, quickopen,
-          occurrences, refactor, fileio, messagespanel, icons]
+          occurrences, refactor, fileio, messagespanel, icons, wordindex]
 from ./navhistory import NavLocation, record
 
 proc postSuggestReply(r: sink SuggestReply) {.nimcall, gcsafe.} =
@@ -76,7 +76,43 @@ func withoutRange(code: CodeEdit, a, b: CodePos): string =
   lines.join("\n")
 
 proc rowOf(c: Candidate): string =
-  if c.detail.len > 0: c.text & "   " & c.detail else: c.text
+  if c.detail.len > 0: c.text & "   " & c.detail
+  elif c.kind == ckWord: c.text & "   [word]"
+  else: c.text
+
+func wordAtCaret(line: string, col: int): string =
+  ## The full word surrounding `col` in `line` (excluded from fallback).
+  let c = clamp(col, 0, line.len)
+  var a = c
+  while a > 0 and line[a - 1] in WordChars: dec a
+  var b = c
+  while b < line.len and line[b] in WordChars: inc b
+  if b > a: line[a ..< b] else: ""
+
+proc wordFallbackCandidates(ide: IdeForm, ed: UnitEditor, caretLine: int,
+                            excludeWord, prefix: string): seq[Candidate] =
+  ## Plain-word completion candidates collected from open editors.
+  if ed == nil or ed.code == nil: return
+  var others: seq[FileWordIndex]
+  for other in ide.editors:
+    if other != nil and other != ed and other.code != nil:
+      others.add other.codeWords
+  for w in queryOpenWords(ed.codeWords, others, caretLine, prefix,
+                          excludeWord = excludeWord):
+    result.add Candidate(text: w, kind: ckWord, detail: "[word]")
+
+proc appendWordFallback(cands: seq[Candidate], ide: IdeForm, ed: UnitEditor,
+                        caretLine: int, excludeWord, prefix: string): seq[Candidate] =
+  result = cands
+  let words = wordFallbackCandidates(ide, ed, caretLine, excludeWord, prefix)
+  if words.len == 0: return
+  var seen = initHashSet[string]()
+  for c in result: seen.incl c.text.styleKey
+  for w in words:
+    let k = w.text.styleKey
+    if k notin seen and result.len < MaxCandidates:
+      seen.incl k
+      result.add w
 
 # ------------------------------------------------------- nimsuggest fallback
 
@@ -220,7 +256,12 @@ proc openCompletion(ide: IdeForm, ed: UnitEditor, auto: bool): bool =
              else: candidatePoolAt(withoutRange(c, start, pos), pos.line, w, infos, others)
   var cands = rank(pool, w.prefix)
   shownFor = (ed, start.line, start.col)        # whatever happens, not again by itself
+  let hasLsp = lspReady()
   let viaSuggest = not auto and ide.suggestFallback()
+  let excludeWord = wordAtCaret(c.lineAt(pos.line), pos.col)
+  var useWordFallback = not hasLsp and not viaSuggest
+  if useWordFallback:
+    cands = appendWordFallback(cands, ide, ed, pos.line, excludeWord, w.prefix)
 
   proc typed(): tuple[ok: bool, prefix: string] =
     ## The word from `start` to the caret, while the caret is still in it.
@@ -233,6 +274,10 @@ proc openCompletion(ide: IdeForm, ed: UnitEditor, auto: bool): bool =
     showPicker(ide, c, start, cands.map(rowOf),
       refilter = proc(prefix: string): seq[string] =
         cands = rank(pool, prefix)
+        if useWordFallback:
+          let cp = c.caretPos
+          let excl = if cp.line < c.lineCount: wordAtCaret(c.lineAt(cp.line), cp.col) else: prefix
+          cands = appendWordFallback(cands, ide, ed, cp.line, excl, prefix)
         cands.map(rowOf),
       accept = proc(row: int, a, b: CodePos) =
         if row in 0 ..< cands.len: c.replaceRange(a, b, cands[row].text),
@@ -250,7 +295,39 @@ proc openCompletion(ide: IdeForm, ed: UnitEditor, auto: bool): bool =
         onDone(extra),
       ide.suggestOptions)
 
+  proc openWordFallback(noMatchMsg: string) =
+    if ide.activeEditor != ed or codepicker.isOpen(): return
+    let (ok, prefix) = typed()
+    if not ok: return
+    let cp = c.caretPos
+    let excl = if cp.line < c.lineCount: wordAtCaret(c.lineAt(cp.line), cp.col) else: prefix
+    useWordFallback = true
+    cands = appendWordFallback(@[], ide, ed, cp.line, excl, prefix)
+    if cands.len == 0:
+      if not auto and noMatchMsg.len > 0: ide.say noMatchMsg
+    else:
+      discard show()
+
   if cands.len == 0:
+    if hasLsp:
+      ide.lspSyncEditorNow(ed)
+      let asked = lspRequestCompletion(lspFileOf(ed), pos.line, utf8ColToUtf16(c.lineAt(pos.line), pos.col),
+        proc(items: seq[LspCompletion]) =
+          if ide.activeEditor != ed or codepicker.isOpen(): return
+          let (ok, prefix) = typed()
+          if not ok: return
+          var extra: seq[Candidate]
+          for it in items:
+            let t = if it.label.len > 0: it.label else: it.insertText
+            extra.add Candidate(text: t, kind: ckLsp, detail: it.detail)
+          if extra.len > 0:
+            pool = mergeLspCandidates(pool, extra)
+            cands = rank(pool, prefix)
+          if cands.len > 0: discard show()
+          else: openWordFallback("No code completion for '" & prefix & "'"))
+      if asked: return true
+      openWordFallback("No code completion for '" & w.prefix & "'")
+      return cands.len > 0
     if viaSuggest:
       # nothing in the unit: the list opens with nimsuggest's answer, if the
       # caret is still in the word and no other list opened meanwhile
@@ -260,7 +337,8 @@ proc openCompletion(ide: IdeForm, ed: UnitEditor, auto: bool): bool =
         if not ok: return
         pool = mergeLspCandidates(pool, extra)
         cands = rank(pool, prefix)
-        if cands.len == 0: ide.say suggestFailed("No code completion for '" & prefix & "'")
+        if cands.len == 0:
+          openWordFallback(suggestFailed("No code completion for '" & prefix & "'"))
         else: discard show())
       if asked:
         ide.say "Asking nimsuggest..."
@@ -276,19 +354,28 @@ proc openCompletion(ide: IdeForm, ed: UnitEditor, auto: bool): bool =
   if auto and direct == 1 and w.prefix.len > 0 and cands[0].text.sameIdent(w.prefix):
     return false                                # the word is complete already
   let shown = show()
-  if shown and (lspReady() or viaSuggest):
+  if shown and (hasLsp or viaSuggest):
     # the server's (or nimsuggest's) names join the list when they come, if it
     # is still this list
     let serial = pickerSerial()
     proc merge(extra: seq[Candidate]) =
-      if extra.len == 0 or not codepicker.isOpen() or pickerSerial() != serial or
+      if not codepicker.isOpen() or pickerSerial() != serial or
          ide.activeEditor != ed: return
-      pool = mergeLspCandidates(pool, extra)
       let (ok, prefix) = typed()
       if not ok: return
-      cands = rank(pool, prefix)
-      updateRows(cands.map(rowOf))
-    if lspReady():
+      if extra.len > 0:
+        pool = mergeLspCandidates(pool, extra)
+        cands = rank(pool, prefix)
+        updateRows(cands.map(rowOf))
+      else:
+        let cp = c.caretPos
+        let excl = if cp.line < c.lineCount: wordAtCaret(c.lineAt(cp.line), cp.col) else: prefix
+        useWordFallback = true
+        let updated = appendWordFallback(rank(pool, prefix), ide, ed, cp.line, excl, prefix)
+        if updated.len > cands.len:
+          cands = updated
+          updateRows(cands.map(rowOf))
+    if hasLsp:
       ide.lspSyncEditorNow(ed)
       lspRequestCompletion(lspFileOf(ed), pos.line, utf8ColToUtf16(c.lineAt(pos.line), pos.col),
         proc(items: seq[LspCompletion]) =
