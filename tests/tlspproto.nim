@@ -1,4 +1,4 @@
-import std/[unittest, json, sets]
+import std/[unittest, json, sets, strutils]
 import ide/lspproto
 
 proc drain(r: var FrameReader): seq[string] =
@@ -432,6 +432,27 @@ suite "filterFormDiagnostics":
     check kept.len == 2
     check kept[0].message == "undeclared identifier: 'zzz'"
     check kept[1].message == "type mismatch: got 'int'"
+
+suite "filterFormDiagnostics scope":
+  proc d(msg: string, line = 0, col = 0): LspDiag =
+    LspDiag(message: msg, severity: 1, line: line, col: col)
+
+  test "other errors on the same line are kept":
+    let ds = @[d("undeclared field: 'Button1'", 3, 5),
+               d("type mismatch: got 'int' but expected 'string'", 3, 20),
+               d("undeclared identifier: 'zzz'", 3, 30),
+               d("type mismatch: got 'int'", 3, 0)]
+    let kept = filterFormDiagnostics(ds, toHashSet(["Button1"]))
+    check kept.len == 3
+    check kept[0].message.startsWith("type mismatch")
+    check kept[1].message == "undeclared identifier: 'zzz'"
+    check kept[2].col == 0
+
+  test "only a cascade after the dropped diagnostic goes":
+    let ds = @[d("undeclared field: 'Edit1'", 1, 8), d("expression '' has no type", 1, 8),
+               d("expression '' has no type", 1, 2)]
+    let kept = filterFormDiagnostics(ds, toHashSet(["Edit1"]))
+    check kept.len == 1 and kept[0].col == 2
 
 suite "filterTransientDiagnostics":
   proc d(msg: string, line: int): LspDiag = LspDiag(message: msg, severity: 1, line: line)

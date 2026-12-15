@@ -105,7 +105,9 @@ type
     ## The IDE side of the language server (`lspcmds`); the process is `lspclient`'s.
     autoStart*: bool            ## start it with a project (false in headless tests)
     docs*: seq[LspDoc]
-    diags*: Table[string, seq[LspDiag]]  ## the server's last diagnostics, by normalized file
+    raw*: Table[string, seq[LspDiag]]    ## what the server sent, unfiltered, by normalized file
+    suppressed*: Table[string, string]   ## the designer names hidden from each file's `raw` (a signature)
+    diags*: Table[string, seq[LspDiag]]  ## the same after the filters (what is drawn)
     live*: Table[string, seq[Message]]   ## the same as shown (filtered, 1-based UTF-8 columns)
     caretSaid*: string          ## the line diagnostic last said in the status bar
 

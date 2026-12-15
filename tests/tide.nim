@@ -12,13 +12,12 @@ import nimvcl
 import nimvcl/dsl/props
 import nimvcl/controls/inspector
 import ide/[mainform, session, project, builder, ideconfig, uniteditor, messagespanel,
-            messages, palette, actions, projecttree, mainfile, icons, buildcheck, bookmarks, findinfiles, codepicker]
+            messages, palette, actions, projecttree, mainfile, icons, buildcheck, bookmarks, findinfiles, codepicker, lspcmds, lspproto, ideform]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
 
 let root = expandFilename(getTempDir()) / ("nimrad-ide-" & $getCurrentProcessId())
-
 removeDir root
 createDir root
 
@@ -1905,5 +1904,50 @@ suite "reopen and startup":
     check errors.len == 1
     check ide.project != nil and ide.project.name == "Project1"      # a fresh default project
     check dirExists(root / "fallback")
+
+suite "unsaved form components and language server diagnostics":
+  let undeclared = LspDiag(message: "undeclared identifier: 'Button1'", severity: 1, line: 0, col: 2)
+  let other = LspDiag(message: "type mismatch: got 'int'", severity: 1, line: 0, col: 10)
+
+  proc fileOf(ed: UnitEditor): string = lspFileOf(ed)
+  proc shownCount(file: string): int = ide.lsp.live.getOrDefault(file).len
+
+  test "an unsaved component hides the error only in its own form and its descendants":
+    check ide.newApplication(root / "lspd", "lspd")
+    let a = ide.openUnit("unit1")                       # Form1 with no components yet
+    let b = ide.newForm()                               # Form2: unrelated form
+    let d = ide.newInheritedForm("unit1")               # inherits from unit1
+    let m = ide.openUnit(ide.project.name)              # the plain main program
+    check a != nil and b != nil and d != nil and m != nil
+    check a.isForm and b.isForm and d.isForm and not m.isForm
+    discard ide.openUnit("unit1")
+    ide.settle
+    check ide.dropComponent("Button")                   # unit1 gets an unsaved Button1
+    check a.designModified and not b.designModified
+    for ed in [a, b, d, m]:
+      ide.lspDiagnostics(fileOf(ed), @[undeclared, other])
+    check shownCount(fileOf(a)) == 1                    # Button1 hidden, the other stays
+    check ide.lsp.live[fileOf(a)][0].text.startsWith("type mismatch")
+    check shownCount(fileOf(d)) == 1                    # the descendant inherits Button1
+    check shownCount(fileOf(b)) == 2                    # another form with its own idea of Button1
+    check shownCount(fileOf(m)) == 2                    # an unrelated plain unit
+    check ide.lsp.raw[fileOf(a)].len == 2               # the original is kept
+
+  test "saving or discarding shows the error again":
+    let a = ide.editorOf("unit1")
+    ide.saveAll()
+    ide.lspRefilter()
+    check shownCount(fileOf(a)) == 2                    # saved: nothing is hidden any more
+    ide.lspDiagnostics(fileOf(a), @[undeclared])
+    check shownCount(fileOf(a)) == 1
+    discard ide.openUnit("unit1")
+    check ide.dropComponent("Label")
+    check a.designModified
+    ide.lspDiagnostics(fileOf(a), @[LspDiag(message: "undeclared identifier: 'Label1'", severity: 1)])
+    check shownCount(fileOf(a)) == 0
+    ide.saveAll()
+    ide.lspRefilter()
+    check shownCount(fileOf(a)) == 1
+    check ide.closeProject()
 
 removeDir root

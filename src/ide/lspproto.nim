@@ -8,7 +8,7 @@
 ## The editor works in UTF-8 bytes, so convert with `utf16ColToUtf8` /
 ## `utf8ColToUtf16` against the text of the line.
 
-import std/[json, sets, strutils]
+import std/[json, sets, strutils, tables]
 
 # ---------------------------------------------------------------------------
 # Framing
@@ -412,22 +412,25 @@ proc filterFormDiagnostics*(diags: seq[LspDiag],
                             designerNames: HashSet[string]): seq[LspDiag] =
   ## Drops "undeclared" diagnostics about components that exist in the
   ## designer but not yet in the saved form file, which the server cannot know.
-  ## Cascading secondary errors on the same lines go with them.
+  ## Only those diagnostics go, plus the cascade the missing component causes
+  ## further along the same line; any other error on the line stays.
   if designerNames.len == 0: return diags
   var keys = initHashSet[string]()
   for n in designerNames: keys.incl n.styleKey
-  var filteredLines = initHashSet[int]()
-  for d in diags:
+  var firstCol = initTable[int, int]()      # line -> first column of a dropped diagnostic
+  proc dropped(d: LspDiag): bool =
     let name = undeclaredName(d.message)
-    if name.len > 0 and name.styleKey in keys: filteredLines.incl d.line
-  if filteredLines.len == 0: return diags
+    name.len > 0 and name.styleKey in keys
   for d in diags:
-    let name = undeclaredName(d.message)
-    if name.len > 0 and name.styleKey in keys: continue
-    if d.line in filteredLines:
+    if dropped(d):
+      firstCol[d.line] = min(firstCol.getOrDefault(d.line, high(int)), d.col)
+  if firstCol.len == 0: return diags
+  for d in diags:
+    if dropped(d): continue
+    if d.line in firstCol and d.col >= firstCol[d.line]:
       var cascade = false
-      for s in ["has no type", "type mismatch", "undeclared field:",
-                "attempting to call", "cannot be assigned"]:
+      for s in ["has no type", "undeclared field:", "attempting to call",
+                "cannot be assigned"]:
         if s in d.message:
           cascade = true
           break

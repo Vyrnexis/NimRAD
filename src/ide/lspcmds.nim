@@ -150,22 +150,42 @@ proc publishLive(ide: IdeForm) =
   if all.len == 0: ide.messages.clearLiveDiagnostics()
   else: ide.messages.setLiveDiagnostics all
 
-proc lspDiagnostics*(ide: IdeForm, file: string, diags: seq[LspDiag]) =
-  ## What the server published for `file` (an empty list clears it).
-  let f = normalizedPath(file)
-  let opened = ide.editorOfFile(f)
-  if opened != nil and opened.isExternal: return   # not part of the project: no rows, no marks
+proc unsavedFormNames(ide: IdeForm, ed: UnitEditor): HashSet[string] =
+  ## The components that exist in the unsaved designs of `ed`'s own form and of
+  ## the forms it inherits from, which the server cannot know yet. Unrelated
+  ## units (and forms outside the inheritance chain) contribute nothing.
+  result = initHashSet[string]()
+  if ed == nil or ed.isExternal or ed.project == nil: return
+  var unit = ed.unitName
+  var seen: seq[string]
+  while unit.len > 0 and unit notin seen:
+    seen.add unit
+    let e = if unit == ed.unitName: ed else: ide.editorOf(unit)
+    if e != nil and e.isForm and e.designModified:
+      for (c, _) in e.componentTree:
+        if c.name.len > 0: result.incl c.name
+    let i = ed.project.findUnit(unit)
+    unit = if i >= 0 and ed.project.units[i].isForm: ed.project.units[i].ancestor else: ""
+
+proc namesSignature(names: HashSet[string]): string =
+  var l: seq[string]
+  for n in names: l.add n
+  l.sort()
+  l.join(",")
+
+proc showDiagnostics(ide: IdeForm, f: string) =
+  ## Filters the server's diagnostics of `f` and puts them on screen.
+  let diags = ide.lsp.raw.getOrDefault(f)
   var shown = diags
   if shown.len > 0:
-    var names = initHashSet[string]()
-    for e in ide.editors:
-      if e.isForm and e.designModified:
-        for (c, _) in e.componentTree:
-          if c.name.len > 0: names.incl c.name
+    let names = ide.unsavedFormNames(ide.editorOfFile(f))
+    ide.lsp.suppressed[f] = namesSignature(names)
     shown = filterFormDiagnostics(shown, names)
     let act = ide.activeEditor
     if ide.typingDot(act) and lspFileOf(act) == f:
       shown = filterTransientDiagnostics(shown, act.code.caretPos.line, true)
+  else:
+    ide.lsp.suppressed.del f
   if shown.len == 0:
     ide.lsp.diags.del f
     ide.lsp.live.del f
@@ -174,8 +194,34 @@ proc lspDiagnostics*(ide: IdeForm, file: string, diags: seq[LspDiag]) =
     ide.lsp.live[f] = ide.toMessages(f, shown)
   let ed = ide.editorOfFile(f)
   if ed != nil: ide.markEditor(ed, f)
+
+proc lspDiagnostics*(ide: IdeForm, file: string, diags: seq[LspDiag]) =
+  ## What the server published for `file` (an empty list clears it). The
+  ## original list is kept, so what the unsaved forms hide is worked out again
+  ## when they are saved or discarded (`lspRefilter`).
+  let f = normalizedPath(file)
+  let opened = ide.editorOfFile(f)
+  if opened != nil and opened.isExternal: return   # not part of the project: no rows, no marks
+  if diags.len == 0: ide.lsp.raw.del f
+  else: ide.lsp.raw[f] = diags
+  ide.showDiagnostics f
   ide.lsp.caretSaid = ""
   ide.publishLive()
+
+proc lspRefilter*(ide: IdeForm) =
+  ## Shows the diagnostics again for the files whose set of hidden designer
+  ## components changed (a form was saved, discarded or edited).
+  var changed = false
+  var files: seq[string]
+  for f in ide.lsp.raw.keys: files.add f
+  for f in files:
+    let sig = namesSignature(ide.unsavedFormNames(ide.editorOfFile(f)))
+    if sig != ide.lsp.suppressed.getOrDefault(f):
+      ide.showDiagnostics f
+      changed = true
+  if changed:
+    ide.lsp.caretSaid = ""
+    ide.publishLive()
 
 proc lspShowLineDiag*(ide: IdeForm, ed: UnitEditor) =
   ## The caret moved: the live diagnostic of its line (if any) goes to the
@@ -225,7 +271,9 @@ proc lspCloseEditor*(ide: IdeForm, ed: UnitEditor) =
   for d in ide.lsp.docs:
     if d.file == file: return             # still open in another editor
   lspDidClose(file)
-  if ide.lsp.diags.hasKey(file) or ide.lsp.live.hasKey(file):
+  if ide.lsp.diags.hasKey(file) or ide.lsp.live.hasKey(file) or ide.lsp.raw.hasKey(file):
+    ide.lsp.raw.del file
+    ide.lsp.suppressed.del file
     ide.lsp.diags.del file
     ide.lsp.live.del file
     ide.publishLive()
@@ -261,6 +309,7 @@ proc lspFlushChanges*(ide: IdeForm) =
   ## The idle hook: the client's timers, and the text of every editor that has
   ## not changed for `LspChangeDelay` seconds since it was last sent.
   lspTick()
+  if ide.lsp.raw.len > 0: ide.lspRefilter()
   if ide.lsp.docs.len == 0: return
   let now = monoSeconds()
   let typing = codepicker.isOpen() or caretAfterDot(ide.activeEditor)
@@ -328,6 +377,8 @@ proc clearLspDiagnostics(ide: IdeForm) =
     e.code.clearMarkers(MarkerKind.mkUser0)
     e.code.clearDecorations(LspDecoLayer)
   closeTip()
+  ide.lsp.raw.clear()
+  ide.lsp.suppressed.clear()
   ide.lsp.diags.clear()
   ide.lsp.live.clear()
   ide.lsp.caretSaid = ""
