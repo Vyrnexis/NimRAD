@@ -844,6 +844,8 @@ proc sameValue(info: PropInfo, a, b: Obj): bool =
     # a value that follows the parent (parentColor, parentFont) is "not set": two
     # of those are the same, whatever the parents make of it
     if isDefault(a, info) and isDefault(b, info): return true
+    if info.kind == pkFont:                  # no text form: compare the fonts
+      return info.get(a).font == info.get(b).font
     let x = toNfmValue(info, info.get(a))
     let y = toNfmValue(info, info.get(b))
     x.kind == y.kind and x.text == y.text and x.items == y.items
@@ -905,6 +907,14 @@ proc putBack(e: UnitEditor, info: PropInfo, c: Component, o: Obj): bool =
         info.set(Obj(c), pvObject(t))
     else:
       info.set(Obj(c), info.get(o))
+      # setting an own value ends the inheritance (parentColor, parentFont):
+      # restore the flag as the ancestor has it, so the parent is followed again
+      let base = if '.' in info.name: info.name[0 ..< info.name.find('.')] else: info.name
+      let ci = classOf(Obj(c))
+      let bp = if ci == nil: nil else: ci.findProp(base)
+      if bp != nil and bp.defaultWhen.len > 0:
+        let flag = ci.findProp(bp.defaultWhen)
+        if flag != nil: flag.set(Obj(c), flag.get(o))
     true
   except PropError:
     false

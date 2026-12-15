@@ -509,6 +509,65 @@ suite "Revert to Inherited of a nonvisual tile":
     des.dispose()
     anc.dispose()
 
+suite "Revert to Inherited keeps following the parent":
+  test "a reverted colour and font follow the parent again, also after reopening":
+    let p = newApplicationProject(root / "revparent", "revparent")
+    let anc = newUnitEditor(p, "unit1", host)
+    anc.beginCreate "Label"
+    host.click(pointF(anc.designedForm.formOrigin.x + 40, anc.designedForm.formOrigin.y + 40))
+    anc.save()
+    let u = p.newInheritedFormUnit("unit1")
+    p.save()
+    var des = newUnitEditor(p, u.name, host)
+    des.bindInspector(insp)
+    var lab = Label(des.find("Label1"))
+    var form = Form(des.componentTree[0][0])
+    check lab.inherited and lab.parentColor and lab.parentFont
+    des.selectComponent(lab)
+    insp.setValue("color", pvColor(rgb(200, 30, 30)))
+    check not lab.parentColor and des.canRevert(lab, "color")
+    check des.revertProperty(lab, "color")
+    check lab.parentColor                       # not just the same-looking colour
+    check not des.canRevert(lab, "color")
+    des.selectComponent(form)                     # the parent changes again
+    insp.setValue("color", pvColor(rgb(10, 120, 60)))
+    des.selectComponent(lab)
+    check lab.color == rgb(10, 120, 60)
+    # a font on its own
+    var f = lab.font
+    f.size = f.size + 5
+    lab.font = f
+    check not lab.parentFont and des.canRevert(lab, "font")
+    check des.revertProperty(lab, "font")
+    check lab.parentFont and not des.canRevert(lab, "font")
+    var pf = form.font
+    pf.size = pf.size + 3
+    des.designedForm.font = pf                    # what the label's children inherit from
+    check lab.font.size == pf.size
+    # whole component
+    insp.setValue("color", pvColor(rgb(1, 2, 3)))
+    check des.revertComponent(Component(lab)) > 0
+    check lab.parentColor and lab.parentFont
+    check not des.canRevertComponent(Component(lab))
+    des.save()
+    check "color" notin readFile(p.nfmPathOf(u)).split("(inherited :Label1")[^1].split("\n")[0]
+    des.dispose()
+    # reopened: the same again
+    des = newUnitEditor(p, u.name, host)
+    des.bindInspector(insp)
+    lab = Label(des.find("Label1"))
+    form = Form(des.componentTree[0][0])
+    check lab.parentColor and lab.parentFont
+    des.selectComponent(lab)
+    insp.setValue("color", pvColor(rgb(200, 30, 30)))
+    check des.revertProperty(lab, "color")
+    check lab.parentColor and not des.canRevert(lab, "color")
+    des.selectComponent(form)
+    insp.setValue("color", pvColor(rgb(90, 20, 160)))
+    check lab.color == rgb(90, 20, 160)
+    des.dispose()
+    anc.dispose()
+
 suite "an ancestor that is saved while its descendants are open":
   let ide = newIdeForm(settingsFile = root / "settings-live.json")
   ide.showWindow(1360, 860)
