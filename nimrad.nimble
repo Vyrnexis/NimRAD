@@ -1,6 +1,6 @@
 # Package
 
-version       = "0.10.2"
+version       = "0.11.0"
 author        = "Vyrnexis"
 description   = "A Delphi 7-style IDE for building nimvcl applications"
 license       = "MIT"

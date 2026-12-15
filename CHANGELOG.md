@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.11.0 - 2026-12-16
+
+Requires nimvcl 0.8.1 (`>= 0.8.1 & < 0.9.0`) and Nim 2.4 or newer.
+
+- **Full terminal.** On Linux and macOS each command runs in a pseudo-terminal with colours, cursor control, the alternate screen and resizing, so REPLs, prompts and full-screen tools such as `less`, Vim and `htop` work. Keys and paste go to the program. Windows keeps the plain output view. Ported from Araq/focim (see `NOTICE`).
+- **Instant file watching.** Changes to project files (another editor, `git checkout`, a coding agent) are noticed at once instead of on the next poll; deleted files reach Recreate, Locate or Close straight away. Polling remains the fallback. Uses dmon (BSD-2-Clause).
+- **Word completion fallback.** When the unit, the language server and nimsuggest have nothing to offer, completion lists words from the open files, marked `[word]`.
+- **Faster typing.** Edits in a 15,001-line file now take about 0.1 ms at the 95th percentile (was 34 ms): completion triggers are checked first, symbols are shared per text version and expensive scans wait for a pause.
+- **Format Unit and toolchain off the UI thread.** Formatting and the search for the Nim toolchain run in the background; Format on Save gives up after 3 seconds and saves the text as typed. The status bar says when Format Unit waits for the toolchain.
+- **Quick Open.** First results show about five times faster on a cold, large project.
+- **Privacy.** Terminal and clipboard histories can stop recording without hiding their lists. Commands typed with a leading space and clipboard texts above a size limit are never recorded. New commands: Tools > Clear Terminal History, Clear Terminal History of All Projects, and Clear Clipboard History.
+- **Check on save during a build.** Saving while a build runs now checks the latest saved version once the IDE is idle.
+- **Auto-import retry.** When the retry cannot start the compiler, the original errors, error count and F8 navigation stay.
+- **Housekeeping.** No more deprecated `std/sha1`; `scripts/test.sh` cleans up on Ctrl+C; CI cancels superseded runs; `scripts/release_strip.sh` makes a smaller Linux build with separate debug symbols; refreshed screenshots.
+
 ## 0.10.2 - 2026-12-15
 
 Requires nimvcl 0.8.1 (`>= 0.8.1 & < 0.9.0`) and Nim 2.4 or newer.
