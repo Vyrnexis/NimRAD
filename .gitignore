@@ -10,3 +10,5 @@ nimcache/
 tests/*
 !tests/*.nim
 !tests/fixtures/
+# local agent worktrees
+.claude/
