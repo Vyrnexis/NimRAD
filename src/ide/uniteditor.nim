@@ -563,6 +563,10 @@ proc defaultCaption(e: UnitEditor, c: Control) =
       p.set(Obj(c), pvString(c.name))
       return
 
+proc copySelection*(e: UnitEditor): bool {.discardable.}
+proc paste*(e: UnitEditor): bool {.discardable.}
+proc canDelete(e: UnitEditor, selection: seq[Control]): bool
+
 proc installDesigner(e: UnitEditor) =
   let d = newFormDesigner(e.fBody, attachNow = false)
   e.fDesigner = d
@@ -576,7 +580,19 @@ proc installDesigner(e: UnitEditor) =
     except CatchableError: nil
   d.nameControl = proc(f: FormDesigner, c: Control, className: string): string =
     e.freshName(className)
-  d.onSelectionChanged = proc(f: FormDesigner, sel: seq[Control]) = e.selectionChanged()
+  # nimvcl consumes designer shortcuts before menu actions. Ctrl+X always
+  # attempts Delete after onCut, so veto that deletion if copying failed.
+  var cutFailed = false
+  d.onSelectionChanged = proc(f: FormDesigner, sel: seq[Control]) =
+    cutFailed = false
+    e.selectionChanged()
+  d.onCopy = proc(f: FormDesigner, sel: seq[Control]) = discard e.copySelection()
+  d.onPaste = proc(f: FormDesigner, target: Container) = discard e.paste()
+  d.onCut = proc(f: FormDesigner, sel: seq[Control]) =
+    cutFailed = not e.copySelection()
+  d.onDeleting = proc(f: FormDesigner, sel: seq[Control], allow: var bool) =
+    allow = not cutFailed and e.canDelete(sel)
+    cutFailed = false
   d.onModified = proc(f: FormDesigner) =
     e.touchDesign()
     e.syncNames()
@@ -1092,22 +1108,22 @@ proc copySelection*(e: UnitEditor): bool {.discardable.} =
   ## form file text. Tiles and the form itself are not copied.
   if e.fDesigner == nil: return false
   let sel = e.topSelected
-  if sel.len == 0: return false
+  if sel.len == 0 or sel.len != e.fDesigner.selection.len: return false
   let root = newNfmNode("nvclipboard", "Panel")
   for c in sel:
     let n = objectToNfmNode(Obj(c))
     if n != nil: root.children.add n
-  if root.children.len == 0: return false
-  gClipboard = writeNifForm(root)
-  Application.clipboard = gClipboard
+  if root.children.len != sel.len: return false
+  let clip = writeNifForm(root)
+  Application.clipboard = clip
+  if Application.clipboard.normEol != clip.normEol:
+    e.say "Could not copy the selected controls"
+    return false
+  gClipboard = clip
   e.fPasteCount = 0
   true
 
-proc deleteSelection*(e: UnitEditor): bool {.discardable.} =
-  ## Deletes the selection; the handlers stay in the code. Components that come
-  ## from the ancestor of an inherited form are never deleted, and neither are
-  ## components (children included) that descendant forms use.
-  if e.fDesigner == nil: return false
+proc canDelete(e: UnitEditor, selection: seq[Control]): bool =
   proc collect(o: Obj, into: var seq[Component]) =
     for k in kidsOf(o):
       if k of Component:
@@ -1121,7 +1137,7 @@ proc deleteSelection*(e: UnitEditor): bool {.discardable.} =
     ## what a selected design control stands for: a tile's component (a menu,
     ## an action list...), whose items are its children, else the control
     if c of NonVisualTile: e.componentOf(c) else: Component(c)
-  for c in e.fDesigner.selection:
+  for c in selection:
     let t = target(c)
     if t == nil: continue
     if c.inherited or t.inherited:
@@ -1131,7 +1147,7 @@ proc deleteSelection*(e: UnitEditor): bool {.discardable.} =
       if k != t and k.inherited:
         e.say "`" & k.name & "` comes from the ancestor form and cannot be deleted"
         return false
-  for c in e.fDesigner.selection:
+  for c in selection:
     let t = target(c)
     if t == nil: continue
     for k in subtree(t):
@@ -1139,7 +1155,11 @@ proc deleteSelection*(e: UnitEditor): bool {.discardable.} =
       if problem.len > 0:
         e.say problem
         return false
-  e.fDesigner.deleteSelection()
+  true
+
+proc deleteSelection*(e: UnitEditor): bool {.discardable.} =
+  ## Both menu and keyboard deletion pass through the designer's onDeleting.
+  e.fDesigner != nil and e.fDesigner.deleteSelection()
 
 proc cutSelection*(e: UnitEditor): bool {.discardable.} =
   if e.copySelection(): e.deleteSelection() else: false

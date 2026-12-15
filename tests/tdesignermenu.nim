@@ -195,4 +195,59 @@ suite "form designer context menu":
     check ed.designerVisible
     check errors.len == 0
 
+  test "designer keys after a click copy, paste, cut and undo":
+    check ide.newApplication(root / "Keys", "Keys")
+    let ed = ide.openUnit("unit1")
+    check ide.dropComponent("Button")
+    ide.settle()
+    let b = ed.designedForm.children[0]
+    ide.click b.controlCenter
+    Application.clipboard = "sentinel"
+    ide.pressKey(key('c'), {ssCtrl})
+    check "Button1" in Application.clipboard
+    ide.pressKey(key('v'), {ssCtrl})
+    check ed.designedForm.children.len == 2
+    Application.clipboard = "sentinel"
+    ide.pressKey(key('x'), {ssCtrl})
+    check "Button2" in Application.clipboard
+    check ed.designedForm.children.len == 1
+    ide.pressKey(key('z'), {ssCtrl})
+    check ed.designedForm.children.len == 2
+
+  test "a tile that cannot be copied survives keyboard Cut":
+    let ed = ide.activeEditor
+    check ide.dropComponent("Timer")
+    ide.settle()
+    let tile = ed.designer.nonVisuals[0]
+    let o = ed.designedForm.formOrigin
+    ide.click pointF(o.x + tile.left + tile.width/2, o.y + tile.top + tile.height/2)
+    check ed.designer.primary == Control(tile)
+    Application.clipboard = "sentinel"
+    ide.pressKey(key('x'), {ssCtrl})
+    check Application.clipboard == "sentinel"
+    check ed.designer.nonVisuals.len == 1
+    ide.pressKey(keyDelete)
+    check ed.designer.nonVisuals.len == 0
+
+  test "keyboard Delete respects the same descendant checks as the menu":
+    let ed = ide.activeEditor
+    check ide.saveAll()
+    let child = ide.newInheritedForm("unit1")
+    check child != nil
+    child.editCode(proc(src: string): string =
+      src & "\nproc useButton(self: Form2) = echo self.Button1.caption\n")
+    check ide.saveAll()
+    discard ide.openUnit("unit1")
+    ide.settle()
+    var b: Control
+    for c in ed.designedForm.children:
+      if c.name == "Button1": b = c
+    require b != nil
+    ide.click b.controlCenter
+    ed.designer.select(b)
+    ide.pressKey(keyDelete)
+    check b in ed.designedForm.children
+    ide.pressKey(key('x'), {ssCtrl})
+    check b in ed.designedForm.children
+
 removeDir root
