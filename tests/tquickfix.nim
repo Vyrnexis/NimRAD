@@ -261,6 +261,62 @@ suite "quick fixes in a project":
     ide.applyOptions ProjectOptions(outputDir: "build", flags: "--errorMax:100")
     check not ide.project.autoImports
 
+  test "a failed auto-import retry startup keeps original diagnostics, count and F8 navigation":
+    check ide.closeAllEditors()
+    let savedUnit = unitSrc()
+    let origNim = ide.settings.nimPath
+    defer:
+      ide.settings.nimPath = origNim
+      ide.applyOptions ProjectOptions(outputDir: "build", flags: "--errorMax:100")
+      discard ide.closeAllEditors()
+      writeFile(ide.project.dir / "unit1.nim", savedUnit)
+      errors.setLen 0
+
+    let broken = savedUnit.splitLines.filterIt(it != "import nimvcl/controls/progressbar").join("\n") &
+                 "\nlet retrySecondErr: int = \"bad\"\n"
+    writeFile(ide.project.dir / "unit1.nim", broken)
+    check ide.openUnit("unit1") != nil
+    ide.applyOptions ProjectOptions(outputDir: "build", flags: "--errorMax:100", autoImports: true)
+    errors.setLen 0
+
+    check ide.compile()
+    check ide.busy
+    # Make the compiler path invalid before the first build finishes and triggers the retry.
+    ide.settings.nimPath = root / "no-such-nim-compiler"
+    check ide.waitIdle(240)
+    ide.settle
+
+    check not ide.lastBuildOk
+    check not ide.busy
+    check "import nimvcl/controls/progressbar" in unitSrc()
+    check errors.anyIt("Cannot start build" in it)
+    check ide.messages.errorCount >= 2
+    check noteTexts().anyIt("Build failed: " & $ide.messages.errorCount & " errors" in it)
+    let idxA = fixOf("newProgressBar")
+    let idxB = fixOf("type mismatch")
+    check idxA >= 0 and idxB >= 0
+    let lineA = ide.messages.msgs[idxA].line
+    let lineB = ide.messages.msgs[idxB].line
+    check lineA != lineB
+
+    # F8 navigation remains enabled and cycles through every original diagnostic.
+    ide.refreshActions()
+    check ide.acts[aNextMessage].enabled
+    check ide.messages.hasJumpTarget()
+    check ide.activeEditor != nil and ide.activeEditor.unitName == "unit1"
+    check ide.activeEditor.code.caretPos.line == lineA - 1
+    check ide.activeEditor.code.hasMarker(lineA - 1, MarkerKind.mkError)
+    check ide.activeEditor.code.hasMarker(lineB - 1, MarkerKind.mkError)
+    let jumpable = ide.messages.msgs.filterIt(it.hasLocation)
+    check jumpable.len >= 2
+    var visitedLines = @[ide.activeEditor.code.caretPos.line]
+    for _ in 0 ..< jumpable.len:
+      ide.acts[aNextMessage].execute()
+      visitedLines.add ide.activeEditor.code.caretPos.line
+    check (lineA - 1) in visitedLines
+    check (lineB - 1) in visitedLines
+    check visitedLines[^1] == lineA - 1     # wrapped back to the first diagnostic
+
 suite "find unit":
   test "the import of the identifier at the caret is offered and added":
     let ed = ide.openUnit("unit1")

@@ -151,7 +151,8 @@ const
 const MaxLineLen* = 65536      ## cap on a single line without '\n' before hard-wrapping
 
 proc streamProcess(exe: string, args: seq[string], workDir: string,
-                   emit: proc(lines: seq[string]) {.gcsafe.}, ctl: ptr JobCtl): int =
+                   emit: proc(lines: seq[string]) {.gcsafe.}, ctl: ptr JobCtl,
+                   startErr: ptr string = nil): int =
   ## Runs the process with stdout and stderr merged, calling `emit` with the
   ## lines of every chunk read, and returns its exit code (-1 when it cannot
   ## be started).
@@ -160,7 +161,9 @@ proc streamProcess(exe: string, args: seq[string], workDir: string,
     child = startChild(exe, args, workDir)
   except CatchableError as e:
     if ctl != nil: ctl.release()
-    emit @["cannot start " & exe & ": " & e.msg]
+    let msg = "cannot start " & exe & ": " & e.msg
+    if startErr != nil: startErr[] = msg
+    else: emit @[msg]
     return -1
   if ctl != nil: ctl.publish child
   try:
@@ -309,6 +312,7 @@ type
     gen: int
     code: int
     exe: string
+    startErr: string
 
 var
   ctls: array[JobKind, JobCtl]          # shared with the workers
@@ -318,6 +322,7 @@ var
   backlog: Atomic[int]                  # batches sent and not yet delivered
   gState = bsIdle
   gCancelled = false
+  gStartError = ""
   gOnLines: array[JobKind, LinesProc]
   gOnCompileDone: DoneProc
   gOnExit: ExitProc
@@ -331,6 +336,10 @@ proc wasCancelled*(): bool =
   ## stopped by `cancelCompile` / `stopProject`.
   gCancelled
 
+proc startError*(): string =
+  ## Non-empty when the job that just ended failed to start its child process.
+  gStartError
+
 proc deliverLines(m: LinesMsg) =
   if m.gen != curGen[m.kind]: return
   discard backlog.fetchSub 1
@@ -340,6 +349,7 @@ proc deliverLines(m: LinesMsg) =
 proc deliverDone(m: DoneMsg) =
   if m.gen != curGen[m.kind]: return
   gState = bsIdle
+  gStartError = m.startErr
   gOnLines[m.kind] = nil
   case m.kind
   of jkCompile:
@@ -357,6 +367,7 @@ proc worker(a: JobArgs) {.thread.} =
   let gen = a.gen
   var code = -1
   var outExe = a.outExe
+  var startErr = ""
   let emit = proc(ls: seq[string]) {.gcsafe.} =
     # let the UI catch up instead of piling batches into its queue; once
     # stopped, drop further output instead of flooding `runOnUi` during kill grace
@@ -375,7 +386,8 @@ proc worker(a: JobArgs) {.thread.} =
       if ctls[kind].stop.load:
         addr(ctls[kind]).release()
       else:
-        code = streamProcess(exe, a.args, a.dir, emit, addr ctls[kind])
+        code = streamProcess(exe, a.args, a.dir, emit, addr ctls[kind],
+                             if kind == jkCompile: addr startErr else: nil)
         if kind == jkCompile and a.recordStamp and code == 0 and not ctls[kind].stop.load:
           if fileExists(a.outExe):
             recordBuild(a.paths, snap)
@@ -390,7 +402,7 @@ proc worker(a: JobArgs) {.thread.} =
     except CatchableError: discard
   finally:
     # the IDE leaves its busy state only through this message: it is always sent
-    runOnUi(DoneMsg(kind: kind, gen: gen, code: code, exe: outExe), deliverDone)
+    runOnUi(DoneMsg(kind: kind, gen: gen, code: code, exe: outExe, startErr: startErr), deliverDone)
 
 proc startJob(kind: JobKind, a: JobArgs, onLines: LinesProc) =
   if threadUsed[kind]:
@@ -403,6 +415,7 @@ proc startJob(kind: JobKind, a: JobArgs, onLines: LinesProc) =
   addr(ctls[kind]).begin()
   backlog.store 0
   gCancelled = false
+  gStartError = ""
   gOnLines[kind] = onLines
   try:
     createThread(threads[kind], worker, args)
@@ -432,6 +445,7 @@ proc compileProject*(p: Project, onLines: LinesProc, onDone: DoneProc,
     let gen = curGen[jkCompile]
     gState = bsCompiling
     gCancelled = false
+    gStartError = ""
     gOnLines[jkCompile] = onLines
     gOnCompileDone = onDone
     backlog.store 1
@@ -512,6 +526,7 @@ proc shutdownBuilder*() =
     inc curGen[k]
     gOnLines[k] = nil
   gState = bsIdle
+  gStartError = ""
   gOnCompileDone = nil
   gOnExit = nil
   for k in JobKind:

@@ -92,11 +92,7 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
   ## `phase` is where the controller goes when it started.
   if ide.project == nil or ide.busy: return false
   if saveFirst and not ide.saveAll(): return false
-  ide.checkOnSavePending = false       # this build reports on the saved files already
-  ide.messages.clear()
-  ide.clearErrorMarkers()
-  ide.messages.showMessages()
-  for n in notes: ide.messages.addNote(n)
+  let retrying = phase in {bpRetrying, bpRetryingForRun}
   let beforePhase = ide.buildPhase
   let beforeForce = ide.buildForce
   ide.buildPhase = phase
@@ -106,6 +102,11 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
   if flagErr.len > 0:
     ide.buildPhase = beforePhase
     ide.buildForce = beforeForce
+    if not retrying:
+      ide.checkOnSavePending = false
+      ide.messages.clear()
+      ide.clearErrorMarkers()
+      ide.messages.showMessages()
     if phase != bpChecking: ide.lastBuildOk = false
     ide.messages.addNote(flagErr, icError)
     ide.say flagErr
@@ -114,21 +115,37 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
   if ide.project.nimvclSrc.len == 0:
     ide.buildPhase = beforePhase
     ide.buildForce = beforeForce
+    if not retrying:
+      ide.checkOnSavePending = false
+      ide.messages.clear()
+      ide.clearErrorMarkers()
+      ide.messages.showMessages()
     ide.messages.addNote(NimvclNotFound, icError)
     ide.say "nimvcl was not found"
+    ide.refreshActions()
     return false
-  let checking = phase == bpChecking
-  ide.setPart(spState, if checking: "Checking..." else: "Compiling...")
-  ide.say (if checking: "Checking " else: "Compiling ") & ide.project.name
-  ide.buildStart = epochTime()
-  let onLines = proc(lines: seq[string]) = ide.messages.feedLines(lines)
+  var cleared = not retrying
+  let clearForRetry = proc() =
+    if not cleared:
+      cleared = true
+      ide.messages.clear()
+      ide.clearErrorMarkers()
+      ide.messages.showMessages()
+      for n in notes: ide.messages.addNote(n)
+  let onLines = proc(lines: seq[string]) =
+    clearForRetry()
+    ide.messages.feedLines(lines)
   let built = ide.project
   let onDone = proc(ok: bool, exe: string) =
     if ide.project != built:               # another project is open now: this result is not its
       ide.buildPhase = bpIdle
       ide.setPart(spState, "Ready")
       ide.refreshActions()
-    else: ide.compileDone(ok, exe)
+    else:
+      if startError().len == 0: clearForRetry()
+      elif retrying:
+        for n in notes: ide.messages.addNote(n)
+      ide.compileDone(ok, exe)
   var started = false
   try:
     started = compileProject(ide.project, onLines, onDone, opts)
@@ -136,6 +153,14 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
     ide.buildPhase = bpIdle
     ide.buildForce = beforeForce
     ide.setPart(spState, "Ready")
+    if not retrying:
+      ide.checkOnSavePending = false
+      ide.messages.clear()
+      ide.clearErrorMarkers()
+      ide.messages.showMessages()
+    else:
+      for n in notes: ide.messages.addNote(n)
+    ide.messages.addNote("Cannot start build: " & e.msg, icError)
     ide.fail "Cannot start build: " & e.msg
     ide.refreshActions()
     return false
@@ -145,6 +170,16 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
     ide.setPart(spState, "Ready")
     ide.refreshActions()
     return false
+  ide.checkOnSavePending = false       # this build reports on the saved files already
+  if not retrying:
+    ide.messages.clear()
+    ide.clearErrorMarkers()
+    ide.messages.showMessages()
+    for n in notes: ide.messages.addNote(n)
+  let checking = phase == bpChecking
+  ide.setPart(spState, if checking: "Checking..." else: "Compiling...")
+  ide.say (if checking: "Checking " else: "Compiling ") & ide.project.name
+  ide.buildStart = epochTime()
   ide.refreshActions()
   true
 
@@ -219,14 +254,19 @@ proc checkDone(ide: IdeForm, ok: bool) =
 proc compileDone(ide: IdeForm, ok: bool, exe: string) =
   let phase = ide.buildPhase
   ide.buildPhase = bpIdle
+  let serr = startError()
   if phase == bpChecking:
+    if serr.len > 0:
+      ide.messages.addNote("Cannot start build: " & serr, icError)
+      ide.fail "Cannot start build: " & serr
     ide.checkDone(ok)
     return
   let dt = epochTime() - ide.buildStart
-  ide.messages.finish()
+  if serr.len == 0: ide.messages.finish()
   let cancelled = wasCancelled()
   ide.lastBuildOk = ok and not cancelled
-  inc ide.buildCount
+  if serr.len == 0 or phase notin {bpRetrying, bpRetryingForRun}:
+    inc ide.buildCount
   let lines = ide.countLines
   ide.lastBuildInfo = $lines & " lines, " & secs(dt)
   ide.setPart(spBuild, ide.lastBuildInfo)
@@ -240,7 +280,10 @@ proc compileDone(ide: IdeForm, ok: bool, exe: string) =
     ide.say "Build succeeded"
     if phase.forRun: ide.startProgram(exe)
   else:
-    if phase in {bpCompiling, bpCompilingForRun}:
+    if serr.len > 0:
+      ide.messages.addNote("Cannot start build: " & serr, icError)
+      ide.fail "Cannot start build: " & serr
+    elif phase in {bpCompiling, bpCompilingForRun}:
       let added = ide.autoAddImports()
       if added.len > 0:
         # building again, with the imports it added (`startBuild` saves first)
