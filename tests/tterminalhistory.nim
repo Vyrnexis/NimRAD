@@ -136,5 +136,32 @@ suite "Terminal history":
       check historyFilePath(dir, "/nimrad-known-project-path/with/a/much/longer/nested/directory/name/project") ==
         dir / "9f91020880c7373eccb59226d2a7a4e916496e4d.txt"
 
+suite "Terminal history recording":
+  test "recording off stores nothing, in memory or on disk, even with the list shown":
+    let proj = dir / "projRec"
+    createDir proj
+    term.setHistoryProject(proj)
+    term.clearHistory()
+    term.recording = true
+    term.recordHistory "kept"
+    term.recording = false
+    term.showHistory(true)
+    term.recordHistory "secret"
+    check term.history == @["kept"]
+    check rows() == @["kept"]
+    check readFile(historyFilePath(dir, proj)) == "kept\n"
+    term.setHistoryProject(proj)             # a restart: still only what was recorded
+    check term.history == @["kept"]
+
+  test "removal and clear still work while recording is off":
+    let proj = dir / "projRec"
+    term.setHistoryProject(proj)
+    term.recording = false
+    term.clearHistory()
+    check term.history.len == 0
+    term.setHistoryProject(proj)
+    check term.history.len == 0
+    term.recording = true
+
 term.shutdown()
 removeDir dir

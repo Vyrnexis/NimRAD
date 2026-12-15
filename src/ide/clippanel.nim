@@ -32,6 +32,7 @@ type
     nimHl: Highlighter
     sized: bool                      ## the list width was set from the first real width
     entries*: seq[string]            ## full texts, newest first
+    recording*: bool                 ## new texts are remembered (the window may be hidden)
     onChanged*: proc()               ## the entries changed
     onPaste*: proc(text: string)     ## paste `text` into the editor (the IDE decides where)
 
@@ -147,7 +148,8 @@ proc refreshList(p: ClipPanel, keepText: string, select = -2) =
   if p.onChanged != nil: p.onChanged()
 
 proc add*(p: ClipPanel, text: string) =
-  ## A new clipboard text (newest first, no duplicates).
+  ## A new clipboard text (newest first, no duplicates); ignored while `recording` is off.
+  if not p.recording: return
   let keep = p.selectedText()
   addClipEntry(p.entries, text)
   p.refreshList(keep)
@@ -175,7 +177,7 @@ proc copyRow*(p: ClipPanel, index: int) =
     Application.clipboard = p.entries[index]
 
 proc newClipPanel*(parent: Container): ClipPanel =
-  result = ClipPanel()
+  result = ClipPanel(recording: true)
   let p = result
   p.root = newPanel(parent)
   p.root.align = alClient

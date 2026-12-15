@@ -91,6 +91,9 @@ type
     checkOnSave*: bool = false
     formatter*: string = DefaultFormatter
     formatOnSave*: bool = false
+    # privacy
+    recordTerminalHistory*: bool = true
+    recordClipboardHistory*: bool = true
 
   WatchedState* = tuple[msgs, units: int, state: BuildState, prop: string,
                         hasSel, designer: bool]

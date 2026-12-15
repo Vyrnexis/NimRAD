@@ -170,6 +170,35 @@ suite "IDE wiring":
     check ide.clipboard.entries[0] == "from-test"
     check ide.clipboard.list.items[0] == "1 from-test"
 
+  test "recording off stops new entries, whether the window is hidden or shown":
+    let n = ide.clipboard.entries.len
+    ide.settings.recordClipboardHistory = false
+    ide.applyPrivacy()
+    Application.clipboard = "secret-1"
+    check ide.clipboard.entries.len == n
+    check "secret-1" notin ide.clipboard.entries
+    ide.pnlClipboard.show()
+    Application.clipboard = "secret-2"
+    check "secret-2" notin ide.clipboard.entries
+    ide.pnlClipboard.hide()
+    ide.settings.recordClipboardHistory = true
+    ide.applyPrivacy()
+    Application.clipboard = "recorded-again"
+    check ide.clipboard.entries[0] == "recorded-again"
+
+  test "the saved recording settings reach the panels of a restarted IDE":
+    ide.settings.recordTerminalHistory = false
+    ide.settings.recordClipboardHistory = false
+    ide.saveSettings()
+    let ide2 = newIdeForm(settingsFile = root / "settings.json")
+    check not ide2.settings.recordTerminalHistory
+    check not ide2.terminal.recording
+    check not ide2.clipboard.recording
+    ide.settings.recordTerminalHistory = true
+    ide.settings.recordClipboardHistory = true
+    ide.applyPrivacy()
+    ide.saveSettings()
+
   test "pasting a row inserts the text, keeps the clipboard, is one undo":
     ed.showCode()
     ide.activeControl = ed.code

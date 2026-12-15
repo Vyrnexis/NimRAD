@@ -289,6 +289,23 @@ suite "options":
     check now.editorShowIndentGuides and not now.editorShowWhitespace and now.lspEnabled
     check not ed.code.hasCustomSyntaxStyles and ed.code.parentColor
 
+  test "the privacy options reach the panels and the settings":
+    ide.askEditorOptions = proc(o: var EditorOptions): bool =
+      check o.recordTerminalHistory and o.recordClipboardHistory
+      o.recordTerminalHistory = false
+      o.recordClipboardHistory = false
+      true
+    check ide.editorOptions()
+    check not ide.settings.recordTerminalHistory and not ide.settings.recordClipboardHistory
+    check not ide.terminal.recording and not ide.clipboard.recording
+    check not loadSettings(settingsFile).recordTerminalHistory
+    ide.askEditorOptions = proc(o: var EditorOptions): bool =
+      check not o.recordTerminalHistory
+      o = defaultEditorOptions()
+      true
+    check ide.editorOptions()
+    check ide.terminal.recording and ide.clipboard.recording
+
   test "styleCheck goes into the build options":
     ide.settings.styleCheck = true
     let on = ide.currentBuildOptions()
@@ -299,11 +316,11 @@ suite "options":
     check not off.styleCheck
     check "--styleCheck:hint" notin compileArgs(ide.project, off)
 
-  test "the Options dialog: four pages, a live preview, Reset Defaults":
+  test "the Options dialog: five pages, a live preview, Reset Defaults":
     var o = ide.currentEditorOptions()
     o.colorScheme = "one-dark"
     let d = newOptionsDialog(o)
-    check d.pages.pageCount == 4
+    check d.pages.pageCount == 5
     check d.scheme.items.count == builtinSchemes().len and builtinSchemes().len == 14
     check d.tokens.items.count == EditableTokenKinds.len
     check d.preview.readOnly and d.preview.highlighter != nil
@@ -330,7 +347,10 @@ suite "options":
     # what OK gives
     d.formatter.itemIndex = 1
     d.styleCheck.checked = true
+    check d.recordTerminal.checked and d.recordClipboard.checked
+    d.recordTerminal.checked = false
     let got = d.collect()
+    check not got.recordTerminalHistory and got.recordClipboardHistory
     check got.colorScheme == last.id and got.formatter == "nph" and got.styleCheck
     check got.fontSize == o.fontSize and got.tabWidth == o.tabWidth
     # Reset Defaults
@@ -338,6 +358,7 @@ suite "options":
     let back = d.collect()
     check back.colorScheme == "default" and back.formatter == "nimpretty" and not back.styleCheck
     check back.fontSize == DefaultFontSize and back.lspEnabled and back.nimPath == "nim"
+    check back.recordTerminalHistory and back.recordClipboardHistory
     check not d.preview.hasCustomSyntaxStyles
     d.form.free()
 

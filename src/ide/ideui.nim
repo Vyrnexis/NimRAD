@@ -19,6 +19,11 @@ proc setDark*(ide: IdeForm, dark: bool) =
   ide.applyEditorFont()
   ide.refreshActions()
 
+proc applyPrivacy*(ide: IdeForm) =
+  ## The recording settings reach the panels (visibility is separate).
+  if ide.terminal != nil: ide.terminal.recording = ide.settings.recordTerminalHistory
+  if ide.clipboard != nil: ide.clipboard.recording = ide.settings.recordClipboardHistory
+
 proc currentEditorOptions*(ide: IdeForm): EditorOptions =
   ## The settings as the Options dialog shows them.
   let s = ide.settings
@@ -35,7 +40,9 @@ proc currentEditorOptions*(ide: IdeForm): EditorOptions =
                 autoCompleteMinChars: s.autoCompleteMinChars,
                 lspEnabled: s.lspEnabled, lspPath: s.lspPath, lspTimeoutMs: s.lspTimeoutMs,
                 nimPath: s.nimPath, styleCheck: s.styleCheck, checkOnSave: s.checkOnSave,
-                formatter: s.formatter, formatOnSave: s.formatOnSave)
+                formatter: s.formatter, formatOnSave: s.formatOnSave,
+                recordTerminalHistory: s.recordTerminalHistory,
+                recordClipboardHistory: s.recordClipboardHistory)
 
 proc editorOptions*(ide: IdeForm): bool {.discardable.} =
   ## Tools > Options: the dialog gives the new values, which are kept in the
@@ -70,7 +77,10 @@ proc editorOptions*(ide: IdeForm): bool {.discardable.} =
   s.checkOnSave = o.checkOnSave
   s.formatter = normalizeFormatter(o.formatter)
   s.formatOnSave = o.formatOnSave
+  s.recordTerminalHistory = o.recordTerminalHistory
+  s.recordClipboardHistory = o.recordClipboardHistory
   ide.settings = s
+  ide.applyPrivacy()
   ide.applyEditorFont()
   ide.saveSettings()
   if before.lspEnabled != s.lspEnabled or before.lspPath != s.lspPath or
@@ -681,6 +691,7 @@ proc buildDocking*(ide: IdeForm) =
   ide.clipboard = newClipPanel(nil)
   ide.clipboard.onChanged = proc() = ide.actionsDirty = true   # Alt+1..9 follow the rows
   ide.clipboard.onPaste = proc(text: string) = ide.pasteText(text)
+  ide.applyPrivacy()
   ide.applyEditorFont()   # the preview follows the editor font and colour scheme
   # the one owner of the clipboard hook; the list fills even while the window is hidden
   Application.onClipboardChange = proc(text: string) = ide.clipboard.add text

@@ -72,6 +72,25 @@ suite "settings":
     check not loadSettings(path).terminalHistory
     removeFile path
 
+  test "recording is on by default, separate from visibility, and a saved off survives a restart":
+    let d = defaultSettings()
+    check d.recordTerminalHistory and d.recordClipboardHistory
+    let path = getTempDir() / ("nimrad-rec-" & $getCurrentProcessId() & ".json")
+    var s = defaultSettings()
+    s.terminalHistory = true                 # list shown ...
+    s.recordTerminalHistory = false          # ... but nothing recorded
+    s.recordClipboardHistory = false
+    check saveSettings(s, path)
+    let back = loadSettings(path)
+    check back.terminalHistory and not back.recordTerminalHistory
+    check not back.recordClipboardHistory
+    check back == s
+    writeFile(path, """{"recordTerminalHistory": "no", "recordClipboardHistory": 0}""")
+    check loadSettings(path).recordTerminalHistory and loadSettings(path).recordClipboardHistory
+    writeFile(path, "{}")
+    check loadSettings(path).recordTerminalHistory
+    removeFile path
+
   test "editor options: defaults, round trip, old files and bad values":
     let d = defaultSettings()
     check d.editorTabWidth == 2 and d.editorInsertSpaces and d.editorLineNumbers and d.editorFontFamily == ""

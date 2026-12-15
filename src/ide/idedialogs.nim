@@ -251,6 +251,8 @@ type
     nimPath*: Edit
     styleCheck*, checkOnSave*, formatOnSave*: CheckBox
     formatter*: ComboBox
+    # privacy
+    recordTerminal*, recordClipboard*: CheckBox
     resetDefaults*: Button
     loading: bool               ## controls are being filled by code (no events)
 
@@ -322,6 +324,8 @@ proc load*(d: OptionsDialog, o: EditorOptions) =
   d.checkOnSave.checked = o.checkOnSave
   d.formatter.itemIndex = max(FormatterChoices.find(normalizeFormatter(o.formatter)), 0)
   d.formatOnSave.checked = o.formatOnSave
+  d.recordTerminal.checked = o.recordTerminalHistory
+  d.recordClipboard.checked = o.recordClipboardHistory
   d.loading = false
   d.refreshPreview()
 
@@ -354,6 +358,8 @@ proc collect*(d: OptionsDialog): EditorOptions =
   let fi = clamp(d.formatter.itemIndex, 0, FormatterChoices.high)
   result.formatter = FormatterChoices[fi]
   result.formatOnSave = d.formatOnSave.checked
+  result.recordTerminalHistory = d.recordTerminal.checked
+  result.recordClipboardHistory = d.recordClipboard.checked
 
 proc spin(parent: Container, value, lo, hi: int, left, top: float32, width = 96'f32): SpinEdit =
   result = newSpinEdit(parent, value, left, top, width, 24)
@@ -453,6 +459,16 @@ proc newOptionsDialog*(o: EditorOptions): OptionsDialog =
   let fmtNote = newLabel(tc, "Edit > Format Unit (Shift+Alt+F) formats the current unit at any time.",
                          16, 224, 560)
   fmtNote.muted = true
+
+  # ------------------------------------------------------------ Privacy
+  let pv = newTabSheet(pc, "Privacy")
+  d.recordTerminal = newCheckBox(pv, "Remember Terminal commands (saved per project, outside it)",
+                                 false, 16, 16, 560)
+  d.recordClipboard = newCheckBox(pv, "Remember clipboard texts (kept in memory only)",
+                                  false, 16, 48, 560)
+  let pvNote = newLabel(pv, "Recording is separate from showing the lists: with it off, nothing new is stored even while the list is hidden or shown.",
+                        16, 86, 560)
+  pvNote.muted = true
 
   # ----------------------------------------------------------- buttons
   d.resetDefaults = newButton(f, "Reset &Defaults", 12, 432, 130, 32)

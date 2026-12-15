@@ -58,6 +58,7 @@ type
     historyKey: string         ## the project folder the history belongs to ("" = none)
     workDir*: proc(): string   ## the folder commands run in ("" = the current one)
     history*: seq[string]      ## oldest first, at most `MaxHistory`
+    recording*: bool           ## new commands are remembered and saved (the list may be hidden)
     id: int
     gen: int                   ## the current run; older messages are stale
     running: bool
@@ -379,7 +380,8 @@ proc setHistoryProject*(p: TerminalPanel, projectDir: string) =
 
 proc recordHistory*(p: TerminalPanel, cmd: string) =
   ## `cmd` becomes the newest entry; an older equal one is dropped (`runCommand`
-  ## calls this; public for tests).
+  ## calls this; public for tests). Does nothing while `recording` is off.
+  if not p.recording: return
   let at = p.history.find cmd
   if at >= 0: p.history.delete at
   p.history.add cmd
@@ -486,7 +488,7 @@ proc selectedHistory(p: TerminalPanel): int =
   if i < 0 or i >= p.history.len: -1 else: p.history.len - 1 - i
 
 proc newTerminalPanel*(parent: Container): TerminalPanel =
-  result = TerminalPanel()
+  result = TerminalPanel(recording: true)
   let p = result
   inc gNextId
   p.id = gNextId

@@ -5,6 +5,7 @@
 ## {"recentProjects": ["/home/me/app/app.nimproj"], "theme": "light",
 ##  "editorFontSize": 13, "editorFontFamily": "", "editorTabWidth": 2,
 ##  "editorInsertSpaces": true, "editorLineNumbers": true, "nimPath": "nim", "layout": "", "showHints": false, "terminalHistory": false,
+##  "recordTerminalHistory": true, "recordClipboardHistory": true,
 ##  "lspEnabled": true, "lspPath": "", "lspTimeoutMs": 15000,
 ##  "autoComplete": true, "autoCompleteDelayMs": 150, "autoCompleteMinChars": 2,
 ##  "editorShowIndentGuides": true, "editorShowWhitespace": false,
@@ -75,6 +76,8 @@ type
     layout*: string                ## docking layout string (opaque to this module)
     showHints*: bool               ## compiler hints are requested and listed
     terminalHistory*: bool         ## the Terminal shows its history list
+    recordTerminalHistory*: bool   ## commands are remembered (and saved), shown or not
+    recordClipboardHistory*: bool  ## clipboard texts are remembered (in memory), shown or not
     lspEnabled*: bool              ## use the language server (nimlangserver)
     lspPath*: string               ## the language server to run ("" = look for nimlangserver)
     lspTimeoutMs*: int             ## a request gives up after this long (`MinLspTimeoutMs .. MaxLspTimeoutMs`)
@@ -110,7 +113,8 @@ proc defaultSettings*(): Settings =
   Settings(theme: "light", editorFontSize: DefaultFontSize, editorTabWidth: DefaultTabWidth,
            editorInsertSpaces: true, editorLineNumbers: true, nimPath: "nim",
            lspEnabled: true, lspPath: "", lspTimeoutMs: DefaultLspTimeoutMs,
-           terminalHistory: false, autoComplete: true, autoCompleteDelayMs: DefaultAutoCompleteDelayMs,
+           terminalHistory: false, recordTerminalHistory: true,
+           recordClipboardHistory: true, autoComplete: true, autoCompleteDelayMs: DefaultAutoCompleteDelayMs,
            autoCompleteMinChars: DefaultAutoCompleteMinChars,
            editorShowIndentGuides: true, editorShowWhitespace: false,
            editorHighlightCurrentLine: true, editorHighlightBrackets: true,
@@ -247,6 +251,8 @@ proc loadSettings*(path = settingsPath()): Settings =
                        ("editorLineNumbers", addr result.editorLineNumbers),
                        ("showHints", addr result.showHints),
                        ("terminalHistory", addr result.terminalHistory),
+                       ("recordTerminalHistory", addr result.recordTerminalHistory),
+                       ("recordClipboardHistory", addr result.recordClipboardHistory),
                        ("lspEnabled", addr result.lspEnabled),
                        ("autoComplete", addr result.autoComplete),
                        ("editorShowIndentGuides", addr result.editorShowIndentGuides),
@@ -319,6 +325,8 @@ proc saveSettings*(s: Settings, path = settingsPath()): bool =
                "editorTabWidth": s.editorTabWidth, "editorInsertSpaces": s.editorInsertSpaces,
                "editorLineNumbers": s.editorLineNumbers, "nimPath": s.nimPath,
                "layout": s.layout, "showHints": s.showHints, "terminalHistory": s.terminalHistory,
+               "recordTerminalHistory": s.recordTerminalHistory,
+               "recordClipboardHistory": s.recordClipboardHistory,
                "lspEnabled": s.lspEnabled, "lspPath": s.lspPath, "lspTimeoutMs": s.lspTimeoutMs,
                "autoComplete": s.autoComplete, "autoCompleteDelayMs": s.autoCompleteDelayMs,
                "autoCompleteMinChars": s.autoCompleteMinChars,
