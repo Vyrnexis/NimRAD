@@ -735,10 +735,14 @@ when idle, past 500 MB RSS, or when the project closes), alongside the built-in 
 * **Settings** (`settings.json`): `"lspEnabled"` (default `true`), `"lspPath"` (default `""`,
   auto-detect), and `"lspTimeoutMs"` (default `15000`, clamped to `1000..120000`).
 
-**External disk changes.** While idle, NimRAD checks open files every 2 seconds. An unmodified
-`.nim`, form file (`.nif`), or `[RO]` tab reloads automatically from disk (preserving caret, scroll, and
-numbered bookmarks, and rebasing open inherited forms when an ancestor form file changes). A tab
-with unsaved edits keeps your changes and notifies you once in the status bar.
+**External disk changes.** NimRAD watches the open project folder recursively using the OS file
+watcher (falling back to 2-second polling if watching cannot start, alongside a slow 30-second
+safety poll for external `[RO]` files and missed events). Outside edits and branch switches are
+picked up immediately: an unmodified `.nim`, form file (`.nif`), or `[RO]` tab reloads
+automatically from disk (preserving caret, scroll, and numbered bookmarks, and rebasing open
+inherited forms when an ancestor form file changes); a tab with unsaved edits keeps your changes
+and notifies you once in the status bar; and a loaded file removed on disk prompts you to
+**Recreate**, **Locate**, or **Close** it instead of silently recreating it.
 
 **Bookmarks.** `Shift+Ctrl+0` to `Shift+Ctrl+9` put bookmark 0 to 9 on the line of the
 caret (on the line already: it is removed); `Ctrl+0` to `Ctrl+9` jump to it, opening the
