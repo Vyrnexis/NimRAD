@@ -4,7 +4,7 @@
 
 ## 0.11.0 - 2026-12-16
 
-Requires nimvcl 0.8.1 (`>= 0.8.1 & < 0.9.0`) and Nim 2.4 or newer.
+Requires nimvcl 0.8.2 (`>= 0.8.2 & < 0.9.0`) and Nim 2.4 or newer. nimvcl 0.8.2 brings 21 fixes from a full review (timers, popups and menus, IME, list and tree selection, inspector input, docking, NIF loading).
 
 - **Full terminal.** On Linux and macOS each command runs in a pseudo-terminal with colours, cursor control, the alternate screen and resizing, so REPLs, prompts and full-screen tools such as `less`, Vim and `htop` work. Keys and paste go to the program. Windows keeps the plain output view. Ported from Araq/focim (see `NOTICE`).
 - **Instant file watching.** Changes to project files (another editor, `git checkout`, a coding agent) are noticed at once instead of on the next poll; deleted files reach Recreate, Locate or Close straight away. Polling remains the fallback. Uses dmon (BSD-2-Clause).
