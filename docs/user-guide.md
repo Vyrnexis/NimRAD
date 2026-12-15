@@ -753,6 +753,21 @@ close the project. The same commands are in **Search > Toggle Bookmarks** and
 
 ![The IDE in the dark theme](images/ide-dark.png)
 
+## Terminal
+
+Open the Terminal with `Shift+Alt+T`. Enter a command in the bottom bar and
+press `Enter` to run it in the project folder. On Linux and macOS, try `sh`
+for an interactive shell, `nim secret` or `python3` for a REPL, or a full-screen
+tool such as `less`, `htop` or `vim`. The terminal follows the panel size.
+Windows keeps the read-only command log.
+
+While a program runs, type directly in the terminal. `Ctrl+C` goes to the
+program. Drag to select text, use `Ctrl+Shift+C` to copy and `Ctrl+Shift+V`
+to paste. Scroll with the wheel or `Shift+PageUp` and `Shift+PageDown`.
+Exit the program or click **Stop** to return to the command bar. NimRAD's
+history covers commands entered in the bar. Shells and REPLs can keep
+their own histories.
+
 ## Privacy
 
 Two histories can hold sensitive text, so recording is a setting of its own,
