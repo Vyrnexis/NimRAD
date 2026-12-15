@@ -4,7 +4,7 @@
 
 import nimvcl
 import std/[os, strutils, sequtils]
-import ./[buildcheck, cmdargs, fileio, terminalpanel, project, formfile, icons, ideconfig, messagespanel, uniteditor, mainfile,
+import ./[buildcheck, cmdargs, terminalpanel, project, formfile, icons, ideconfig, messagespanel, uniteditor, mainfile,
           ideform, ideeditors, lspcmds, codecmds, projlock, nimsuggest, osshell, navhistory, recentfiles]
 
 proc lockDir(ide: IdeForm): string =
