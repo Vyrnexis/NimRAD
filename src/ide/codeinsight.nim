@@ -344,9 +344,9 @@ iterator exportedDecls(f: FileSyms): FastSym =
        (if s.containerNorm.len > 0: s.containerNorm else: s.container.styleKey) in types):
       yield s
 
-proc candidatePoolAt*(src: string, line: int, w: Word, comps: seq[ComponentInfo],
+proc candidatePoolAt*(cur: FileSyms, line: int, w: Word, comps: seq[ComponentInfo],
                       projectFiles: openArray[FileSyms] = []): seq[Candidate] =
-  ## Like `candidatePool`, with what `fastsyms` knows of `src` at the 0-based
+  ## Like `candidatePool`, with what `fastsyms` knows of the unit at the 0-based
   ## `line` of the caret and of the other units of the project
   ## (`projectFiles`). After `value.`: the members of the component (or of
   ## the form) it names, and the fields and UFCS routines of the type of
@@ -354,9 +354,6 @@ proc candidatePoolAt*(src: string, line: int, w: Word, comps: seq[ComponentInfo]
   ## (never those of another routine), the unit's declarations (with their
   ## types), the rest of the unit's identifiers, the form's components, the
   ## exported names of the other units, the nimvcl symbols and the keywords.
-  let cur = extractNimSyms(src)
-  var allFiles = @[cur]
-  for f in projectFiles: allFiles.add f
   var member = false
   if w.dotted and w.qualifier.len > 0:
     for c in comps:
@@ -368,6 +365,8 @@ proc candidatePoolAt*(src: string, line: int, w: Word, comps: seq[ComponentInfo]
           for o in comps:
             if not o.isForm: result.add Candidate(text: o.name, kind: ckComponent)
         break
+    var allFiles = @[cur]
+    for f in projectFiles: allFiles.add f
     let typ = resolveReceiverType(cur, w.qualifier, line, allFiles)
     if typ.len > 0:
       for s in membersOfType(typ, allFiles):
@@ -402,6 +401,10 @@ proc candidatePoolAt*(src: string, line: int, w: Word, comps: seq[ComponentInfo]
   for n in nimvclSymbols(): result.add Candidate(text: n, kind: ckSymbol)
   if not w.dotted:
     for k in NimKeywords: result.add Candidate(text: k, kind: ckKeyword)
+
+proc candidatePoolAt*(src: string, line: int, w: Word, comps: seq[ComponentInfo],
+                      projectFiles: openArray[FileSyms] = []): seq[Candidate] =
+  candidatePoolAt(extractNimSyms(src), line, w, comps, projectFiles)
 
 proc mergeLspCandidates*(localPool, lspItems: seq[Candidate]): seq[Candidate] =
   ## `localPool` followed by the items of the language server that name no
@@ -642,7 +645,8 @@ func sigKey(s: string): string =
       elif ch notin {' ', '\t'}: result.add ch
       inc i
 
-proc signaturesOfAt*(src, name: string, projectFiles: openArray[FileSyms] = []): seq[Signature] =
+proc signaturesOfAt*(src, name: string, current: FileSyms,
+                     projectFiles: openArray[FileSyms]): seq[Signature] =
   ## The signatures of the routines called `name`: those of `src` (also what
   ## `signaturesOf` reads there) first, then the exported ones of the other
   ## units of the project. Each signature once.
@@ -654,7 +658,7 @@ proc signaturesOfAt*(src, name: string, projectFiles: openArray[FileSyms] = []):
     if k notin seen:
       seen.incl k
       r.add s
-  for s in extractNimSyms(src).syms:
+  for s in current.syms:
     if s.kind.isRoutine and s.norm == key:
       let (ok, sig) = signatureOfSym(s)
       if ok: result.push sig
@@ -664,6 +668,10 @@ proc signaturesOfAt*(src, name: string, projectFiles: openArray[FileSyms] = []):
       if s.kind.isRoutine and s.scopeTo == TopScope and s.exported and s.norm == key:
         let (ok, sig) = signatureOfSym(s)
         if ok: result.push sig
+
+proc signaturesOfAt*(src, name: string, projectFiles: openArray[FileSyms] = []): seq[Signature] =
+  if name.len == 0: return
+  signaturesOfAt(src, name, extractNimSyms(src), projectFiles)
 
 proc findLocalDefinition*(curFile: string, curSyms: FileSyms, name: string, line: int,
                           qualifier: string, projectFiles: openArray[(string, FileSyms)]):

@@ -173,17 +173,7 @@ proc projectUnitSyms*(ide: IdeForm, skip = ""): seq[(string, FileSyms)] =
     if file == skip: continue
     let ed = openByFile.getOrDefault(file, nil)
     if ed != nil:
-      let c = ed.code
-      let stamp = "m" & $cast[int](cast[pointer](c.model)) & ":" & $c.model.version
-      var hit = false
-      projSymsCache.withValue(file, e):
-        if e.stamp == stamp:
-          result.add (file, e.syms)
-          hit = true
-      if not hit:
-        let syms = extractNimSyms(c.text)
-        projSymsCache[file] = (stamp, syms)
-        result.add (file, syms)
+      result.add (file, ed.codeSymbols)
     else:
       try:
         let info = getFileInfo(file)
@@ -208,10 +198,12 @@ proc openCompletion(ide: IdeForm, ed: UnitEditor, auto: bool): bool =
   let pos = c.caretPos
   let w = wordBefore(c.lineAt(pos.line), pos.col)
   let start: CodePos = (pos.line, w.start)
-  let src = withoutRange(c, start, pos)        # the word being typed is not a name of the unit
   let infos = componentInfos(ed, w.qualifier)
-  var pool = candidatePoolAt(src, pos.line, w, infos,   # built once; typing only re-ranks it
-                             ide.otherUnitSyms(ed).symsOnly)
+  let others = ide.otherUnitSyms(ed).symsOnly
+  # After a dot the source is unchanged. For a partial word the pool must
+  # still be based on the text without that word, so it cannot offer itself.
+  var pool = if start == pos: candidatePoolAt(ed.codeSymbols, pos.line, w, infos, others)
+             else: candidatePoolAt(withoutRange(c, start, pos), pos.line, w, infos, others)
   var cands = rank(pool, w.prefix)
   shownFor = (ed, start.line, start.col)        # whatever happens, not again by itself
   let viaSuggest = not auto and ide.suggestFallback()
@@ -384,7 +376,7 @@ proc gotoDefinition*(ide: IdeForm): bool {.discardable.} =
     while b < line.len and isIdentByte(line[b]): inc b
     let w = wordBefore(line, b)
     let file = lspFileOf(ed)
-    let loc = findLocalDefinition(file, extractNimSyms(c.text), line[a ..< b], pos.line,
+    let loc = findLocalDefinition(file, ed.codeSymbols, line[a ..< b], pos.line,
                                   (if w.dotted: w.qualifier else: ""), ide.otherUnitSyms(ed))
     if not loc.found:
       ide.say "Language server is not ready"
@@ -875,7 +867,7 @@ proc hintsAt(ide: IdeForm, ed: UnitEditor, quiet: bool): bool =
     hideTip()
     ide.say "No call at the caret"
     return false
-  let sigs = signaturesOfAt(c.text, name, ide.otherUnitSyms(ed).symsOnly).mapIt(it.text)
+  let sigs = signaturesOfAt(c.text, name, ed.codeSymbols, ide.otherUnitSyms(ed).symsOnly).mapIt(it.text)
   let remote = lspReady() or (not quiet and ide.suggestFallback())
   if sigs.len > 0:
     ide.showSignatures(c, pos, sigs, name)

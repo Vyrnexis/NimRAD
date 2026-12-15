@@ -21,6 +21,7 @@ import nimvcl/dsl/[props, props_std, nfm, nifform]
 import nimvcl/controls/[inspector, propeditors]
 import ./[project, codegen, fileio, formfile, nimsource, unitimports, bookmarks]
 from ./ideconfig import DefaultTabWidth
+from ./fastsyms import FileSyms, extractNimSyms
 
 type
   UnitEditor* = ref object of RootObj
@@ -58,6 +59,8 @@ type
     fDesigner: FormDesigner
     fDesignerMenu: PopupMenu
     fCode: CodeEdit
+    symbolVersion: int
+    symbols: FileSyms
     generatedStubs: Table[string, string]  ## exact stubs inserted since the last save
     fFormText: CodeEdit            ## the text of the form file, made on first use (see `viewFormAsText`)
     fTextBase: string              ## the form text `fFormText` was filled with; edits are measured against it
@@ -142,6 +145,16 @@ proc say(e: UnitEditor, msg: string) =
 proc view*(e: UnitEditor): Control = e.fView
 proc isForm*(e: UnitEditor): bool = e.fUnit.isForm
 proc code*(e: UnitEditor): CodeEdit = e.fCode
+
+proc codeSymbols*(e: UnitEditor): lent FileSyms =
+  ## One snapshot per editor. Each load, edit, undo and redo advances the
+  ## model version, so commands can query unsaved changes even before idle.
+  let version = e.fCode.model.version
+  if e.symbolVersion != version:
+    e.symbols = extractNimSyms(e.fCode.text)
+    e.symbolVersion = version
+  e.symbols
+
 proc designer*(e: UnitEditor): FormDesigner = e.fDesigner
 proc hasDesigner*(e: UnitEditor): bool = e.fDesigner != nil
   ## The form was loaded and has a design surface (false for a plain unit and

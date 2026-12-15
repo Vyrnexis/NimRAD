@@ -11,7 +11,6 @@ import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
           lspcmds, osshell, formatter, navhistory, colorswatch, occurrences, gitdiff,
           recentfiles, breadcrumbs, fuzzy, formfile]
 from ./quickopen import QuickOpenItem, QuickOpenKind
-from ./fastsyms import extractNimSyms
 from ./lspclient import lspReady
 
 
@@ -217,14 +216,12 @@ proc updateBreadcrumbs*(ide: IdeForm) =
   if ide.bcEd == ed and ide.bcLine == p.line and ide.bcVersion == ver and
      ide.breadcrumbsBar.visible:
     return
-  if ide.bcEd != ed or ide.bcVersion != ver:
-    ide.bcSyms = extractNimSyms(ed.code.text)
   ide.bcEd = ed
   ide.bcLine = p.line
   ide.bcVersion = ver
   let fp = ide.editorFilePath(ed)
   let fileName = if fp.len > 0: extractFilename(fp) else: ed.unitName & ".nim"
-  let items = breadcrumbsAt(fileName, ide.bcSyms, p.line)
+  let items = breadcrumbsAt(fileName, ed.codeSymbols, p.line)
   let text = formatBreadcrumbs(items)
   if ide.breadcrumbsLabel.caption != text: ide.breadcrumbsLabel.caption = text
   ide.breadcrumbsBar.visible = true

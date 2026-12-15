@@ -20,7 +20,6 @@ from ./messages import Message
 from ./quickopen import QuickOpenItem
 from ./navhistory import NavHistory
 from ./recentfiles import RecentFiles
-from ./fastsyms import FileSyms
 from ./gitdiff import GitLineKind
 
 proc versionOf(nimble: string): string {.compileTime.} =
@@ -196,7 +195,6 @@ type
     breadcrumbsLabel*: Label    ## clickable trail inside `breadcrumbsBar`
     bcEd*: UnitEditor           ## editor whose breadcrumbs were last computed
     bcLine*, bcVersion*: int
-    bcSyms*: FileSyms           ## cached symbols for `(bcEd, bcVersion)` so caret moves don't re-lex
     focusMode*: bool            ## Maximize Editor / Focus Mode (`Shift+Ctrl+F12`)
     focusSavedPanels*: seq[DockPanel]  ## panels hidden by Focus Mode, fallback if layout restore fails
     focusSavedLayout*: string   ## exact DockSite layout snapshot before entering Focus Mode

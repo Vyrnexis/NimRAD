@@ -396,6 +396,19 @@ suite "8. Git Gutter Diffs & Branch in Status Bar":
     check not e1.code.hasMarker(0, MarkerKind.mkUser2)
 
 suite "Typing in the IDE":
+  test "symbol queries use the current buffer before idle, including undo and redo":
+    let ed = ide.openUnit("unit1")
+    ed.showCode()
+    let c = ed.code
+    c.text = "proc firstName() = discard"
+    check ed.codeSymbols.syms[0].name == "firstName"
+    c.replaceRange((0, 5), (0, 10), "second")
+    check ed.codeSymbols.syms[0].name == "secondName"
+    check c.undo()
+    check ed.codeSymbols.syms[0].name == "firstName"
+    check c.redo()
+    check ed.codeSymbols.syms[0].name == "secondName"
+
   test "automatic hints and completion follow edits to multiline lexical state":
     let ed = ide.openUnit("unit1")
     ed.showCode()
