@@ -11,7 +11,7 @@
 import std/[unittest, os, strutils, tables]
 import nimvcl
 import ide/[mainform, session, actions, uniteditor, messagespanel, quickopen,
-            gitdiff, navhistory, fileio, ideform, codecmds, occurrences]
+            gitdiff, navhistory, fileio, ideform, codecmds, codepicker, occurrences]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -394,6 +394,32 @@ suite "8. Git Gutter Diffs & Branch in Status Bar":
     check not e1.code.hasMarker(1, MarkerKind.mkUser2)
     ide.clearGitState()
     check not e1.code.hasMarker(0, MarkerKind.mkUser2)
+
+suite "Typing in the IDE":
+  test "automatic hints and completion follow edits to multiline lexical state":
+    let ed = ide.openUnit("unit1")
+    ed.showCode()
+    let c = ed.code
+    ide.activeControl = c
+    ide.settings.autoCompleteDelayMs = 0
+    c.text = "proc zzWork(x, y: int) = discard\n#[\nzzWork"
+    c.insertAt((2, 6), "(")
+    check not tipOpen()
+    c.replaceRange((1, 0), (1, 2), "discard")
+    c.insertAt((2, 7), "1,")
+    check tipOpen()
+    check "zzWork(x, y: int)" in tipText()
+    hideTip()
+    c.replaceRange((1, 0), (1, 7), "let s = \"\"\"")
+    c.replaceRange((2, 0), (2, 9), "zz")
+    c.insertAt((2, 2), "W")
+    ide.flushAutoComplete()
+    check not codepicker.isOpen()
+    c.insertAt((1, c.lineAt(1).len), "\"\"\"")
+    c.insertAt((2, 3), "o")
+    ide.flushAutoComplete()
+    check codepicker.isOpen()
+    ide.pressKey(keyEscape)
 
 shutdownGitDiff()
 ide.close()

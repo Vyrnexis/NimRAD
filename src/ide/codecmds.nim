@@ -927,6 +927,11 @@ proc parameterHints*(ide: IdeForm): bool {.discardable.} =
 proc showsCode(ed: UnitEditor): bool = ed.codeShown
   ## The code view of `ed` is the one showing.
 
+proc inCommentOrString(c: CodeEdit, pos: CodePos): bool =
+  let h = c.highlighter
+  if h == nil: return inCommentOrString(c.text, pos.line, pos.col)
+  h.inCommentOrString(h.stateAtLineStart(pos.line), c.lineAt(pos.line), pos.col)
+
 proc onCodeEdited*(ide: IdeForm, ed: UnitEditor) =
   ## The text of the code view of `ed` changed (typing). Arms, opens or
   ## cancels the auto-popup and shows the parameter hints after `(` or `,`.
@@ -950,16 +955,10 @@ proc onCodeEdited*(ide: IdeForm, ed: UnitEditor) =
   if deleted:
     cancelAutoComplete()
     return
-  var src = ""
-  for i in 0 .. pos.line:
-    if i > 0: src.add '\n'
-    src.add c.lineAt(i)
-  if inCommentOrString(src, pos.line, col):
-    cancelAutoComplete()
-    return
   if col > 0 and line[col - 1] in {'(', ','}:
     cancelAutoComplete()
-    discard ide.hintsAt(ed, quiet = true)
+    if not c.inCommentOrString(pos):
+      discard ide.hintsAt(ed, quiet = true)
     return
   let t = autoCompleteTrigger(line, col, ide.settings.autoCompleteMinChars)
   if not t.trigger or (shownFor.ed == ed and shownFor.line == pos.line and shownFor.col == w.start):
@@ -967,8 +966,10 @@ proc onCodeEdited*(ide: IdeForm, ed: UnitEditor) =
     return
   if t.immediate:
     cancelAutoComplete()
-    discard ide.openCompletion(ed, auto = true)
+    if not c.inCommentOrString(pos):
+      discard ide.openCompletion(ed, auto = true)
   else:
+    # Check lexical context only if this pending word survives the delay.
     pending = (ed, c.model.version, pos,
                getMonoTime() + initDuration(milliseconds = ide.settings.autoCompleteDelayMs))
 
@@ -982,7 +983,8 @@ proc flushAutoComplete*(ide: IdeForm) =
   if ed == nil or ed != p.ed or not ide.settings.autoComplete or codepicker.isOpen(): return
   let c = ed.code
   if c.model.version != p.version or c.caretPos != p.pos or not Control(c).focused: return
-  discard ide.openCompletion(ed, auto = true)
+  if not c.inCommentOrString(p.pos):
+    discard ide.openCompletion(ed, auto = true)
 
 # ------------------------------------------------------- quick open & palette
 

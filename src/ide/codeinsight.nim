@@ -84,6 +84,20 @@ func wordBefore*(line: string, col: int): Word =
     while q > 0 and isIdentByte(line[q - 1]): dec q
     result.qualifier = line[q ..< e]
 
+proc inCommentOrString*(h: Highlighter, state: LexState, text: string, col: int): bool =
+  ## Probe just the caret line using the lexer's state on entry.
+  if col < 0: return false
+  # the text before the caret and a blank: inside a comment or a string the
+  # blank belongs to it, after one it does not
+  let probe = text[0 ..< min(col, text.len)] & ' '
+  var toks: seq[Token]
+  discard h.lexLine(probe, state, toks)
+  let at = probe.high
+  for t in toks:
+    if at >= t.start and at < t.start + t.len:
+      return t.kind in {tkComment, tkDocComment, tkString}
+  false
+
 proc inCommentOrString*(src: string, line, col: int): bool =
   ## The caret at `line`, `col` of `src` stands inside a comment (line, block
   ## or doc comment) or a string literal (normal, raw, triple-quoted, also
@@ -105,16 +119,7 @@ proc inCommentOrString*(src: string, line, col: int): bool =
   var e = src.find('\n', p)
   if e < 0: e = src.len
   let text = src[p ..< e].strip(chars = {'\r'}, leading = false)
-  # the text before the caret and a blank: inside a comment or a string the
-  # blank belongs to it, after one it does not
-  let probe = text[0 ..< min(col, text.len)] & ' '
-  toks.setLen 0
-  discard h.lexLine(probe, state, toks)
-  let at = probe.high
-  for t in toks:
-    if at >= t.start and at < t.start + t.len:
-      return t.kind in {tkComment, tkDocComment, tkString}
-  false
+  h.inCommentOrString(state, text, col)
 
 func autoCompleteTrigger*(line: string, col, minChars: int): tuple[trigger: bool, immediate: bool] =
   ## Whether typing that left the caret at `col` of `line` opens the
