@@ -141,13 +141,13 @@ suite "findProjectReferences":
 suite "planRenameFallback and applyTextEdits":
   test "rejects invalid newName or non-identifier caret":
     let src = "let x = 1 # comment\n"
-    let badName = planRenameFallback("a.nim", src, 0, 4, "proc", @[])
+    let badName = planRenameFallback("a.nim", src, 0, 4, "proc")
     check not badName.ok and badName.err.len > 0 and badName.plans.len == 0
 
-    let badUnderscore = planRenameFallback("a.nim", src, 0, 4, "bad_", @[])
+    let badUnderscore = planRenameFallback("a.nim", src, 0, 4, "bad_")
     check not badUnderscore.ok
 
-    let badCaret = planRenameFallback("a.nim", src, 0, 12, "y", @[])
+    let badCaret = planRenameFallback("a.nim", src, 0, 12, "y")
     check not badCaret.ok and badCaret.err.len > 0
 
   test "local variable rename scopes to its routine and skips dot-member accesses":
@@ -160,11 +160,10 @@ suite "planRenameFallback and applyTextEdits":
       "    result += i\n" &
       "proc beta(count: int): int =\n" &
       "  count * 2\n"
-    let otherSrc = "let count = 99\n"
 
     # Caret on local param 'count' on line 3 (not after '.')
-    let plan = planRenameFallback("active.nim", activeSrc, 3, 13, "limit", @[("other.nim", otherSrc)])
-    check plan.ok and plan.err == "" and plan.oldName == "count"
+    let plan = planRenameFallback("active.nim", activeSrc, 3, 13, "limit")
+    check plan.ok and plan.err == "" and plan.oldName == "count" and not plan.ambiguous
     check plan.plans.len == 1
     check plan.plans[0].file == "active.nim"
     # Should rename param 'count' (line 2), 'count' (line 3), '0..count' (line 4),
@@ -186,28 +185,90 @@ suite "planRenameFallback and applyTextEdits":
       "proc beta(count: int): int =\n" &
       "  count * 2\n"
 
-  test "caret after dot does not treat member access as local":
+  test "caret after dot is ambiguous, not renamed":
     let activeSrc =
       "type Obj = object\n" &
       "  count: int\n" &
       "proc alpha(count: int, o: Obj): int =\n" &
       "  o.count + count\n"
-    let otherSrc = "echo Obj(count: 1).count\n"
     # Caret on 'count' in 'o.count' (line 3, col 4)
-    let plan = planRenameFallback("active.nim", activeSrc, 3, 4, "total", @[("other.nim", otherSrc)])
-    check plan.ok and plan.plans.len == 2
-    check plan.plans[0].file == "active.nim"
-    check plan.plans[1].file == "other.nim"
+    let plan = planRenameFallback("active.nim", activeSrc, 3, 4, "total")
+    check not plan.ok and plan.ambiguous and plan.plans.len == 0
+    check plan.oldName == "count" and plan.err.len > 0
 
-  test "top-level symbol rename spans activeFile and otherFiles":
-    let activeSrc = "proc greet*(name: string) = echo name\n"
-    let otherSrc = "import active\ngreet(\"world\")\n# greet in comment\n"
-    let plan = planRenameFallback("active.nim", activeSrc, 0, 5, "hello",
-                                  @[("active.nim", activeSrc), ("other.nim", otherSrc)])
-    check plan.ok and plan.oldName == "greet"
-    check plan.plans.len == 2
-    check applyTextEdits(activeSrc, plan.plans[0].edits) == "proc hello*(name: string) = echo name\n"
-    check applyTextEdits(otherSrc, plan.plans[1].edits) == "import active\nhello(\"world\")\n# greet in comment\n"
+  test "exported symbols need resolution":
+    let activeSrc = "var count* = 0\nproc bump*() = inc count\n"
+    let plan = planRenameFallback("active.nim", activeSrc, 0, 4, "total")
+    check not plan.ok and plan.ambiguous and plan.plans.len == 0
+    check plan.err.len > 0
+
+  test "symbol declared in another file is ambiguous (qualified call)":
+    let activeSrc = "import helper\nlet a = helper.greet(\"x\")\nlet b = greet(\"y\")\n"
+    for (l, c) in [(1, 15), (2, 8)]:
+      let plan = planRenameFallback("active.nim", activeSrc, l, c, "hello")
+      check not plan.ok and plan.ambiguous and plan.plans.len == 0
+
+  test "a top-level declaration may have imported overloads":
+    let activeSrc = "proc greet*(name: string) = echo name\ngreet(\"world\")\n# greet in comment\n"
+    let plan = planRenameFallback("active.nim", activeSrc, 0, 5, "hello")
+    check plan.ambiguous and plan.plans.len == 0
+
+  test "a new name that would shadow another parameter is refused":
+    let src = "proc f(count: int, total: int) = echo count + total"
+    check planRenameFallback("active.nim", src, 0, 7, "total").ambiguous
+
+  test "overloads, unrelated fields and shadowing parameters are ambiguous":
+    let overloads = "proc f(x: int) = discard\nproc f(x: string) = discard\nf(1)\n"
+    check planRenameFallback("a.nim", overloads, 2, 0, "g").ambiguous
+    let field = "const count = 3\ntype Obj = object\n  count: int\nlet o = Obj(count: count)\n"
+    check planRenameFallback("a.nim", field, 0, 6, "total").ambiguous
+    let shadow = "const count = 3\nproc p(count: int): int = count\necho count\n"
+    check planRenameFallback("a.nim", shadow, 2, 5, "total").ambiguous
+    let namedArg = "const count = 3\nproc p(count = 1) = discard\n"
+    check planRenameFallback("a.nim", namedArg, 0, 6, "total").ambiguous
+    let ctor = "let count = 3\necho Foo(count: count)\n"
+    check planRenameFallback("a.nim", ctor, 0, 4, "total").ambiguous
+    let qualified = "let count = 3\necho a.count\n"
+    check planRenameFallback("a.nim", qualified, 0, 4, "total").ambiguous
+
+  test "shadowed locals and named arguments inside a routine are ambiguous":
+    let nested =
+      "proc outer(count: int): int =\n" &
+      "  proc inner(count: int): int = count * 2\n" &
+      "  inner(count)\n"
+    check planRenameFallback("a.nim", nested, 2, 8, "n").ambiguous
+    let twice =
+      "proc p(): int =\n" &
+      "  if true:\n" &
+      "    let count = 1\n" &
+      "    result = count\n" &
+      "  else:\n" &
+      "    let count = 2\n" &
+      "    result = count\n"
+    check planRenameFallback("a.nim", twice, 3, 13, "n").ambiguous
+    let named =
+      "proc p(count: int): Obj =\n" &
+      "  Obj(count: count)\n"
+    check planRenameFallback("a.nim", named, 0, 7, "n").ambiguous
+
+  test "prepareRenameEdits validates, dedups and sorts last first":
+    let src = "let a = 1\r\nlet b = a + `a`\n"
+    let e1 = TextEditSpan(line: 0, col: 4, endLine: 0, endCol: 5, newText: "z")
+    let e2 = TextEditSpan(line: 1, col: 8, endLine: 1, endCol: 9, newText: "z")
+    let e3 = TextEditSpan(line: 1, col: 12, endLine: 1, endCol: 15, newText: "`z`")
+    let ok = prepareRenameEdits(src, @[e1, e2, e3, e2], "a")
+    check ok.ok and ok.edits == @[e3, e2, e1]
+    check applyTextEdits(src, ok.edits) == "let z = 1\r\nlet b = z + `z`\n"
+    let stale = prepareRenameEdits(src, @[TextEditSpan(line: 1, col: 4, endLine: 1, endCol: 5, newText: "z")], "a")
+    check not stale.ok and stale.err.len > 0
+    check not prepareRenameEdits(src, @[TextEditSpan(line: 5, col: 0, endLine: 5, endCol: 1)], "a").ok
+    check not prepareRenameEdits(src, @[TextEditSpan(line: 0, col: 3, endLine: 0, endCol: 9),
+                                        TextEditSpan(line: 0, col: 4, endLine: 0, endCol: 5)], "").ok
+    check not prepareRenameEdits("let abc = 0", @[e1], "a").ok
+    check not prepareRenameEdits(src, @[TextEditSpan(line: 0, col: 4, endLine: 1, endCol: 9)], "a").ok
+    var other = e1
+    other.newText = "y"
+    check not prepareRenameEdits(src, @[e1, other], "a").ok
 
   test "applyTextEdits preserves CRLF, deduplicates spans, and guards out-of-bounds":
     let srcCrlf = "let a = 1\r\nlet b = a + a\r\n"

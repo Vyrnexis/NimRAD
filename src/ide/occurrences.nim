@@ -1,5 +1,6 @@
 ## Lexer-aware Nim identifier occurrences, project-wide fallback references,
-## scoped rename planning, and reverse-order text edit application.
+## conservative rename planning without a language server, rename edit
+## validation, and reverse-order text edit application.
 ##
 ## Pure Nim: no UI, SDL, nimvcl, or regex imports. Reuses `nimsource` and
 ## `fastsyms` for Nim identifier rules and scoped symbol extraction.
@@ -328,56 +329,134 @@ func isImportLine(line: string): bool =
     if s.startsWith(kw): return true
   false
 
-proc findNonLocalSpans(src, name: string, afterDot: bool): seq[IdentSpan] =
-  let lines = splitSourceLines(src)
-  for tok in lexIdentTokens(lines, 0, high(int)):
-    if not sameIdent(tok.name, name): continue
-    if isImportLine(lines[tok.line]): continue
-    if not afterDot and isPrecededByDot(lines[tok.line], tok.col): continue
-    result.add IdentSpan(line: tok.line, col: tok.col, endCol: tok.endCol)
+func isNamedArgLike(lineStr: string, col, endCol: int): bool =
+  ## `name` used like a field or a named argument: `Obj(name: 1)`,
+  ## `f(a, name = 2)` or a continuation line starting with `name:`. Such a
+  ## spelling may bind to a field or a parameter of another declaration.
+  var a = col - 1
+  while a >= 0 and lineStr[a] in {' ', '\t'}: dec a
+  var b = endCol
+  if b < lineStr.len and lineStr[b] == '`': inc b
+  while b < lineStr.len and lineStr[b] in {' ', '\t'}: inc b
+  if b >= lineStr.len: return false
+  let follows = lineStr[b] == ':' or
+                (lineStr[b] == '=' and (b + 1 >= lineStr.len or lineStr[b + 1] != '='))
+  if not follows: return false
+  if a >= 0 and lineStr[a] == '`': dec a
+  a < 0 or lineStr[a] in {'(', ','}
 
-proc planRenameFallback*(activeFile, activeSrc: string, line, col: int, newName: string,
-                         otherFiles: seq[(string, string)]): tuple[ok: bool, err: string, oldName: string, plans: seq[FileRenamePlan]] =
-  ## Plans a rename from the symbol at `(line, col)` in `activeSrc` to `newName`.
-  ## Scopes locals to their routine in `activeFile`; otherwise renames across
-  ## `activeFile` and `otherFiles` (skipping import/export lines and dotted
-  ## member accesses unless renaming a member).
+proc renameAmbiguity(lines: openArray[string], toks: openArray[IdentTok], declLine, declCol: int): string =
+  ## Why the occurrences `toks` cannot all be taken as the declaration at
+  ## `(declLine, declCol)` ("" when they can).
+  for tok in toks:
+    let s = lines[tok.line]
+    if isImportLine(s):
+      return "it appears in an import or export statement"
+    if isPrecededByDot(s, tok.col):
+      return "it is used after a dot (a field or a call of another type may share the name)"
+    if not (tok.line == declLine and tok.col == declCol) and isNamedArgLike(s, tok.col, tok.endCol):
+      return "it is used as a field or named argument"
+  ""
+
+proc planRenameFallback*(activeFile, activeSrc: string, line, col: int, newName: string):
+    tuple[ok: bool, err: string, oldName: string, plans: seq[FileRenamePlan], ambiguous: bool] =
+  ## Plans a rename from the symbol at `(line, col)` in `activeSrc` to `newName`
+  ## without a language server, and only when the binding is provable from the
+  ## text:
+  ## * a parameter or local of a routine, declared once in it (no shadowing
+  ## by a nested routine or a second declaration), never used as a field /
+  ## named argument: its occurrences from the declaration to the end of the
+  ## routine (members after a dot are not it and stay);
+  ## Anything else gives `ambiguous` with the reason in `err` and no plans:
+  ## the caller lists the usages for review instead of guessing.
   if not isValidNimIdent(newName):
-    return (false, "Invalid Nim identifier: " & newName, "", @[])
+    return (false, "Invalid Nim identifier: " & newName, "", @[], false)
   let hit = identAt(activeSrc, line, col)
   if not hit.ok:
-    return (false, "No identifier at cursor position", "", @[])
+    return (false, "No identifier at cursor position", "", @[], false)
 
   let oldName = hit.name
   let activeLines = splitSourceLines(activeSrc)
-  let afterDot = isPrecededByDot(activeLines[hit.span.line], hit.span.col)
+  template unsure(why: string): untyped =
+    return (false, why, oldName, newSeq[FileRenamePlan](), true)
 
-  if not afterDot:
-    let fs = extractNimSyms(activeSrc)
-    let (isLocal, sym) = findLocalSym(fs, oldName, line)
-    if isLocal:
-      var spans: seq[IdentSpan]
-      for tok in lexIdentTokens(activeLines, max(0, sym.line), sym.scopeTo):
-        if sameIdent(tok.name, oldName) and not isPrecededByDot(activeLines[tok.line], tok.col):
-          spans.add IdentSpan(line: tok.line, col: tok.col, endCol: tok.endCol)
-      var plans: seq[FileRenamePlan]
-      if spans.len > 0:
-        plans.add FileRenamePlan(file: activeFile, edits: spansToEdits(spans, newName))
-      return (true, "", oldName, plans)
+  if isPrecededByDot(activeLines[hit.span.line], hit.span.col):
+    unsure "'" & oldName & "' is a member access; its type is unknown without the language server"
 
-  var plans: seq[FileRenamePlan]
-  let activeSpans = findNonLocalSpans(activeSrc, oldName, afterDot)
-  if activeSpans.len > 0:
-    plans.add FileRenamePlan(file: activeFile, edits: spansToEdits(activeSpans, newName))
+  let fs = extractNimSyms(activeSrc)
+  var decls: seq[FastSym]
+  for s in fs.syms:
+    if sameIdent(s.name, oldName): decls.add s
 
-  let normActive = normalizedPath(activeFile)
-  for (otherPath, otherSrc) in otherFiles:
-    if cmpPaths(normalizedPath(otherPath), normActive) == 0: continue
-    let spans = findNonLocalSpans(otherSrc, oldName, afterDot)
+  let (isLocal, sym) = findLocalSym(fs, oldName, line)
+  if isLocal and sym.kind in {fskParam, fskLet, fskVar, fskConst}:
+    for s in fs.syms:
+      if not sameIdent(oldName, newName) and sameIdent(s.name, newName) and
+         s.scopeFrom <= sym.scopeTo and s.scopeTo >= sym.scopeFrom:
+        unsure "'" & newName & "' is already declared"
+    for s in decls:
+      if s.line == sym.line and s.col == sym.col: continue
+      if s.scopeTo != high(int) and s.scopeFrom <= sym.scopeTo and s.scopeTo >= sym.scopeFrom:
+        unsure "'" & oldName & "' is declared more than once in this routine (shadowing)"
+    var toks: seq[IdentTok]
+    for tok in lexIdentTokens(activeLines, max(0, sym.line), sym.scopeTo):
+      # after a dot it is a member of some value, never this local
+      if sameIdent(tok.name, oldName) and not isPrecededByDot(activeLines[tok.line], tok.col):
+        toks.add tok
+    let why = renameAmbiguity(activeLines, toks, sym.line, sym.col)
+    if why.len > 0: unsure "'" & oldName & "' is ambiguous: " & why
+    var spans: seq[IdentSpan]
+    for tok in toks: spans.add IdentSpan(line: tok.line, col: tok.col, endCol: tok.endCol)
+    var plans: seq[FileRenamePlan]
     if spans.len > 0:
-      plans.add FileRenamePlan(file: otherPath, edits: spansToEdits(spans, newName))
+      plans.add FileRenamePlan(file: activeFile, edits: spansToEdits(spans, newName))
+    return (true, "", oldName, plans, false)
 
-  (true, "", oldName, plans)
+  # Even a unique top-level spelling may refer to an imported overload.
+  unsure "'" & oldName & "' is not an unambiguous local or parameter"
+
+proc prepareRenameEdits*(src: string, edits: seq[TextEditSpan], oldName: string):
+    tuple[ok: bool, err: string, edits: seq[TextEditSpan]] =
+  ## Checks rename `edits` against `src`, the text they must apply to: every
+  ## span within its lines, a one-line span covering `oldName` (style
+  ## insensitively, backticks allowed; any text when `oldName` is ""), no
+  ## overlaps. Identical spans count once. The edits come back sorted last
+  ## first; `ok = false` names the first problem.
+  let lines = splitSourceLines(src)
+  var sorted = edits
+  sorted.sort proc(a, b: TextEditSpan): int =
+    result = cmp(b.line, a.line)
+    if result == 0: result = cmp(b.col, a.col)
+    if result == 0: result = cmp(b.endLine, a.endLine)
+    if result == 0: result = cmp(b.endCol, a.endCol)
+  var prevLine, prevCol = high(int)
+  var prev: TextEditSpan
+  for e in sorted:
+    if result.edits.len > 0 and e.line == prev.line and e.col == prev.col and
+       e.endLine == prev.endLine and e.endCol == prev.endCol:
+      if e.newText != prev.newText:
+        return (false, "conflicting edits at line " & $(e.line + 1), @[])
+      continue
+    if e.line < 0 or e.endLine >= lines.len or e.col < 0 or e.endCol < 0 or
+       e.endLine < e.line or (e.endLine == e.line and e.endCol < e.col) or
+       e.col > lines[e.line].len or e.endCol > lines[e.endLine].len:
+      return (false, "an edit is outside the text (line " & $(e.line + 1) & ")", @[])
+    if e.endLine > prevLine or (e.endLine == prevLine and e.endCol > prevCol):
+      return (false, "overlapping edits at line " & $(e.line + 1), @[])
+    if oldName.len > 0:
+      if e.line != e.endLine or
+         (e.col > 0 and isIdentByte(lines[e.line][e.col-1])) or
+         (e.endCol < lines[e.line].len and isIdentByte(lines[e.line][e.endCol])):
+        return (false, "not a whole identifier at line " & $(e.line + 1), @[])
+      var old = lines[e.line][e.col ..< e.endCol]
+      if old.len >= 2 and old[0] == '`' and old[^1] == '`': old = old[1 ..< old.len - 1]
+      if not sameIdent(old, oldName):
+        return (false, "line " & $(e.line + 1) & " no longer has '" & oldName & "'", @[])
+    result.edits.add e
+    prev = e
+    prevLine = e.line
+    prevCol = e.col
+  result.ok = true
 
 proc applyTextEdits*(src: string, edits: seq[TextEditSpan]): string =
   ## Applies `edits` in reverse `(line, col)` order, deduplicating identical

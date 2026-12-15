@@ -694,9 +694,10 @@ when idle, past 500 MB RSS, or when the project closes), alongside the built-in 
 * **Find Usages** (`Shift+F7` / `Alt+F7`, Search menu): lists all references to the identifier
   at the caret across the project via `nimlangserver` (`textDocument/references`), `nimsuggest use`,
   or a fast lexer-aware local fallback in **Messages** for one-click / `F8` jumping.
-* **Rename Symbol** (`F2`, Edit menu): renames locals, procs, and types across open editors
-  (as a single undo step per editor) and closed project files (atomic writes), backed by
-  `nimlangserver` (`textDocument/rename`) with a scoped `fastsyms` fallback.
+* **Rename Symbol** (`F2`, Edit menu) uses `nimlangserver` to rename symbols across
+  the project. Undo works separately in each open editor. Closed files are saved to disk
+  and editor Undo cannot restore them. Without a server result, NimRAD only renames
+  unambiguous locals and parameters. For other names it lists possible usages for review.
 * **Navigate Back / Forward** (`Alt+Left` / `Alt+Right`, Search menu): steps through your
   recent cursor jump history across Go to Definition, Quick Open, Bookmarks, Messages, Code
   Explorer, and tab switches.
