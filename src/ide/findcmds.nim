@@ -29,23 +29,30 @@ proc suggestedText(ide: IdeForm): string =
       if w.len > 0: return w
   ide.findOptions.text
 
-proc editedText(ide: IdeForm): TextOf =
-  ## The text of a unit that has unsaved edits is what is searched, not the file.
+proc editedText*(ide: IdeForm): TextOf =
+  ## What is searched instead of the file: the text of a unit that has unsaved
+  ## edits, and for a form the pending text of the text view (Alt+F12), else
+  ## the unsaved design as form text, else (not listed) the file.
   let p = ide.project
   var edited = initTable[string, string]()
+  proc put(path, txt: string) =
+    if path.len == 0: return
+    edited[normalizedPath(absolutePath(path))] = txt
+    try:
+      let real = expandFilename(path)
+      if real notin edited: edited[real] = txt
+    except OSError: discard
   for ed in ide.editors:
-    if not ed.modified: continue
+    if ed.isExternal: continue
     let i = p.findUnit(ed.unitName)
-    let path = if i >= 0: p.nimPathOf(p.units[i])
-               elif ed.unitName == p.name: p.mainPath
-               else: ""
-    if path.len > 0:
-      let txt = ed.code.text
-      edited[normalizedPath(absolutePath(path))] = txt
-      try:
-        let real = expandFilename(path)
-        if real notin edited: edited[real] = txt
-      except OSError: discard
+    if ed.modified:
+      let path = if i >= 0: p.nimPathOf(p.units[i])
+                 elif ed.unitName == p.name: p.mainPath
+                 else: ""
+      if ed.code.modified or i < 0 or not ed.isForm: put(path, ed.code.text)
+    if i >= 0 and p.units[i].isForm and ed.designModified:
+      let form = ed.pendingFormText
+      if form.len > 0: put(p.nfmPathOf(p.units[i]), form)
   if edited.len == 0: return nil
   result = proc(file: string, text: var string): bool =
     if file.len == 0: return false
@@ -80,7 +87,9 @@ proc findInFilesRun*(ide: IdeForm, o: FindOptions): FindResult =
   var summary = $result.hits.len & " lines in " & $result.files & " files"
   if result.truncated: summary = "The first " & $MaxHits & " lines (there are more); narrow the search"
   if result.skipped > 0: summary.add "; " & $result.skipped & " files skipped (too big or unreadable)"
-  if result.hits.len == 0: summary = "Nothing found for " & what
+  if result.hits.len == 0:
+    summary = "Nothing found for " & what
+    if result.skipped > 0: summary.add "; " & $result.skipped & " files skipped (too big or unreadable)"
   m.addSearchNote(summary, if result.hits.len > 0: icSuccess else: icInfo)
   ide.say "Find in Files: " & summary
   if result.hits.len > 0: m.selectSearch 0

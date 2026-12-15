@@ -652,7 +652,8 @@ case sensitive, whole words only, regular expression. Every line found is a row 
 page of **Messages** (the dock opens if it was hidden; build messages and output are not
 touched) with its file and line; double click it, or press `F8` for the next one while that
 page is shown, to open the place (a hit in a `.nif` opens the form of that unit). Units you have edited but
-not saved are searched as they are in the editor. The list stops at 1000 lines and files
+not saved are searched as they are in the editor, and so is the text of a form that is
+not saved yet (edits in the form text view, `Alt+F12`, or the unsaved design). The list stops at 1000 lines and files
 over 2 MB are skipped.
 
 **Code completion** (`Ctrl+Space`, Edit menu, in the code view). The word before the caret is

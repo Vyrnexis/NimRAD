@@ -135,6 +135,51 @@ suite "find in files in the IDE":
     for i in 0 ..< ide.messages.searchList.items.count:
       result.add ide.messages.searchList.items[i].caption
 
+  test "pending text of the form text view is found before saving, F8 opens the line":
+    let e = ide.openUnit("unit1")
+    check e.viewFormAsText()
+    let t = e.formText.text
+    check "(caption \"Form1\")" in t
+    e.formText.text = t.replace("(caption \"Form1\")", "(caption \"Zebrafish\")")
+    e.formText.modified = true
+    check e.modified and e.textPending
+    check "Zebrafish" notin readFile(nif)
+    run "Zebrafish"
+    check ide.messages.searchHits.len == 1
+    check ide.messages.searchHits[0].file.extractFilename == "unit1.nif"
+    check ide.messages.searchHits[0].text.contains("Zebrafish")
+    e.showCode()                                  # leave the text view, F8 brings it back
+    check ide.nextMessage()
+    check ide.activeEditor.textViewVisible
+    let c = ide.activeEditor.formText
+    check c.lineAt(c.caretPos.line).contains("Zebrafish")
+    check c.caretPos.line + 1 == ide.messages.searchHits[0].line
+
+  test "the unsaved design is found before saving":
+    let e = ide.openUnit("unit1")
+    check e.viewFormAsText()
+    e.formText.text = e.formText.text.replace("Zebrafish", "Quokka")
+    e.formText.modified = true
+    check e.viewFormAsForm()
+    check not e.textPending and e.designModified
+    check "Quokka" notin readFile(nif)
+    run "Quokka"
+    check ide.messages.searchHits.len == 1
+    check ide.messages.searchHits[0].file.extractFilename == "unit1.nif"
+    run "Zebrafish"
+    check ide.messages.searchHits.len == 0        # the replaced pending text is gone
+    e.save()
+    check "Quokka" in readFile(nif)
+    run "Quokka"
+    check ide.messages.searchHits.len == 1        # the file, after the save
+
+  test "skipped files are reported even without a hit":
+    writeFile(proj / "bigfile.nim", "x\n".repeat(MaxFileSize div 2 + 10))
+    run "no-such-word-anywhere"
+    check ide.messages.searchHits.len == 0
+    check captions().anyIt("Nothing found" in it and "skipped" in it)
+    removeFile proj / "bigfile.nim"
+
   test "search keeps the build messages and reveals the hidden dock":
     ide.messages.setFilterKind(mfErrors)
     ide.messages.feed "a.nim(3, 5) Error: boom"

@@ -1641,6 +1641,14 @@ proc pendingDesign*(e: UnitEditor): string =
   elif e.fDesigner == nil and e.fPendingNfm.len > 0: e.fPendingNfm
   else: ""
 
+proc pendingFormText*(e: UnitEditor): string =
+  ## The form file text that is not saved yet, as the text view (Alt+F12) shows
+  ## it ("" when there is none): the edits the text view holds, else the unsaved
+  ## design, else the changes kept when the form could not be built. Line ends
+  ## are "\n".
+  if e.textPending: e.formTextNow
+  else: e.pendingDesign.normEol
+
 proc rebaseOnAncestor*(e: UnitEditor, pending = ""): bool {.discardable.} =
   ## The ancestor's form file changed on disk: rebuilds the designed form on top of
   ## it, so the inherited components show the new state. The code view (and its
