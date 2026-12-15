@@ -16,7 +16,7 @@ nimrad
 To upgrade an existing Nimble install:
 
 ```sh
-nimble refresh && nimble install -y nimrad@0.6.0
+nimble refresh && nimble install -y nimrad
 ```
 
 See the [README](../README.md) for the requirements (Nim 2.4+, SDL3, SDL3_ttf,
@@ -41,7 +41,7 @@ title bar always reads `NimRAD - <project name>`.
 
 | Part | Where | What it does |
 |---|---|---|
-| Menu and toolbar | top | Full-width single-row toolbar (File, Edit, Search/Check/Format, Compile/Run/Stop, `Design \| Code` switch, Theme, Options); menus, toolbar buttons and shortcuts share one set of actions |
+| Menu and toolbar | top | Full-width single-row toolbar (File, Edit, Search/Check/Format, Compile/Run/Stop, `Design \| Split \| Code` switch, Theme, Options); menus, toolbar buttons and shortcuts share one set of actions |
 | Tool Palette | right, lower | Dockable vertical category tree (`Standard`, `Additional`, `Views`, `System`) below Project Manager, with a live filter edit at the top (**View > Tool Palette**, movable to any dock side) |
 | Object TreeView | left, upper | The components of the current form as a tree. Click a node to select that component |
 | Object Inspector | left, lower | Properties and events of the selection. Double click an empty event row to create its handler |
