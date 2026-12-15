@@ -116,9 +116,10 @@ the text of the form file (see "Form files").
 * Double click a component to create the handler of its default event and jump to it:
   `onChange` for Edit, Memo, ComboBox, TrackBar, ScrollBar, SpinEdit, CheckBox, ListBox and
   RadioButton, `onTimer` for Timer, `onCreate` for the form, `onClick` for the rest.
-* Saving a form unit removes the handlers you never filled in (the body is only the
-  generated `discard`) and clears their events in the form. Handlers with code, handlers
-  that other code or a descendant form uses, and those of inherited components stay.
+* Saving a form unit removes unchanged event stubs created since the last save
+  and clears their bindings. NimRAD keeps handwritten, edited and exported procedures,
+  handlers used elsewhere, and handlers of inherited components. If you're editing
+  form text, Save applies those changes before checking the bindings.
 * **Edit** and the toolbar work on whatever you are editing: in the form
   designer they undo, copy, cut, paste and delete components; in the code they
   work on the text.
@@ -272,8 +273,10 @@ switching to another one unregisters the project's fonts as well.
 
 The compiler runs `nim c` with the options of **Project > Options** (the
 output folder, extra flags, conditional defines, application title and
-version). While it
-works you can keep editing; the status bar shows `Compiling...`.
+version). Set **Output folder** here to change where the executable goes.
+Remove `-o`, `--out`, `--outdir` and `--usenimcache` from **Compiler flags**.
+NimRAD manages the executable path and stops the build if these flags conflict.
+You can keep editing while the status bar shows `Compiling...`.
 
 Errors, warnings and hints appear in **Messages**, each kind with its own icon
 (a red cross, an amber triangle, a blue "i"), the file and `line:column`. The
@@ -334,6 +337,18 @@ Closing a unit, closing the project or quitting with unsaved changes asks
 **Save**, **Don't Save** or **Cancel**. Opening a project that is already open
 in another NimRAD window warns you (showing the other window's PID) so two
 instances do not overwrite each other's files.
+
+If the `.nimproj` file changed outside NimRAD, cancel the overwrite prompt to
+stop Save All or Run. Close the project, keep the disk version and reopen it
+to load the external changes. Choosing to overwrite replaces the disk settings
+with those currently in NimRAD. The editor also checks for source changes
+when a form edit may update the unit's imports.
+
+**Move Unit to Trash** asks what to do with unsaved edits. **Save** moves the
+edited version to the Trash. **Don't Save** moves the version on disk and
+discards your changes when the move succeeds. **Cancel** keeps the unit open.
+If a move fails, check the filenames in the message and recover your edits from
+the open tab before closing it.
 
 A project is a folder with `<name>.nimproj` (JSON), `<name>.nim` (the program),
 `nim.cfg` (the path to nimvcl's source), and for each form `unitN.nim` and `unitN.nif` (NIF, see "Form files" below).
