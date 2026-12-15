@@ -1,6 +1,7 @@
 ## Project lifecycle locking (`projlock`) and OS file manager reveal (`osshell`)
 ## wired into `IdeForm`, `projectcommands`, `ideeditors`, `actions` and `ideui`.
 import std/[unittest, os, strutils, algorithm]
+when defined(posix): import std/posix
 import nimvcl
 import ide/[mainform, project, projlock, osshell, projecttree, actions, session, uniteditor, fileio]
 
@@ -369,21 +370,25 @@ suite "closing a project asks everything first":
     check ide.activeEditor == activeBefore
 
   test "a save that fails keeps every tab and edit":
-    let (a, b) = twoDirty("FailedSave")
-    let dir = ide.project.nimPathOf(ide.project.units[ide.project.findUnit(b.unitName)]).parentDir
-    scripted()
-    errors.setLen 0
-    answers = @[scDiscard, scSave]
-    let perm = getFilePermissions(dir)
-    setFilePermissions(dir, {fpUserRead, fpUserExec})
-    defer: setFilePermissions(dir, perm)
-    check not ide.closeProject()
-    setFilePermissions(dir, perm)
-    check ide.project != nil
-    check ide.editorOf(a.unitName) == a and ide.editorOf(b.unitName) == b
-    check "# edit a" in a.code.text and "# edit b" in b.code.text
-    check a.code.canUndo and b.code.canUndo
-    check errors.len >= 1
+    # root writes into a read-only folder, so the failure can't be forced (CI containers)
+    if (when defined(posix): geteuid() == 0 else: true):
+      skip()
+    else:
+      let (a, b) = twoDirty("FailedSave")
+      let dir = ide.project.nimPathOf(ide.project.units[ide.project.findUnit(b.unitName)]).parentDir
+      scripted()
+      errors.setLen 0
+      answers = @[scDiscard, scSave]
+      let perm = getFilePermissions(dir)
+      setFilePermissions(dir, {fpUserRead, fpUserExec})
+      defer: setFilePermissions(dir, perm)
+      check not ide.closeProject()
+      setFilePermissions(dir, perm)
+      check ide.project != nil
+      check ide.editorOf(a.unitName) == a and ide.editorOf(b.unitName) == b
+      check "# edit a" in a.code.text and "# edit b" in b.code.text
+      check a.code.canUndo and b.code.canUndo
+      check errors.len >= 1
 
   test "everything chosen: saved in order, then closed":
     let (a, b) = twoDirty("AllChosen")
