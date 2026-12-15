@@ -1,6 +1,6 @@
 # NimRAD Roadmap
 
-Version 0.10.1 addresses the first reliability milestone. Next up are project lifecycle, inheritance and editor consistency. The [December review](review-2026-12-15.md) records the evidence, source locations and reproduction steps for R1–R21. Check off each item when its acceptance test passes. The milestones below describe order, with no release dates assigned.
+Versions 0.10.1 and 0.10.2 address the reliability and consistency milestones. Next up are privacy, onboarding, performance and maintenance. The [December review](review-2026-12-15.md) records the evidence, source locations and reproduction steps for R1–R21. Check off each item when its acceptance test passes. The milestones below describe order, with no release dates assigned.
 
 ## 1. Protect user work and launch the right executable
 
@@ -31,24 +31,26 @@ Use `toccurrences`, `tcodegen`, `tide_features`, `tdesignermenu` and `tinherit`.
 
 ## 2. Keep projects, the designer and results consistent
 
+Implemented for 0.10.2. Still to verify by hand: R14 with a live language server, and R18's process-exit check on Windows and macOS.
+
 ### Project lifecycle and inheritance
 
 Use `tproject`, `tlifecycle`, `tdiskreload` and `tinherit`. Give dependent commands one way to read current code, pending form text, unsaved designer state and disk contents. Distinguish new, missing and unreadable files.
 
-- [ ] **R12 · External deletion.** Offer Recreate, Locate or Close for a previously loaded file that disappears. Save All and F9 must not silently restore files removed by a branch switch.
-- [ ] **R13 · Cancel close.** Gather all decisions before disposing of tabs. Save in inheritance order. Cancel on the second prompt or fail a save during a project switch and verify selection, edits and undo histories survive.
-- [ ] **R17 · Partial project changes.** Extend rollback through project persistence and editor refresh for New Form, removal and import mode changes. Inject failure at each write. Compare files, project state and tabs with their originals and report any rollback failure.
-- [ ] **R10 · Live descendant references.** Check unsaved descendants and grandchildren before ancestor rename or deletion. Block destructive changes when a dependency is unreadable. Test both keyboard and menu commands after R9.
-- [ ] **R20 · Inherited nonvisual controls.** Revert both the Timer tile and its model coordinates. After reopening, the original position must remain, the override must be absent and Revert disabled.
-- [ ] **R21 · Parent appearance.** Restore inheritance flags alongside values. Change the parent colour again before saving and verify propagation. Check fonts separately and repeat after reopening.
+- [x] **R12 · External deletion.** Offer Recreate, Locate or Close for a previously loaded file that disappears. Save All and F9 must not silently restore files removed by a branch switch.
+- [x] **R13 · Cancel close.** Gather all decisions before disposing of tabs. Save in inheritance order. Cancel on the second prompt or fail a save during a project switch and verify selection, edits and undo histories survive.
+- [x] **R17 · Partial project changes.** Extend rollback through project persistence and editor refresh for New Form, removal and import mode changes. Inject failure at each write. Compare files, project state and tabs with their originals and report any rollback failure.
+- [x] **R10 · Live descendant references.** Check unsaved descendants and grandchildren before ancestor rename or deletion. Block destructive changes when a dependency is unreadable. Test both keyboard and menu commands after R9.
+- [x] **R20 · Inherited nonvisual controls.** Revert both the Timer tile and its model coordinates. After reopening, the original position must remain, the override must be absent and Revert disabled.
+- [x] **R21 · Parent appearance.** Restore inheritance flags alongside values. Change the parent colour again before saving and verify propagation. Check fonts separately and repeat after reopening.
 
 ### Editor, search and background jobs
 
-- [ ] **R11 · Introduce Variable.** Refuse transformations that change conditional evaluation or side-effect order. In `trefactor`, exercise short-circuit guards, empty input, inline conditionals and calls with side effects.
-- [ ] **R14 · Live diagnostics.** Scope suppression to the affected form and inheritance chain. Re-evaluate original diagnostics on save or discard. In `tlspproto` and `tide`, retain unrelated errors on the same line and in other units. Confirm with a real language server.
-- [ ] **R16 · Search results.** Separate build and search results, filters and navigation. In `tmessagespanel`, search during a build with the dock hidden and Errors selected. Reveal hits, preserve build output and quick fixes, and ignore late replies from older searches.
-- [ ] **R15 · Unsaved forms in search.** Use the current document contents from R12 and the results view from R16. In `tfindinfiles`, find pending NIF and designer changes before saving, jump with F8 and report skipped files even with zero hits.
-- [ ] **R18 · Process lifetime.** Observe direct-child exit and cancellation while reading output. Bound the final drain and keep partial lines. In `tbuilder` and `tterminalpanel`, test descendants retaining stdout, long-running programs, Reset and shutdown. Verify that the IDE stays responsive and accepts another command.
+- [x] **R11 · Introduce Variable.** Refuse transformations that change conditional evaluation or side-effect order. In `trefactor`, exercise short-circuit guards, empty input, inline conditionals and calls with side effects.
+- [x] **R14 · Live diagnostics.** Scope suppression to the affected form and inheritance chain. Re-evaluate original diagnostics on save or discard. In `tlspproto` and `tide`, retain unrelated errors on the same line and in other units. Confirm with a real language server.
+- [x] **R16 · Search results.** Separate build and search results, filters and navigation. In `tmessagespanel`, search during a build with the dock hidden and Errors selected. Reveal hits, preserve build output and quick fixes, and ignore late replies from older searches.
+- [x] **R15 · Unsaved forms in search.** Use the current document contents from R12 and the results view from R16. In `tfindinfiles`, find pending NIF and designer changes before saving, jump with F8 and report skipped files even with zero hits.
+- [x] **R18 · Process lifetime.** Observe direct-child exit and cancellation while reading output. Bound the final drain and keep partial lines. In `tbuilder` and `tterminalpanel`, test descendants retaining stdout, long-running programs, Reset and shutdown. Verify that the IDE stays responsive and accepts another command.
 
 ## 3. Privacy, onboarding, performance and maintenance
 
@@ -62,6 +64,7 @@ Independent documentation and CI changes can ship alongside the reliability fixe
 - [ ] **Repository size.** Remove the tracked `tests/tnif` and `tests/tsymbolindex` executables, retain both Nim tests and send local test builds to ignored `build/`. Verify a clean checkout stays clean after testing.
 - [ ] **Release size.** Trial stripped Linux builds with separate debug symbols. Verify startup, design, build, run and symbol resolution before adopting the smaller package.
 - [ ] **CI diagnostics.** Print failing log tails or publish failed logs in the Linux job. Deliberately fail a disposable test and confirm the assertion is visible. Verify which nimvcl checkout each matrix job compiles against.
+- [ ] **sdl3 1.2.** nimvcl 0.8.1 declares the four SDL3_image functions it uses because nim-lang/sdl3 added `sdl3_image` without raising its version from 1.1 ([nim-lang/sdl3#21](https://github.com/nim-lang/sdl3/pull/21) proposes 1.2). Once 1.2 is released, require `>= 1.2` in nimvcl, delete `nimvcl/private/sdlimage.nim` and import `sdl3_image` again.
 - [ ] **Maintenance.** Replace deprecated `std/sha1` usage without losing existing terminal history. Test a known project path and history filename and check release-build warnings.
 
 ### Additional checks from the review
