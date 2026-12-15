@@ -6,9 +6,10 @@ nimcache/
 # projects created by tests and scripts
 /Project*/
 /nimvcl-projects/
-# compiled test executables
+# compiled test executables (no extension, or .exe); other test files stay visible
 tests/*
-!tests/*.nim
-!tests/fixtures/
+!tests/*.*
+!tests/*/
+tests/*.exe
 # local agent worktrees
 .claude/
