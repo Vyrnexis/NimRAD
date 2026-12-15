@@ -1,5 +1,6 @@
-import std/[unittest, os, strutils]
-import ide/[formatter, builder, project]
+import std/[unittest, os, strutils, times, atomics]
+import nimvcl
+import ide/[formatter, formatjob, builder, project]
 
 suite "formatter":
   test "parseFormatterKind and formatterName round-trips":
@@ -63,3 +64,74 @@ suite "formatter":
     check "--styleCheck:hint" in p.commandArgs(opts)
     opts.check = true
     check "--styleCheck:hint" in p.commandArgs(opts)
+
+
+when defined(posix):
+  proc fakeFormatter(dir: string, secs: int): string =
+    ## A formatter that sleeps `secs` and then turns every "foo" into "bar".
+    createDir dir
+    result = dir / ("fmt" & $secs)
+    writeFile(result, "#!/bin/sh\nsleep " & $secs & "\nsed -i 's/foo/bar/g' \"$2\"\n")
+    setFilePermissions(result, {fpUserRead, fpUserWrite, fpUserExec})
+
+  suite "slow formatter":
+    let dir = getTempDir() / ("nimrad-fmt-slow-" & $getCurrentProcessId())
+    Application.init()
+    defer:
+      shutdownFormatJob()
+      removeDir dir
+
+    test "a formatter that hangs is cut off at the timeout":
+      let exe = fakeFormatter(dir, 20)
+      let t0 = epochTime()
+      let r = formatNimSource("let foo = 1\n", fkNimpretty, exeOverride = exe, timeoutMs = 300)
+      check epochTime() - t0 < 3.0
+      check not r.ok and "timed out" in r.error
+      check r.text == "let foo = 1\n"
+
+    test "the cancel flag kills the formatter within a poll":
+      let exe = fakeFormatter(dir, 20)
+      var flag: Atomic[bool]
+      var th: Thread[ptr Atomic[bool]]
+      proc setLater(f: ptr Atomic[bool]) {.thread.} =
+        sleep 200
+        f[].store true
+      createThread(th, setLater, addr flag)
+      let t0 = epochTime()
+      let r = formatNimSource("let foo = 1\n", fkNimpretty, exeOverride = exe,
+                              timeoutMs = 30_000, cancel = addr flag)
+      joinThread th
+      check epochTime() - t0 < 3.0
+      check r.cancelled and not r.ok
+
+    test "the job runs in a worker: the UI keeps pumping and gets the result":
+      let exe = fakeFormatter(dir, 1)
+      var got: FormatResult
+      var gotSource = ""
+      var calls = 0
+      check startFormatJob("let foo = 1\n", fkNimpretty, 2,
+                           proc(src: string, r: FormatResult) =
+                             inc calls
+                             gotSource = src
+                             got = r, exeOverride = exe)
+      check formatJobRunning()
+      check not startFormatJob("x\n", fkNimpretty, 2, nil, exeOverride = exe)
+      var spins = 0
+      while formatJobRunning() and spins < 1000:
+        Application.processMessages(10)
+        inc spins
+      check spins > 10 and calls == 1
+      check got.ok and got.text == "let bar = 1\n" and gotSource == "let foo = 1\n"
+
+    test "cancelFormatJob delivers a cancelled result quickly":
+      let exe = fakeFormatter(dir, 20)
+      var got: FormatResult
+      check startFormatJob("let foo = 1\n", fkNimpretty, 2,
+                           proc(src: string, r: FormatResult) = got = r, exeOverride = exe)
+      let t0 = epochTime()
+      Application.processMessages(100)
+      cancelFormatJob()
+      while formatJobRunning() and epochTime() - t0 < 5.0:
+        Application.processMessages(10)
+      check not formatJobRunning()
+      check got.cancelled and epochTime() - t0 < 3.0

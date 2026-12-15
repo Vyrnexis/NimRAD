@@ -8,7 +8,7 @@
 ## processes a program spawned). The read end of the pipe then reaches its end,
 ## because nobody keeps the write end open any more.
 
-import std/[os, monotimes, times]
+import std/[os, monotimes, times, atomics]
 when defined(posix): import std/[posix, locks]
 elif defined(windows): import std/[winlean, locks]
 else: import std/[osproc, streams]
@@ -863,8 +863,10 @@ proc killTree*(c: PipedChild) =
   killTree(c.pid, c.job)
 
 proc runChildCapture*(exe: string, args: openArray[string], workDir: string,
-                      timeoutMs = 10_000, maxBytes = 1024 * 1024):
-                      tuple[ok: bool, exitCode: int, timedOut: bool, output: string] =
+                      timeoutMs = 10_000, maxBytes = 1024 * 1024,
+                      cancel: ptr Atomic[bool] = nil):
+                      tuple[ok: bool, exitCode: int, timedOut: bool, output: string,
+                            cancelled: bool] =
   ## Runs `exe` with stdout and stderr merged and collects its output (at most
   ## `maxBytes`; the rest is read and dropped so the child never blocks on a
   ## full pipe). After `timeoutMs` (a monotonic deadline, checked before every
@@ -872,13 +874,19 @@ proc runChildCapture*(exe: string, args: openArray[string], workDir: string,
   ## tree is killed and `timedOut` is set. `ok` is true when the child ran to
   ## its end on its own and was read without error; `exitCode` is its exit
   ## code (-1 when unknown). The child is always reaped. Raises `OSError` when
-  ## the program cannot be started.
+  ## the program cannot be started. When `cancel` (another thread's flag) turns
+  ## true the process tree is killed within one poll (50 ms) and `cancelled`
+  ## is set (and `ok` is false).
   var child = startChild(exe, @args, workDir)
   var failed = false
   let deadline = getMonoTime() + initDuration(milliseconds = max(timeoutMs, 1))
   try:
     var buf = newString(4096)
     while true:
+      if cancel != nil and cancel[].load:
+        result.cancelled = true
+        killTree(child.pid, child.job)
+        break
       if getMonoTime() >= deadline:
         result.timedOut = true
         killTree(child.pid, child.job)
@@ -901,4 +909,4 @@ proc runChildCapture*(exe: string, args: openArray[string], workDir: string,
     child.closePipe()       # a child still writing fails instead of blocking
     child.waitExited()
     result.exitCode = child.waitChild()
-  result.ok = not failed and not result.timedOut
+  result.ok = not failed and not result.timedOut and not result.cancelled

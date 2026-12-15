@@ -1,10 +1,10 @@
 ## Tools > Options: color schemes and token overrides on open editors (and on a
 ## theme switch), Edit > Format Unit, format/check on save, the `editorOptions`
 ## hook, `styleCheck` in the build options and the dialog's live preview.
-import std/[unittest, os, strutils, tables]
+import std/[unittest, os, strutils, tables, times]
 import nimvcl
 import ide/[mainform, session, project, ideconfig, uniteditor, actions, colorschemes,
-            formatter, builder]
+            formatter, formatjob, builder]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -27,6 +27,15 @@ let hasNimpretty = findFormatterExe(fkNimpretty).len > 0
 proc typeIn(ed: UnitEditor, text: string) =
   ## Replaces the code as an edit (`text=` would load it as unmodified).
   check replaceAllCode(ed.code, text)
+
+proc formatNow(): bool =
+  ## Format Unit and wait for the worker's result to be applied.
+  result = ide.formatActiveUnit()
+  var spins = 0
+  while formatJobRunning() and spins < 1500:     # 30 s
+    Application.processMessages(20)
+    inc spins
+  check not formatJobRunning()
 
 proc noOverrides(): Table[string, TokenOverride] = initTable[string, TokenOverride]()
 
@@ -158,7 +167,7 @@ suite "options":
       ide.refreshActions()
       check ide.acts[aFormatUnit].enabled
       errors.setLen 0
-      check ide.formatActiveUnit()
+      check formatNow()
       check errors.len == 0
       check ed.code.text == expected.text
       check ed.code.caretPos.line <= ed.code.lineCount - 1
@@ -170,7 +179,7 @@ suite "options":
       check ed.code.redo()
       check ed.code.text == expected.text
       # formatting formatted code changes nothing
-      check ide.formatActiveUnit()
+      check formatNow()
       check ed.code.text == expected.text
 
   test "Format Unit with no formatter says so":
@@ -178,7 +187,7 @@ suite "options":
     let before = ed.code.text
     ide.settings.formatter = "none"
     errors.setLen 0
-    check not ide.formatActiveUnit()
+    check not formatNow()
     check errors.len == 1 and "No formatter" in errors[0]
     check ed.code.text == before
     ide.settings.formatter = "nimpretty"
@@ -192,7 +201,7 @@ suite "options":
     ide.refreshActions()
     check not ide.acts[aFormatUnit].enabled
     errors.setLen 0
-    check not ide.formatActiveUnit()
+    check not formatNow()
     check ro.code.text == src
     check readFile(ext) == src
     check ide.closeEditor(ro)
@@ -231,6 +240,81 @@ suite "options":
     check ide.trySave(ed)
     check not ide.checkOnSavePending
     check not ide.runCheckOnSave()
+
+  when defined(posix):
+    proc withFakeNph(secs: int, body: proc()) =
+      ## `nph` on PATH that sleeps `secs` and then turns every "foo" into "bar".
+      let dir = root / ("fakenph" & $secs)
+      createDir dir
+      writeFile(dir / "nph", "#!/bin/sh\nsleep " & $secs & "\nsed -i 's/foo/bar/g' \"$1\"\n")
+      setFilePermissions(dir / "nph", {fpUserRead, fpUserWrite, fpUserExec})
+      let oldPath = getEnv("PATH")
+      putEnv("PATH", dir & ":" & oldPath)
+      ide.settings.formatter = "nph"
+      try: body()
+      finally:
+        putEnv("PATH", oldPath)
+        ide.settings.formatter = "nimpretty"
+        ide.settings.formatOnSave = false
+
+    proc pumpFormat(maxSeconds = 20.0): int =
+      ## Runs the UI until the format job delivered; returns how many times the UI ran.
+      let t0 = epochTime()
+      while formatJobRunning() and epochTime() - t0 < maxSeconds:
+        Application.processMessages(20)
+        inc result
+      check not formatJobRunning()
+
+    test "Format Unit with a slow formatter keeps the UI running and then applies":
+      let ed = ide.openMain()
+      typeIn(ed, "let foo = 1\n")
+      withFakeNph(2, proc() =
+        let t0 = epochTime()
+        check ide.formatActiveUnit()
+        check epochTime() - t0 < 0.5
+        check formatJobRunning()
+        check ed.code.text == "let foo = 1\n"          # nothing applied yet
+        check not ide.formatActiveUnit()                # one job at a time
+        check pumpFormat() > 20                         # the UI kept processing input
+        check ed.code.text == "let bar = 1\n"
+        check ed.code.undo() and ed.code.text == "let foo = 1\n")
+      ed.code.text = ""
+
+    test "a format result for text that changed meanwhile is dropped":
+      let ed = ide.openMain()
+      typeIn(ed, "let foo = 1\n")
+      withFakeNph(1, proc() =
+        check ide.formatActiveUnit()
+        typeIn(ed, "let foo = 2 # typed while formatting\n")
+        discard pumpFormat()
+        check ed.code.text == "let foo = 2 # typed while formatting\n")
+      ed.code.text = ""
+
+    test "Save cancels a running Format Unit and writes the typed text":
+      let ed = ide.openMain()
+      typeIn(ed, "let foo = 1\n")
+      withFakeNph(5, proc() =
+        check ide.formatActiveUnit()
+        let t0 = epochTime()
+        check ide.trySave(ed)
+        check epochTime() - t0 < 1.0
+        check readFile(ide.project.mainPath) == "let foo = 1\n"   # complete, never half-written
+        discard pumpFormat(5)
+        check epochTime() - t0 < 3.0                     # the formatter was killed, not waited for
+        check ed.code.text == "let foo = 1\n" and not ed.modified)
+      ed.code.text = ""
+
+    test "Format on Save is bounded and a timeout never blocks the save":
+      let ed = ide.openMain()
+      typeIn(ed, "let foo = 3\n")
+      withFakeNph(10, proc() =
+        ide.settings.formatOnSave = true
+        let t0 = epochTime()
+        check ide.trySave(ed)
+        let spent = epochTime() - t0
+        check spent < (SaveFormatTimeoutMs.float / 1000.0) + 2.0
+        check readFile(ide.project.mainPath) == "let foo = 3\n")
+      ed.code.text = ""
 
   test "the editorOptions hook updates the settings and the open editors at once":
     let ed = ide.openMain()

@@ -8,7 +8,7 @@ import std/[os, strutils, algorithm, times, tables, monotimes, sequtils]
 import nimvcl/dsl/[props, props_std]
 import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
           projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker,
-          lspcmds, osshell, formatter, navhistory, colorswatch, occurrences, gitdiff,
+          lspcmds, osshell, formatter, formatjob, navhistory, colorswatch, occurrences, gitdiff,
           recentfiles, breadcrumbs, fuzzy, formfile]
 from ./quickopen import QuickOpenItem, QuickOpenKind
 from ./lspclient import lspReady
@@ -1065,31 +1065,62 @@ proc replaceAllCode*(code: CodeEdit, text: string): bool =
   code.scrollTo(sx, sy)                # clamped by the control to the new extent
 
 proc formatEditor*(ide: IdeForm, ed: UnitEditor): tuple[ok: bool, changed: bool, error: string] =
-  ## Runs the formatter of the settings on the unit's code (one undo step).
+  ## Runs the formatter of the settings on the unit's code (one undo step) and
+  ## waits for it: only for Save, which must finish the file before anything
+  ## reads it. The wait is bounded (`SaveFormatTimeoutMs`) and never waits for
+  ## toolchain discovery. Edit > Format Unit uses `formatActiveUnit` instead.
   if ed == nil or ed.isExternal or ed.code.readOnly:
     return (false, false, "The unit is read-only")
   let kind = parseFormatterKind(ide.settings.formatter)
   if kind == fkNone:
     return (false, false, "No formatter is selected (Tools > Options > Toolchain & Lint)")
-  let r = formatNimSource(ed.code.text, kind, ide.settings.editorTabWidth)
+  let r = formatNimSource(ed.code.text, kind, ide.settings.editorTabWidth,
+                          timeoutMs = SaveFormatTimeoutMs, cachedLookup = true)
   if not r.ok: return (false, false, r.error)
   (true, replaceAllCode(ed.code, r.text), "")
 
 proc formatActiveUnit*(ide: IdeForm): bool =
   ## Edit > Format Unit: the code of the active unit through `nimpretty` or
-  ## `nph` (Tools > Options), as one undo step. False (reported) when the tab is
-  ## read-only, no formatter is set or it fails.
+  ## `nph` (Tools > Options), as one undo step. The formatter runs in a worker
+  ## thread (`formatjob`), so the IDE keeps taking input; the result is applied
+  ## only while the unit still holds exactly the text that was formatted,
+  ## otherwise it is dropped and reported. A Save of the unit cancels the running
+  ## job; closing the unit drops its result. True when the job started;
+  ## false (reported) when the tab is read-only, no formatter is set, a format
+  ## is still running or the formatter cannot start.
   let ed = ide.activeEditor
   if ed == nil: return false
   if ed.isExternal or ed.code.readOnly:
     ide.say ed.unitName & " is read-only"
     return false
-  let r = ide.formatEditor(ed)
-  if not r.ok:
-    ide.fail "Cannot format " & ed.unitName & ": " & r.error
+  let kind = parseFormatterKind(ide.settings.formatter)
+  if kind == fkNone:
+    ide.fail "Cannot format " & ed.unitName & ": No formatter is selected (Tools > Options > Toolchain & Lint)"
     return false
-  ide.say (if r.changed: "Formatted " & ed.unitName else: ed.unitName & " is already formatted")
-  ide.actionsDirty = true
+  let name = ed.unitName
+  let onDone = proc(source: string, r: FormatResult) =
+    ide.actionsDirty = true
+    if r.cancelled: return                    # whoever cancelled it said why
+    if ide.editors.find(ed) < 0:
+      return                                  # the tab was closed meanwhile
+    if not r.ok:
+      ide.fail "Cannot format " & name & ": " & r.error
+      return
+    if ed.code.text != source or ed.code.readOnly:
+      ide.say "Format of " & name & " dropped: the text changed while formatting"
+      return
+    let changed = replaceAllCode(ed.code, r.text)
+    ide.say (if changed: "Formatted " & name else: name & " is already formatted")
+  var started = false
+  try:
+    started = startFormatJob(ed.code.text, kind, ide.settings.editorTabWidth, onDone, tag = name)
+  except CatchableError as e:
+    ide.fail "Cannot format " & name & ": " & e.msg
+    return false
+  if not started:
+    ide.say "Still formatting " & formatJobTag()
+    return false
+  ide.say "Formatting " & name & "..."
   true
 
 proc openDescendants(ide: IdeForm, unitName: string): seq[tuple[ed: UnitEditor, pending: string]] =
@@ -1105,6 +1136,11 @@ proc saveEditor*(ide: IdeForm, ed: UnitEditor) =
   ## `UnitEditor.rebaseOnAncestor`); their own unsaved form changes are taken
   ## before the file is written, so they are kept.
   if ed.isExternal: return      # read-only: nothing to write
+  # a Format Unit still running for this unit would answer for text that is
+  # about to be saved: drop it, the save is complete before anything reads the file
+  if formatJobTag() == ed.unitName:
+    cancelFormatJob()
+    ide.say "Format of " & ed.unitName & " cancelled by Save"
   if ide.settings.formatOnSave and canFormat(ed) and ed.code.modified and
      parseFormatterKind(ide.settings.formatter) != fkNone:
     let r = ide.formatEditor(ed)   # a failure never blocks the save

@@ -22,6 +22,7 @@ from sdl3 import Rect, getDisplayContentScale, getDisplayForRect,
                  getDisplayUsableBounds, getPrimaryDisplay
 import ./[project, ideconfig, icons, actions, palette, uniteditor, projlock, osshell]
 from ./builder import shutdownBuilder
+from ./formatjob import shutdownFormatJob
 from ./nimsuggest import stopSuggest
 from ./terminalpanel import shutdown
 from ./gitdiff import GitDiffReply, GitBranchReply, setGitPosters, deliverGitDiff,
@@ -253,6 +254,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
       return
     ide.programReset()
     if ide.terminal != nil: ide.terminal.shutdown()
+    shutdownFormatJob()                  # kills a running formatter before proctree's escalator stops
     shutdownGitDiff()                    # stop git worker before proctree's escalator
     stopSuggest()                        # before the builder stops proctree's escalator
     shutdownBuilder()
