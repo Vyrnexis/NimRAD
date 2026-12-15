@@ -103,7 +103,10 @@ proc wordFallbackCandidates(ide: IdeForm, ed: UnitEditor, caretLine: int,
 
 proc appendWordFallback(cands: seq[Candidate], ide: IdeForm, ed: UnitEditor,
                         caretLine: int, excludeWord, prefix: string): seq[Candidate] =
+  ## Words from the open files, only when nothing else matched: plain words
+  ## never crowd out the unit's own symbols.
   result = cands
+  if cands.len > 0: return
   let words = wordFallbackCandidates(ide, ed, caretLine, excludeWord, prefix)
   if words.len == 0: return
   var seen = initHashSet[string]()
