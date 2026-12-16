@@ -21,6 +21,10 @@ type
     cancelled: seq[Child]
     timer: Timer
     onFinished*: proc(code: int)
+    onTypeAhead*: proc(text: string)
+      ## Text typed while no program reads it (none runs, or the one that ran
+      ## has exited and only its last output is being read): it belongs to the
+      ## next command, not to a finished program.
     cellW, cellH: float32
     back: int
     anchor, caret: Position
@@ -206,7 +210,7 @@ method doKeyDown*(v: TerminalView, k: var Key, shift: ShiftState) =
     v.copyToClipboard()
   elif shift == {ssShift} and k in [keyPageUp, keyPageDown]:
     v.scrollBy(if k == keyPageUp: v.screen.height else: -v.screen.height)
-  elif not v.active: return
+  elif not v.active or v.exited: return   # nothing reads keys any more
   elif (shift == {ssCtrl, ssShift} and k == key('v')) or
        (shift == {ssShift} and k == keyInsert) or (shift == {ssSuper} and k == key('v')):
     let data = Application.clipboard.replace("\r\n", "\n")
@@ -220,6 +224,11 @@ method doKeyDown*(v: TerminalView, k: var Key, shift: ShiftState) =
   k = Key(0)
 
 method doKeyPress*(v: TerminalView, text: var string) =
+  if (not v.active or v.exited) and v.onTypeAhead != nil:
+    let t = text
+    text.setLen(0)
+    v.onTypeAhead(t)
+    return
   v.send(text)
   text.setLen(0)
 

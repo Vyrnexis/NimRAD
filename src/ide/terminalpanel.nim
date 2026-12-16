@@ -527,6 +527,10 @@ proc newTerminalPanel*(parent: Container): TerminalPanel =
       p.appendLines [if code == 0: "[done (0)]" else: "[exited " & $code & "]"]
       p.syncButtons()
       if p.output.focused: p.focusInput()
+    p.output.onTypeAhead = proc(text: string) =
+      # typed right after a command ended: the next command's text, at once
+      p.cmdEdit.setFocus()
+      p.cmdEdit.insertText(text)
   else:
     p.output = newMemo(p.root)
     p.output.readOnly = true

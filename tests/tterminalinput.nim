@@ -59,3 +59,10 @@ when defined(posix):
     doAssert panel.runCommand("printf 'finished'")
     pumpUntil(proc(): bool = not panel.isRunning)
     doAssert "finished\n[done (0)]" in panel.output.text
+
+    # typing in the output once the command ended goes to the next command
+    panel.cmdEdit.text = ""
+    panel.output.setFocus()
+    doAssert panel.output.focused
+    Application.dispatch(PlatformEvent(kind: ekTextInput, windowId: host.win.id, text: "cd .."))
+    doAssert panel.cmdEdit.focused and panel.cmdEdit.text == "cd ..", panel.cmdEdit.text
