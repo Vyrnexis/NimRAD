@@ -101,6 +101,12 @@ proc wordFallbackCandidates(ide: IdeForm, ed: UnitEditor, caretLine: int,
                           excludeWord = excludeWord):
     result.add Candidate(text: w, kind: ckWord, detail: "[word]")
 
+func isUnresolved(detail: string): bool =
+  ## nimsuggest and nimlangserver offer the half-typed, still undeclared word
+  ## itself with the type "Error Type": not a real symbol, so it must not hide
+  ## the word fallback.
+  detail.strip == "Error Type"
+
 proc appendWordFallback(cands: seq[Candidate], ide: IdeForm, ed: UnitEditor,
                         caretLine: int, excludeWord, prefix: string): seq[Candidate] =
   ## Words from the open files, only when nothing else matched: plain words
@@ -294,6 +300,7 @@ proc openCompletion(ide: IdeForm, ed: UnitEditor, auto: bool): bool =
       proc(items: seq[SuggestItem]) =
         var extra: seq[Candidate]
         for it in items:
+          if it.signature.isUnresolved: continue
           extra.add Candidate(text: shortName(it.name), kind: ckLsp, detail: it.signature)
         onDone(extra),
       ide.suggestOptions)
@@ -321,6 +328,7 @@ proc openCompletion(ide: IdeForm, ed: UnitEditor, auto: bool): bool =
           if not ok: return
           var extra: seq[Candidate]
           for it in items:
+            if it.detail.isUnresolved: continue
             let t = if it.label.len > 0: it.label else: it.insertText
             extra.add Candidate(text: t, kind: ckLsp, detail: it.detail)
           if extra.len > 0:
@@ -384,6 +392,7 @@ proc openCompletion(ide: IdeForm, ed: UnitEditor, auto: bool): bool =
         proc(items: seq[LspCompletion]) =
           var extra: seq[Candidate]
           for it in items:
+            if it.detail.isUnresolved: continue
             let t = if it.label.len > 0: it.label else: it.insertText
             extra.add Candidate(text: t, kind: ckLsp, detail: it.detail)
           merge(extra))

@@ -138,3 +138,40 @@ suite "word-index completion fallback integration":
     closePicker()
 
     check ide.closeProject()
+
+  test "an undeclared word from nimsuggest does not hide the word fallback":
+    if findExe("nimsuggest").len == 0: skip()
+    else:
+      putEnv("NIMRAD_TEST_SUGGEST", "1")       # this test needs the real nimsuggest
+      defer: delEnv("NIMRAD_TEST_SUGGEST")
+      let root = absolutePath(getTempDir()) / ("nimrad-wordundecl-" & $getCurrentProcessId())
+      removeDir root
+      createDir root
+      defer: removeDir root
+      Application.init()
+      let ide = newIdeForm(settingsFile = root / "settings.json")
+      ide.lsp.autoStart = false
+      ide.settings.lspEnabled = false
+      ide.showWindow(1200, 800)
+      ide.showError = proc(text: string) = discard
+      ide.askSave = proc(unitName: string): SaveChoice = scDiscard
+      check ide.newApplication(root / "UndeclProj", "UndeclProj")
+      let ed = ide.openUnit("unit1")
+      ed.showCode()
+      ide.activeControl = ed.code
+      let c = ed.code
+      let last = c.lineCount - 1
+      c.replaceRange((last, 0), (last, c.lineAt(last).len),
+                     "# frobnicateWidget only lives here\nproc testWords() =\n  frob")
+      let l = c.lineCount - 1
+      c.caretPos = (l, c.lineAt(l).len)
+      discard ide.completeCode()
+      var rows: seq[string]
+      for i in 0 ..< 600:
+        Application.processMessages(20)
+        if codepicker.isOpen():
+          rows = pickerRows()
+          if rows.anyIt("[word]" in it): break
+      check rows.anyIt(it.startsWith("frobnicateWidget") and "[word]" in it)
+      check not rows.anyIt("Error Type" in it)
+      check ide.closeProject()
