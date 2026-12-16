@@ -75,6 +75,8 @@ proc helperSub(a: int): int = a - 1
     check res[0].detail == "src/unit1.nim:42"
     check res.allIt(it.kind == qkFile)
     check formatQuickRow(res[0]) == "[File] unit1.nim   src/unit1.nim:42"
+    check formatQuickRow(QuickOpenItem(kind: qkFile, label: "unit1.nim", detail: "unit1.nim")) ==
+      "[File] unit1.nim"           # in the project folder: no repeated name
 
   test "all mode includes top-level routines and types when query len >= 2":
     let res = queryQuickOpen("compute", files, projDir, syms, acts)

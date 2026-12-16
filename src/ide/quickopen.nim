@@ -110,7 +110,8 @@ proc formatQuickRow*(item: QuickOpenItem): string =
     of qkFile: "[File] "
     of qkSymbol: "[Sym] "
     of qkAction: "[Cmd] "
-  if item.detail.len > 0:
+  # a file in the project folder itself: its path is just the name again
+  if item.detail.len > 0 and not (item.kind == qkFile and item.detail == item.label):
     tag & item.label & "   " & item.detail
   else:
     tag & item.label
