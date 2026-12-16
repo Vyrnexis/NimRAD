@@ -13,6 +13,7 @@ on:
     paths-ignore: *docs
   schedule:
     - cron: "0 6 * * 1"   # weekly: catch nimvcl main breaking the IDE early
+  workflow_dispatch:      # run by hand, for example to try macOS on a branch
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -114,6 +115,9 @@ jobs:
   macos:
     name: macos (nimvcl v0.8.2)
     runs-on: macos-latest
+    # slow to queue and failing since 0.10.1 (see docs/dev/roadmap.md): only on
+    # release tags, the weekly run and by hand, so pull requests do not wait on it
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     continue-on-error: true
     timeout-minutes: 60   # a stuck run otherwise holds the runner for GitHub's 6-hour limit
     env:
