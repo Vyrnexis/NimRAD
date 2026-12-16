@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.11.1 - 2026-12-16
+
+Requires nimvcl 0.8.4 (`>= 0.8.4 & < 0.9.0`), nim-lang/sdl3 1.2 and Nim 2.4 or newer. nimvcl 0.8.4 uses the `sdl3_image` module of sdl3 1.2 (on Linux that loads `libSDL3_image.so`, from the development package, like SDL3 and SDL3_ttf).
+
+- **Builds on Nim 2.4.0 to 2.4.2.** Since 0.10.1 a build from the IDE could start `nim` processes without end until the system ran out ("execution of codegen failed: Resource temporarily unavailable"). It hit Homebrew's Nim 2.4.2 on macOS; 2.4.4 was not affected. Fixed with `--spawnCodegen:off`.
+- **Keys lost after focus moved by itself.** On Wayland with an input method, Enter, Backspace and the arrows stopped working once focus moved without a click (for example to the terminal's command line when a command ended), until you clicked. Fixed in nimvcl 0.8.3.
+- **Terminal.** Text and editing keys typed into the output once a command has ended go to the command line, and a plain `cd` (no `;`, `&&` or pipes) changes the folder of the next commands; `cd` alone returns to the project folder.
+- **File watching on Windows.** The dmon watcher now runs on Windows too: freeing a watch no longer races its pending directory read, which had crashed the process. `-d:nimradNoDmon` turns the watcher off on any platform.
+- **Word completion.** A half-typed, undeclared word that the language server or nimsuggest offers as itself no longer hides the `[word]` suggestions.
+- **Live diagnostics.** A diagnostic the language server lists twice shows once in Messages.
+- **Quick Open.** Files in the project folder no longer show their name twice.
+- **CI.** macOS passes again. `scripts/test.sh` stops a hung test after a time limit (`TEST_TIMEOUT`) and shows the processes; the tests also run on macOS.
+
 ## 0.11.0 - 2026-12-16
 
 Requires nimvcl 0.8.2 (`>= 0.8.2 & < 0.9.0`) and Nim 2.4 or newer. nimvcl 0.8.2 brings 21 fixes from a full review (timers, popups and menus, IME, list and tree selection, inspector input, docking, NIF loading).

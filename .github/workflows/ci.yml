@@ -28,7 +28,7 @@ jobs:
       fail-fast: false
       matrix:
         # the released version the IDE depends on, and nimvcl's main branch
-        nimvcl: [v0.8.2, main]
+        nimvcl: [v0.8.4, main]
     continue-on-error: ${{ matrix.nimvcl == 'main' }}
     env:
       SDL_VIDEO_DRIVER: offscreen
@@ -58,7 +58,7 @@ jobs:
   # Only the nimvcl release the IDE pins (nimrad.nimble) is tried. If SDL's
   # "offscreen" video driver turns out to be missing, use SDL_VIDEO_DRIVER=dummy.
   windows:
-    name: windows (nimvcl v0.8.2)
+    name: windows (nimvcl v0.8.4)
     runs-on: windows-latest
     continue-on-error: true
     defaults:
@@ -97,7 +97,7 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value $sdl
       - name: Get nimvcl
         # A sibling checkout is picked up by config.nims.
-        run: git clone --depth 1 --branch v0.8.2 https://github.com/Vyrnexis/nimvcl.git nimvcl
+        run: git clone --depth 1 --branch v0.8.4 https://github.com/Vyrnexis/nimvcl.git nimvcl
       - name: Install dependencies
         working-directory: nimvcl
         run: nimble install -d -y
@@ -113,10 +113,10 @@ jobs:
         run: for f in build/tests/run-*/*.log; do echo "=== $f"; tail -n 60 "$f"; done
 
   macos:
-    name: macos (nimvcl v0.8.2)
+    name: macos (nimvcl v0.8.4)
     runs-on: macos-latest
-    # slow to queue and failing since 0.10.1 (see docs/dev/roadmap.md): only on
-    # release tags, the weekly run and by hand, so pull requests do not wait on it
+    # slow to queue: only on release tags, the weekly run and by hand, so pull
+    # requests do not wait on it
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     continue-on-error: true
     timeout-minutes: 60   # a stuck run otherwise holds the runner for GitHub's 6-hour limit
@@ -131,7 +131,7 @@ jobs:
       - name: Install Nim and SDL3
         run: brew install nim sdl3 sdl3_ttf sdl3_image
       - name: Get nimvcl
-        run: git clone --depth 1 --branch v0.8.2 https://github.com/Vyrnexis/nimvcl.git nimvcl
+        run: git clone --depth 1 --branch v0.8.4 https://github.com/Vyrnexis/nimvcl.git nimvcl
       - name: Install dependencies
         working-directory: nimvcl
         run: nimble install -d -y
