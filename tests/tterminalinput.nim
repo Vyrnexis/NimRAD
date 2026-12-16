@@ -66,3 +66,9 @@ when defined(posix):
     doAssert panel.output.focused
     Application.dispatch(PlatformEvent(kind: ekTextInput, windowId: host.win.id, text: "cd .."))
     doAssert panel.cmdEdit.focused and panel.cmdEdit.text == "cd ..", panel.cmdEdit.text
+    # and so do editing keys such as Backspace
+    panel.output.setFocus()
+    press(keyBackspace)
+    doAssert panel.cmdEdit.focused and panel.cmdEdit.text == "cd .", panel.cmdEdit.text
+    press(keyBackspace)
+    doAssert panel.cmdEdit.text == "cd ", panel.cmdEdit.text

@@ -562,6 +562,9 @@ proc newTerminalPanel*(parent: Container): TerminalPanel =
       # typed right after a command ended: the next command's text, at once
       p.cmdEdit.setFocus()
       p.cmdEdit.insertText(text)
+    p.output.onTypeAheadKey = proc(k: var Key, shift: ShiftState) =
+      p.cmdEdit.setFocus()
+      p.cmdEdit.doKeyDown(k, shift)
   else:
     p.output = newMemo(p.root)
     p.output.readOnly = true
