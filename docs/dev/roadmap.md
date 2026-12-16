@@ -90,16 +90,22 @@ Changes collect on `main` and ship together once the roadmap items are finished.
 
 Code from [drift](https://github.com/drift-editor/drift) is AGPL-3.0 and must not be copied into NimRAD or nimvcl (both MIT). Use it for ideas only. Its focim-derived parts come from [Araq/focim](https://github.com/Araq/focim), which is MIT and can be ported with attribution.
 
+[Merenda](https://github.com/elcritch/merenda) and its Kosmo editor are BSD-3-Clause, so code can be ported into NimRAD or nimvcl if its copyright notice is kept.
+
 The proposals below follow the reliability work. Each milestone describes the first useful version. Effort includes implementation and testing.
 
 | Order | Feature | First milestone and dependencies | Effort |
 |---|---|---|---|
-| Next | Recovery and local history | After R1, R2 and R19, compare interrupted edits with disk and recover code and form text to a copy. Allow retention limits and cleanup. | Medium |
+| Next | Recovery and local history | After R1, R2 and R19, compare interrupted edits with disk and recover code and form text to a copy. Allow retention limits and cleanup. Design reference: Kosmo's `kosmo/recovery.nim` restore/discard list (BSD-3). | Medium |
 | Next | Review changes before applying | Build on R3. Preview Rename by file with diffs and unresolved matches. Cancel leaves everything untouched. Add multi-file undo after rollback tests pass. | Medium–large |
+| Next | Replace in Files | Add a replace field to the project search with a per-match preview. Apply it as one multi-file undo step, sharing the preview with "Review changes before applying". Design reference: Kosmo's `kosmo/filesearchpanel.nim` (BSD-3). | Medium |
+| Next | Hover tooltips | After the pointer rests on an identifier for about 500 ms, show the language server's hover text (signature and doc comment) as a tooltip. Cancel the request when the pointer moves. Design reference: Kosmo's `application_editor.nim` hover handling (BSD-3). | Small–medium |
 | Next | Project health check | Identify the active Nim compiler, nimvcl source and version, SDL, formatter and language server. Link to settings and export a report with local paths redacted. | Small–medium |
 | Then | Designer preview and accessibility checks | Preview different scales and longer captions. Flag clipping, missing keyboard paths and duplicate mnemonics. Jump to each affected component. | Medium–large |
 | Then | Named build and run profiles | After R5, switch among Debug, Release and custom profiles with separate outputs, caches, flags and arguments. Show the exact executable beside Run. | Medium |
 | Then | Test explorer | Reuse R16's separate results model. Discover tests, run a file, rerun failures and jump to assertions while retaining build output. | Medium |
+| Then | Commands in Quick Open | Typing `>` lists IDE commands with their shortcuts and runs the one chosen. Design reference: Kosmo's `kosmo/quickopen.nim` (BSD-3). | Small |
+| Then | Colour and font pickers (nimvcl) | Add `ColorDialog`/`ColorPicker` and `FontDialog` controls to nimvcl, then use them in the Object Inspector for colour and font properties. Design reference: Merenda's `nimkit/controls/colorpicker.nim` (BSD-3). | Small–medium |
 | Then | Sticky scroll | Pin the enclosing `proc`, `type` and block headers at the top of the editor while scrolling. Cache the header lookup per text version so large files stay fast. Design reference: drift's `sticky_scroll.nim` (ideas only, AGPL). | Small–medium |
 | Then | Side-by-side diff | Open a changed file against `HEAD` in two synchronised panes with character-level highlights. Reuse it for "Review changes before applying". Design reference: drift's `diff_engine.nim` and `diff_view.nim` (ideas only, AGPL). | Medium |
 | Later | Debugger integration | After R16 and R18, start with a Linux Debug Adapter Protocol session supporting breakpoints, stepping, stack and locals. Verify Stop and restart with child processes before adding watches. Design reference: drift's `dap_thread.nim` thread and request split (ideas only, AGPL). | Large |
@@ -107,7 +113,7 @@ The proposals below follow the reliability work. Each milestone describes the fi
 
 ### AI assistant
 
-Goal: describe a form or a program in plain words, and NimRAD produces the NIF form and the Nim code behind it. It must work with all three big providers (Anthropic, OpenAI, Google), for users with a subscription and for users with an API key. Design references: drift's `ai_thread.nim` and `builtin_ai.nim` (ideas only, AGPL).
+Goal: describe a form or a program in plain words, and NimRAD produces the NIF form and the Nim code behind it. It must work with all three big providers (Anthropic, OpenAI, Google), for users with a subscription and for users with an API key. Design references: drift's `ai_thread.nim` and `builtin_ai.nim` (ideas only, AGPL), and Kosmo's `kosmo/claudeviewer.nim`, which lists a project's Claude Code prompts and the edits each made (BSD-3).
 
 Principles:
 
