@@ -64,13 +64,13 @@ Independent documentation and CI changes can ship alongside the reliability fixe
 - [x] **Repository size.** Remove the tracked `tests/tnif` and `tests/tsymbolindex` executables, retain both Nim tests and send local test builds to ignored `build/`. Verify a clean checkout stays clean after testing.
 - [x] **Release size.** Trial stripped Linux builds with separate debug symbols. Verify startup, design, build, run and symbol resolution before adopting the smaller package.
 - [x] **CI diagnostics.** Print failing log tails or publish failed logs in the Linux job. Deliberately fail a disposable test and confirm the assertion is visible. Verify which nimvcl checkout each matrix job compiles against.
-- [ ] **macOS CI.** Since 0.10.1 the macOS job fails: compiling a project inside a test stops with "execution of codegen failed: Resource temporarily unavailable" (EAGAIN), each such test takes up to an hour, and the job hit GitHub's 6-hour limit (it now stops after 60 minutes). The last green macOS run was 0.10.0. Find out whether NimRAD leaves processes behind on macOS (for example children that are never reaped) or the runner image changed, then make the job pass again.
-- [ ] **sdl3 1.2.** nimvcl 0.8.1 declares the four SDL3_image functions it uses because nim-lang/sdl3 added `sdl3_image` without raising its version from 1.1 ([nim-lang/sdl3#21](https://github.com/nim-lang/sdl3/pull/21) proposes 1.2). Once 1.2 is released, require `>= 1.2` in nimvcl, delete `nimvcl/private/sdlimage.nim` and import `sdl3_image` again.
+- [x] **macOS CI.** Since 0.10.1 the macOS job fails: compiling a project inside a test stops with "execution of codegen failed: Resource temporarily unavailable" (EAGAIN), each such test takes up to an hour, and the job hit GitHub's 6-hour limit (it now stops after 60 minutes). The last green macOS run was 0.10.0. Find out whether NimRAD leaves processes behind on macOS (for example children that are never reaped) or the runner image changed, then make the job pass again. Fixed in 0.11.1: Nim 2.4.0-2.4.2 respawned its codegen process without end because of our `--compileOnly:off`; the build now passes `--spawnCodegen:off`.
+- [x] **sdl3 1.2.** nimvcl 0.8.1 declares the four SDL3_image functions it uses because nim-lang/sdl3 added `sdl3_image` without raising its version from 1.1 ([nim-lang/sdl3#21](https://github.com/nim-lang/sdl3/pull/21) proposes 1.2). Once 1.2 is released, require `>= 1.2` in nimvcl, delete `nimvcl/private/sdlimage.nim` and import `sdl3_image` again. Done in nimvcl 0.8.4; [nim-lang/sdl3#22](https://github.com/nim-lang/sdl3/pull/22) asks for the `.so.0` runtime files on Linux.
 - [x] **CI efficiency.** Add a `concurrency` group with `cancel-in-progress` so a newer push cancels the older run on the same branch, and limit `push` runs to `main` and tags so a pull request branch is not built twice. Check the macOS queue no longer backs up.
 - [x] **Ignore agent worktrees.** Add `.claude/` to `.gitignore` so a "commit all" cannot stage local agent worktrees as gitlinks.
 - [x] **Maintenance.** Replace deprecated `std/sha1` usage without losing existing terminal history. Test a known project path and history filename and check release-build warnings.
 
-Released in 0.11.0. Still to do by hand: the language-server notification count, and the stripped build on a real package. The sdl3 1.2 item waits on nim-lang/sdl3#21.
+Released in 0.11.0. Still to do by hand: the language-server notification count, and the stripped build on a real package. macOS CI and sdl3 1.2 followed in 0.11.1.
 
 ### Additional checks from the review
 
@@ -138,7 +138,7 @@ Phases:
 ## Completed
 
 - **Full terminal (PTY and ANSI):** on Linux and macOS each command runs in a pseudo-terminal with a VT screen (colours, cursor control, alternate screen, scroll regions, resize), ported from Araq/focim. Windows keeps pipe mode until ConPTY. Still to check by hand on a real Mac.
-- **Event-based file watching:** dmon (vendored, BSD-2-Clause) reports project file changes at once; polling remains the fallback and still covers files outside the project. Windows polls for now: the watcher crashed the Windows CI tests, so it is behind `-d:nimradDmonWindows` until it can be debugged on a Windows machine. Still to check by hand on macOS.
+- **Event-based file watching:** dmon (vendored, BSD-2-Clause) reports project file changes at once; polling remains the fallback and still covers files outside the project. On Windows since 0.11.1 (a watch was freed while its directory read was pending); `-d:nimradNoDmon` turns it off. Still to check by hand on macOS.
 - **Word-index completion fallback:** with no language server or nimsuggest answer, completion offers words from the open files, marked `[word]` (from Araq/focim).
 
 - **Auto-refresh stale `nimvcl` paths in project `nim.cfg`:** `project.syncNimCfg` updates stale `nimvcl-*` `--path:` lines automatically on project open before starting `nimlangserver`.
