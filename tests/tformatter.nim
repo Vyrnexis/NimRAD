@@ -71,7 +71,7 @@ when defined(posix):
     ## A formatter that sleeps `secs` and then turns every "foo" into "bar".
     createDir dir
     result = dir / ("fmt" & $secs)
-    writeFile(result, "#!/bin/sh\nsleep " & $secs & "\nsed -i 's/foo/bar/g' \"$2\"\n")
+    writeFile(result, "#!/bin/sh\nsleep " & $secs & "\nsed 's/foo/bar/g' \"$2\" > \"$2.tmp\" && mv \"$2.tmp\" \"$2\"\n")
     setFilePermissions(result, {fpUserRead, fpUserWrite, fpUserExec})
 
   suite "slow formatter":
@@ -117,7 +117,10 @@ when defined(posix):
       check formatJobRunning()
       check not startFormatJob("x\n", fkNimpretty, 2, nil, exeOverride = exe)
       var spins = 0
-      while formatJobRunning() and spins < 1000:
+      let started = epochTime()
+      # by time, not by count: where processMessages returns at once (SDL's
+      # dummy video driver) a thousand spins end before the formatter does
+      while formatJobRunning() and epochTime() - started < 20.0:
         Application.processMessages(10)
         inc spins
       check spins > 10 and calls == 1

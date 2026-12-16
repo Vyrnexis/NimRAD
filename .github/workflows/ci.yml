@@ -138,8 +138,15 @@ jobs:
       - name: Build
         working-directory: nimrad
         run: nimble build -y
+      - name: Show process limits
+        run: |
+          ulimit -a
+          sysctl kern.maxproc kern.maxprocperuid hw.ncpu
+          ps -ax | wc -l
       - name: Test
         working-directory: nimrad
+        env:
+          TEST_TIMEOUT: 240   # a hung test names itself instead of eating the job's hour
         run: bash scripts/test.sh
       - name: Show failed test logs
         if: failure()

@@ -72,7 +72,8 @@ suite "Terminal panel":
     check cmpPaths(term.currentDir, base / "sub dir") == 0
     check term.runCommand("pwd")
     check pumpUntil(proc(): bool = not term.isRunning)
-    check (base / "sub dir") in logText()
+    # macOS: /var is /private/var, and the long temp path wraps at the screen width
+    check expandFilename(base / "sub dir") in logText().replace("\n", "")
     check term.runCommand("cd ..")
     check cmpPaths(term.currentDir, base) == 0
     check term.runCommand("cd nope")
