@@ -63,7 +63,7 @@ for f in tests/t*.nim; do
     if [ "$waited" -ge "$test_timeout" ]; then
       timed_out=1
       echo "TIMEOUT $name after ${test_timeout}s; processes:"
-      ps -ax -o pid,ppid,stat,etime,command 2>/dev/null | grep -v 'ps -ax' | head -60
+      ps -ax -o pid,ppid,stat,etime,command 2>/dev/null | grep -v 'ps -ax' | tail -n 40
       echo "----- last 40 lines of $name.log -----"; tail -n 40 "$out/$name.log"
       stop_child
       break
