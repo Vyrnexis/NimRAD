@@ -71,7 +71,7 @@ when defined(posix):
     ## A formatter that sleeps `secs` and then turns every "foo" into "bar".
     createDir dir
     result = dir / ("fmt" & $secs)
-    writeFile(result, "#!/bin/sh\nsleep " & $secs & "\nsed -i 's/foo/bar/g' \"$2\"\n")
+    writeFile(result, "#!/bin/sh\nsleep " & $secs & "\nsed 's/foo/bar/g' \"$2\" > \"$2.tmp\" && mv \"$2.tmp\" \"$2\"\n")
     setFilePermissions(result, {fpUserRead, fpUserWrite, fpUserExec})
 
   suite "slow formatter":

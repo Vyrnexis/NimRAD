@@ -246,7 +246,7 @@ suite "options":
       ## `nph` on PATH that sleeps `secs` and then turns every "foo" into "bar".
       let dir = root / ("fakenph" & $secs)
       createDir dir
-      writeFile(dir / "nph", "#!/bin/sh\nsleep " & $secs & "\nsed -i 's/foo/bar/g' \"$1\"\n")
+      writeFile(dir / "nph", "#!/bin/sh\nsleep " & $secs & "\nsed 's/foo/bar/g' \"$1\" > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"\n")
       setFilePermissions(dir / "nph", {fpUserRead, fpUserWrite, fpUserExec})
       let oldPath = getEnv("PATH")
       putEnv("PATH", dir & ":" & oldPath)
