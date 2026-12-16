@@ -202,8 +202,13 @@ proc lspDiagnostics*(ide: IdeForm, file: string, diags: seq[LspDiag]) =
   let f = normalizedPath(file)
   let opened = ide.editorOfFile(f)
   if opened != nil and opened.isExternal: return   # not part of the project: no rows, no marks
-  if diags.len == 0: ide.lsp.raw.del f
-  else: ide.lsp.raw[f] = diags
+  # nimlangserver can list the same diagnostic twice (it checks the file both
+  # on its own and as part of the project): show each one once.
+  var unique: seq[LspDiag]
+  for d in diags:
+    if d notin unique: unique.add d
+  if unique.len == 0: ide.lsp.raw.del f
+  else: ide.lsp.raw[f] = unique
   ide.showDiagnostics f
   ide.lsp.caretSaid = ""
   ide.publishLive()

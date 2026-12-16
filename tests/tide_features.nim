@@ -476,6 +476,11 @@ suite "Typing in the IDE":
     check c.decorations(LspDecoLayer)[0].tip == "kept"
     check ide.gotoDefinition()
     check c.caretPos == (3, 4)
+    # the server may list a diagnostic twice: it shows once
+    let twice = LspDiag(line: 2, col: 2, endLine: 2, endCol: 6, severity: 1, message: "twice")
+    ide.lspDiagnostics(lspFileOf(ed), @[twice, twice])
+    check c.decorations(LspDecoLayer).len == 1
+    check ide.lsp.live[lspFileOf(ed)].len == 1
     ide.lspDiagnostics(lspFileOf(ed), @[])
 
   test "reload restores unchanged swatches and closing a pending tab cancels its scans":
