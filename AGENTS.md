@@ -31,7 +31,8 @@
 ## Branching, CI & Releases
 
 - **Cross-repo order:** If changes depend on `nimvcl`, ship `nimvcl` **first** (branch → Linux CI green → merge to `main` → tag `vX.Y.Z`) before pushing `NimRAD`, so CI can resolve the new `nimvcl` release.
-- Do all work on a **feature/fix branch**—never commit directly to `main`.
+- Do all code work on a **feature/fix branch**—never commit source changes directly to `main`.
+- **Documentation-only changes** (`*.md`, `docs/**`, `LICENSE`, `NOTICE`) go straight to `main`: no branch, no CI wait. CI skips them.
 - **Release bump on the branch:** Update `nimrad.nimble` (including the `nimvcl` version requirement when applicable), `CHANGELOG.md`, and the status line in `README.md` on the branch before merging so CI validates the release metadata.
 - Push the branch and wait for **Linux CI** to pass (Windows and macOS CI jobs are experimental / allowed to fail).
 - Merge into `main` using a **regular merge or rebase + fast-forward** (never squash-merge, so 1-fix-per-commit history is preserved), then create and push the `vX.Y.Z` tag.
