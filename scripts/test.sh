@@ -14,6 +14,8 @@ flags=(--hints:off --warnings:off "$@" --outdir:"$out" --nimcache:"$out/cache")
 fail=0
 child=""
 interrupted=0
+# seconds one test program (build + run) may take; TEST_TIMEOUT overrides
+test_timeout="${TEST_TIMEOUT:-900}"
 
 stop_child() {
   local pid="$child"
@@ -53,7 +55,26 @@ for f in tests/t*.nim; do
   name=$(basename "$f" .nim)
   nim c "${flags[@]}" -r "$f" < /dev/null > "$out/$name.log" 2>&1 &
   child=$!
-  if wait "$child"; then
+  # A test that hangs must name itself instead of holding the whole run until
+  # the CI job times out. Polling keeps this portable (macOS has no `timeout`).
+  waited=0
+  timed_out=0
+  while kill -0 "$child" 2>/dev/null; do
+    if [ "$waited" -ge "$test_timeout" ]; then
+      timed_out=1
+      echo "TIMEOUT $name after ${test_timeout}s; processes:"
+      ps -ax -o pid,ppid,stat,etime,command 2>/dev/null | grep -v 'ps -ax' | head -60
+      echo "----- last 40 lines of $name.log -----"; tail -n 40 "$out/$name.log"
+      stop_child
+      break
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  if [ "$timed_out" = 1 ]; then
+    child=""
+    echo "FAIL  $name  (timed out; see $out/$name.log)"; fail=1
+  elif wait "$child"; then
     child=""
     echo "ok    $name"
   else
