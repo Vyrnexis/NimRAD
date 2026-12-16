@@ -57,7 +57,7 @@ Use `tproject`, `tlifecycle`, `tdiskreload` and `tinherit`. Give dependent comma
 Independent documentation and CI changes can ship alongside the reliability fixes. Use the [review measurements](review-2026-12-15.md#performance-and-size) as the baseline for optimization.
 
 - [x] **Privacy.** Separate recording from visibility for terminal and clipboard histories. Add private commands, a clipboard byte limit and clear-history controls. Verify disabled recording across restart in `tterminalhistory`, `tclippanel` and `tideconfig`.
-- [ ] **Onboarding.** The [upgrade instructions](../user-guide.md) and toolbar table were corrected in 0.10.1. Verify a clean upgrade and refresh the screenshot to show Design, Split and Code.
+- [x] **Onboarding.** Screenshots refreshed (Design, Split and Code, the Search tab) and a clean upgrade from 0.10.2 to 0.11.0 checked with `nimble refresh && nimble install -y nimrad` in 0.11.0.
 - [x] **Typing latency.** Add the review's release-mode edit workload to [the benchmarks](../../scripts/bench_ide.nim). Profile callbacks, reuse per-version symbols and lexical state, check completion triggers early and defer expensive scans. Aim for p95 below 10 ms at 15,001 lines on the review machine, down from 29.53 ms. Verify highlights, swatches and navigation after rapid edits.
 - [x] **Build and save responsiveness.** F9 now skips the second Save All on stale builds. Verify the notification count with a live language server. Move tool discovery and formatting off the UI thread. With deliberately slow tools, verify cancellation, continued input, rejection of stale results and correct save-before-build ordering.
 - [x] **Quick Open.** Measure cold folder traversal, symbol loading and ranking through first visible results on a large project. Optimize the measured bottleneck and record before/after timings.
@@ -70,7 +70,7 @@ Independent documentation and CI changes can ship alongside the reliability fixe
 - [x] **Ignore agent worktrees.** Add `.claude/` to `.gitignore` so a "commit all" cannot stage local agent worktrees as gitlinks.
 - [x] **Maintenance.** Replace deprecated `std/sha1` usage without losing existing terminal history. Test a known project path and history filename and check release-build warnings.
 
-Implemented on `main` (no release yet). Still to do by hand: Onboarding, the language-server notification count, and the stripped build on a real package. The sdl3 1.2 item waits on nim-lang/sdl3#21.
+Released in 0.11.0. Still to do by hand: the language-server notification count, and the stripped build on a real package. The sdl3 1.2 item waits on nim-lang/sdl3#21.
 
 ### Additional checks from the review
 
