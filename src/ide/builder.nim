@@ -87,7 +87,10 @@ proc compileArgsFor(p: Project, paths: BuildPaths, mainPath: string,
   result.add opts.extraArgs
   # A project's nim.cfg can suppress linking and still return success, leaving
   # a previous binary at the expected path. A Run build always needs a link.
-  result.add ["--genScript:off", "--compileOnly:off", "--noLinking:off"]
+  # Nim 2.4.0-2.4.2 generates code in a second `nim --compileOnly` that gets the
+  # same arguments; our `--compileOnly:off` would turn that off again and each
+  # child would start another, until the process limit stops them (macOS).
+  result.add ["--genScript:off", "--compileOnly:off", "--noLinking:off", "--spawnCodegen:off"]
   result.add "--outdir:" & paths.outputPath
   result.add "--out:" & paths.exePath
   result.add mainPath
