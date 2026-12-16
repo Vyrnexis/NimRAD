@@ -4,7 +4,13 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+    paths-ignore: &docs
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE'
+      - 'NOTICE'
   pull_request:
+    paths-ignore: *docs
   schedule:
     - cron: "0 6 * * 1"   # weekly: catch nimvcl main breaking the IDE early
 
