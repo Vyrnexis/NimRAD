@@ -434,7 +434,16 @@ _DMON_PRIVATE bool _dmon_refresh_watch(dmon__watch_state* watch)
 
 _DMON_PRIVATE void _dmon_unwatch(dmon__watch_state* watch)
 {
-    CancelIo(watch->dir_handle);
+    // The pending ReadDirectoryChangesW was issued by the dmon thread (or the
+    // thread that called dmon_watch), so plain CancelIo() cannot cancel it. The
+    // kernel keeps writing into watch->buffer and watch->overlapped until the
+    // request completes, so wait for it before the caller frees the watch.
+    // NIMRAD patch: freeing early corrupted the heap and crashed the process.
+    if (CancelIoEx(watch->dir_handle, &watch->overlapped) ||
+        GetLastError() != ERROR_NOT_FOUND) {
+        DWORD bytes;
+        GetOverlappedResult(watch->dir_handle, &watch->overlapped, &bytes, TRUE);
+    }
     CloseHandle(watch->overlapped.hEvent);
     CloseHandle(watch->dir_handle);
 }
@@ -713,7 +722,6 @@ DMON_API_IMPL dmon_watch_id dmon_watch(const char* rootdir,
     }
 
     if (!_dmon_refresh_watch(watch)) {
-        _dmon_unwatch(watch);
         DMON_LOG_ERROR("ReadDirectoryChanges failed");
         goto fail;
     }
