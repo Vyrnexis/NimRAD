@@ -103,6 +103,37 @@ The proposals below follow the reliability work. Each milestone describes the fi
 | Then | Sticky scroll | Pin the enclosing `proc`, `type` and block headers at the top of the editor while scrolling. Cache the header lookup per text version so large files stay fast. Design reference: drift's `sticky_scroll.nim` (ideas only, AGPL). | Small–medium |
 | Then | Side-by-side diff | Open a changed file against `HEAD` in two synchronised panes with character-level highlights. Reuse it for "Review changes before applying". Design reference: drift's `diff_engine.nim` and `diff_view.nim` (ideas only, AGPL). | Medium |
 | Later | Debugger integration | After R16 and R18, start with a Linux Debug Adapter Protocol session supporting breakpoints, stepping, stack and locals. Verify Stop and restart with child processes before adding watches. Design reference: drift's `dap_thread.nim` thread and request split (ideas only, AGPL). | Large |
+| Later | AI assistant | Describe a form or program in a chat panel and get a checked NIF form and Nim code, applied as one undo step. Works with Anthropic, OpenAI and Google models, by subscription or API key. Phased plan below. | Large |
+
+### AI assistant
+
+Goal: describe a form or a program in plain words, and NimRAD produces the NIF form and the Nim code behind it. It must work with all three big providers (Anthropic, OpenAI, Google), for users with a subscription and for users with an API key. Design references: drift's `ai_thread.nim` and `builtin_ai.nim` (ideas only, AGPL).
+
+Principles:
+
+- **NimRAD stays fast.** With the feature off nothing is loaded, no thread starts and nothing touches the network. All AI traffic runs on a worker thread and reaches the UI through a channel, as the language server client does. Streamed text is added at most once per frame. The chat panel uses plain nimvcl controls, with no embedded browser.
+- **Whole changes, not animation.** The AI returns a complete form or a list of changes in one reply. NimRAD parses and checks it off the UI thread and sends errors back to the AI. A valid result is applied as one undo step. Code changes arrive as search-and-replace edits shown as one diff to accept or reject.
+- **Few round trips.** Each request carries the current form, a cached summary of nimvcl components and the relevant symbols from the symbol index, so a simple form needs one request. The tool set stays small.
+- **No subscription credentials in NimRAD.** Subscription users run the provider's own agent, which signs in by itself. API keys live in the OS keychain or environment variables, never in project or session files.
+- **No model IDs in code.** Models are chosen in settings, with defaults, so users can pick a fast model for forms and a stronger one for code.
+
+Two backends behind one `AgentBackend` interface (prompt, cancel, and events for text, tool calls, edits and completion), sharing one tool set:
+
+| Backend | For | Covers |
+|---|---|---|
+| ACP client | Subscriptions: Claude Code, Codex and Gemini/Antigravity CLI through their ACP adapters, plus a custom command | All three providers with one implementation |
+| Direct API | API keys: Anthropic Messages, OpenAI and Gemini formats | All three, plus OpenAI-compatible servers such as Ollama, LM Studio and OpenRouter |
+
+The NimRAD tools (`apply_form`, `get_form`, `component_schema`, `read_symbol`, `edit_code`, `build`, `render_form`) are defined once. ACP agents receive them as an MCP server and the direct API receives them as tool definitions.
+
+Phases:
+
+- [ ] **A1 · Tools without AI.** `apply_form` checks a whole NIF form or change list (components, properties and events exist, names are unique, handlers resolve) and applies it as one designer undo step. Add `component_schema`, `get_form` and `build`. Decide which parts belong in nimvcl. Test headlessly with no AI involved.
+- [ ] **A2 · Backend interface and panel.** Add the `AgentBackend` interface, a fake backend that replays scripted replies for tests, and a minimal dockable AI panel. Measure that the panel costs nothing while idle and drops no frames while streaming.
+- [ ] **A3 · ACP client.** Launch an ACP agent, pass the NimRAD tools as an MCP server, keep file access inside the project and ask before running commands. Detect which agents are installed and show how each is billed. This is where all three subscriptions start to work.
+- [ ] **A4 · Direct API.** OpenAI-compatible format first (also covers Gemini's OpenAI-compatible endpoint and local models), then Anthropic Messages, then Gemini's own format if needed. Map streaming, tool calls and prompt caching onto the shared events. Test each format against recorded responses so CI needs no keys.
+- [ ] **A5 · Code and fixes.** Fill event handler bodies, build, and feed compiler messages back until the build passes or the user stops it. Add "Fix" on messages in the Messages panel.
+- [ ] **A6 · Quick commands and extras.** Ctrl+K in the designer and editor for one-off changes, `render_form` screenshots so the AI can check its own layout, sketch or screenshot to form, and Delphi/Lazarus `.dfm`/`.lfm` import.
 
 ## Completed
 
