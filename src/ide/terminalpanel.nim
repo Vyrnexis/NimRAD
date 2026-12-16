@@ -20,7 +20,7 @@
 ##
 ## Call shutdown on the UI thread before shutdownBuilder.
 
-import std/[os, strutils]
+import std/[os, strutils, sequtils]
 import nimvcl
 import ./[fileio, sha1hex]
 export sha1hex
@@ -70,6 +70,7 @@ type
     historyDir*: string        ## where the history files live
     historyKey: string         ## the project folder the history belongs to ("" = none)
     workDir*: proc(): string   ## the folder commands run in ("" = the current one)
+    cwd*: string               ## set by a `cd` command ("" = `workDir`); reset per project
     history*: seq[string]      ## oldest first, at most `MaxHistory`
     recording*: bool           ## new commands are remembered and saved (the list may be hidden)
     running: bool
@@ -319,6 +320,7 @@ proc setHistoryProject*(p: TerminalPanel, projectDir: string) =
   ## Switches to the history of `projectDir` ("" = no project) and loads it.
   ## The old one was saved after each change already.
   p.historyKey = projectDir
+  p.cwd = ""                   # a new project starts in its own folder
   p.history.setLen 0
   if p.historyDir.len > 0:
     try:
@@ -391,6 +393,34 @@ proc isPrivateCommand*(cmd: string): bool =
   ## convention of bash): it runs but is never remembered.
   cmd.len > 0 and cmd[0] == ' '
 
+proc currentDir*(p: TerminalPanel): string =
+  ## The folder the next command runs in: the last `cd`, else `workDir`.
+  if p.cwd.len > 0 and dirExists(p.cwd): p.cwd
+  elif p.workDir != nil: p.workDir()
+  else: ""
+
+proc builtinCd(p: TerminalPanel, c: string): bool =
+  ## Each command runs in a new shell, so a plain `cd <folder>` is done here
+  ## and remembered for the next commands. `cd` alone goes back to `workDir`.
+  ## A `cd` combined with other commands (`cd x && make`) is left to the shell.
+  if not (c == "cd" or c.startsWith("cd ")): return false
+  if c.anyIt(it in {';', '&', '|', '<', '>', '`', '$', '(', ')'}): return false
+  var arg = c[2 .. ^1].strip
+  if arg.len >= 2 and arg[0] in {'"', '\''} and arg[^1] == arg[0]: arg = arg[1 .. ^2]
+  let base = p.currentDir
+  let target =
+    if arg.len == 0: (if p.workDir != nil: p.workDir() else: getCurrentDir())
+    elif arg == "~" or arg.startsWith("~/"): getHomeDir() / arg[min(2, arg.len) .. ^1]
+    elif isAbsolute(arg): arg
+    else: (if base.len > 0: base else: getCurrentDir()) / arg
+  let dir = normalizedPath(absolutePath(target))
+  if dirExists(dir):
+    p.cwd = dir
+    p.appendLines ["[in " & dir & "]"]
+  else:
+    p.appendLines ["[cd: no such folder: " & arg & "]"]
+  true
+
 proc runCommand*(p: TerminalPanel, cmd: string): bool {.discardable.} =
   ## Runs `cmd` in the shell. False when it is empty, when a command is still
   ## running, or when the shell could not be started. A command with a leading
@@ -402,7 +432,8 @@ proc runCommand*(p: TerminalPanel, cmd: string): bool {.discardable.} =
     return false
   if not isPrivateCommand(cmd): p.recordHistory c
   p.appendLines ["> " & c]
-  let dir = if p.workDir != nil: p.workDir() else: ""
+  if p.builtinCd(c): return true
+  let dir = p.currentDir
   when defined(posix):
     try:
       p.output.start(c, dir)

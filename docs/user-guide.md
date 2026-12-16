@@ -766,6 +766,15 @@ for an interactive shell, `nim secret` or `python3` for a REPL, or a full-screen
 tool such as `less`, `htop` or `vim`. The terminal follows the panel size.
 Windows keeps the read-only command log.
 
+Each command runs in a new shell, so the terminal handles a plain `cd` itself:
+`cd ..`, `cd src` or `cd ~/work` changes the folder for the next commands
+(shown as `[in <folder>]`), and `cd` alone goes back to the project folder.
+Opening another project starts in its folder again. A `cd` combined with
+other commands, such as `cd src && make`, runs in the shell as usual.
+
+Text typed right after a command ends goes to the command bar, even while
+the terminal still shows the program's last output.
+
 While a program runs, type directly in the terminal. `Ctrl+C` goes to the
 program. Drag to select text, use `Ctrl+Shift+C` to copy and `Ctrl+Shift+V`
 to paste. Scroll with the wheel or `Shift+PageUp` and `Shift+PageDown`.

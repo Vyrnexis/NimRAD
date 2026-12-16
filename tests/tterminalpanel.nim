@@ -63,6 +63,33 @@ suite "Terminal panel":
     check term.cmdEdit.enabled
     check not term.stopBtn.enabled
 
+  test "cd is remembered for the next commands":
+    let base = getTempDir() / ("nimrad-cd-" & $getCurrentProcessId())
+    createDir base / "sub dir"
+    term.workDir = proc(): string = base
+    check term.runCommand("cd 'sub dir'")
+    check not term.isRunning                       # done by the panel, no shell
+    check cmpPaths(term.currentDir, base / "sub dir") == 0
+    check term.runCommand("pwd")
+    check pumpUntil(proc(): bool = not term.isRunning)
+    check (base / "sub dir") in logText()
+    check term.runCommand("cd ..")
+    check cmpPaths(term.currentDir, base) == 0
+    check term.runCommand("cd nope")
+    check "[cd: no such folder: nope]" in logText()
+    check cmpPaths(term.currentDir, base) == 0
+    check term.runCommand("cd sub\\ dir && pwd")    # combined: left to the shell
+    check term.isRunning
+    check pumpUntil(proc(): bool = not term.isRunning)
+    check cmpPaths(term.currentDir, base) == 0
+    check term.runCommand("cd 'sub dir'")
+    check term.runCommand("cd")                    # back to the work folder
+    check cmpPaths(term.currentDir, base) == 0
+    term.setHistoryProject("")                     # another project resets it
+    check term.cwd == ""
+    term.workDir = nil
+    removeDir base
+
   test "a failing command shows its exit code":
     check term.runCommand("exit 3")
     check pumpUntil(proc(): bool = not term.isRunning)
