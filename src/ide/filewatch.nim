@@ -20,11 +20,10 @@ when defined(macosx):
 elif defined(linux) or defined(freebsd):
   {.passL: "-lpthread".}
 
-const FileWatchSupported* = not defined(windows) or defined(nimradDmonWindows)
-  ## Windows uses polling for now: the dmon thread crashed the Windows CI test
-  ## programs. `-d:nimradDmonWindows` turns it on there for testing.
+const FileWatchSupported* = not defined(nimradNoDmon)
+  ## `-d:nimradNoDmon` turns the OS watcher off (the IDE then only polls).
 
-when defined(windows) and defined(nimradDmonWindows):
+when defined(windows) and not defined(nimradNoDmon):
   {.passC: "-DNIMRAD_DMON_WINDOWS".}
 
 {.compile: "third_party/dmon/dmon_shim.c".}
