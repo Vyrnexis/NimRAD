@@ -469,11 +469,14 @@ proc listRecovery*(dir: string, all = false): seq[RecoveryManifest] =
 const QuarantineDays* = 30   ## what the sweep cannot use is kept this long
 
 
+const TmpDays* = 1          ## a temporary file a crash left is deleted after this
+
 proc sweepDeadSessions*(dir: string, now = getTime()): int =
   ## Tidies what sessions that are no longer running left besides their
   ## copies; a copy counts when `listRecovery` would read it (a manifest
-  ## under its own name). Payloads of a generation older than the copy's
-  ## and markers of sessions with nothing left are deleted. Nothing
+  ## under its own name). Payloads of a generation older than the copy's,
+  ## temporary files older than `TmpDays` and markers of sessions with
+  ## nothing left are deleted. Nothing
   ## else that may hold the only text of something is: a manifest that
   ## cannot be read, its payloads, and payloads of no copy or of a newer
   ## generation (one written, but not published, before a crash) go to
@@ -500,9 +503,15 @@ proc sweepDeadSessions*(dir: string, now = getTime()): int =
       published[copyPrefix(name)] = m.gen
       keep.incl name
       for f in m.payloadFiles: keep.incl f
+  let tmpCutoff = now - initDuration(days = TmpDays)
   var quarantine: seq[string]
   for name in names:
     if not ofDeadSession(name) or name in keep: continue
+    if name.endsWith(".tmp"):          # a write a crash cut short
+      try:
+        if getLastModificationTime(dir / name) < tmpCutoff and removeQuietly(dir / name): inc result
+      except OSError: discard
+      continue
     let prefix = copyPrefix(name)
     if prefix.len == 0: continue       # a marker
     let g = payloadGen(name, prefix)

@@ -993,6 +993,24 @@ suite "the sweep of ended sessions":
     discard sweepDeadSessions(d)
     check not fileExists(m3) and readFile(d / m4.code.file) == "four"
 
+  test "temporary files a crash left are deleted after a day, then the marker":
+    let d = store()
+    let s = newSessionId()
+    startSession(d, s)
+    forgetSession(s)                             # its process "died"
+    writeFile(sessionPath(d, s), "2147480000 x\n")
+    let stale = d / (s & ".u.json.1234-1.tmp")
+    let fresh = d / (s & ".u.json.1234-2.tmp")
+    writeFile(stale, "{")
+    writeFile(fresh, "{")
+    setLastModificationTime(stale, getTime() - initDuration(days = 2))
+    discard sweepDeadSessions(d)
+    check not fileExists(stale) and fileExists(fresh)
+    check fileExists(sessionPath(d, s))          # something of it is left
+    removeFile fresh
+    discard sweepDeadSessions(d)
+    check not fileExists(sessionPath(d, s))
+
 suite "scheduling":
   test "an editor whose copy fails waits longer each time, is said once, holds up no other":
     doAssert ide.newApplication(root / "Fail", "Fail")

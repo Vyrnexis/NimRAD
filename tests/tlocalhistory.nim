@@ -90,6 +90,16 @@ suite "history store":
     check clearHistory(s).deleted == 3
     check not dirExists(s)
 
+  test "retention deletes temporary files a crash left, after a day":
+    let r = root / "tmpleft"
+    discard addVersion(r, "a", ".nim", "v\n")
+    let d = unitDir(r, "a")
+    writeFile(d / "x.nim.1-1.tmp", "cut")
+    writeFile(d / "x.nim.1-2.tmp", "writing")
+    setLastModificationTime(d / "x.nim.1-1.tmp", getTime() - 2.days)
+    discard applyRetention(r, RetentionLimits(maxVersions: 50, maxDays: 30, maxBytes: 0))
+    check not fileExists(d / "x.nim.1-1.tmp") and fileExists(d / "x.nim.1-2.tmp")
+
   test "a version saved while the cleanup empties its folder stays":
     raceRoot = root / "race"
     let now = getTime()

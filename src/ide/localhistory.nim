@@ -206,7 +206,8 @@ proc applyRetention*(root: string, lim: RetentionLimits, now = getTime(),
   ## Applies the limits to the whole project history in `root`; gives how many
   ## versions were deleted. Empty unit folders go too (only when empty: a
   ## version saved meanwhile stays). Each unit is done under the history
-  ## lock, so saves go on between them. Errors are ignored.
+  ## lock, so saves go on between them. Temporary files a crash left are
+  ## deleted after `TmpDays`. Errors are ignored.
   if not isStoreDir(root, 2): return
   let cutoff = now.toUnixFloat - lim.maxDays.float * 86400.0
   var kept: seq[HistoryVersion]
@@ -231,6 +232,13 @@ proc applyRetention*(root: string, lim: RetentionLimits, now = getTime(),
           if removeQuietly(v.path): inc result
         else:
           kept.add v
+      if isStoreDir(dir, 3):                # what a write a crash cut short left
+        for kind, f in walkDir(dir):
+          if kind == pcFile and f.endsWith(".tmp"):
+            try:
+              if getLastModificationTime(f) < now - initDuration(days = TmpDays):
+                discard removeQuietly(f)
+            except OSError: discard
   if lim.maxBytes > 0:
     var total = 0'i64
     for v in kept: total += v.size
