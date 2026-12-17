@@ -4,7 +4,7 @@
 import std/[os, strutils, tempfiles, unittest, times, sequtils, json]
 when defined(posix): import std/posix
 import nimvcl
-import ide/[mainform, project, uniteditor, session, recovery, fileio, ideconfig]
+import ide/[mainform, project, uniteditor, session, recovery, fileio, ideconfig, localhistory]
 
 let root = createTempDir("nimrad-recovery-", "")
 Application.init()
@@ -590,6 +590,33 @@ suite "sessions and whole copies":
       check "recovery copy" in ide.status.panels[ord spMessage].text
       doAssert ide.closeProject()
       removeFile ide.storageBase / "recovery" / projectKey(root / "Linked" / "Linked.nimproj")
+
+  test "Save All with one file that cannot be written: only the saved unit's copy goes":
+    doAssert ide.newApplication(root / "Partial", "Partial")
+    let a = ide.openUnit("unit1")
+    let b = ide.openUnit(ide.project.name)
+    a.code.insertAt((0, 0), "# a\n")
+    b.code.insertAt((0, 0), "# b\n")
+    ide.recoveryFlush()
+    check ide.copies.len == 2
+    let mainFile = ide.project.dir / ide.project.name & ".nim"
+    var errors: seq[string]
+    ide.showError = proc(text: string) = errors.add text
+    let saved = atomicWriteHook
+    atomicWriteHook = proc(path: string) =
+      if path == mainFile: raise newException(IOError, "disk full")
+    var ok: bool
+    try: ok = ide.saveAll()
+    finally:
+      atomicWriteHook = saved
+      ide.showError = proc(text: string) = raise newException(ValueError, text)
+    check not ok and errors.len >= 1
+    check not a.modified and b.modified
+    let left = ide.copies
+    check left.len == 1 and left[0].unit == ide.project.name
+    check listVersions(ide.projectHistoryRoot, "unit1").len >= 1
+    check listVersions(ide.projectHistoryRoot, ide.project.name).len == 0
+    doAssert ide.closeProject()
 
 suite "scheduling":
   test "an editor whose copy fails waits longer each time, is said once, holds up no other":
