@@ -379,6 +379,13 @@ type
     # privacy
     recordTerminal*, recordClipboard*: CheckBox
     clipLimit*: SpinEdit        ## KiB
+    # recovery and local history
+    recovery*, history*: CheckBox
+    historyVersions*, historyDays*, historyMB*: SpinEdit
+    clearHistory*: Button       ## Clear history for this project (disabled without a project)
+    clearHistoryNote*: Label
+    onClearHistory*: proc(): string
+      ## Deletes the open project's history now; the text says what was done.
     resetDefaults*: Button
     loading: bool               ## controls are being filled by code (no events)
 
@@ -454,6 +461,11 @@ proc load*(d: OptionsDialog, o: EditorOptions) =
   d.recordTerminal.checked = o.recordTerminalHistory
   d.recordClipboard.checked = o.recordClipboardHistory
   d.clipLimit.value = max(o.clipboardMaxBytes div 1024, 1)
+  d.recovery.checked = o.recoveryEnabled
+  d.history.checked = o.historyEnabled
+  d.historyVersions.value = o.historyMaxVersions
+  d.historyDays.value = o.historyMaxDays
+  d.historyMB.value = o.historyMaxMB
   d.loading = false
   d.refreshPreview()
 
@@ -490,13 +502,18 @@ proc collect*(d: OptionsDialog): EditorOptions =
   result.recordTerminalHistory = d.recordTerminal.checked
   result.recordClipboardHistory = d.recordClipboard.checked
   result.clipboardMaxBytes = d.clipLimit.value * 1024
+  result.recoveryEnabled = d.recovery.checked
+  result.historyEnabled = d.history.checked
+  result.historyMaxVersions = d.historyVersions.value
+  result.historyMaxDays = d.historyDays.value
+  result.historyMaxMB = d.historyMB.value
 
 proc spin(parent: Container, value, lo, hi: int, left, top: float32, width = 96'f32): SpinEdit =
   result = newSpinEdit(parent, value, left, top, width, 24)
   result.minValue = lo
   result.maxValue = hi
 
-proc newOptionsDialog*(o: EditorOptions): OptionsDialog =
+proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil): OptionsDialog =
   ## Builds the Options dialog (640 x 480, four pages) with the values of `o`.
   let d = OptionsDialog()
   let f = newForm(nil, 640, 480)
@@ -604,6 +621,27 @@ proc newOptionsDialog*(o: EditorOptions): OptionsDialog =
                         16, 124, 560)
   pvNote.muted = true
 
+  # ------------------------------------------------- Recovery & History
+  let rh = newTabSheet(pc, "Recovery && History")
+  d.recovery = newCheckBox(rh, "Keep recovery copies of unsaved changes (every few seconds while editing)",
+                           false, 16, 16, 560)
+  d.history = newCheckBox(rh, "Keep a local history of saved versions", false, 16, 48, 560)
+  newLabel(rh, "Versions kept per file:", 36, 86, 250)
+  d.historyVersions = spin(rh, o.historyMaxVersions, MinHistoryMaxVersions, MaxHistoryMaxVersions, 300, 82, 110)
+  newLabel(rh, "Delete versions older than (days):", 36, 120, 250)
+  d.historyDays = spin(rh, o.historyMaxDays, MinHistoryMaxDays, MaxHistoryMaxDays, 300, 116, 110)
+  newLabel(rh, "Largest history per project (MB):", 36, 154, 250)
+  d.historyMB = spin(rh, o.historyMaxMB, MinHistoryMaxMB, MaxHistoryMaxMB, 300, 150, 110)
+  d.onClearHistory = onClearHistory
+  d.clearHistory = newButton(rh, "C&lear History for This Project", 16, 196, 240, 30)
+  d.clearHistory.enabled = onClearHistory != nil
+  d.clearHistoryNote = newLabel(rh, if onClearHistory != nil: "" else: "Open a project to clear its history.",
+                                266, 202, 330)
+  d.clearHistoryNote.muted = true
+  let rhNote = newLabel(rh, "Both are kept outside the project, in the settings folder. The oldest versions go first.",
+                        16, 244, 560)
+  rhNote.muted = true
+
   # ----------------------------------------------------------- buttons
   d.resetDefaults = newButton(f, "Reset &Defaults", 12, 432, 130, 32)
   addOkCancel(f, 436, 432, 90, 12)
@@ -636,6 +674,11 @@ proc newOptionsDialog*(o: EditorOptions): OptionsDialog =
     d.overrides.del tokenKey(d.selectedToken)
     d.refreshPreview()
   d.resetDefaults.onClick = proc(s: Control) = d.load(defaultEditorOptions())
+  d.clearHistory.onClick = proc(s: Control) =
+    if d.onClearHistory == nil: return
+    if messageDlg("Delete every saved version of this project's files?", mtWarning,
+                  {mbYes, mbCancel}, mbCancel, "Clear Local History") != mrYes: return
+    d.clearHistoryNote.caption = d.onClearHistory()
 
   d.load(o)
   d
@@ -646,10 +689,14 @@ const
   OptionsPageLsp* = 2
   OptionsPageToolchain* = 3
   OptionsPagePrivacy* = 4
+  OptionsPageRecovery* = 5
 
-proc askEditorOptionsDefault*(o: var EditorOptions, initialPage = 0): bool =
-  ## Tools > Options: Editor, Syntax Colors, Code Insight & LSP, Toolchain & Lint, Privacy.
-  let d = newOptionsDialog(o)
+proc askEditorOptionsDefault*(o: var EditorOptions, initialPage = 0,
+                              onClearHistory: proc(): string = nil): bool =
+  ## Tools > Options: Editor, Syntax Colors, Code Insight & LSP, Toolchain &
+  ## Lint, Privacy, Recovery & History. `onClearHistory` is what the Clear
+  ## History button does (nil without a project).
+  let d = newOptionsDialog(o, onClearHistory)
   if initialPage in 0 ..< d.pages.pageCount:
     d.pages.activePageIndex = initialPage
   d.form.activeControl = d.family

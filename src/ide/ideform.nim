@@ -102,6 +102,12 @@ type
     recordTerminalHistory*: bool = true
     recordClipboardHistory*: bool = true
     clipboardMaxBytes*: int = DefaultClipboardMaxBytes
+    # recovery and local history
+    recoveryEnabled*: bool = true
+    historyEnabled*: bool = true
+    historyMaxVersions*: int = DefaultHistoryMaxVersions
+    historyMaxDays*: int = DefaultHistoryMaxDays
+    historyMaxMB*: int = DefaultHistoryMaxMB
 
   RecoverAction* = enum
     ## What the Recover unsaved changes dialog does with one row.

@@ -45,7 +45,10 @@ proc currentEditorOptions*(ide: IdeForm): EditorOptions =
                 formatter: s.formatter, formatOnSave: s.formatOnSave,
                 recordTerminalHistory: s.recordTerminalHistory,
                 recordClipboardHistory: s.recordClipboardHistory,
-                clipboardMaxBytes: s.clipboardMaxBytes)
+                clipboardMaxBytes: s.clipboardMaxBytes,
+                recoveryEnabled: s.recoveryEnabled, historyEnabled: s.historyEnabled,
+                historyMaxVersions: s.historyMaxVersions, historyMaxDays: s.historyMaxDays,
+                historyMaxMB: s.historyMaxMB)
 
 proc editorOptions*(ide: IdeForm, initialPage = 0): bool {.discardable.} =
   ## Tools > Options: the dialog gives the new values, which are kept in the
@@ -86,6 +89,11 @@ proc editorOptions*(ide: IdeForm, initialPage = 0): bool {.discardable.} =
   s.recordTerminalHistory = o.recordTerminalHistory
   s.recordClipboardHistory = o.recordClipboardHistory
   s.clipboardMaxBytes = clamp(o.clipboardMaxBytes, MinClipboardMaxBytes, MaxClipboardMaxBytes)
+  s.recoveryEnabled = o.recoveryEnabled
+  s.historyEnabled = o.historyEnabled
+  s.historyMaxVersions = clamp(o.historyMaxVersions, MinHistoryMaxVersions, MaxHistoryMaxVersions)
+  s.historyMaxDays = clamp(o.historyMaxDays, MinHistoryMaxDays, MaxHistoryMaxDays)
+  s.historyMaxMB = clamp(o.historyMaxMB, MinHistoryMaxMB, MaxHistoryMaxMB)
   ide.settings = s
   ide.applyPrivacy()
   ide.applyEditorFont()
