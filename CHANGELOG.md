@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Colour and font pickers.** In the Object Inspector, click the `...` button or press Ctrl+Enter on a colour or font row to preview changes. Inline colour editing and expandable font properties remain available. The editor’s colour swatches use the same colour picker.
+
 - **Custom form fields.** Add typed `var` declarations under `loadForm` in a form unit. Each instance gets its own fields. NimRAD inserts generated handlers after the field block and preserves it when saving or renaming a unit.
 
 - **Side-by-side comparison.** From **File** or the editor tab menu, use **Compare with Saved** or **Compare with Git HEAD** to review the current code or form as text. F7 and Shift+F7 move between changes. Comparing leaves the editor and files untouched.

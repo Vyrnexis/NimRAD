@@ -69,7 +69,7 @@ suite "1. Clickable hex\"#rrggbb\" Color Swatches":
     e1.showCode()
     let before = e1.code.text
     ide.askColor = proc(initial: Color, chosen: var Color): bool =
-      chosen = rgb(0x00, 0xaa, 0x88)
+      chosen = rgba(0x00, 0xaa, 0x88, 0x44)
       true
     check ide.pickColorSwatchAt(e1, 4)
     check "Translucent = hex\"#00aa8888\"" in e1.code.text
