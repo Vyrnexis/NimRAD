@@ -911,6 +911,20 @@ proc runChildCapture*(exe: string, args: openArray[string], workDir: string,
     killTree(child.pid, child.job)
   finally:
     child.closePipe()       # a child still writing fails instead of blocking
+    if not result.timedOut and not result.cancelled and not failed:
+      # A child may close stdout/stderr and keep running past the deadline.
+      when defined(posix) or defined(windows):
+        while not child.hasExited():
+          if cancel != nil and cancel[].load:
+            result.cancelled = true
+            killTree(child.pid, child.job)
+            break
+          if getMonoTime() >= deadline:
+            result.timedOut = true
+            killTree(child.pid, child.job)
+            break
+          let rem = max(1, int(inMilliseconds(deadline - getMonoTime())))
+          sleep min(10, rem)
     child.waitExited()
     result.exitCode = child.waitChild()
   result.ok = not failed and not result.timedOut and not result.cancelled

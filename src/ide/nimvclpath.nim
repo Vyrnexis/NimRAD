@@ -4,7 +4,8 @@
 ## Order: `$NIMVCL_SRC` (override), the folder this IDE was compiled against,
 ## then `nimble path nimvcl`. The result is "" when nothing is found.
 
-import std/[os, osproc, strutils, compilesettings, times]
+import std/[os, strutils, compilesettings, times, atomics]
+import ./proctree
 
 proc isNimvclSrc*(dir: string): bool =
   dir.len > 0 and fileExists(dir / "nimvcl.nim")
@@ -16,17 +17,36 @@ proc bakedNimvclSrc(): string {.compileTime.} =
 
 const compiledAgainst* = bakedNimvclSrc()
 
-proc nimblePathOfNimvcl(): string =
+const NimblePathTimeoutMs* = 5_000
+
+proc nimblePathOfNimvclBounded*(timeoutMs = NimblePathTimeoutMs,
+                                cancel: ptr Atomic[bool] = nil): string {.gcsafe.} =
+  ## Runs `nimble path nimvcl` with a monotonic timeout and optional cancel flag.
   let nimble = findExe("nimble")
   if nimble.len == 0: return ""
   try:
-    let (o, code) = execCmdEx(quoteShell(nimble) & " path nimvcl")
-    if code != 0: return ""
+    let r = runChildCapture(nimble, ["path", "nimvcl"], getTempDir(),
+                            timeoutMs = max(timeoutMs, 100), cancel = cancel)
+    if not r.ok or r.exitCode != 0: return ""
     # The path is the last line (nimble may print notes first).
-    let ls = o.strip().split('\n')
+    let ls = r.output.strip().split('\n')
     if ls.len > 0: return ls[^1].strip()
-  except OSError, IOError:
+  except CatchableError:
     discard
+
+proc nimblePathOfNimvcl(): string =
+  nimblePathOfNimvclBounded()
+
+proc resolveNimvclSrcBounded*(env, baked: string, timeoutMs = NimblePathTimeoutMs,
+                              cancel: ptr Atomic[bool] = nil): string {.gcsafe.} =
+  ## Thread-safe equivalent of `resolveNimvclSrc` using `nimblePathOfNimvclBounded`
+  ## (never touches the UI-thread cache).
+  for c in [env, baked]:
+    if isNimvclSrc(c): return normalizedPath(absolutePath(c))
+  let n = nimblePathOfNimvclBounded(timeoutMs, cancel)
+  if n.len > 0:
+    for c in [n / "src", n]:
+      if isNimvclSrc(c): return normalizedPath(absolutePath(c))
 
 proc resolveNimvclSrc*(env, baked: string, nimblePath: proc(): string): string =
   ## The first of `env`, `baked`, `nimblePath()` that holds `nimvcl.nim`.
