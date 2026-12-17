@@ -371,6 +371,7 @@ proc removeUnitFromProject(ide: IdeForm, u: ProjectUnit, ed: UnitEditor): bool =
     p.removeUnit(u.name)
     p.save()
     result = true
+    ide.historyUnitRemoved(u.name)
   except CatchableError as e:
     let failed = snap.restore(p)
     ide.fail "Cannot remove " & u.name & ": " & e.msg & undoneNote(failed)
@@ -666,6 +667,7 @@ proc renameUnit*(ide: IdeForm, oldName, newName: string): bool =
     ide.fail "Cannot rename " & oldName & ": " & e.msg
     if wasOpen: discard ide.openUnit(oldName)
     return false
+  ide.historyUnitRenamed(oldName, name)
   ide.reloadOthers()
   ide.refreshProject()
   if wasOpen:

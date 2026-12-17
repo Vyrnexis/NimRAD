@@ -273,6 +273,19 @@ proc recordHistory*(ide: IdeForm, ed: UnitEditor) =
     except CatchableError as e:
       ide.say "Saved, but not kept in the local history: " & e.msg
 
+proc historyUnitRenamed*(ide: IdeForm, oldName, newName: string) =
+  ## A unit was renamed: its local history goes with it.
+  if ide.project == nil: return
+  try: discard renameUnitHistory(ide.projectHistoryRoot, oldName, newName)
+  except CatchableError as e:
+    ide.say "Renamed, but the local history of " & oldName & " stays under that name: " & e.msg
+
+proc historyUnitRemoved*(ide: IdeForm, name: string) =
+  ## A unit left the project: a unit made later with its name starts afresh.
+  if ide.project == nil: return
+  try: discard retireUnitHistory(ide.projectHistoryRoot, name)
+  except CatchableError: discard
+
 proc startHistoryCleanup*(ide: IdeForm): bool {.discardable.} =
   ## Applies the retention limits to the project's history on a worker thread
   ## (when a project opens). Nothing without history or with it off.

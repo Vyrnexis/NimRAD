@@ -200,6 +200,37 @@ proc clearHistory*(root: string): tuple[deleted, left: int] =
       discard removeEmptyDir(dir)
     discard removeEmptyDir(root)
 
+proc retireLocked(root, unit: string, now: Time): bool =
+  ## Moves the history of `unit` aside (`<unit>.retired-<time>`): no unit
+  ## shows it any more, the cleanup deletes it with age.
+  let src = unitDir(root, unit)
+  if not isStoreDir(src): return false
+  var dst = src & ".retired-" & stampName(now)
+  var n = 2
+  while dirExists(dst) or fileExists(dst) or symlinkExists(dst):
+    dst = src & ".retired-" & stampName(now) & "-" & $n
+    inc n
+  moveDir(src, dst)
+  true
+
+proc retireUnitHistory*(root, unit: string, now = getTime()): bool =
+  ## The unit left the project: its versions are no longer shown for a unit
+  ## of that name made later. False when it had none.
+  withLock historyLock:
+    result = retireLocked(root, unit, now)
+
+proc renameUnitHistory*(root, oldUnit, newUnit: string, now = getTime()): bool =
+  ## The unit `oldUnit` is called `newUnit` now: its versions go with it.
+  ## Versions an earlier unit called `newUnit` left are moved aside first, so
+  ## the two are never mixed. False when there was nothing to move.
+  if safeName(oldUnit) == safeName(newUnit): return false
+  withLock historyLock:
+    let src = unitDir(root, oldUnit)
+    if not isStoreDir(src): return false
+    discard retireLocked(root, newUnit, now)
+    moveDir(src, unitDir(root, newUnit))
+    result = true
+
 # ------------------------------------------------------- background cleanup
 
 type

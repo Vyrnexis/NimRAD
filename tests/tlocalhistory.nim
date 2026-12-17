@@ -254,6 +254,19 @@ suite "local history in the IDE":
     let disk = readFile(f)
     check disk.startsWith("\xEF\xBB\xBF# bom1\r\n") and not disk[3 .. ^1].startsWith("\xEF\xBB\xBF")
 
+  test "a renamed unit keeps its history; a reused name does not inherit":
+    let h = ide.projectHistoryRoot
+    let before = listVersions(h, "unit1").len
+    check before > 0
+    discard addVersion(h, "unitB", ".nim", "an earlier unitB\n")
+    check ide.renameUnit("unit1", "unitB")
+    let vs = listVersions(h, "unitB")
+    check vs.len == before
+    for v in vs: check readFile(v.path) != "an earlier unitB\n"
+    check listVersions(h, "unit1").len == 0
+    check ide.renameUnit("unitB", "unit1")
+    check listVersions(h, "unit1").len == before and listVersions(h, "unitB").len == 0
+
   test "the count limit applies at each save; cleanup runs at project open":
     ide.settings.historyMaxVersions = 2
     let ed = ide.openUnit("unit1")
@@ -289,7 +302,7 @@ suite "local history in the IDE":
 
   test "Clear history for this project":
     check listVersions(ide.projectHistoryRoot, "unit1").len > 0
-    check ide.clearProjectHistory().deleted == 3
+    check ide.clearProjectHistory().deleted == 4   # with the earlier unitB, moved aside
     check not dirExists(ide.projectHistoryRoot)
     let ed = ide.openUnit("unit1")
     check not ide.showLocalHistory(ed)
