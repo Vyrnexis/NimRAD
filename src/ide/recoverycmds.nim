@@ -346,6 +346,23 @@ proc historyUnitRenamed*(ide: IdeForm, oldName, newName: string) =
   except CatchableError as e:
     ide.say "Renamed, but the local history of " & oldName & " stays under that name: " & e.msg
 
+proc storeProjectRenamed*(ide: IdeForm, oldFile, oldName: string) =
+  ## Save Project As renamed the `.nimproj` (and the program file): the
+  ## window's session on the old key ends, the kept copies and the history
+  ## move to the new key, the program file's history to its new name.
+  if ide.project == nil: return
+  let base = ide.storageBase
+  for ed, d in ide.recovery.docs: ide.dropCopies d
+  ide.recovery.docs.clear()
+  ide.endRecoverySession()
+  try:
+    discard moveRecoveryStore(recoveryDir(base, oldFile), ide.projectRecoveryDir)
+    let root = ide.projectHistoryRoot
+    discard moveProjectHistory(historyRoot(base, oldFile), root)
+    discard renameUnitHistory(root, oldName, ide.project.name)
+  except CatchableError as e:
+    ide.say "Renamed, but the recovery copies or the local history stay under the old name: " & e.msg
+
 proc historyUnitRemoved*(ide: IdeForm, name: string) =
   ## A unit left the project: a unit made later with its name starts afresh.
   if ide.project == nil: return

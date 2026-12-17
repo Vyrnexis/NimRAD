@@ -684,6 +684,7 @@ proc renameProject*(ide: IdeForm, newName: string): bool =
   if name == ide.project.name: return true
   if not ide.saveAll(): return false      # a file that cannot be saved is reported; nothing is renamed
   let oldPath = ide.project.filePath
+  let oldName = ide.project.name
   let mainEd = ide.mainEditor
   if mainEd != nil and not ide.closeEditor(mainEd): return false
   try:
@@ -692,6 +693,7 @@ proc renameProject*(ide: IdeForm, newName: string): bool =
     ide.fail "Cannot rename the project: " & e.msg
     if mainEd != nil: discard ide.openMain()
     return false
+  ide.storeProjectRenamed(oldPath, oldName)
   ide.projectLock.release()
   ide.acquireLock(ide.project.filePath, ide.projectLock)
   if lspState() != lsOff: ide.startProjectLsp()   # the main file has a new name

@@ -571,6 +571,28 @@ suite "sessions and whole copies":
     check not fileExists(dir / first.code.file)
     doAssert ide.closeProject()
 
+  test "Save Project As moves the kept copies and ends the old session":
+    doAssert ide.newApplication(root / "PRen", "PRen")
+    let path = ide.project.filePath
+    var ed = ide.openUnit("unit1")
+    ed.code.insertAt((0, 0), "# kept\n")
+    ide.recoveryFlush()
+    ide.crash()
+    var act: proc(i: int, a: RecoverAction): ActResult
+    check ide.offered(path, act).len == 1    # kept
+    ed = ide.openUnit("unit1")
+    ed.code.insertAt((0, 0), "# live\n")
+    ide.recoveryFlush()                      # this window's session on the old key
+    let oldDir = ide.projectRecoveryDir
+    check ide.renameProject("PRen2")
+    check not dirExists(oldDir)
+    let left = listRecovery(ide.projectRecoveryDir)
+    check left.len == 1
+    var t: string
+    check readPayload(ide.projectRecoveryDir, left[0].code, t) == "" and t.startsWith("# kept\n")
+    check removeRecovery(ide.projectRecoveryDir, left[0])
+    doAssert ide.closeProject()
+
   test "a copy whose manifest is damaged is put aside, not deleted":
     doAssert ide.newApplication(root / "Aside", "Aside")
     let path = ide.project.filePath

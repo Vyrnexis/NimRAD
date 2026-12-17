@@ -287,6 +287,33 @@ suite "local history in the IDE":
     check ide.renameUnit("unitB", "unit1")
     check listVersions(h, "unit1").len == before and listVersions(h, "unitB").len == 0
 
+  test "a unit renamed onto a name with old versions does not show them":
+    let h = ide.projectHistoryRoot
+    discard addVersion(h, "unitC", ".nim", "an earlier unitC\n")
+    let ed = ide.newForm()
+    check ed != nil
+    let name = ed.unitName
+    check listVersions(h, name).len == 0
+    check ide.renameUnit(name, "unitC")
+    check listVersions(h, "unitC").len == 0
+
+  test "Save Project As takes the history along":
+    let oldRoot = ide.projectHistoryRoot
+    let n1 = listVersions(oldRoot, "unit1").len
+    check n1 > 0
+    let oldName = ide.project.name
+    let m = ide.openMain()
+    check m != nil
+    m.code.insertAt((0, 0), "# main\n")
+    doAssert ide.trySave(m)
+    check listVersions(oldRoot, oldName).len == 1
+    check ide.renameProject(oldName & "2")
+    let root = ide.projectHistoryRoot
+    check root != oldRoot and not dirExists(oldRoot)
+    check listVersions(root, "unit1").len == n1
+    check listVersions(root, ide.project.name).len == 1
+    check listVersions(root, oldName).len == 0
+
   test "the count limit applies at each save; cleanup runs at project open":
     ide.settings.historyMaxVersions = 2
     let ed = ide.openUnit("unit1")
@@ -322,7 +349,11 @@ suite "local history in the IDE":
 
   test "Clear history for this project":
     check listVersions(ide.projectHistoryRoot, "unit1").len > 0
-    check ide.clearProjectHistory().deleted == 4   # with the earlier unitB, moved aside
+    var total = 0                              # retired folders included
+    for kind, d in walkDir(ide.projectHistoryRoot):
+      if kind == pcDir:
+        for f in walkFiles(d / "*"): inc total
+    check total > 0 and ide.clearProjectHistory().deleted == total
     check not dirExists(ide.projectHistoryRoot)
     let ed = ide.openUnit("unit1")
     check not ide.showLocalHistory(ed)

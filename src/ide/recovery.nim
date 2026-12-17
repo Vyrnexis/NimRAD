@@ -513,6 +513,31 @@ proc sweepDeadSessions*(dir: string, now = getTime()): int =
     discard removeEmptyDir(q)
   discard removeEmptyDir(dir)
 
+proc moveRecoveryStore*(oldDir, newDir: string): int =
+  ## The project's `.nimproj` was renamed: the copies of sessions that are
+  ## not running (and the quarantine) go to the new key. Gives how many
+  ## files moved.
+  if oldDir == newDir or not isStoreDir(oldDir, 2): return
+  for kind, path in walkDir(oldDir):
+    if kind != pcFile: continue
+    let name = path.extractFilename
+    if name.len < 17 or name[16] != '.' or not isSessionId(name[0 ..< 16]): continue
+    if sessionAlive(oldDir, name[0 ..< 16]): continue
+    privateStore(newDir, 2)
+    moveFile(path, newDir / name)
+    inc result
+  let q = oldDir / "quarantine"
+  if isStoreDir(q, 3):
+    for kind, path in walkDir(q):
+      if kind != pcFile: continue
+      privateStore(newDir, 2)
+      privateDir(newDir / "quarantine")
+      moveFile(path, newDir / "quarantine" / path.extractFilename)
+      inc result
+    discard removeEmptyDir(q)
+  syncDir newDir
+  discard removeEmptyDir(oldDir)
+
 proc readPayload*(dir: string, p: Payload, text: var string): string =
   ## Reads the text `p` of a copy into `text`, checking its size and SHA-1.
   ## Gives "" when it is whole, else what is wrong (`text` is then "").

@@ -14,6 +14,7 @@
 ## (`startRetention`).
 
 import std/[os, times, algorithm, atomics, monotimes, math, locks, strutils, tables]
+
 import ./[fileio, recovery, sha1hex]
 
 var historyLock: Lock
@@ -249,17 +250,20 @@ proc clearHistory*(root: string): tuple[deleted, left: int] =
       discard removeEmptyDir(dir)
     discard removeEmptyDir(root)
 
-proc retireLocked(root, unit: string, now: Time): bool =
-  ## Moves the history of `unit` aside (`<unit>.retired-<time>`): no unit
-  ## shows it any more, the cleanup deletes it with age.
-  let src = unitDir(root, unit)
-  if not isStoreDir(src, 3): return false
+proc retireDir(src: string, now: Time) =
   var dst = src & ".retired-" & stampName(now)
   var n = 2
   while dirExists(dst) or fileExists(dst) or symlinkExists(dst):
     dst = src & ".retired-" & stampName(now) & "-" & $n
     inc n
   moveDir(src, dst)
+
+proc retireLocked(root, unit: string, now: Time): bool =
+  ## Moves the history of `unit` aside (`<unit>.retired-<time>`): no unit
+  ## shows it any more, the cleanup deletes it with age.
+  let src = unitDir(root, unit)
+  if not isStoreDir(src, 3): return false
+  retireDir(src, now)
   true
 
 proc retireUnitHistory*(root, unit: string, now = getTime()): bool =
@@ -271,16 +275,48 @@ proc retireUnitHistory*(root, unit: string, now = getTime()): bool =
 
 proc renameUnitHistory*(root, oldUnit, newUnit: string, now = getTime()): bool =
   ## The unit `oldUnit` is called `newUnit` now: its versions go with it.
-  ## Versions an earlier unit called `newUnit` left are moved aside first, so
-  ## the two are never mixed. False when there was nothing to move.
+  ## Versions an earlier unit called `newUnit` left are moved aside first
+  ## (also when `oldUnit` has none), so the two are never mixed. A rename
+  ## that only changes the case, where file names ignore case, moves the
+  ## folder through another name. False when there was nothing to move.
   if safeName(oldUnit) == safeName(newUnit): return false
   withLock historyLock:
     inc historyEpoch
+    if not isStoreDir(root, 2): return false
     let src = unitDir(root, oldUnit)
-    if not isStoreDir(src, 3): return false
+    let dst = unitDir(root, newUnit)
+    let hasSrc = isStoreDir(src, 3)
+    var sameDir = false
+    if hasSrc and cmpIgnoreCase(safeName(oldUnit), safeName(newUnit)) == 0 and dirExists(dst):
+      try: sameDir = os.sameFile(src, dst)
+      except OSError: discard
+    if sameDir:                         # one folder: rename it in two steps
+      let tmp = src & ".renaming-" & stampName(now)
+      moveDir(src, tmp)
+      moveDir(tmp, dst)
+      return true
     discard retireLocked(root, newUnit, now)
-    moveDir(src, unitDir(root, newUnit))
+    if not hasSrc: return false
+    moveDir(src, dst)
     result = true
+
+proc moveProjectHistory*(oldRoot, newRoot: string, now = getTime()): int =
+  ## The project's `.nimproj` was renamed: its history (`oldRoot`) goes to
+  ## the new key (`newRoot`). A unit that has versions there already (an
+  ## earlier project of that name) has them moved aside first. Gives how
+  ## many unit folders moved.
+  if oldRoot == newRoot: return
+  withLock historyLock:
+    inc historyEpoch
+    if not isStoreDir(oldRoot, 2): return
+    privateStore(newRoot, 2)
+    for kind, d in walkDir(oldRoot):
+      if kind != pcDir: continue
+      let dst = newRoot / d.extractFilename
+      if dirExists(dst) or symlinkExists(dst): retireDir(dst, now)
+      moveDir(d, dst)
+      inc result
+    discard removeEmptyDir(oldRoot)
 
 # ------------------------------------------------------- background cleanup
 
