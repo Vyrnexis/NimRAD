@@ -1,7 +1,7 @@
 ## The real dialogs behind the hooks of `IdeForm` (`askSave`, `showError`,
 ## `askText`, `pickFile`, `pickItem`); tests replace the hooks.
 
-import std/[os, sequtils, strutils, tables]
+import std/[os, sequtils, strutils, tables, atomics]
 import nimvcl
 import ./[actions, project, ideform, findinfiles, ideconfig, colorschemes, quickopen,
           icons, healthcheck]
@@ -816,37 +816,57 @@ proc healthStatusIcon(s: HealthStatus): int =
   of hsWarning: icWarning
   of hsMissing: icError
 
-proc showHealthCheckDialog*(owner: Form, report: HealthReport, icons: ImageList,
-                            hasProject = false,
-                            onCopy: proc(text: string) = nil,
-                            onSave: proc(text: string): string = nil): SettingsTarget =
-  ## Project Health Check modal dialog (`Tools > Project Health Check...`).
-  ## Shows each environment check with a status icon, lets the user copy or save
-  ## a path-redacted Markdown report, and returns the `SettingsTarget` if the
-  ## user clicked "Open Settings..." (otherwise `hstNone`).
+type
+  HealthJobArgs = object
+    gen: int
+    input: HealthInput
+
+  HealthJobMsg = object
+    gen: int
+    report: HealthReport
+
+var
+  healthThread: Thread[HealthJobArgs]
+  healthThreadUsed: bool
+  healthGen: int
+  healthCancel: Atomic[bool]
+  healthDeliverCb: proc(r: HealthReport)
+
+proc deliverHealthMsg(m: HealthJobMsg) =
+  if m.gen != healthGen: return
+  let cb = healthDeliverCb
+  if cb != nil: cb(m.report)
+
+proc healthWorker(a: HealthJobArgs) {.thread.} =
+  var r: HealthReport
+  try:
+    {.cast(gcsafe).}:
+      r = gatherHealth(a.input, cancel = addr healthCancel)
+  except CatchableError:
+    r = pendingHealthReport(a.input)
+    r.checking = false
+  runOnUi(HealthJobMsg(gen: a.gen, report: r), deliverHealthMsg)
+
+proc runHealthCheckDialog(owner: Form, initial: HealthReport, icons: ImageList,
+                          asyncInput: ptr HealthInput,
+                          onCopy: proc(text: string),
+                          onSave: proc(text: string): string): SettingsTarget =
   let d = newForm(owner, 740, 440)
   d.caption = "Project Health Check"
   d.borderStyle = bsSizeable
   d.position = poScreenCenter
   d.constraints = constraints(minWidth = 560, minHeight = 320)
 
-  let summary = healthSummary(report)
+  var current = initial
+
   let topBar = newPanel(d)
   topBar.align = alTop
   topBar.height = 38
   topBar.borderStyle = pbNone
   topBar.padding = spacing(12, 8, 12, 6)
 
-  let summaryLbl = newLabel(topBar, summary.text, 0, 0, 680)
+  let summaryLbl = newLabel(topBar, "", 0, 0, 680)
   summaryLbl.align = alClient
-  var sf = summaryLbl.font
-  if summary.missingCount > 0:
-    sf.color = rgb(0xdc, 0x26, 0x26)
-  elif summary.warnCount > 0:
-    sf.color = rgb(0xd9, 0x77, 0x06)
-  else:
-    sf.color = rgb(0x16, 0xa3, 0x4a)
-  summaryLbl.font = sf
 
   let botBar = newPanel(d)
   botBar.align = alBottom
@@ -883,30 +903,50 @@ proc showHealthCheckDialog*(owner: Form, report: HealthReport, icons: ImageList,
   discard lv.columns.add("Version / Value", 215)
   discard lv.columns.add("Detail", 270)
 
-  lv.beginUpdate()
-  for r in report.rows:
-    let it = lv.items.add(r.name)
-    it.imageIndex = healthStatusIcon(r.status)
-    it.subItems.add statusLabel(r.status)
-    it.subItems.add r.value
-    it.subItems.add r.detail
-  lv.endUpdate()
-
   proc canOpenTarget(t: SettingsTarget): bool =
-    case t
-    of hstNone: false
-    of hstToolchain, hstLsp: true
-    of hstProjectOptions: hasProject
+    t != hstNone
 
   proc updateSelection() =
     let idx = lv.itemIndex
-    if idx >= 0 and idx < report.rows.len:
-      let r = report.rows[idx]
+    if idx >= 0 and idx < current.rows.len:
+      let r = current.rows[idx]
       detailLbl.caption = if r.detail.len > 0: r.name & ": " & r.detail else: r.name & ": " & r.value
-      settingsBtn.enabled = canOpenTarget(r.settingsHint)
+      settingsBtn.enabled = not current.checking and canOpenTarget(r.settingsHint)
     else:
       detailLbl.caption = ""
       settingsBtn.enabled = false
+
+  proc populate(report: HealthReport) =
+    current = report
+    let summary = healthSummary(current)
+    summaryLbl.caption = summary.text
+    var sf = summaryLbl.font
+    if current.checking:
+      sf.color = currentTheme().textMuted
+    elif summary.missingCount > 0:
+      sf.color = rgb(0xdc, 0x26, 0x26)
+    elif summary.warnCount > 0:
+      sf.color = rgb(0xd9, 0x77, 0x06)
+    else:
+      sf.color = rgb(0x16, 0xa3, 0x4a)
+    summaryLbl.font = sf
+
+    let prevIdx = lv.itemIndex
+    lv.beginUpdate()
+    lv.items.clear()
+    for r in current.rows:
+      let it = lv.items.add(r.name)
+      it.imageIndex = if current.checking and r.value == "Checking...": icInfo
+                      else: healthStatusIcon(r.status)
+      it.subItems.add(if current.checking and r.value == "Checking...": "..." else: statusLabel(r.status))
+      it.subItems.add r.value
+      it.subItems.add r.detail
+    lv.endUpdate()
+    if current.rows.len > 0:
+      lv.itemIndex = clamp(if prevIdx >= 0: prevIdx else: 0, 0, current.rows.high)
+    copyBtn.enabled = not current.checking
+    saveBtn.enabled = not current.checking
+    updateSelection()
 
   var requestedTarget = hstNone
 
@@ -915,12 +955,13 @@ proc showHealthCheckDialog*(owner: Form, report: HealthReport, icons: ImageList,
 
   settingsBtn.onClick = proc(s: Control) =
     let idx = lv.itemIndex
-    if idx >= 0 and idx < report.rows.len and canOpenTarget(report.rows[idx].settingsHint):
-      requestedTarget = report.rows[idx].settingsHint
+    if not current.checking and idx >= 0 and idx < current.rows.len and
+       canOpenTarget(current.rows[idx].settingsHint):
+      requestedTarget = current.rows[idx].settingsHint
       d.modalResult = mrOk
 
   copyBtn.onClick = proc(s: Control) =
-    let text = formatRedactedReport(report)
+    let text = exportHealthReport(current)
     if onCopy != nil:
       onCopy(text)
       detailLbl.caption = "Copied redacted health report to clipboard."
@@ -930,14 +971,14 @@ proc showHealthCheckDialog*(owner: Form, report: HealthReport, icons: ImageList,
       detailLbl.caption = "Could not copy report to clipboard."
 
   saveBtn.onClick = proc(s: Control) =
-    let text = formatRedactedReport(report)
+    let text = exportHealthReport(current)
     if onSave != nil:
       let msg = onSave(text)
       if msg.len > 0: detailLbl.caption = msg
       return
     let dlg = newSaveDialog(d)
     dlg.title = "Save Health Report"
-    dlg.initialDir = if report.projectDir.len > 0: report.projectDir else: getHomeDir()
+    dlg.initialDir = if current.projectDir.len > 0: current.projectDir else: getHomeDir()
     dlg.filters = @[("Markdown", "md"), ("Text files", "txt"), ("All files", "*")]
     if dlg.executeModal() and dlg.fileName.len > 0:
       try:
@@ -946,12 +987,51 @@ proc showHealthCheckDialog*(owner: Form, report: HealthReport, icons: ImageList,
       except CatchableError as e:
         detailLbl.caption = "Could not save report: " & e.msg
 
-  if report.rows.len > 0:
-    lv.itemIndex = 0
-  updateSelection()
+  populate(initial)
+
+  if asyncInput != nil:
+    if healthThreadUsed:
+      joinThread healthThread
+      healthThreadUsed = false
+    inc healthGen
+    let myGen = healthGen
+    healthCancel.store false
+    healthDeliverCb = proc(r: HealthReport) =
+      if myGen == healthGen:
+        populate(r)
+    try:
+      createThread(healthThread, healthWorker, HealthJobArgs(gen: myGen, input: asyncInput[]))
+      healthThreadUsed = true
+    except CatchableError:
+      healthDeliverCb = nil
+      populate(gatherHealth(asyncInput[]))
 
   d.onShow = proc(s: Control) =
     d.activeControl = lv
-  withModal(d):
-    if dlgResult == mrOk:
-      result = requestedTarget
+  try:
+    withModal(d):
+      if dlgResult == mrOk:
+        result = requestedTarget
+  finally:
+    if asyncInput != nil:
+      inc healthGen
+      healthDeliverCb = nil
+      healthCancel.store true
+      if healthThreadUsed:
+        joinThread healthThread
+        healthThreadUsed = false
+
+proc showHealthCheckDialog*(owner: Form, report: HealthReport, icons: ImageList,
+                            onCopy: proc(text: string) = nil,
+                            onSave: proc(text: string): string = nil): SettingsTarget =
+  ## Project Health Check modal dialog with a pre-gathered `report`.
+  runHealthCheckDialog(owner, report, icons, nil, onCopy, onSave)
+
+proc showHealthCheckAsync*(owner: Form, input: HealthInput, icons: ImageList,
+                           onCopy: proc(text: string) = nil,
+                           onSave: proc(text: string): string = nil): SettingsTarget =
+  ## Project Health Check modal dialog (`Tools > Project Health Check...`):
+  ## shows `"Checking..."` rows immediately and runs external probes off the UI
+  ## thread, filling in results when done.
+  var inp = input
+  runHealthCheckDialog(owner, pendingHealthReport(inp), icons, addr inp, onCopy, onSave)

@@ -131,23 +131,28 @@ proc showProjectOptions*(ide: IdeForm) =
                                       autoImports: autoImp.checked, importAll: impAll.checked)
 
 proc showHealthCheck*(ide: IdeForm) =
-  ## Tools > Project Health Check: inspects the toolchain, nimvcl, SDL3,
-  ## formatter and language server, links to Settings, and exports a redacted report.
+  ## Tools > Project Health Check: resolves plain UI-thread inputs, opens the
+  ## dialog immediately with `"Checking..."` rows, gathers probes off the UI
+  ## thread, and opens the matching Settings tab if requested.
+  let projNimvcl = if ide.project != nil: ide.project.nimvclPath.strip else: ""
+  let projNimvclResolved =
+    if ide.project != nil and projNimvcl.len > 0: ide.project.resolve(projNimvcl)
+    else: ""
   let input = HealthInput(
     appVersion: AppVersion,
     nimPath: ide.settings.nimPath,
     formatter: ide.settings.formatter,
     lspEnabled: ide.settings.lspEnabled,
     lspPath: ide.settings.lspPath,
-    projectDir: (if ide.project != nil: ide.project.dir else: ""))
-  let report = gatherHealth(input)
-  let target = showHealthCheckDialog(ide, report, ide.ideIcons,
-                                     hasProject = ide.project != nil)
+    projectDir: (if ide.project != nil: ide.project.dir else: ""),
+    projectNimvclPath: projNimvcl,
+    projectNimvclResolved: projNimvclResolved,
+    envNimvclSrc: getEnv("NIMVCL_SRC"))
+  let target = showHealthCheckAsync(ide, input, ide.ideIcons)
   case target
   of hstNone: discard
   of hstToolchain: discard ide.editorOptions(OptionsPageToolchain)
   of hstLsp: discard ide.editorOptions(OptionsPageLsp)
-  of hstProjectOptions: ide.showProjectOptions()
 
 template withDesigner(ide: IdeForm, d, body: untyped) =
   ## Runs `body` with `d` the designer of the active editor, when that is a form.
