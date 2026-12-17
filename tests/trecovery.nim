@@ -493,6 +493,25 @@ suite "sessions and whole copies":
     expect IOError: writeRecovery(d, long, "x", "")
     check listRecovery(d, all = true).len == 1 and toSeq(walkDir(d)).len == 2
 
+  test "a session marker that is not one counts as ended, without a crash":
+    doAssert ide.newApplication(root / "Marker", "Marker")
+    let path = ide.project.filePath
+    let ed = ide.openUnit("unit1")
+    ed.code.insertAt((0, 0), "# marker\n")
+    ide.recoveryFlush()
+    let m = ide.copies[0]
+    let dir = ide.projectRecoveryDir
+    ide.crash()
+    var act: proc(i: int, a: RecoverAction): ActResult
+    for bad in ["9999999999999 1", "-5", "0", "abc", "1 2 3", "4294967297", "x".repeat(5000), ""]:
+      writeFile(sessionPath(dir, m.session), bad)
+      check ide.offered(path, act).len == 1
+      check fileExists(dir / m.code.file)
+      doAssert ide.closeProject()
+    check ide.offered(path, act).len == 1
+    check act(0, raDiscard).ok
+    doAssert ide.closeProject()
+
   test "damaged or foreign manifests are skipped, never trusted":
     doAssert ide.newApplication(root / "Corrupt", "Corrupt")
     let path = ide.project.filePath

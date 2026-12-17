@@ -122,7 +122,9 @@ proc diskStatus*(saved: DiskState, path: string): DiskStatus =
     if h.len > 0: return (if h == saved.sha1: dsUnchanged else: dsChanged)
   if now == saved.stamp: dsUnchanged else: dsChanged
 
-const ManifestVersion = 2
+const
+  ManifestVersion = 2
+  MaxMarkerBytes = 64
 
 proc hasCode*(m: RecoveryManifest): bool = m.code.present
 proc hasForm*(m: RecoveryManifest): bool = m.form.present
@@ -155,7 +157,7 @@ proc processToken(pid: int): string =
   ""
 
 proc processAlive(pid: int, token: string): bool =
-  if pid <= 0: return false
+  if pid <= 0 or pid > high(int32): return false
   when defined(posix):
     if posix.kill(Pid(pid), 0) != 0 and errno != EPERM: return false
     token.len == 0 or processToken(pid) == token
@@ -193,18 +195,23 @@ proc sessionAlive*(dir, session: string): bool =
   ## Whether the session that wrote copies in `dir` is still running: in this
   ## process, or in another one that is still there.
   if session in liveSessions: return true
+  ## A marker that is not one (too long, not a process id) counts as a
+  ## session that ended: its copies are offered, nothing is deleted for it.
+  let marker = sessionPath(dir, session)
   var text: string
   try:
-    if symlinkExists(sessionPath(dir, session)): return false
-    text = readFile(sessionPath(dir, session))
+    if symlinkExists(marker) or getFileSize(marker) > MaxMarkerBytes: return false
+    text = readFile(marker)
   except CatchableError: return false
   let parts = text.splitWhitespace
-  if parts.len == 0: return false
-  var pid: int
-  try: pid = parseInt(parts[0])
+  if parts.len == 0 or parts.len > 2 or parts[0].len > 10: return false
+  if not allCharsInSet(parts[0], Digits): return false
+  var pid: BiggestInt
+  try: pid = parseBiggestInt(parts[0])
   except ValueError: return false
+  if pid <= 0 or pid > high(int32): return false    # what a process id can be
   if pid == getCurrentProcessId(): return false   # this process, but not one of its sessions
-  processAlive(pid, if parts.len > 1: parts[1] else: "")
+  processAlive(pid.int, if parts.len > 1: parts[1] else: "")
 
 # ------------------------------------------------------------------ files
 
