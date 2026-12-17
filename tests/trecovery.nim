@@ -750,6 +750,36 @@ suite "sessions and whole copies":
     check formers(ide.projectRecoveryDir).len == 0
     doAssert ide.closeProject()
 
+  test "a restored copy whose own copy cannot be written: another window's Discard refuses it":
+    doAssert ide.newApplication(root / "AdoptFail", "AdoptFail")
+    let path = ide.project.filePath
+    let ed = ide.openUnit("unit1")
+    ed.code.insertAt((0, 0), "# crashed\n")
+    ide.recoveryFlush()
+    ide.crash()
+    var actA, actB: proc(i: int, a: RecoverAction): ActResult
+    let other = newIde()
+    check other.offered(path, actB).len == 1
+    check ide.offered(path, actA).len == 1
+    let saved = atomicWriteHook
+    atomicWriteHook = proc(path: string) =
+      if (root / "recovery") in path and not path.endsWith(".adopted"):
+        raise newException(IOError, "disk full")
+    var r: ActResult
+    try: r = actA(0, raRestore)
+    finally: atomicWriteHook = saved
+    check r.ok and "kept" in r.msg
+    let d = actB(0, raDiscard)
+    check not d.ok and "another window" in d.msg
+    check listRecovery(ide.projectRecoveryDir, all = true).len == 1   # the crashed copy
+    check other.leftoverCopies.len == 0         # not offered as left behind either
+    ide.recoveryFlush()                          # the window's own copy now
+    let mine = listRecovery(ide.projectRecoveryDir, all = true)
+    check mine.len == 1 and mine[0].session == ide.recovery.session
+    check toSeq(walkDir(ide.projectRecoveryDir)).allIt(not it.path.endsWith(".adopted"))
+    doAssert other.closeProject()
+    doAssert ide.closeProject()
+
   test "a copy whose manifest is damaged is put aside, not deleted":
     doAssert ide.newApplication(root / "Aside", "Aside")
     let path = ide.project.filePath

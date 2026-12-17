@@ -111,7 +111,13 @@ proc ensureSession(ide: IdeForm) =
   ide.recovery.session = session
   ide.recovery.sessionDir = dir
 
+proc adopterId*(ide: IdeForm): string =
+  ## The window's id in adopted marks (`markAdopted`).
+  if ide.recovery.adopter.len == 0: ide.recovery.adopter = newSessionId()
+  ide.recovery.adopter
+
 proc endRecoverySession(ide: IdeForm) =
+  if ide.recovery.adopter.len > 0: releaseAdopter(ide.recovery.adopter)
   if ide.recovery.session.len > 0:
     endSession(ide.recovery.sessionDir, ide.recovery.session)
     removeEmptyDir ide.recovery.sessionDir

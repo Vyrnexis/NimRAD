@@ -15,6 +15,8 @@
 ##   (they go with the next copy, and only once the folder is synced), so a
 ##   crash at any moment, or a folder update the system lost, leaves a
 ##   complete copy;
+## * `<session>.<unit>.adopted`: the copy was restored into a window whose
+##   own copy could not be written yet: that window answers for it;
 ## * `<old key>.former`: the project had that key before a Save Project As;
 ##   the copies kept under it are the project's (`projectDirs`).
 ##
@@ -230,6 +232,43 @@ proc sessionAlive*(dir, session: string): bool =
   if pid == getCurrentProcessId(): return false   # this process, but not one of its sessions
   processAlive(pid.int, if parts.len > 1: parts[1] else: "")
 
+var liveAdopters: HashSet[string]   ## the windows of this process holding restored copies
+
+proc adoptedPath*(dir, session, unit: string): string =
+  dir / session & "." & safeName(unit) & ".adopted"
+
+proc markAdopted*(dir: string, session, unit, adopter: string) =
+  ## The copy of `unit` by `session` was restored into the window `adopter`
+  ## (an id of the form of a session's), whose own copy of the text could not
+  ## be written: the copy stays and is that window's, so another window
+  ## neither offers nor discards it. Raises when the mark cannot be written.
+  liveAdopters.incl adopter
+  let pid = getCurrentProcessId()
+  writePrivateFile(adoptedPath(dir, session, unit),
+                   adopter & " " & $pid & " " & processToken(pid) & "\n")
+
+proc releaseAdopter*(adopter: string) =
+  ## The window `adopter` no longer holds restored copies (its project closed).
+  liveAdopters.excl adopter
+
+proc adoptedBy*(dir, session, unit: string): string =
+  ## The window holding the copy of `unit` by `session`, while it runs ("" when
+  ## none does).
+  let path = adoptedPath(dir, session, unit)
+  var text: string
+  try:
+    if symlinkExists(path) or not fileExists(path) or getFileSize(path) > MaxMarkerBytes + 17:
+      return ""
+    text = readFile(path)
+  except CatchableError: return ""
+  let parts = text.splitWhitespace
+  if parts.len notin 2 .. 3 or not isSessionId(parts[0]): return ""
+  if parts[0] in liveAdopters: return parts[0]
+  if parts[1].len > 10 or not allCharsInSet(parts[1], Digits): return ""
+  let pid = try: parseInt(parts[1]) except ValueError: 0
+  if pid == getCurrentProcessId(): return ""      # this process, but that window let go
+  if processAlive(pid, if parts.len > 2: parts[2] else: ""): parts[0] else: ""
+
 # ------------------------------------------------------------------ files
 
 proc manifestPath*(dir, session, unit: string): string =
@@ -428,8 +467,8 @@ proc writeRecovery*(dir: string, m: var RecoveryManifest, code, form: string) =
 
 proc removeRecovery*(dir: string, m: RecoveryManifest): bool {.discardable.} =
   ## Deletes the copy `m` (its manifest first, then its payloads, the older
-  ## copy's too); true when nothing of it is left. The folder goes too once
-  ## it is empty.
+  ## copy's too, and its adopted mark); true when nothing of it is left. The
+  ## folder goes too once it is empty.
   if not isStoreDir(dir, 2): return not dirExists(dir)
   let mp = manifestPath(dir, m.session, m.unit)
   var cur: RecoveryManifest
@@ -445,6 +484,7 @@ proc removeRecovery*(dir: string, m: RecoveryManifest): bool {.discardable.} =
   for f in files:
     discard removeQuietly(dir / f)
     if fileExists(dir / f): result = false
+  discard removeQuietly(adoptedPath(dir, m.session, m.unit))
   discard removeEmptyDir(dir)
 
 proc removeSessionCopy*(dir, session, unit: string): bool {.discardable.} =
@@ -453,15 +493,17 @@ proc removeSessionCopy*(dir, session, unit: string): bool {.discardable.} =
   removeRecovery(dir, m)
 
 proc listRecovery*(dir: string, all = false): seq[RecoveryManifest] =
-  ## The copies in `dir` of sessions that are no longer running (with `all`,
-  ## of every session), oldest first; unreadable ones are skipped.
+  ## The copies in `dir` of sessions that are no longer running and that no
+  ## running window holds (`markAdopted`; with `all`, every copy), oldest
+  ## first; unreadable ones are skipped.
   if not isStoreDir(dir, 2): return
   for kind, path in walkDir(dir):
     if kind != pcFile or not path.endsWith(".json"): continue
     var m: RecoveryManifest
     if not readManifest(path, m): continue
     if manifestPath(dir, m.session, m.unit).extractFilename != path.extractFilename: continue
-    if not all and sessionAlive(dir, m.session): continue
+    if not all and (sessionAlive(dir, m.session) or adoptedBy(dir, m.session, m.unit).len > 0):
+      continue
     m.dir = dir
     result.add m
   for i in 1 ..< result.len:
@@ -479,8 +521,8 @@ proc sweepDeadSessions*(dir: string, now = getTime()): int =
   ## Tidies what sessions that are no longer running left besides their
   ## copies; a copy counts when `listRecovery` would read it (a manifest
   ## under its own name). Payloads of a generation older than the copy's,
-  ## temporary files older than `TmpDays` and markers of sessions with
-  ## nothing left are deleted. Nothing
+  ## temporary files older than `TmpDays`, adopted marks of copies that are
+  ## gone and markers of sessions with nothing left are deleted. Nothing
   ## else that may hold the only text of something is: a manifest that
   ## cannot be read, its payloads, and payloads of no copy or of a newer
   ## generation (one written, but not published, before a crash) go to
@@ -517,7 +559,7 @@ proc sweepDeadSessions*(dir: string, now = getTime()): int =
       except OSError: discard
       continue
     let prefix = copyPrefix(name)
-    if prefix.len == 0: continue       # a marker
+    if prefix.len == 0: continue       # a marker, an adopted mark
     let g = payloadGen(name, prefix)
     if g > 0 and g < published.getOrDefault(prefix, 0):
       if removeQuietly(dir / name): inc result         # older than the copy
@@ -535,6 +577,10 @@ proc sweepDeadSessions*(dir: string, now = getTime()): int =
           except OSError: moveFile(q / name, dir / name)
         except OSError: discard
     except CatchableError: discard
+  for name in names:                   # adopted marks of copies that are gone
+    if name.endsWith(".adopted") and ofDeadSession(name) and
+       not fileExists(dir / name[0 ..< name.len - 8] & ".json"):
+      if removeQuietly(dir / name): inc result
   for name in names:                   # markers of sessions with nothing left
     if not name.endsWith(".session") or name.len != 24 or not isSessionId(name[0 ..< 16]): continue
     let session = name[0 ..< 16]

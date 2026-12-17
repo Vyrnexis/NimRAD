@@ -132,6 +132,9 @@ proc recoverAct*(ide: IdeForm, m: RecoveryManifest, a: RecoverAction): ActResult
   ## One button of the Recover dialog for the copy `m`. The texts of the copy
   ## are read and checked before anything else is done with them.
   let dir = ide.copyDir(m)
+  let holder = adoptedBy(dir, m.session, m.unit)
+  if holder.len > 0 and holder != ide.recovery.adopter and a != raSaveCopy:
+    return (false, "The copy of " & m.unit & " was restored in another window, which keeps it")
   case a
   of raRestore:
     let fits = ide.copyFits(m)
@@ -156,12 +159,18 @@ proc recoverAct*(ide: IdeForm, m: RecoveryManifest, a: RecoverAction): ActResult
     # the window's own copy of the restored text first; only then does the
     # crashed session's copy go (kept when this copy cannot be written)
     let published = ide.recoveryPublish(ed)
+    var marked = true
+    if not published:                 # another window must not discard it meanwhile
+      try: markAdopted(dir, m.session, m.unit, ide.adopterId)
+      except CatchableError: marked = false
     ide.updateTabs()
     ide.updateStatus()
     ide.actionsDirty = true
     let what = if done.len > 0: done.join(" and ") else: "nothing (the text is the same)"
     var msg = "Restored the " & what & " of " & m.unit & " (unsaved; Undo goes back to the file)"
-    if not published: msg.add "; the recovered copy is kept until it can be copied again"
+    if not published:
+      msg.add "; the recovered copy is kept until it can be copied again"
+      if not marked: msg.add " (another window may still offer it)"
     ide.say msg
     (true, msg)
   of raSaveCopy:
