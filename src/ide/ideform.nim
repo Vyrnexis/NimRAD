@@ -252,6 +252,8 @@ type
       ## The Size dialog; false when cancelled.
     askEditorOptions*: proc(o: var EditorOptions): bool
       ## The Editor Options dialog; false when cancelled.
+    optionsInitialPage*: int
+      ## Tab index to select when `askEditorOptions` opens (reset after use).
     askFindInFiles*: proc(o: var FindOptions): bool
       ## The Find in Files dialog (starts with the options in `o`); false when cancelled.
     findOptions*: FindOptions    ## what Find in Files was asked last

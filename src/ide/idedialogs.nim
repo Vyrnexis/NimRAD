@@ -3,7 +3,8 @@
 
 import std/[os, sequtils, strutils, tables]
 import nimvcl
-import ./[actions, project, ideform, findinfiles, ideconfig, colorschemes, quickopen]
+import ./[actions, project, ideform, findinfiles, ideconfig, colorschemes, quickopen,
+          icons, healthcheck]
 
 proc addOkCancel(d: Form, x, y: float32, w = 84'f32, gap = 8'f32) =
   let ok = newButton(d, "OK", x, y, w, 32)
@@ -516,9 +517,18 @@ proc newOptionsDialog*(o: EditorOptions): OptionsDialog =
   d.load(o)
   d
 
-proc askEditorOptionsDefault*(o: var EditorOptions): bool =
-  ## Tools > Options: Editor, Syntax Colors, Code Insight & LSP, Toolchain & Lint.
+const
+  OptionsPageEditor* = 0
+  OptionsPageColors* = 1
+  OptionsPageLsp* = 2
+  OptionsPageToolchain* = 3
+  OptionsPagePrivacy* = 4
+
+proc askEditorOptionsDefault*(o: var EditorOptions, initialPage = 0): bool =
+  ## Tools > Options: Editor, Syntax Colors, Code Insight & LSP, Toolchain & Lint, Privacy.
   let d = newOptionsDialog(o)
+  if initialPage in 0 ..< d.pages.pageCount:
+    d.pages.activePageIndex = initialPage
   d.form.activeControl = d.family
   withModal(d.form):
     if dlgResult == mrOk:
@@ -799,3 +809,149 @@ proc showKeybindsDialog*(owner: Form) =
     d.activeControl = filterEdit
   withModal(d):
     discard
+
+proc healthStatusIcon(s: HealthStatus): int =
+  case s
+  of hsOk: icSuccess
+  of hsWarning: icWarning
+  of hsMissing: icError
+
+proc showHealthCheckDialog*(owner: Form, report: HealthReport, icons: ImageList,
+                            hasProject = false,
+                            onCopy: proc(text: string) = nil,
+                            onSave: proc(text: string): string = nil): SettingsTarget =
+  ## Project Health Check modal dialog (`Tools > Project Health Check...`).
+  ## Shows each environment check with a status icon, lets the user copy or save
+  ## a path-redacted Markdown report, and returns the `SettingsTarget` if the
+  ## user clicked "Open Settings..." (otherwise `hstNone`).
+  let d = newForm(owner, 740, 440)
+  d.caption = "Project Health Check"
+  d.borderStyle = bsSizeable
+  d.position = poScreenCenter
+  d.constraints = constraints(minWidth = 560, minHeight = 320)
+
+  let summary = healthSummary(report)
+  let topBar = newPanel(d)
+  topBar.align = alTop
+  topBar.height = 38
+  topBar.borderStyle = pbNone
+  topBar.padding = spacing(12, 8, 12, 6)
+
+  let summaryLbl = newLabel(topBar, summary.text, 0, 0, 680)
+  summaryLbl.align = alClient
+  var sf = summaryLbl.font
+  if summary.missingCount > 0:
+    sf.color = rgb(0xdc, 0x26, 0x26)
+  elif summary.warnCount > 0:
+    sf.color = rgb(0xd9, 0x77, 0x06)
+  else:
+    sf.color = rgb(0x16, 0xa3, 0x4a)
+  summaryLbl.font = sf
+
+  let botBar = newPanel(d)
+  botBar.align = alBottom
+  botBar.height = 76
+  botBar.borderStyle = pbNone
+  botBar.padding = spacing(12, 6, 12, 10)
+
+  let detailLbl = newLabel(botBar, "", 0, 0, 700)
+  detailLbl.align = alTop
+  detailLbl.height = 24
+  detailLbl.muted = true
+
+  let btnBar = newPanel(botBar)
+  btnBar.align = alClient
+  btnBar.borderStyle = pbNone
+
+  let settingsBtn = newButton(btnBar, "Open &Settings...", 0, 4, 136, 30)
+  let copyBtn = newButton(btnBar, "&Copy Report", 144, 4, 118, 30)
+  let saveBtn = newButton(btnBar, "&Save Report...", 270, 4, 124, 30)
+  let closeBtn = newButton(btnBar, "Close", 0, 4, 84, 30)
+  closeBtn.align = alRight
+  closeBtn.modalResult = mrCancel
+  closeBtn.isCancel = true
+
+  let lv = newListView(d)
+  lv.align = alClient
+  lv.viewStyle = vsReport
+  lv.rowSelect = true
+  lv.readOnly = true
+  if icons != nil:
+    lv.smallImages = icons
+  discard lv.columns.add("Item", 145)
+  discard lv.columns.add("Status", 80)
+  discard lv.columns.add("Version / Value", 215)
+  discard lv.columns.add("Detail", 270)
+
+  lv.beginUpdate()
+  for r in report.rows:
+    let it = lv.items.add(r.name)
+    it.imageIndex = healthStatusIcon(r.status)
+    it.subItems.add statusLabel(r.status)
+    it.subItems.add r.value
+    it.subItems.add r.detail
+  lv.endUpdate()
+
+  proc canOpenTarget(t: SettingsTarget): bool =
+    case t
+    of hstNone: false
+    of hstToolchain, hstLsp: true
+    of hstProjectOptions: hasProject
+
+  proc updateSelection() =
+    let idx = lv.itemIndex
+    if idx >= 0 and idx < report.rows.len:
+      let r = report.rows[idx]
+      detailLbl.caption = if r.detail.len > 0: r.name & ": " & r.detail else: r.name & ": " & r.value
+      settingsBtn.enabled = canOpenTarget(r.settingsHint)
+    else:
+      detailLbl.caption = ""
+      settingsBtn.enabled = false
+
+  var requestedTarget = hstNone
+
+  lv.onSelectItem = proc(s: Control, item: ListItem, selected: bool) =
+    if selected: updateSelection()
+
+  settingsBtn.onClick = proc(s: Control) =
+    let idx = lv.itemIndex
+    if idx >= 0 and idx < report.rows.len and canOpenTarget(report.rows[idx].settingsHint):
+      requestedTarget = report.rows[idx].settingsHint
+      d.modalResult = mrOk
+
+  copyBtn.onClick = proc(s: Control) =
+    let text = formatRedactedReport(report)
+    if onCopy != nil:
+      onCopy(text)
+      detailLbl.caption = "Copied redacted health report to clipboard."
+    elif setClipboard(text):
+      detailLbl.caption = "Copied redacted health report to clipboard."
+    else:
+      detailLbl.caption = "Could not copy report to clipboard."
+
+  saveBtn.onClick = proc(s: Control) =
+    let text = formatRedactedReport(report)
+    if onSave != nil:
+      let msg = onSave(text)
+      if msg.len > 0: detailLbl.caption = msg
+      return
+    let dlg = newSaveDialog(d)
+    dlg.title = "Save Health Report"
+    dlg.initialDir = if report.projectDir.len > 0: report.projectDir else: getHomeDir()
+    dlg.filters = @[("Markdown", "md"), ("Text files", "txt"), ("All files", "*")]
+    if dlg.executeModal() and dlg.fileName.len > 0:
+      try:
+        writeFile(dlg.fileName, text)
+        detailLbl.caption = "Saved redacted report to " & extractFilename(dlg.fileName)
+      except CatchableError as e:
+        detailLbl.caption = "Could not save report: " & e.msg
+
+  if report.rows.len > 0:
+    lv.itemIndex = 0
+  updateSelection()
+
+  d.onShow = proc(s: Control) =
+    d.activeControl = lv
+  withModal(d):
+    if dlgResult == mrOk:
+      result = requestedTarget
