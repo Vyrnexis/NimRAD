@@ -3,13 +3,20 @@ import std/os
 import nimvcl
 import ./[ideform, uniteditor, fileio, gitdiff]
 
+const TooLarge = "File is too large to compare (16 MiB limit)"
+
+proc readForCompare(file: string): string =
+  if getFileSize(file) > MaxCompareBytes:
+    raise newException(IOError, TooLarge)
+  readFile(file)
+
 proc currentText(ed: UnitEditor, form: bool): string =
   # Never switch views or apply pending form edits just to preview a diff.
   if not form: return ed.code.text
   if ed.designModified: return ed.pendingFormText
   # A clean designer can omit default properties when serialized.
   # Its original text on disk preserves those properties and formatting.
-  decodeFileText(readFile(ed.watchedFiles[1]))
+  decodeFileText(readForCompare(ed.watchedFiles[1]))
 
 proc compareVersion*(ide: IdeForm, ed: UnitEditor, form: bool,
                      oldBytes, caption: string): ActResult =
@@ -17,8 +24,11 @@ proc compareVersion*(ide: IdeForm, ed: UnitEditor, form: bool,
   let files = ed.watchedFiles
   if files.len <= ord(form): return (false, "The editor has no matching file")
   let file = files[ord(form)]
-  let oldText = decodeFileText(oldBytes)
   let current = ed.currentText(form)
+  if max(oldBytes.len, current.len) > MaxCompareBytes:
+    ide.say TooLarge
+    return (false, TooLarge)
+  let oldText = decodeFileText(oldBytes)
   var diff: LineDiff
   if oldText != current: diff = lineDiff(oldText, current)
   if diff.changes.len == 0:
@@ -36,7 +46,12 @@ proc compareSaved*(ide: IdeForm, ed: UnitEditor) =
     ide.say "The editor has no saved file"
     return
   try:
-    discard ide.compareVersion(ed, form, readFile(files[ord(form)]), "Saved")
+    let saved = readForCompare(files[ord(form)])
+    if form and not ed.designModified:
+      inc ide.compareGeneration
+      ide.say "No changes"
+    else:
+      discard ide.compareVersion(ed, form, saved, "Saved")
   except CatchableError as e:
     ide.say "Cannot compare with saved file: " & e.msg
 

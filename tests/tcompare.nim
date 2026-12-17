@@ -59,6 +59,9 @@ proc run() =
   writeFile(file, "# on disk\n" & original)
   menu.item("Compare with Saved").click()
   doAssert opened == 2 and left.startsWith("# on disk") and right.startsWith("# unsaved")
+  writeFile(file, repeat("x", MaxCompareBytes + 1))
+  menu.item("Compare with Saved").click()
+  doAssert opened == 2 and "too large" in ide.status.panels[ord spMessage].text
   writeFile(file, original)
 
   if gitAvailable():

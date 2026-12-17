@@ -153,7 +153,9 @@ proc queryGitDiffSync*(file: string, timeoutMs = 3000): tuple[inRepo: bool, diff
   except CatchableError:
     discard
 
-proc queryGitHeadSync*(file: string, timeoutMs = 3000, maxBytes = 16 * 1024 * 1024):
+const MaxCompareBytes* = 16 * 1024 * 1024
+
+proc queryGitHeadSync*(file: string, timeoutMs = 3000, maxBytes = MaxCompareBytes):
     tuple[content, error: string] =
   ## Use Git's ./ syntax relative to the file's own directory, including
   ## nested worktrees. Never strip whitespace or present a truncated blob.
