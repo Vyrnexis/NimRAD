@@ -1,0 +1,30 @@
+# Design: recovery and local history
+
+Agreed with the user on 2026-12-17. Roadmap item "Recovery and local history" (0.12.0, Phase B).
+
+Today NimRAD keeps no copy of unsaved work: a crash, kill or power loss loses it. Saves are already atomic (`fileio.writeFileAtomic`), and the save conflicts R1, R2 and R19 are fixed.
+
+## A. Recovery of unsaved work
+
+- **When:** a code or form editor with unsaved changes writes a recovery copy shortly after typing pauses (about 2 s idle), and at least every 30 s while typing continues. A copy is written only when the text changed since the last copy (track a text version per editor). Writing happens from the IDE's idle hook and must never stall typing: skip the write while the IDE is busy painting or lexing large files, and keep work per tick small.
+- **What:** the code text (`.nim`) and, for a modified form, its form text (`.nif` as the designer would save it). Each copy has a small JSON manifest: unit name, original file path, time of the copy, and the size, mtime and SHA-1 of the file on disk when editing began (so the dialog can tell whether the disk changed since).
+- **Where:** `<settings dir>/recovery/<sha1 of canonical project path>/`, the same keying as the terminal history. Nothing is written into the project folder. Writes use `writeFileAtomic`.
+- **Deleted:** when the editor is saved, when the user chooses Discard on close, when an editor closes without changes, and on a normal quit. Anything left behind means NimRAD stopped unexpectedly.
+- **On opening a project** with leftover copies, a **Recover unsaved changes** dialog lists each file with its time and a disk status: "file unchanged since" or "file changed on disk since". Per row:
+  - **Restore:** opens the unit and puts the recovered text in the editor as unsaved changes (one undo step back to the disk text). The file on disk is not touched.
+  - **Save as copy...:** writes the recovered text beside the original (default name `<unit>.recovered.nim` / `.nif`), leaving editor and original alone.
+  - **Discard:** deletes that recovery copy.
+  - Later, when side-by-side diff exists: **Compare**.
+  Closing the dialog without choosing keeps the copies for next time.
+- External read-only tabs are never recovered.
+
+## B. Local history of saved versions
+
+- **What:** every successful save also stores the saved content under `<settings dir>/history/<project key>/<unit>/<UTC timestamp>.nim` (or `.nif`). A save identical to the newest kept version (SHA-1) is skipped.
+- **Retention:** last 50 versions per file, nothing older than 30 days, at most 50 MB per project; oldest go first. Cleanup runs off the UI thread when a project opens.
+- **UI:** **File > Local History...** and the editor tab context menu. It lists the versions of the active file with time and size. Actions: **Open** (read-only tab), **Restore** (replaces the editor text as one undo step, not saved), **Save as copy...**, later **Compare**.
+- **Settings (Editor Options):** recovery on/off, history on/off, the three limits, and "Clear history for this project".
+
+## Build plan
+
+One branch, atomic commits: recovery store and idle snapshots; recovery dialog; history store and retention; history window; settings. Tests for each part (crash simulated by leaving copies and reopening; retention limits; disk-changed status; no writes for external tabs; no recovery files after a clean quit).
