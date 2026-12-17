@@ -934,6 +934,65 @@ suite "sessions and whole copies":
     check listVersions(ide.projectHistoryRoot, ide.project.name).len == 0
     doAssert ide.closeProject()
 
+suite "the sweep of ended sessions":
+  var n = 0
+  proc store(): string =
+    inc n
+    root / ("sweep" & $n) / "recovery" / "0123456789012345678901234567890123456789"
+
+  proc copyOf(dir, session, unit: string, gen: int, text: string): RecoveryManifest =
+    result = RecoveryManifest(session: session, unit: unit, gen: gen, nimFile: root / (unit & ".nim"),
+                              time: epochTime(), code: Payload(present: true))
+    writeRecovery(dir, result, text, "")
+
+  test "a file put aside is kept QuarantineDays from when it was put aside":
+    # it kept the time it was written: a payload older than that went at once
+    let d = store()
+    let s = newSessionId()
+    privateStore(d, 2)
+    let orphan = d / (s & ".u.3.nim")             # written, never published
+    writeFile(orphan, "only text")
+    setLastModificationTime(orphan, getTime() - initDuration(days = 40))
+    discard sweepDeadSessions(d)
+    check readFile(d / "quarantine" / (s & ".u.3.nim")) == "only text"
+    discard sweepDeadSessions(d, getTime() + initDuration(days = QuarantineDays + 1))
+    check not fileExists(d / "quarantine" / (s & ".u.3.nim"))
+
+  test "a manifest under another copy's name: that copy's payloads are put aside, not deleted":
+    # the sweep read it as the copy of its file name and deleted that copy's payloads
+    let d = store()
+    let s = newSessionId()
+    let b = copyOf(d, s, "b", 1, "text of b")
+    let other = store()
+    discard copyOf(other, s, "a", 1, "text of a")
+    copyFile(manifestPath(other, s, "a"), manifestPath(d, s, "b"))   # names a's payloads
+    check listRecovery(d).len == 0
+    discard sweepDeadSessions(d)
+    let q = d / "quarantine"
+    check readFile(q / b.code.file) == "text of b"
+    check fileExists(q / extractFilename(manifestPath(d, s, "b")))
+
+  test "a generation newer than the published one is put aside, an older one deleted":
+    # generation 2 written whole, the crash before its manifest: it was
+    # deleted as "older" than the published generation 1
+    let d = store()
+    let s = newSessionId()
+    let m1 = copyOf(d, s, "u", 1, "one")
+    let newer = d / m1.code.file.replace(".1.nim", ".2.nim")
+    writeFile(newer, "two, unpublished")
+    let m3 = d / m1.code.file   # stays: the published one
+    discard sweepDeadSessions(d)
+    check readFile(m3) == "one"
+    check readFile(d / "quarantine" / newer.extractFilename) == "two, unpublished"
+    check listRecovery(d).len == 1
+    # an older generation (kept by the writer) goes
+    var m4 = RecoveryManifest(session: s, unit: "u", gen: 4, nimFile: root / "u.nim",
+                              time: epochTime(), code: Payload(present: true))
+    writeRecovery(d, m4, "four", "")
+    check fileExists(m3)                         # the one before stays with the writer
+    discard sweepDeadSessions(d)
+    check not fileExists(m3) and readFile(d / m4.code.file) == "four"
+
 suite "scheduling":
   test "an editor whose copy fails waits longer each time, is said once, holds up no other":
     doAssert ide.newApplication(root / "Fail", "Fail")

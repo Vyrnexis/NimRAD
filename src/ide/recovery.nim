@@ -23,7 +23,7 @@
 ## longer running means the IDE stopped unexpectedly; `listRecovery` finds it
 ## when the project is opened again.
 
-import std/[json, os, strutils, times, sets, sysrand, math]
+import std/[json, os, strutils, times, sets, sysrand, math, tables]
 import ./[fileio, sha1hex]
 when defined(posix): import std/posix
 elif defined(windows): import std/winlean
@@ -471,12 +471,14 @@ const QuarantineDays* = 30   ## what the sweep cannot use is kept this long
 
 proc sweepDeadSessions*(dir: string, now = getTime()): int =
   ## Tidies what sessions that are no longer running left besides their
-  ## copies. Payloads of an older generation of a readable copy and markers
-  ## of sessions with nothing left are deleted. Nothing that may hold the
-  ## only text of something is deleted: a manifest that cannot be read, its
-  ## payloads, and payloads no manifest was written for (a first copy cut
-  ## short) go to `quarantine/`, where they are deleted after
-  ## `QuarantineDays`. Gives how many files were deleted.
+  ## copies; a copy counts when `listRecovery` would read it (a manifest
+  ## under its own name). Payloads of a generation older than the copy's
+  ## and markers of sessions with nothing left are deleted. Nothing
+  ## else that may hold the only text of something is: a manifest that
+  ## cannot be read, its payloads, and payloads of no copy or of a newer
+  ## generation (one written, but not published, before a crash) go to
+  ## `quarantine/`, where they are deleted `QuarantineDays` after they came.
+  ## Gives how many files were deleted.
   if not isStoreDir(dir, 2): return
   var names: seq[string]
   for kind, path in walkDir(dir):
@@ -487,36 +489,40 @@ proc sweepDeadSessions*(dir: string, now = getTime()): int =
       if s == session: return l
     result = sessionAlive(dir, session)
     alive.add (session, result)
-  var good: HashSet[string]          # prefixes with a readable manifest
-  var keep: HashSet[string]          # the payloads those name
-  var manifests: HashSet[string]     # prefixes with any manifest
+  proc ofDeadSession(name: string): bool =
+    name.len > 17 and name[16] == '.' and isSessionId(name[0 ..< 16]) and not live(name[0 ..< 16])
+  var published: Table[string, int]  # copy prefix -> its generation
+  var keep: HashSet[string]           # the manifests and payloads of the copies
   for name in names:
-    if name.endsWith(".json") and name.len > 17 and isSessionId(name[0 ..< 16]):
-      let prefix = copyPrefix(name)
-      manifests.incl prefix
-      var m: RecoveryManifest
-      if readManifest(dir / name, m):
-        good.incl prefix
-        for f in m.payloadFiles: keep.incl f
+    if not name.endsWith(".json") or not ofDeadSession(name): continue
+    var m: RecoveryManifest
+    if readManifest(dir / name, m) and manifestPath(dir, m.session, m.unit).extractFilename == name:
+      published[copyPrefix(name)] = m.gen
+      keep.incl name
+      for f in m.payloadFiles: keep.incl f
   var quarantine: seq[string]
   for name in names:
-    if name.len < 17 or name[16] != '.' or not isSessionId(name[0 ..< 16]): continue
-    if live(name[0 ..< 16]) or name.endsWith(".session"): continue
+    if not ofDeadSession(name) or name in keep: continue
     let prefix = copyPrefix(name)
-    if prefix.len == 0 or name in keep: continue
-    if prefix in good:
-      if not name.endsWith(".json") and removeQuietly(dir / name): inc result   # an older generation
+    if prefix.len == 0: continue       # a marker
+    let g = payloadGen(name, prefix)
+    if g > 0 and g < published.getOrDefault(prefix, 0):
+      if removeQuietly(dir / name): inc result         # older than the copy
     else:
-      quarantine.add name           # unreadable, or never published
+      quarantine.add name
   if quarantine.len > 0:
     try:
       let q = dir / "quarantine"
       privateDir q
       for name in quarantine:
-        try: moveFile(dir / name, q / name)
+        try:
+          moveFile(dir / name, q / name)
+          # aged from now: a file keeps the time it was written
+          try: setLastModificationTime(q / name, now)
+          except OSError: moveFile(q / name, dir / name)
         except OSError: discard
     except CatchableError: discard
-  for name in names:                 # markers of sessions with nothing left
+  for name in names:                   # markers of sessions with nothing left
     if not name.endsWith(".session") or name.len != 24 or not isSessionId(name[0 ..< 16]): continue
     let session = name[0 ..< 16]
     if live(session): continue
