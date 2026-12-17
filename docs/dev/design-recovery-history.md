@@ -26,6 +26,13 @@ Today NimRAD keeps no copy of unsaved work: a crash, kill or power loss loses it
 - **UI:** **File > Local History...** and the editor tab context menu. It lists the versions of the active file with time and size. Actions: **Open** (read-only tab), **Restore** (replaces the editor text as one undo step, not saved), **Save as copy...**, later **Compare**.
 - **Settings (Editor Options):** recovery on/off, history on/off, the three limits, and "Clear history for this project".
 
+## Known limitations
+
+- **Two IDE processes on one project's history.** The newest version of each file is cached per process; a save is skipped as identical only after the folder is listed again, so a version the other process kept is never taken for this one. The rest is not coordinated across processes: retention and Clear in one process do not wait for saves in the other (each deletion is of one version, never of a folder with what is in it), and the version order between two processes follows their clocks.
+- **Process liveness.** A session counts as running while a process with its id exists, unless its start time is known to differ (Linux `/proc`). Elsewhere (macOS, other systems) a crashed session whose process id was reused by a running program is offered only once that program ends. On Windows only "no such process" ends a session; access denied counts as running.
+- **Quarantine.** A manifest the IDE cannot read, its payloads and payloads never published go to `recovery/<key>/quarantine/` (not shown in any dialog) and are deleted after 30 days.
+- **Restore** into an editor with other unsaved changes is refused (both versions are kept); save or discard first, or use Save as Copy.
+
 ## Build plan
 
 One branch, atomic commits: recovery store and idle snapshots; recovery dialog; history store and retention; history window; settings. Tests for each part (crash simulated by leaving copies and reopening; retention limits; disk-changed status; no writes for external tabs; no recovery files after a clean quit).
