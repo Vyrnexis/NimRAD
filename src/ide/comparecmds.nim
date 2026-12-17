@@ -6,9 +6,9 @@ import ./[ideform, uniteditor, fileio, gitdiff]
 proc currentText(ed: UnitEditor, form: bool): string =
   # Never switch views or apply pending form edits just to preview a diff.
   if not form: return ed.code.text
-  if ed.textViewVisible or ed.textPending: return ed.formText.text
   if ed.designModified: return ed.pendingFormText
-  if ed.hasDesigner: return ed.designNfmText
+  # A clean designer can omit default properties when serialized.
+  # Its original text on disk preserves those properties and formatting.
   decodeFileText(readFile(ed.watchedFiles[1]))
 
 proc compareVersion*(ide: IdeForm, ed: UnitEditor, form: bool,
@@ -18,10 +18,12 @@ proc compareVersion*(ide: IdeForm, ed: UnitEditor, form: bool,
   let file = files[ord(form)]
   let oldText = decodeFileText(oldBytes)
   let current = ed.currentText(form)
-  if oldText == current:
+  var diff: LineDiff
+  if oldText != current: diff = lineDiff(oldText, current)
+  if diff.changes.len == 0:
     result = (false, "No changes")
   else:
-    ide.showDiff(file.extractFilename, caption, lineDiff(oldText, current))
+    ide.showDiff(file.extractFilename, caption, move(diff))
     result = (true, "Compared " & file.extractFilename & " with " & caption)
   ide.say result.msg
 

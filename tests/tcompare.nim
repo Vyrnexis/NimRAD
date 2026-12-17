@@ -46,6 +46,11 @@ proc run() =
   let tabs = ide.pages.popupMenu.items
   menu.item("Compare with Saved").click()
   doAssert ide.status.panels[ord spMessage].text == "No changes" and opened == 0
+  ed.showDesigner()
+  menu.item("Compare with Saved").click()
+  doAssert ide.status.panels[ord spMessage].text == "No changes" and opened == 0
+  ed.showCode()
+  doAssert ide.compareVersion(ed, false, disk.replace("\n", "\r\n"), "CRLF").msg == "No changes"
   ed.code.insertAt((0, 0), "# unsaved\n")
   tabs.item("Compare with Saved").click()
   doAssert opened == 1 and caption == "Saved - unit1.nim"
