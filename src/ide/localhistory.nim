@@ -134,6 +134,7 @@ proc addVersionLocked(root, unit, ext, content: string, now: Time): string =
     inc ms
     result = dir / stampName(fromUnix(ms div 1000) + initDuration(milliseconds = ms mod 1000)) & ext
   writePrivateFile(result, content)
+  syncDir dir                 # the version's name is on disk before pruning can delete others
   n.lastMs = ms
   if at >= 0: n.newest[at] = (ext, result, hash, content.len.int64)
   else: n.newest.add (ext, result, hash, content.len.int64)

@@ -554,6 +554,23 @@ suite "sessions and whole copies":
     check act(0, raDiscard).ok
     doAssert ide.closeProject()
 
+  test "a new copy is synced to disk before the copy before it is deleted":
+    doAssert ide.newApplication(root / "Durable", "Durable")
+    let ed = ide.openUnit("unit1")
+    ed.code.insertAt((0, 0), "# one\n")
+    ide.recoveryFlush()
+    let first = ide.copies[0]
+    let dir = ide.projectRecoveryDir
+    var oldThere: seq[bool]
+    syncDirHook = proc(d: string) =
+      if d == dir: oldThere.add fileExists(dir / first.code.file)
+    ed.code.insertAt((0, 0), "# two\n")
+    try: ide.recoveryFlush()
+    finally: syncDirHook = nil
+    check oldThere == @[true]
+    check not fileExists(dir / first.code.file)
+    doAssert ide.closeProject()
+
   test "a copy whose manifest is damaged is put aside, not deleted":
     doAssert ide.newApplication(root / "Aside", "Aside")
     let path = ide.project.filePath

@@ -117,9 +117,13 @@ else:
     finally:
       if not closed: discard c_fclose(f)
 
+var syncDirHook*: proc(dir: string) {.closure.}
+  ## Tests only: called with the folder by every `syncDir`.
+
 proc syncDir*(dir: string) =
   ## Makes the names in `dir` (a file renamed into it) durable: the folder is
   ## synced to disk (POSIX; elsewhere nothing to do). Errors are ignored.
+  if syncDirHook != nil: syncDirHook(dir)
   when defined(posix):
     let fd = posix.open(dir.cstring, O_RDONLY or O_CLOEXEC)
     if fd >= 0:

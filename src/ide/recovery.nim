@@ -389,6 +389,7 @@ proc writeRecovery*(dir: string, m: var RecoveryManifest, code, form: string) =
   except CatchableError:
     for f in written: discard removeQuietly(dir / f)
     raise
+  syncDir dir                 # the new copy's names are on disk before the old one goes
   if hadOld:
     for f in old.payloadFiles:
       if f notin written: discard removeQuietly(dir / f)
