@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Project Health Check.** **Tools > Project Health Check...** (and Command Palette) reports the active Nim compiler, nimvcl source and version, SDL3 / SDL3_ttf / SDL3_image runtime versions, formatter, language server and IDE version, links directly to the matching Settings page, and copies or saves a Markdown report with local paths and usernames redacted.
+- **Project Health Check.** **Tools > Project Health Check...** (and Command Palette) reports the active Nim compiler, nimvcl source and version, SDL3 / SDL3_ttf / SDL3_image runtime versions, formatter, language server and IDE version, links directly to the matching Settings page, and copies or saves a Markdown report that carries only version numbers, fixed descriptions, and file names (project-relative paths for files in the project).
 
 ## 0.11.1 - 2026-12-16
 

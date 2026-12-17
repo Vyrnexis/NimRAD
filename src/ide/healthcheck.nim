@@ -3,10 +3,10 @@
 ## the IDE's own version. Pure module (no UI imports); safe to call from tests
 ## or worker threads.
 ##
-## `exportHealthReport` / `redactPaths` redact local paths structurally:
-## paths under the project folder become `<project>/...`, paths under the home
-## folder become `~/...`, standalone tool paths elsewhere become their file
-## name, any other absolute path becomes `<path>`, and usernames are redacted.
+## A row holds local detail for the dialog (`value`, `detail`) and structured
+## fields for sharing. `exportHealthReport` builds its text from the latter
+## only, never from free text: fixed sentences filled with a version number and
+## a categorised path (`<project>/rel`, `<home>/…/name`, `<path>/name`).
 
 import std/[os, strutils, atomics]
 import sdl3, sdl3_ttf, sdl3_image
@@ -41,13 +41,31 @@ type
     exitCode*: int
     errorMsg*: string
 
+  HealthComponent* = enum
+    hcIde, hcNim, hcNimvcl, hcSdl, hcSdlTtf, hcSdlImage, hcFormatter, hcLangServer
+
+  HealthNote* = enum
+    ## What a row says in the exported report.
+    hnReady, hnChecking, hnNotFound, hnNotLoaded, hnInvalidOverride, hnDisabled,
+    hnTimedOut, hnCancelled, hnExitCode, hnNoOutput, hnLaunchFailed, hnCheckFailed
+
+  NimvclSource* = enum
+    nsNone, nsProjectOverride, nsEnvOverride, nsNimblePackage, nsSiblingCheckout
+
   HealthCheckRow* = object
     name*: string            ## Component label (e.g. "Nim compiler", "nimvcl")
     status*: HealthStatus
-    value*: string           ## Concise version or status summary
-    detail*: string          ## Path, source kind, or actionable guidance
+    value*: string           ## Concise version or status summary (local display)
+    detail*: string          ## Path or actionable guidance (local display)
     settingsHint*: SettingsTarget
-    isToolPath*: bool        ## True when `detail` is a standalone tool executable path
+    # the structured fields the exported report is built from
+    component*: HealthComponent
+    note*: HealthNote
+    version*: string         ## Version output; only its version number is exported
+    path*: string            ## Local file; exported as a category and file name
+    exitCode*: int           ## For `hnExitCode`
+    source*: NimvclSource    ## Where nimvcl came from
+    formatter*: FormatterKind
 
   HealthReport* = object
     rows*: seq[HealthCheckRow]
@@ -69,6 +87,16 @@ type
     envNimvclSrc*: string          ## `$NIMVCL_SRC` captured on UI thread
     nimvclSrcOverride*: string     ## Non-empty skips auto-detect (for tests)
     timeoutMs*: int = DefaultProbeTimeoutMs
+
+const ComponentNames: array[HealthComponent, string] = [
+  "NimRAD", "Nim compiler", "nimvcl", "SDL3", "SDL3_ttf", "SDL3_image",
+  "Formatter", "Language server"]
+
+proc newRow(component: HealthComponent, status: HealthStatus, note: HealthNote,
+            value: string, detail = "", hint = hstNone): HealthCheckRow =
+  HealthCheckRow(name: ComponentNames[component], component: component,
+                 status: status, note: note, value: value, detail: detail,
+                 settingsHint: hint)
 
 proc statusLabel*(s: HealthStatus): string =
   ## Human-readable status label for tables and exported reports.
@@ -111,22 +139,35 @@ proc readNimbleVersion*(nimvclSrcDir: string): string =
       except CatchableError:
         discard
 
-proc classifyNimvclSource*(srcDir, envOverride: string,
-                           isProjectOverride = false): string =
-  ## Labels whether `srcDir` comes from a project override, `$NIMVCL_SRC`, a
-  ## nimble package, or a sibling/local checkout.
-  if srcDir.len == 0: return ""
-  if isProjectOverride: return "project override"
+proc nimvclSourceKind*(srcDir, envOverride: string,
+                       isProjectOverride = false): NimvclSource =
+  ## Whether `srcDir` comes from a project override, `$NIMVCL_SRC`, a nimble
+  ## package, or a sibling/local checkout.
+  if srcDir.len == 0: return nsNone
+  if isProjectOverride: return nsProjectOverride
   if envOverride.len > 0 and isNimvclSrc(envOverride):
     try:
       if normalizedPath(absolutePath(envOverride)) == normalizedPath(absolutePath(srcDir)):
-        return "NIMVCL_SRC override"
+        return nsEnvOverride
     except CatchableError:
       discard
   let lower = srcDir.replace('\\', '/').toLowerAscii
   if "/.nimble/" in lower or "/pkgs/" in lower or "/pkgs2/" in lower:
-    return "nimble package"
-  "sibling checkout"
+    return nsNimblePackage
+  nsSiblingCheckout
+
+proc sourceLabel(s: NimvclSource): string =
+  case s
+  of nsNone: ""
+  of nsProjectOverride: "project override"
+  of nsEnvOverride: "NIMVCL_SRC override"
+  of nsNimblePackage: "nimble package"
+  of nsSiblingCheckout: "sibling checkout"
+
+proc classifyNimvclSource*(srcDir, envOverride: string,
+                           isProjectOverride = false): string =
+  ## The label of `nimvclSourceKind`.
+  sourceLabel(nimvclSourceKind(srcDir, envOverride, isProjectOverride))
 
 proc firstNonEmptyLine(s: string): string =
   for line in s.splitLines:
@@ -190,52 +231,57 @@ proc resolveConfiguredNim*(nimPath: string,
   let found = findLaunchExe(resolveNimExe(if p.len == 0: "nim" else: p, cancel))
   if found.len > 0: result = absolutePath(found)
 
+proc probeNote(p: ProbeResult): HealthNote =
+  case p.outcome
+  of poOk: hnReady
+  of poLaunchError: hnLaunchFailed
+  of poNonZeroExit: hnExitCode
+  of poTimedOut: hnTimedOut
+  of poCancelled: hnCancelled
+  of poEmptyOutput: hnNoOutput
+
+proc probedRow(component: HealthComponent, exe: string, p: ProbeResult,
+               value: string, hint: SettingsTarget): HealthCheckRow =
+  ## The row of a tool at `exe` that was asked for its version.
+  result = newRow(component, (if p.outcome == poOk: hsOk else: hsWarning),
+                  probeNote(p), value, exe, hint)
+  result.path = exe
+  result.exitCode = p.exitCode
+  if p.outcome == poOk: result.version = p.line
+
 proc checkNimCompiler(input: HealthInput, cancel: ptr Atomic[bool]): HealthCheckRow {.gcsafe.} =
   let exe = resolveConfiguredNim(input.nimPath, cancel)
   if exe.len == 0:
-    return HealthCheckRow(
-      name: "Nim compiler",
-      status: hsMissing,
-      value: "Not found",
-      detail: "Configured path: " & (if input.nimPath.strip.len > 0: input.nimPath.strip else: "nim"),
-      settingsHint: hstToolchain)
+    let cfg = input.nimPath.strip
+    result = newRow(hcNim, hsMissing, hnNotFound, "Not found",
+                    "Configured path: " & (if cfg.len > 0: cfg else: "nim"), hstToolchain)
+    result.path = cfg
+    return
   let p = probeVersion(exe, ["--version"], input.timeoutMs, cancel)
-  if p.outcome == poOk:
-    HealthCheckRow(
-      name: "Nim compiler",
-      status: hsOk,
-      value: p.line,
-      detail: exe,
-      settingsHint: hstToolchain,
-      isToolPath: true)
-  else:
-    HealthCheckRow(
-      name: "Nim compiler",
-      status: hsWarning,
-      value: probeWarningText("", p),
-      detail: exe,
-      settingsHint: hstToolchain,
-      isToolPath: true)
+  probedRow(hcNim, exe, p,
+            (if p.outcome == poOk: p.line else: probeWarningText("", p)), hstToolchain)
+
+proc foundNimvcl(srcDir: string, kind: NimvclSource): HealthCheckRow {.gcsafe.} =
+  let ver = readNimbleVersion(srcDir)
+  let label = sourceLabel(kind)
+  result = newRow(hcNimvcl, hsOk, hnReady,
+                  (if ver.len > 0: ver & " (" & label & ")" else: label), srcDir)
+  result.source = kind
+  result.version = ver
+  result.path = srcDir / "nimvcl.nim"
+
+proc missingNimvcl(note: HealthNote, value, detail, srcDir: string): HealthCheckRow =
+  result = newRow(hcNimvcl, hsMissing, note, value, detail)
+  if srcDir.len > 0: result.path = srcDir / "nimvcl.nim"
 
 proc checkNimvcl(input: HealthInput, cancel: ptr Atomic[bool]): HealthCheckRow {.gcsafe.} =
   # 1. Explicit test override
   if input.nimvclSrcOverride.len > 0:
     if isNimvclSrc(input.nimvclSrcOverride):
       let srcDir = normalizedPath(absolutePath(input.nimvclSrcOverride))
-      let kind = classifyNimvclSource(srcDir, "")
-      let ver = readNimbleVersion(srcDir)
-      return HealthCheckRow(
-        name: "nimvcl",
-        status: hsOk,
-        value: (if ver.len > 0: ver & " (" & kind & ")" else: kind),
-        detail: srcDir,
-        settingsHint: hstNone)
-    return HealthCheckRow(
-      name: "nimvcl",
-      status: hsMissing,
-      value: "Not found",
-      detail: "nimvcl.nim not found at: " & input.nimvclSrcOverride,
-      settingsHint: hstNone)
+      return foundNimvcl(srcDir, nimvclSourceKind(srcDir, ""))
+    return missingNimvcl(hnNotFound, "Not found",
+      "nimvcl.nim not found at: " & input.nimvclSrcOverride, input.nimvclSrcOverride)
 
   # 2. Project-level `nimvclPath` override (from `.nimproj`, matches `project.nimvclSrc`)
   if input.projectNimvclPath.strip.len > 0:
@@ -243,136 +289,80 @@ proc checkNimvcl(input: HealthInput, cancel: ptr Atomic[bool]): HealthCheckRow {
       if input.projectNimvclResolved.len > 0: input.projectNimvclResolved
       else: input.projectNimvclPath.strip
     if isNimvclSrc(target):
-      let srcDir = normalizedPath(absolutePath(target))
-      let ver = readNimbleVersion(srcDir)
-      return HealthCheckRow(
-        name: "nimvcl",
-        status: hsOk,
-        value: (if ver.len > 0: ver & " (project override)" else: "project override"),
-        detail: srcDir,
-        settingsHint: hstNone)
-    return HealthCheckRow(
-      name: "nimvcl",
-      status: hsMissing,
-      value: "Invalid project override",
-      detail: "nimvcl.nim not found at project nimvclPath: " & target,
-      settingsHint: hstNone)
+      return foundNimvcl(normalizedPath(absolutePath(target)), nsProjectOverride)
+    result = missingNimvcl(hnInvalidOverride, "Invalid project override",
+      "nimvcl.nim not found at project nimvclPath: " & target, target)
+    result.source = nsProjectOverride
+    return
 
   # 3. Auto-detect without touching nimvclpath's UI-only cache
   let srcDir = resolveNimvclSrcBounded(input.envNimvclSrc, compiledAgainst,
                                        input.timeoutMs, cancel)
   if srcDir.len == 0:
-    return HealthCheckRow(
-      name: "nimvcl",
-      status: hsMissing,
-      value: "Not found",
-      detail: "Install nimvcl with nimble, set NIMVCL_SRC, or set nimvclPath in .nimproj",
-      settingsHint: hstNone)
-  let kind = classifyNimvclSource(srcDir, input.envNimvclSrc)
-  let ver = readNimbleVersion(srcDir)
-  HealthCheckRow(
-    name: "nimvcl",
-    status: hsOk,
-    value: (if ver.len > 0: ver & " (" & kind & ")" else: kind),
-    detail: srcDir,
-    settingsHint: hstNone)
+    return missingNimvcl(hnNotFound, "Not found",
+      "Install nimvcl with nimble, set NIMVCL_SRC, or set nimvclPath in .nimproj", "")
+  foundNimvcl(srcDir, nimvclSourceKind(srcDir, input.envNimvclSrc))
 
-proc checkSdlLib(name: string, rawVer: cint): HealthCheckRow {.gcsafe.} =
+proc checkSdlLib(component: HealthComponent, rawVer: cint): HealthCheckRow {.gcsafe.} =
   let ver = formatSdlVersion(rawVer)
   if ver.len > 0:
-    HealthCheckRow(
-      name: name,
-      status: hsOk,
-      value: ver,
-      detail: "Runtime library loaded",
-      settingsHint: hstNone)
+    result = newRow(component, hsOk, hnReady, ver, "Runtime library loaded")
+    result.version = ver
   else:
-    HealthCheckRow(
-      name: name,
-      status: hsMissing,
-      value: "Not loaded",
-      detail: "Could not query runtime version",
-      settingsHint: hstNone)
+    result = newRow(component, hsMissing, hnNotLoaded, "Not loaded",
+                    "Could not query runtime version")
 
 proc checkFormatter(input: HealthInput, cancel: ptr Atomic[bool]): HealthCheckRow {.gcsafe.} =
   let kind = parseFormatterKind(input.formatter)
   if kind == fkNone:
-    return HealthCheckRow(
-      name: "Formatter",
-      status: hsWarning,
-      value: "Disabled",
-      detail: "Select nimpretty or nph in Tools > Options > Toolchain & Lint",
-      settingsHint: hstToolchain)
+    return newRow(hcFormatter, hsWarning, hnDisabled, "Disabled",
+      "Select nimpretty or nph in Tools > Options > Toolchain & Lint", hstToolchain)
   let toolName = formatterName(kind)
   let exe = resolveFormatterExe(kind, input.formatterExeOverride, cached = false,
                                 cancel = cancel)
   if exe.len == 0:
-    return HealthCheckRow(
-      name: "Formatter",
-      status: hsMissing,
-      value: toolName & " (not found)",
-      detail: "Not found on PATH or in the Nim toolchain",
-      settingsHint: hstToolchain)
-  let p = probeVersion(exe, ["--version"], input.timeoutMs, cancel)
-  if p.outcome == poOk:
-    let val = if toolName.toLowerAscii in p.line.toLowerAscii: p.line
-              else: toolName & " " & p.line
-    HealthCheckRow(
-      name: "Formatter",
-      status: hsOk,
-      value: val,
-      detail: exe,
-      settingsHint: hstToolchain,
-      isToolPath: true)
+    result = newRow(hcFormatter, hsMissing, hnNotFound, toolName & " (not found)",
+                    "Not found on PATH or in the Nim toolchain", hstToolchain)
+    result.path = input.formatterExeOverride.strip
   else:
-    HealthCheckRow(
-      name: "Formatter",
-      status: hsWarning,
-      value: probeWarningText(toolName, p),
-      detail: exe,
-      settingsHint: hstToolchain,
-      isToolPath: true)
+    let p = probeVersion(exe, ["--version"], input.timeoutMs, cancel)
+    let val =
+      if p.outcome != poOk: probeWarningText(toolName, p)
+      elif toolName.toLowerAscii in p.line.toLowerAscii: p.line
+      else: toolName & " " & p.line
+    result = probedRow(hcFormatter, exe, p, val, hstToolchain)
+  result.formatter = kind
 
 proc checkLangServer(input: HealthInput, cancel: ptr Atomic[bool]): HealthCheckRow {.gcsafe.} =
   let cfgPath = input.lspPath.strip
   let exe = findNimLangServer(cfgPath, fallback = false)
   if not input.lspEnabled:
     let det = if exe.len > 0: "Found at " & exe else: "nimlangserver not installed"
-    return HealthCheckRow(
-      name: "Language server",
-      status: hsWarning,
-      value: "Disabled in settings",
-      detail: det,
-      settingsHint: hstLsp)
+    result = newRow(hcLangServer, hsWarning, hnDisabled, "Disabled in settings",
+                    det, hstLsp)
+    result.path = exe
+    return
   if exe.len == 0:
     let det =
       if cfgPath.len > 0:
         "Configured path not found: " & cfgPath
       else:
         "Install nimlangserver or disable LSP in Tools > Options"
-    return HealthCheckRow(
-      name: "Language server",
-      status: hsMissing,
-      value: "Not found",
-      detail: det,
-      settingsHint: hstLsp)
+    result = newRow(hcLangServer, hsMissing, hnNotFound, "Not found", det, hstLsp)
+    result.path = cfgPath
+    return
   let p = probeVersion(exe, ["--version"], input.timeoutMs, cancel)
-  if p.outcome == poOk:
-    HealthCheckRow(
-      name: "Language server",
-      status: hsOk,
-      value: p.line,
-      detail: exe,
-      settingsHint: hstLsp,
-      isToolPath: true)
-  else:
-    HealthCheckRow(
-      name: "Language server",
-      status: hsWarning,
-      value: probeWarningText("nimlangserver", p),
-      detail: exe,
-      settingsHint: hstLsp,
-      isToolPath: true)
+  probedRow(hcLangServer, exe, p,
+            (if p.outcome == poOk: p.line else: probeWarningText("nimlangserver", p)),
+            hstLsp)
+
+proc ideRow(input: HealthInput, osName: string): HealthCheckRow =
+  result = newRow(hcIde, hsOk, hnReady,
+                  (if input.appVersion.len > 0: input.appVersion else: "unknown"), osName)
+  result.version = input.appVersion
+
+proc checkingRow(component: HealthComponent, hint = hstNone): HealthCheckRow =
+  newRow(component, hsWarning, hnChecking, "Checking...", hint = hint)
 
 proc pendingHealthReport*(input: HealthInput): HealthReport =
   ## Fast in-process placeholder report shown immediately while external tool
@@ -381,28 +371,22 @@ proc pendingHealthReport*(input: HealthInput): HealthReport =
   result.osName = hostOS & " / " & hostCPU
   result.checking = true
   result.rows = @[
-    HealthCheckRow(
-      name: "NimRAD", status: hsOk,
-      value: (if input.appVersion.len > 0: input.appVersion else: "unknown"),
-      detail: result.osName, settingsHint: hstNone),
-    HealthCheckRow(name: "Nim compiler", status: hsWarning, value: "Checking...",
-                   detail: "", settingsHint: hstToolchain),
-    HealthCheckRow(name: "nimvcl", status: hsWarning, value: "Checking...",
-                   detail: "", settingsHint: hstNone),
-    checkSdlLib("SDL3", sdl3.getVersion()),
-    checkSdlLib("SDL3_ttf", sdl3_ttf.version()),
-    checkSdlLib("SDL3_image", sdl3_image.version()),
-    HealthCheckRow(name: "Formatter", status: hsWarning, value: "Checking...",
-                   detail: "", settingsHint: hstToolchain),
-    HealthCheckRow(name: "Language server", status: hsWarning, value: "Checking...",
-                   detail: "", settingsHint: hstLsp)
+    ideRow(input, result.osName),
+    checkingRow(hcNim, hstToolchain),
+    checkingRow(hcNimvcl),
+    checkSdlLib(hcSdl, sdl3.getVersion()),
+    checkSdlLib(hcSdlTtf, sdl3_ttf.version()),
+    checkSdlLib(hcSdlImage, sdl3_image.version()),
+    checkingRow(hcFormatter, hstToolchain),
+    checkingRow(hcLangServer, hstLsp)
   ]
 
 proc failPendingRows*(report: var HealthReport, reason: string) =
   ## Turns the rows still `"Checking..."` into explicit failures.
   for r in report.rows.mitems:
-    if r.value == "Checking...":
+    if r.note == hnChecking:
       r.status = hsWarning
+      r.note = hnCheckFailed
       r.value = "Check failed"
       r.detail = reason
   report.checking = false
@@ -415,25 +399,19 @@ proc gatherHealth*(input: HealthInput,
   result.projectDir = input.projectDir
   result.osName = hostOS & " / " & hostCPU
   result.checking = false
-  result.rows.add HealthCheckRow(
-    name: "NimRAD",
-    status: hsOk,
-    value: (if input.appVersion.len > 0: input.appVersion else: "unknown"),
-    detail: result.osName,
-    settingsHint: hstNone)
-  template check(label: string, hint: SettingsTarget, row: HealthCheckRow) =
+  result.rows.add ideRow(input, result.osName)
+  template check(comp: HealthComponent, target: SettingsTarget, row: HealthCheckRow) =
     if cancel != nil and cancel[].load:
-      result.rows.add HealthCheckRow(name: label, status: hsWarning,
-                                     value: "Cancelled", settingsHint: hint)
+      result.rows.add newRow(comp, hsWarning, hnCancelled, "Cancelled", hint = target)
     else:
       result.rows.add row
-  check("Nim compiler", hstToolchain, checkNimCompiler(input, cancel))
-  check("nimvcl", hstNone, checkNimvcl(input, cancel))
-  result.rows.add checkSdlLib("SDL3", sdl3.getVersion())
-  result.rows.add checkSdlLib("SDL3_ttf", sdl3_ttf.version())
-  result.rows.add checkSdlLib("SDL3_image", sdl3_image.version())
-  check("Formatter", hstToolchain, checkFormatter(input, cancel))
-  check("Language server", hstLsp, checkLangServer(input, cancel))
+  check(hcNim, hstToolchain, checkNimCompiler(input, cancel))
+  check(hcNimvcl, hstNone, checkNimvcl(input, cancel))
+  result.rows.add checkSdlLib(hcSdl, sdl3.getVersion())
+  result.rows.add checkSdlLib(hcSdlTtf, sdl3_ttf.version())
+  result.rows.add checkSdlLib(hcSdlImage, sdl3_image.version())
+  check(hcFormatter, hstToolchain, checkFormatter(input, cancel))
+  check(hcLangServer, hstLsp, checkLangServer(input, cancel))
 
 proc healthSummary*(report: HealthReport): tuple[okCount, warnCount, missingCount: int, text: string] =
   ## Counts rows by status and produces a one-line summary.
@@ -455,246 +433,137 @@ proc healthSummary*(report: HealthReport): tuple[okCount, warnCount, missingCoun
       parts.add $result.missingCount & " missing"
     result.text = parts.join(", ") & "."
 
-# ------------------------------------------------------------- redaction
+# ------------------------------------------------------------- export
 
-proc stripTrailingSeps(p: string): string =
-  result = p.strip
-  while result.len > 1 and result[^1] in {'/', '\\'}:
-    result.setLen(result.len - 1)
-
-proc isPathBoundaryAfter(s: string, idx: int): bool =
-  idx >= s.len or s[idx] in {'/', '\\', ' ', '\t', '\r', '\n', ':', ';', ',', ')', ']', '}', '"', '\'', '`'}
-
-proc isPathBoundaryBefore(s: string, idx: int): bool =
-  idx <= 0 or s[idx - 1] in {' ', '\t', '\r', '\n', '(', '[', '{', '"', '\'', '`', '=', ':', ',', ';'}
-
-proc isIdentChar(c: char): bool =
-  c in {'a'..'z', 'A'..'Z', '0'..'9', '_'}
-
-proc isWindowsDriveAt(s: string, idx: int): bool =
-  idx + 2 < s.len and s[idx] in {'a'..'z', 'A'..'Z'} and s[idx + 1] == ':' and
-    s[idx + 2] in {'/', '\\'}
-
-proc isWindowsDrivePath(p: string): bool =
-  p.len >= 2 and p[0] in {'a'..'z', 'A'..'Z'} and p[1] == ':'
-
-proc charsMatchPath(a, b: char, ignoreCase: bool): bool =
-  if a in {'/', '\\'} and b in {'/', '\\'}: return true
-  if ignoreCase: a.toLowerAscii == b.toLowerAscii
-  else: a == b
-
-proc replacePathPrefix(s, target, replacement: string): string =
-  ## Replaces occurrences of path `target` in `s` with `replacement`, matching
-  ## `/` and `\` interchangeably and respecting embedded path boundaries
-  ## (whitespace, `=`, `:`, quotes, brackets).
-  let clean = stripTrailingSeps(target)
-  if clean.len == 0 or s.len < clean.len: return s
-  let ignoreCase = isWindowsDrivePath(clean) or '\\' in clean
+proc versionToken*(s: string): string =
+  ## The first version number (`1.2`, `1.2.3`, with an optional `-suffix`)
+  ## standing on its own in `s`, "" when there is none. Numbers inside paths
+  ## and names do not count.
+  const
+    Before = {' ', '\t', '\r', '\n', '(', ':', ','}
+    Word = {'a'..'z', 'A'..'Z', '0'..'9', '.', '_', '-', '/', '\\'}
+    MaxSuffix = 32
   var i = 0
-  result = newStringOfCap(s.len)
+  proc digits(j: var int): bool =
+    let start = j
+    while j < s.len and s[j] in Digits: inc j
+    j > start
   while i < s.len:
-    if i + clean.len <= s.len and isPathBoundaryBefore(s, i) and
-       isPathBoundaryAfter(s, i + clean.len):
-      var matched = true
-      for j in 0 ..< clean.len:
-        if not charsMatchPath(s[i + j], clean[j], ignoreCase):
-          matched = false
-          break
-      if matched:
-        result.add replacement
-        i += clean.len
-        continue
-    result.add s[i]
-    inc i
-
-proc isPathTokenChar(c: char): bool =
-  c notin {' ', '\t', '\r', '\n', '"', '\'', '`', ')', ']', '}', ',', ';'}
-
-proc replaceRemainingAbsolutePaths(s: string): string =
-  ## Replaces any remaining absolute Unix (`/foo/...`), Windows drive (`C:\...`),
-  ## or UNC (`\\host\...`) path tokens with `<path>`. Preserves URLs (`://`)
-  ## and spaced slashes (`linux / amd64`).
-  var i = 0
-  result = newStringOfCap(s.len)
-  while i < s.len:
-    let atBoundary = isPathBoundaryBefore(s, i)
-    var isAbs = false
-    if atBoundary:
-      if isWindowsDriveAt(s, i):
-        isAbs = true
-      elif i + 2 < s.len and s[i] == '\\' and s[i + 1] == '\\' and isPathTokenChar(s[i + 2]):
-        isAbs = true
-      elif s[i] == '/' and i + 1 < s.len and isPathTokenChar(s[i + 1]) and s[i + 1] != '/':
-        # Do not match the `//` of `https://...`
-        let isUrlSlash = i >= 1 and s[i - 1] == ':' and i + 1 < s.len and s[i + 1] == '/'
-        if not isUrlSlash:
-          isAbs = true
-    if isAbs:
-      var j = i + 1
-      while j < s.len and isPathTokenChar(s[j]):
+    let alone = i == 0 or s[i - 1] in Before or
+                (s[i - 1] == 'v' and (i == 1 or s[i - 2] in Before))
+    if s[i] in Digits and alone:
+      var j = i
+      discard digits(j)
+      if j < s.len and s[j] == '.':
         inc j
-      result.add "<path>"
-      i = j
+        if digits(j):
+          if j + 1 < s.len and s[j] == '.' and s[j + 1] in Digits:
+            inc j
+            discard digits(j)
+          if j + 1 < s.len and s[j] == '-' and s[j + 1] in Letters + Digits:
+            let dash = j
+            inc j
+            while j < s.len and j - dash <= MaxSuffix and s[j] in Letters + Digits + {'.'}:
+              inc j
+          result = s[i ..< j]
+          result.removeSuffix('.')
+          return
+    if s[i] in Word:                 # skip the rest of a word, path or number
+      inc i
+      while i < s.len and s[i] in Word and not (s[i - 1] == 'v' and s[i] in Digits): inc i
     else:
-      result.add s[i]
       inc i
 
-proc inferUsername(home: string): string =
-  ## Extracts the username from `home` (last path segment) or OS environment.
-  let clean = stripTrailingSeps(home)
-  if clean.len > 0:
-    let norm = clean.replace('\\', '/')
-    let slash = norm.rfind('/')
-    if slash >= 0 and slash + 1 < norm.len:
-      let last = norm[slash + 1 .. ^1]
-      if last.len >= 1 and last.toLowerAscii notin ["home", "users", "root"]:
-        return last
-  for envKey in ["USER", "USERNAME"]:
-    let v = getEnv(envKey).strip
-    if v.len >= 1: return v
+type SplitPath = tuple[root: string, parts: seq[string]]
 
-proc redactUsernameInPaths(s, username: string): string =
-  ## Replaces path segments `/<username>` or `\<username>` (including 1-char
-  ## usernames) with `/<user>` or `\<user>`.
-  if username.len == 0 or s.len < username.len + 1: return s
-  let lowerUser = username.toLowerAscii
-  var i = 0
-  result = newStringOfCap(s.len)
-  while i < s.len:
-    if s[i] in {'/', '\\'} and i + 1 + username.len <= s.len and
-       isPathBoundaryAfter(s, i + 1 + username.len):
-      var matched = true
-      for j in 0 ..< username.len:
-        if s[i + 1 + j].toLowerAscii != lowerUser[j]:
-          matched = false
-          break
-      if matched:
-        result.add s[i]
-        result.add "<user>"
-        i += 1 + username.len
-        continue
-    result.add s[i]
-    inc i
+proc splitParts(path: string): SplitPath =
+  ## `path` as its root ("" when relative) and components, `.` and `..`
+  ## resolved; `/` and `\` both separate.
+  var p = path.strip.replace('\\', '/')
+  if p.startsWith("//"): result.root = "//"
+  elif p.startsWith("/"): result.root = "/"
+  elif p.len >= 2 and p[0] in Letters and p[1] == ':':
+    result.root = p[0 .. 1].toLowerAscii
+    p = p[2 .. ^1]
+  for part in p.split('/'):
+    if part.len == 0 or part == ".": continue
+    if part == ".." and result.parts.len > 0: discard result.parts.pop()
+    else: result.parts.add part
 
-proc redactBareUsername(s, username: string): string =
-  ## Replaces whole-word occurrences of `username` (when `username.len >= 3`)
-  ## anywhere in `s` with `<user>`.
-  if username.len < 3 or s.len < username.len: return s
-  let lowerUser = username.toLowerAscii
-  var i = 0
-  result = newStringOfCap(s.len)
-  while i < s.len:
-    let beforeOk = i == 0 or not isIdentChar(s[i - 1])
-    if beforeOk and i + username.len <= s.len and
-       (i + username.len == s.len or not isIdentChar(s[i + username.len])):
-      var matched = true
-      for j in 0 ..< username.len:
-        if s[i + j].toLowerAscii != lowerUser[j]:
-          matched = false
-          break
-      if matched:
-        result.add "<user>"
-        i += username.len
-        continue
-    result.add s[i]
-    inc i
+proc isWithin(path, dir: SplitPath): bool =
+  ## Whether `path` is `dir` or lies under it.
+  if dir.root.len == 0 or path.root != dir.root or dir.parts.len > path.parts.len:
+    return false
+  let ignoreCase = dir.root != "/"          # Windows drive and UNC paths
+  for i, part in dir.parts:
+    let same = if ignoreCase: cmpIgnoreCase(part, path.parts[i]) == 0
+               else: part == path.parts[i]
+    if not same: return false
+  true
 
-proc isUnderDir(path, dir: string): bool =
-  let cleanDir = stripTrailingSeps(dir)
-  if cleanDir.len == 0 or path.len < cleanDir.len: return false
-  let ignoreCase = isWindowsDrivePath(cleanDir) or '\\' in cleanDir
-  for j in 0 ..< cleanDir.len:
-    if not charsMatchPath(path[j], cleanDir[j], ignoreCase): return false
-  path.len == cleanDir.len or path[cleanDir.len] in {'/', '\\'}
+proc printable(s: string): string =
+  for c in s:
+    if c >= ' ' and c != '`': result.add c
 
-proc isStandaloneAbsPath(s: string): bool =
-  if s.len == 0: return false
-  if s[0] == '/': return s.len > 1 and s[1] != '/'
-  if isWindowsDriveAt(s, 0): return true
-  s.len > 2 and s[0] == '\\' and s[1] == '\\'
-
-proc baseNameAnySlash(p: string): string =
-  let norm = p.replace('\\', '/')
-  let idx = norm.rfind('/')
-  if idx >= 0 and idx + 1 < norm.len: norm[idx + 1 .. ^1] else: norm
-
-proc redactString*(s, home, projectDir: string, username = ""): string =
-  ## Structurally redacts local paths and usernames from `s`:
-  ## 1. `projectDir` -> `<project>` and `home` -> `~` (including after `=`, `:`, quotes).
-  ## 2. Any other absolute path -> `<path>`.
-  ## 3. Path segments matching `username` (any length) -> `<user>`.
-  ## 4. Whole-word bare `username` (length >= 3) -> `<user>`.
-  result = s
-  if result.len == 0: return
-  let cleanProj = stripTrailingSeps(projectDir)
-  let cleanHome = stripTrailingSeps(home)
-  if cleanProj.len >= cleanHome.len:
-    if cleanProj.len > 0: result = replacePathPrefix(result, cleanProj, "<project>")
-    if cleanHome.len > 0: result = replacePathPrefix(result, cleanHome, "~")
+proc exportPath*(path, home, projectDir: string): string =
+  ## What may be shared of a local path: `<project>/rel` under the project
+  ## folder, else only the file name, as `<home>/…/name` under the home folder
+  ## and `<path>/name` elsewhere. A relative path gives just its file name.
+  if path.strip.len == 0: return ""
+  let p = splitParts(path)
+  if p.parts.len == 0: return "<path>"
+  let name = printable(p.parts[^1])
+  if p.root.len == 0: return name
+  let h = splitParts(home)
+  let proj = splitParts(projectDir)
+  # a project folder that contains the home folder would expose all of it
+  if proj.parts.len > 0 and p.isWithin(proj) and not h.isWithin(proj):
+    result = "<project>"
+    for i in proj.parts.len ..< p.parts.len:
+      result.add "/" & printable(p.parts[i])
+  elif h.parts.len > 0 and p.isWithin(h):
+    result = if p.parts.len == h.parts.len: "<home>" else: "<home>/…/" & name
   else:
-    if cleanHome.len > 0: result = replacePathPrefix(result, cleanHome, "~")
-    if cleanProj.len > 0: result = replacePathPrefix(result, cleanProj, "<project>")
-  result = replaceRemainingAbsolutePaths(result)
-  let user = if username.len > 0: username else: inferUsername(cleanHome)
-  if user.len >= 1:
-    result = redactUsernameInPaths(result, user)
-  if user.len >= 3:
-    result = redactBareUsername(result, user)
+    result = "<path>/" & name
 
-proc redactDetail(r: HealthCheckRow, home, projectDir, username: string): string =
-  ## Structurally redacts `r.detail`: standalone tool paths outside `home` and
-  ## `projectDir` are reduced to their file name; all other text uses `redactString`.
-  if r.isToolPath and isStandaloneAbsPath(r.detail):
-    if isUnderDir(r.detail, projectDir) or isUnderDir(r.detail, home):
-      return redactString(r.detail, home, projectDir, username)
-    return redactString(baseNameAnySlash(r.detail), home, projectDir, username)
-  redactString(r.detail, home, projectDir, username)
-
-proc redactPaths*(report: HealthReport, home = getHomeDir(), projectDir = "",
-                  username = ""): HealthReport =
-  ## Returns a copy of `report` with local paths and usernames structurally
-  ## redacted and version values restricted to their first line.
-  let effProj = if projectDir.len > 0: projectDir else: report.projectDir
-  result.osName = report.osName
-  result.checking = report.checking
-  result.projectDir =
-    if effProj.len > 0: redactString(effProj, home, effProj, username)
-    else: ""
-  result.rows = newSeqOfCap[HealthCheckRow](report.rows.len)
-  for r in report.rows:
-    result.rows.add HealthCheckRow(
-      name: r.name,
-      status: r.status,
-      value: redactString(firstNonEmptyLine(r.value), home, effProj, username),
-      detail: redactDetail(r, home, effProj, username),
-      settingsHint: r.settingsHint,
-      isToolPath: r.isToolPath)
-
-proc formatReport*(report: HealthReport): string =
-  ## Formats `report` as Markdown suitable for clipboard sharing or saving.
-  var lines: seq[string]
-  lines.add "# NimRAD Project Health Check"
-  lines.add ""
-  let summary = healthSummary(report)
-  lines.add "Summary: " & summary.text
-  if report.osName.len > 0:
-    lines.add "Platform: " & report.osName
-  if report.projectDir.len > 0:
-    lines.add "Project: `" & report.projectDir & "`"
-  lines.add ""
-  for r in report.rows:
-    var line = "- **" & r.name & "**: " & statusLabel(r.status) & " — " & r.value
-    if r.detail.len > 0:
-      line.add " (`" & r.detail & "`)"
-    lines.add line
-  lines.join("\n") & "\n"
+proc exportSummary(r: HealthCheckRow): string =
+  ## The fixed sentence for `r`.
+  let version = versionToken(r.version)
+  case r.note
+  of hnReady:
+    result = if version.len > 0: "version " & version else: "version unknown"
+  of hnChecking: result = "checking"
+  of hnNotFound: result = "not found"
+  of hnNotLoaded: result = "runtime library not loaded"
+  of hnInvalidOverride: result = "invalid project override"
+  of hnDisabled: result = "disabled in settings"
+  of hnTimedOut: result = "version probe timed out"
+  of hnCancelled: result = "cancelled"
+  of hnExitCode: result = "version probe exited with code " & $r.exitCode
+  of hnNoOutput: result = "no version output"
+  of hnLaunchFailed: result = "failed to run"
+  of hnCheckFailed: result = "check failed"
+  if r.formatter != fkNone:
+    result = formatterName(r.formatter) & ", " & result
+  if r.source != nsNone and r.note == hnReady:
+    result.add ", " & sourceLabel(r.source)
 
 proc exportHealthReport*(report: HealthReport, home = getHomeDir(),
-                         projectDir = "", username = ""): string =
-  ## Single export entry point used by both Copy Report and Save Report.
-  formatReport(redactPaths(report, home, projectDir, username))
-
-proc formatRedactedReport*(report: HealthReport, home = getHomeDir(),
-                           projectDir = "", username = ""): string =
-  ## Alias for `exportHealthReport`.
-  exportHealthReport(report, home, projectDir, username)
+                         projectDir = ""): string =
+  ## The Markdown that Copy Report and Save Report share, built only from the
+  ## structured fields of the rows: no `value`, `detail` or `name` text.
+  let proj = if projectDir.len > 0: projectDir else: report.projectDir
+  var lines = @["# NimRAD Project Health Check", "",
+                "Summary: " & healthSummary(report).text,
+                "Platform: " & hostOS & " / " & hostCPU]
+  if proj.len > 0:
+    lines.add "Project: `<project>`"
+  lines.add ""
+  for r in report.rows:
+    var line = "- **" & ComponentNames[r.component] & "**: " &
+               statusLabel(r.status) & " — " & exportSummary(r)
+    let path = exportPath(r.path, home, proj)
+    if path.len > 0:
+      line.add " (`" & path & "`)"
+    lines.add line
+  lines.join("\n") & "\n"

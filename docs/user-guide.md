@@ -648,8 +648,10 @@ settings apply immediately to every open editor and persist in `settings.json`:
 active Nim compiler, nimvcl source and version, SDL3 / SDL3_ttf / SDL3_image
 runtime versions, configured formatter, language server, and IDE version. Select
 any row to open its matching Settings page, or use **Copy Report** / **Save
-Report...** to export a Markdown report with your home folder (`~`), project
-folder (`<project>`), and username (`<user>`) redacted.
+Report...** to export a Markdown report to share. It holds only version numbers,
+fixed descriptions and file names: files in the project show as `<project>/...`,
+others as `<home>/…/name` or `<path>/name`. The dialog itself shows full local
+paths.
 
 ![Code editor with the Catppuccin Mocha syntax color scheme](images/ide-code-catppuccin.png)
 

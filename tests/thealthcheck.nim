@@ -51,74 +51,74 @@ author        = "Vyrnexis"
     check classifyNimvclSource("/home/alice/.nimble/pkgs2/nimvcl-0.8.4/src", "") == "nimble package"
     check classifyNimvclSource(r"C:\Users\Alice\.nimble\pkgs2\nimvcl-0.8.4\src", "") == "nimble package"
 
-suite "healthcheck redaction":
-  test "redacts project dir before home dir and embedded path prefixes":
+proc toolRow(path: string, versionOutput = ""): HealthCheckRow =
+  HealthCheckRow(name: "Nim compiler", component: hcNim, status: hsOk, note: hnReady,
+                 value: versionOutput, detail: "Found at " & path,
+                 version: versionOutput, path: path)
+
+proc exported(row: HealthCheckRow, home = "/home/alice",
+              proj = "/home/alice/dev/secretproj"): string =
+  exportHealthReport(HealthReport(rows: @[row], projectDir: proj), home, proj)
+
+suite "healthcheck export":
+  test "paths are exported as a category and a file name only":
     let home = "/home/alice"
-    let proj = "/home/alice/work/secret"
-    check redactString("/home/alice/work/secret/src/main.nim", home, proj) == "<project>/src/main.nim"
-    check redactString("/home/alice/.nimble/bin/nimpretty", home, proj) == "~/.nimble/bin/nimpretty"
-    check redactString("--path:/home/alice/work/secret/src", home, proj) == "--path:<project>/src"
-    check redactString("--path:/home/alice/work/secret/src", home, "") == "--path:~/work/secret/src"
-    check redactString("NIMVCL_SRC=/home/alice/dev/nimvcl", home, proj) == "NIMVCL_SRC=~/dev/nimvcl"
-    check redactString("'/home/alice/work/secret/app.nim'", home, proj) == "'<project>/app.nim'"
+    let proj = "/home/alice/dev/secretproj"
+    check exportPath(proj, home, proj) == "<project>"
+    check exportPath(proj & "/vendor/nimvcl/src/nimvcl.nim", home, proj) ==
+      "<project>/vendor/nimvcl/src/nimvcl.nim"
+    check exportPath("/home/alice/.nimble/bin/nimpretty", home, proj) == "<home>/…/nimpretty"
+    check exportPath("/mnt/Acme Secret/BigClient/nim", home, proj) == "<path>/nim"
+    check exportPath(proj & "/../Acme/nim", home, proj) == "<home>/…/nim"
+    check exportPath("tools/Acme/nim", home, proj) == "nim"
+    check exportPath(r"D:\builds\Acme\Client\nim.exe", home, proj) == "<path>/nim.exe"
+    check exportPath(r"c:\users\alice\bin\nim.exe", r"C:\Users\Alice", "") == "<home>/…/nim.exe"
+    # a project file kept in the home folder must not expose it
+    check exportPath(home & "/clients/Acme/nim", home, home) == "<home>/…/nim"
+    check exportPath("/mnt/nim", home, "/") == "<path>/nim"
 
-  test "redacts arbitrary absolute paths and bare usernames structurally":
-    let home = "/home/alice"
-    let proj = "/home/alice/myapp"
-    check redactString("/mnt/Acme/BigClient/nim", home, proj) == "<path>"
-    check redactString("Found at /mnt/Acme/BigClient/nimlangserver", home, proj) == "Found at <path>"
-    check redactString("Nim Compiler Version 2.4.4 (built by alice)", home, proj) ==
-      "Nim Compiler Version 2.4.4 (built by <user>)"
-    # URLs are preserved
-    check "https://github.com/Vyrnexis/nimvcl" in
-      redactString("Install via https://github.com/Vyrnexis/nimvcl", home, proj)
+  test "only a version number is taken from version output":
+    check versionToken("Nim Compiler Version 2.4.4 [Linux: amd64]") == "2.4.4"
+    check versionToken("v0.6.0") == "0.6.0"
+    check versionToken("1.2") == "1.2"
+    check versionToken("nimlangserver 1.12.0-rc.1 (built by x)") == "1.12.0-rc.1"
+    check versionToken("built by x") == ""
+    check versionToken("/mnt/Acme-1.0-secret/bin") == ""
+    check versionToken("-I/mnt/Acme/2.0/secret 3.1") == "3.1"
 
-  test "handles 1-char username in paths without corrupting normal words":
-    let home = "/home/x"
-    let proj = "/home/x/app"
-    check redactString("/home/x/app/main.nim", home, proj) == "<project>/main.nim"
-    check redactString("/home/x/tools/x/bin", home, proj) == "~/tools/<user>/bin"
-    check redactString("/tmp/x/cache", home, proj) == "<path>"
-    # 1-char username does not mangle normal words in version strings
-    check redactString("Nim 2.4.4 (linux / amd64) extra x", home, proj) ==
-      "Nim 2.4.4 (linux / amd64) extra x"
+  test "free text never reaches the exported report":
+    for leak in ["built by x", "built by al", "file:///mnt/Acme/secret",
+                 "-I/mnt/Acme/secret", "Found at /mnt/Acme Secret/BigClient/nim"]:
+      for home in ["/home/x", "/home/al", "/home/alice"]:
+        var row = toolRow("/mnt/Acme Secret/BigClient/nim",
+                          "Nim Compiler Version 2.4.4 " & leak & "\nsecond secret line")
+        row.name = leak
+        row.value = leak
+        row.detail = leak
+        let md = exported(row, home, home & "/app")
+        check "- **Nim compiler**: OK — version 2.4.4 (`<path>/nim`)" in md
+        for bad in ["built", "by x", "by al", "Acme", "Secret", "secret", "BigClient",
+                    "file:", "-I", "Found at"]:
+          check bad notin md
 
-  test "redacts Windows-style paths case-insensitively and with mixed slashes":
-    let home = r"C:\Users\Alice"
-    let proj = r"C:\Users\Alice\Projects\MyApp"
-    check redactString(r"C:\Users\Alice\Projects\MyApp\src\app.nim", home, proj) == r"<project>\src\app.nim"
-    check redactString(r"c:\users\alice\.nimble\bin\nim.exe", home, proj) == r"~\.nimble\bin\nim.exe"
-    check redactString("C:/Users/Alice/Projects/MyApp/app.nimproj", home, proj) == "<project>/app.nimproj"
-    check redactString(r"D:\builds\Acme\Client\nim.exe", home, proj) == "<path>"
-
-  test "exportHealthReport reduces external tool paths to filename and keeps first version line":
-    let raw = HealthReport(
-      projectDir: "/home/alice/dev/secretproj",
-      osName: "linux / amd64",
-      rows: @[
-        HealthCheckRow(name: "NimRAD", status: hsOk, value: "0.11.1", detail: "linux / amd64"),
-        HealthCheckRow(name: "Nim compiler", status: hsOk,
-                       value: "Nim 2.4.4 by alice\nsecret second line /opt/Corp/build",
-                       detail: "/mnt/Acme/BigClient/nim",
-                       settingsHint: hstToolchain, isToolPath: true),
-        HealthCheckRow(name: "nimvcl", status: hsOk, value: "0.8.4 (project override)",
-                       detail: "/home/alice/dev/secretproj/vendor/nimvcl/src"),
-        HealthCheckRow(name: "Language server", status: hsMissing, value: "Not found",
-                       detail: "Configured path not found: /opt/Corp/alice/bin/nimlangserver",
-                       settingsHint: hstLsp)
-      ])
-    let md = exportHealthReport(raw, home = "/home/alice", projectDir = "/home/alice/dev/secretproj")
-    check "# NimRAD Project Health Check" in md
-    check "alice" notin md
-    check "secretproj" notin md
-    check "Acme" notin md
-    check "BigClient" notin md
-    check "Corp" notin md
-    check "second line" notin md
+  test "gathered failures export fixed sentences without configured folders":
+    let report = gatherHealth(HealthInput(
+      appVersion: "0.11.1 (built by x)",
+      nimPath: "/mnt/Acme Secret/BigClient/nim",
+      formatter: "nimpretty",
+      formatterExeOverride: "/mnt/Acme Secret/BigClient/nimpretty",
+      lspPath: "/mnt/Acme Secret/BigClient/nimlangserver",
+      nimvclSrcOverride: "/mnt/Acme Secret/BigClient",
+      projectDir: "/mnt/Acme Secret/app",
+      timeoutMs: 1_000))
+    let md = exportHealthReport(report, "/home/x")
     check "Project: `<project>`" in md
-    check "(`nim`)" in md
-    check "<project>/vendor/nimvcl/src" in md
-    check "Configured path not found: <path>" in md
+    check "**NimRAD**: OK — version 0.11.1\n" in md
+    check "**Nim compiler**: Missing — not found (`<path>/nim`)" in md
+    check "**nimvcl**: Missing — not found (`<path>/nimvcl.nim`)" in md
+    check "**Formatter**: Missing — nimpretty, not found (`<path>/nimpretty`)" in md
+    for bad in ["Acme", "BigClient", "built"]:
+      check bad notin md
 
 suite "healthcheck gathering":
   test "gathers real toolchain and SDL3 versions":
@@ -265,12 +265,14 @@ suite "healthcheck dialog":
       projectDir: "/home/alice/myproj",
       osName: "linux / amd64",
       rows: @[
-        HealthCheckRow(name: "NimRAD", status: hsOk, value: "0.11.1", detail: "linux / amd64",
-                       settingsHint: hstNone),
-        HealthCheckRow(name: "Nim compiler", status: hsMissing, value: "Not found",
+        HealthCheckRow(name: "NimRAD", component: hcIde, status: hsOk, value: "0.11.1",
+                       version: "0.11.1", detail: "linux / amd64", settingsHint: hstNone),
+        HealthCheckRow(name: "Nim compiler", component: hcNim, status: hsMissing,
+                       note: hnNotFound, value: "Not found",
                        detail: "Configured path: /mnt/Acme/BigClient/nim",
-                       settingsHint: hstToolchain),
-        HealthCheckRow(name: "Language server", status: hsWarning, value: "Disabled in settings",
+                       path: "/mnt/Acme/BigClient/nim", settingsHint: hstToolchain),
+        HealthCheckRow(name: "Language server", component: hcLangServer, status: hsWarning,
+                       note: hnDisabled, value: "Disabled in settings",
                        detail: "nimlangserver not installed", settingsHint: hstLsp)
       ])
     let icons = makeIdeIcons(16, dark = false)
