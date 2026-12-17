@@ -505,6 +505,19 @@ suite "sessions and whole copies":
     check act(1, raDiscard).ok
     doAssert ide.closeProject()
 
+  test "a U+FEFF the text starts with is restored as it was":
+    doAssert ide.newApplication(root / "Feff", "Feff")
+    let path = ide.project.filePath
+    let ed = ide.openUnit("unit1")
+    ed.code.insertAt((0, 0), "\xEF\xBB\xBF# zero width\n")
+    ide.recoveryFlush()
+    ide.crash()
+    var act: proc(i: int, a: RecoverAction): ActResult
+    check ide.offered(path, act).len == 1
+    check act(0, raRestore).ok
+    check ide.editorOf("unit1").code.text.startsWith("\xEF\xBB\xBF# zero width\n")
+    doAssert ide.closeProject()
+
   test "a copy whose manifest is damaged is put aside, not deleted":
     doAssert ide.newApplication(root / "Aside", "Aside")
     let path = ide.project.filePath
