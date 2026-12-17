@@ -98,7 +98,7 @@ The proposals below follow the reliability work. Each milestone describes the fi
 
 | Order | Feature | First milestone and dependencies | Effort |
 |---|---|---|---|
-| Next | Recovery and local history | After R1, R2 and R19, compare interrupted edits with disk and recover code and form text to a copy. Allow retention limits and cleanup. Design reference: Kosmo's `kosmo/recovery.nim` restore/discard list (BSD-3). | Medium |
+| Done | Recovery and local history | After R1, R2 and R19, compare interrupted edits with disk and recover code and form text to a copy. Allow retention limits and cleanup. Design reference: Kosmo's `kosmo/recovery.nim` restore/discard list (BSD-3). Done in #18 (File > Local History, Options > Recovery & History); design in `docs/dev/design-recovery-history.md`. | Medium |
 | Next | Review changes before applying | Build on R3. Preview Rename by file with diffs and unresolved matches. Cancel leaves everything untouched. Add multi-file undo after rollback tests pass. | Medium–large |
 | Next | Replace in Files | Add a replace field to the project search with a per-match preview. Apply it as one multi-file undo step, sharing the preview with "Review changes before applying". Design reference: Kosmo's `kosmo/filesearchpanel.nim` (BSD-3). | Medium |
 | Done | Hover tooltips | After the pointer rests on an identifier for about 500 ms, show the language server's hover text (signature and doc comment) as a tooltip. Cancel the request when the pointer moves. Design reference: Kosmo's `application_editor.nim` hover handling (BSD-3). | Small–medium |
