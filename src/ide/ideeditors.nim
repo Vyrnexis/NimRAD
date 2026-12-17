@@ -1160,8 +1160,7 @@ proc saveEditor*(ide: IdeForm, ed: UnitEditor) =
   let kids = if ed.isForm and ed.mayWriteForm: ide.openDescendants(ed.unitName) else: @[]
   ed.save()
   let broken = ed.savedIntact
-  if broken.len > 0:
-    ed.code.modified = true       # the text is not safe on disk: keep it unsaved, and its copy
+  if broken.len > 0:              # those files stay unsaved, and so does their copy
     raise newException(IOError, broken)
   ide.recoveryForget ed           # the saved text is on disk now
   ide.recordHistory ed

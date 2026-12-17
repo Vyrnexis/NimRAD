@@ -82,6 +82,7 @@ type
     fNfmEol: string
     fDesignDirty: bool
     fPendingNfm: string            ## unsaved form changes kept when a rebase could not build the form
+    fUnsavedNfm: string            ## the form text of a save that did not reach the disk whole
     fDesignGen: int                ## bumped whenever the design surface is torn down or built
     fDesignEdits: int              ## bumped by every change of the designed form (`touchDesign`)
     fLastModified: bool
@@ -233,14 +234,15 @@ proc textPending*(e: UnitEditor): bool =
   e.fPendingVal
 
 proc modified*(e: UnitEditor): bool =
-  not e.isExternal and (e.fDesignDirty or e.fPendingNfm.len > 0 or e.fCode.modified or
+  not e.isExternal and (e.fDesignDirty or e.fPendingNfm.len > 0 or e.fUnsavedNfm.len > 0 or
+                        e.fCode.modified or
                         e.textPending)
 proc designModified*(e: UnitEditor): bool =
   ## The form has unsaved changes (the code may have too, see `modified`).
   ## Also true while the unsaved changes are only kept as text because the
   ## form could not be built on a changed ancestor (see `rebaseOnAncestor`), and
   ## while the text view has edits that are not applied yet.
-  e.fDesignDirty or e.fPendingNfm.len > 0 or e.textPending
+  e.fDesignDirty or e.fPendingNfm.len > 0 or e.fUnsavedNfm.len > 0 or e.textPending
 proc textViewVisible*(e: UnitEditor): bool = e.fFormText != nil and e.fFormText.visible
   ## The text of the form file is the active view (see `viewFormAsText`).
 proc codeShown*(e: UnitEditor): bool =
@@ -261,7 +263,8 @@ proc changeKey*(e: UnitEditor): tuple[code, design, gen, text, pending: int] =
   ## code's text version, the design edits and generation, the text view's
   ## version and the kept form text. Cheap: no text is built.
   (e.fCode.model.version, e.fDesignEdits, e.fDesignGen,
-   (if e.fFormText != nil: e.fFormText.model.version else: -1), e.fPendingNfm.len)
+   (if e.fFormText != nil: e.fFormText.model.version else: -1),
+   e.fPendingNfm.len + 1_000_003 * e.fUnsavedNfm.len)
 
 proc diskStamps*(e: UnitEditor): tuple[nim, nfm: string] =
   ## The size and time (`fileio.fileStamp`) of the `.nim` and the form file when
@@ -1524,6 +1527,17 @@ proc fileText*(e: UnitEditor): string =
   result = if e.fCode.hasBom: "\xEF\xBB\xBF" else: ""
   result.add e.fCode.model.toText(e.fCode.ensureTrailingNewline)
 
+proc keepUnsaved*(e: UnitEditor, path, content: string) =
+  ## `save` wrote `content` to `path`, but it is not on disk whole: that file
+  ## stays unsaved with exactly that content (the code is the editor's text;
+  ## the form text is kept as it was written) until a save gets it there.
+  if e.isExternal or e.project == nil: return
+  if e.fUnit.isForm and path == e.project.nfmPathOf(e.fUnit):
+    e.fUnsavedNfm = content
+  else:
+    e.fCode.modified = true
+  e.checkModified()
+
 proc save*(e: UnitEditor) =
   ## Writes the form file (when the form changed) and the `.nim` (when the code
   ## changed); both are clean afterwards. The control imports between the
@@ -1538,14 +1552,15 @@ proc save*(e: UnitEditor) =
   # the unsaved form, or the changes kept when it could not be rebuilt
   let nfm =
     if e.fDesigner != nil and e.fDesignDirty: e.designNfm
-    elif e.fDesigner == nil: e.fPendingNfm
-    else: ""
+    elif e.fDesigner == nil and e.fPendingNfm.len > 0: e.fPendingNfm
+    else: e.fUnsavedNfm             # a save that did not reach the disk: again
   if nfm.len > 0:
     writeFileAtomic(e.project.nfmPathOf(e.fUnit), nfm)
     e.fNfmStamp = fileStamp(e.project.nfmPathOf(e.fUnit))
     e.savedFiles.add (e.project.nfmPathOf(e.fUnit), nfm)
     e.fDesignDirty = false
     e.fPendingNfm = ""
+    e.fUnsavedNfm = ""
     if e.fUnit.isForm:
       e.setCodeText(syncFromNfm(e.codeOf, nfm, e.nfmDir, e.project.importAll,
                                 e.project.userClassImports(e.unitName)))
@@ -1733,6 +1748,7 @@ proc reloadFromDisk*(e: UnitEditor, nim = true, nfm = true, safe = false): bool 
       e.syncLoadedImports()
       e.fDesignDirty = false
       e.fPendingNfm = ""
+      e.fUnsavedNfm = ""
       e.fExtra = nil
       e.refreshFormText()
       e.refreshInspector()
@@ -1768,7 +1784,7 @@ proc pendingDesign*(e: UnitEditor): string =
   ## When an earlier rebase could not build the form, the changes it kept.
   if e.fDesigner != nil and e.fDesignDirty and e.fForm != nil: e.designNfm
   elif e.fDesigner == nil and e.fPendingNfm.len > 0: e.fPendingNfm
-  else: ""
+  else: e.fUnsavedNfm
 
 proc pendingFormText*(e: UnitEditor): string =
   ## The form file text that is not saved yet, as the text view (Alt+F12) shows

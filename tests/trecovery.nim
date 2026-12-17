@@ -137,6 +137,33 @@ suite "recovery copies":
       check not dirExists(ide.projectHistoryRoot / "unit1")
       doAssert ide.closeProject()
 
+  test "a form cut short after its save stays unsaved, with its text, until saved again":
+    doAssert ide.newApplication(root / "Shortened", "Shortened")
+    let ed = ide.openUnit("unit1")
+    check ed.viewFormAsText()
+    check replaceAllCode(ed.formText, ed.formText.text.replace("Form1", "FormLong"))
+    ed.code.insertAt((0, 0), "# code\n")
+    let nif = ide.project.dir / "unit1.nif"
+    let nimP = ide.project.dir / "unit1.nim"
+    var errors: seq[string]
+    ide.showError = proc(text: string) = errors.add text
+    let saved = atomicWriteHook
+    atomicWriteHook = proc(path: string) =
+      if path == nimP: writeFile(nif, "x")    # the form is cut short after its write
+    var ok: bool
+    try: ok = ide.trySave(ed)
+    finally:
+      atomicWriteHook = saved
+      ide.showError = proc(text: string) = raise newException(ValueError, text)
+    check not ok and errors.len == 1 and "unit1.nif" in errors[0]
+    check ed.modified and ed.designModified
+    ide.recoveryFlush()
+    check "FormLong" in ide.recovered("unit1", form = true)
+    check ide.trySave(ed)                      # the form is written again
+    check "FormLong" in readFile(nif) and not ed.modified
+    check ide.copies.len == 0
+    doAssert ide.closeProject()
+
   test "deleted when the tab is discarded, and when the edit is undone":
     doAssert ide.newApplication(root / "Discard", "Discard")
     var ed = ide.openUnit("unit1")
