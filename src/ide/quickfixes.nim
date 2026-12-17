@@ -168,7 +168,7 @@ proc findUnitImport*(ide: IdeForm): bool {.discardable.} =
   ## that declares the identifier at the caret (the selection, if any).
   let ed = ide.activeEditor
   if ide.project == nil or ed == nil: return false
-  if ed.isForm and not ed.codeShown: ed.showCode()
+  if ed.isForm and not ed.codeShown: ed.revealCode()
   let word = ed.wordAtCaret
   if word.len == 0:
     ide.say "Put the caret on an identifier first"

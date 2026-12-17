@@ -154,6 +154,28 @@ suite "unit editor":
     check not u.splitView
     check u.code.visible
 
+  test "split view stays when placing a component, opening a handler or jumping to a line":
+    let r = rig("splitstays")
+    check r.ed.showSplitView()
+    r.ed.beginCreate "Edit"                # placing a component: the form is already shown
+    check r.ed.splitView
+    let body = r.ed.designedForm
+    r.host.click(pointF(body.formOrigin.x + 40, body.formOrigin.y + 40))
+    let edit = r.ed.find("Edit1")
+    check edit != nil
+    check r.ed.splitView
+    r.host.click(edit.center, 2)           # double click: the handler opens in the code pane
+    check r.ed.code.text.contains("proc Edit1Change(self: Form1, sender: Control) =")
+    check r.ed.splitView
+    check r.ed.code.visible
+    check r.ed.code.focused
+    check r.ed.code.caretLine > 0
+    r.ed.gotoLine(1, 1)                    # a jump to a line keeps the split too
+    check r.ed.splitView
+    check r.ed.code.caretLine == 0
+    r.ed.showDesigner()                    # an explicit view change still leaves it
+    check not r.ed.splitView
+
   test "drop a button, edit, double click, save, compile and run":
     let r = rig("app1")
     var sel = 0

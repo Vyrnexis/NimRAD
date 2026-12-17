@@ -29,11 +29,18 @@ proc rememberOpenUnits*(ide: IdeForm) =
   ## (not in the `.nimproj`), for the next time it is opened.
   if ide.project == nil: return
   var units: seq[string]
+  var views: seq[ViewMode]
   for e in ide.editors:
-    if not e.isExternal: units.add e.unitName     # read-only files outside the project are not remembered
+    if e.isExternal: continue     # read-only files outside the project are not remembered
+    units.add e.unitName
+    if e.isForm and e.hasDesigner:
+      let mode = if e.splitView: "split"
+                 elif e.codeShown and not e.designerVisible: "code"
+                 else: "design"
+      views.add (e.unitName, mode)
   let a = ide.activeEditor
   ide.settings.rememberSession(ide.project.filePath, units,
-                               if a != nil and not a.isExternal: a.unitName else: "")
+                               if a != nil and not a.isExternal: a.unitName else: "", views)
   ide.saveSettings()
 
 proc restoreOpenUnits*(ide: IdeForm): bool {.discardable.} =
@@ -46,7 +53,16 @@ proc restoreOpenUnits*(ide: IdeForm): bool {.discardable.} =
     let path = if i >= 0: ide.project.nimPathOf(ide.project.units[i])
                elif name == ide.project.name: ide.project.mainPath
                else: ""
-    if path.len > 0 and fileExists(path) and ide.openUnit(name) != nil: result = true
+    if path.len > 0 and fileExists(path):
+      let ed = ide.openUnit(name)
+      if ed == nil: continue
+      result = true
+      for (u, mode) in s.views:            # how the form was shown last time
+        if u != name or not ed.isForm: continue
+        case mode
+        of "split": discard ed.showSplitView()
+        of "code": ed.showCode()
+        else: discard
   if result and s.active.len > 0 and ide.editorIndex(s.active) >= 0: discard ide.openUnit(s.active)
 
 proc closeProject*(ide: IdeForm): bool =

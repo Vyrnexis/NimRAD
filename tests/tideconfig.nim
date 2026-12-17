@@ -43,7 +43,7 @@ suite "settings":
     s.rememberSession("/p/b.nimproj", @["b"], "b")
     s.rememberSession("/p/a.nimproj", @["a"], "a")
     check s.sessions.len == 2 and s.sessions[0].project == "/p/a.nimproj"
-    check s.sessionOf("/p/a.nimproj") == ("/p/a.nimproj", @["a"], "a")
+    check s.sessionOf("/p/a.nimproj") == ("/p/a.nimproj", @["a"], "a", newSeq[ViewMode]())
     check s.sessionOf("/p/none.nimproj").units.len == 0
     check saveSettings(s, path)
     check loadSettings(path).sessions == s.sessions
@@ -52,7 +52,16 @@ suite "settings":
     for i in 1 .. 30: s.rememberSession("/p/x" & $i & ".nimproj", @["u"], "u")
     check s.sessions.len == MaxSessions and s.sessions[0].project == "/p/x30.nimproj"
     writeFile(path, """{"sessions": [{"project": "/p", "units": ["a", 3], "active": 1}, {"project": "/q"}, 7, {"units": ["x"]}]}""")
-    check loadSettings(path).sessions == @[("/p", @["a"], "")]
+    check loadSettings(path).sessions == @[("/p", @["a"], "", newSeq[ViewMode]())]
+    # view modes: kept for open units only, with a known mode
+    s = defaultSettings()
+    s.rememberSession("/p/v.nimproj", @["u1", "u2"], "u1", @[("u1", "split"), ("u2", "code")])
+    check saveSettings(s, path)
+    check loadSettings(path).sessionOf("/p/v.nimproj").views == @[("u1", "split"), ("u2", "code")]
+    writeFile(path, """{"sessions": [{"project": "/p", "units": ["a"], "views": {"a": "split", "b": "code", "c": 3}}, {"project": "/q", "units": ["a"], "views": {"a": "weird"}}]}""")
+    let ls = loadSettings(path)
+    check ls.sessionOf("/p").views == @[("a", "split")]
+    check ls.sessionOf("/q").views.len == 0
     writeFile(path, """{"sessions": "nope"}""")
     check loadSettings(path).sessions.len == 0
 
