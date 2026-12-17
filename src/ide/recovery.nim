@@ -82,6 +82,17 @@ proc safeName*(unit: string): string =
   if result.len == 0 or result[0] == '.': result = "_" & result
 
 
+proc hashBounded(path: string): string =
+  ## The SHA-1 of the file at `path`; "" when it is larger than
+  ## `MaxHashBytes` (checked before it is read) or cannot be read.
+  try:
+    if symlinkExists(path) and not fileExists(path): return ""
+    if getFileSize(path) > MaxHashBytes: return ""
+    let data = readFile(path)
+    if data.len > MaxHashBytes: return ""
+    sha1Hex(data)
+  except CatchableError: ""
+
 proc diskState*(path: string, stamp = "", hash = true): DiskState =
   ## `path` as it is now. `stamp` (when given) is the stamp an editor read the
   ## file with: the content is hashed only while the file still has it, so the
@@ -96,21 +107,20 @@ proc diskState*(path: string, stamp = "", hash = true): DiskState =
       result.mtime = parseFloat(result.stamp[bar + 1 .. ^1])
     except ValueError: discard
   if hash and now == result.stamp and result.size <= MaxHashBytes:
-    try: result.sha1 = sha1Hex(readFile(path))
-    except CatchableError: discard
+    result.sha1 = hashBounded(path)
 
 proc diskStatus*(saved: DiskState, path: string): DiskStatus =
-  ## Whether the file at `path` is still what the editing started from. A
-  ## changed stamp with the same SHA-1 (a touch, a checkout of the same text)
-  ## counts as unchanged.
+  ## Whether the file at `path` is still what the editing started from. When
+  ## the SHA-1 of then is known it decides (up to `MaxHashBytes`): a touched
+  ## file with the same text is unchanged, a file replaced by another text of
+  ## the same size and time is changed. Without it, the size and time do.
   let now = fileStamp(path)
   if now.len == 0: return (if saved.stamp.len == 0: dsUnchanged else: dsMissing)
-  if now == saved.stamp: return dsUnchanged
+  if saved.stamp.len == 0: return dsChanged
   if saved.sha1.len > 0:
-    try:
-      if sha1Hex(readFile(path)) == saved.sha1: return dsUnchanged
-    except CatchableError: discard
-  dsChanged
+    let h = hashBounded(path)
+    if h.len > 0: return (if h == saved.sha1: dsUnchanged else: dsChanged)
+  if now == saved.stamp: dsUnchanged else: dsChanged
 
 const ManifestVersion = 2
 

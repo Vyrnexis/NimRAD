@@ -290,6 +290,25 @@ suite "after a crash":
     removeFile f
     check diskStatus(st, f) == dsMissing
 
+  test "a file replaced by another text of the same size and time is changed":
+    let f = root / "replaced.nim"
+    writeFile(f, "echo 1\n")
+    var st = diskState(f)
+    writeFile(f, "echo 9\n")
+    # the clock's resolution: the replacement has the size and time of then
+    st.stamp = fileStamp(f)
+    check diskStatus(st, f) == dsChanged
+    # a large file: no SHA-1, so the size and time decide
+    let big = root / "big.nim"
+    writeFile(big, "x".repeat(MaxHashBytes + 1))
+    let bs = diskState(big)
+    check bs.sha1 == "" and bs.size == MaxHashBytes + 1
+    check diskStatus(bs, big) == dsUnchanged
+    writeFile(big, "y".repeat(MaxHashBytes + 2))
+    check diskStatus(bs, big) == dsChanged
+    removeFile f
+    removeFile big
+
 suite "sessions and whole copies":
   proc offered(ide: IdeForm, path: string,
                act: var proc(i: int, a: RecoverAction): ActResult): seq[RecoverRow] =
