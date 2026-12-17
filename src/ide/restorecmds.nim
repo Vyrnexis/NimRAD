@@ -116,15 +116,21 @@ proc recoverAct*(ide: IdeForm, m: RecoveryManifest, a: RecoverAction): ActResult
 
 proc offerRecovery*(ide: IdeForm): int {.discardable.} =
   ## When a project opens: the copies an earlier run left behind are offered
-  ## in the Recover dialog (`askRecover`). Gives how many there were.
+  ## in the Recover dialog (`askRecover`). Gives how many there were. Nothing
+  ## here may stop the project from opening: an error is said and the copies
+  ## stay for next time.
   if not ide.settings.recoveryEnabled or ide.project == nil: return
-  discard sweepDeadSessions(ide.projectRecoveryDir)
-  let ms = ide.leftoverCopies
-  result = ms.len
-  if ms.len == 0 or ide.askRecover == nil: return
-  ide.askRecover(ide.recoverRows(ms), proc(i: int, a: RecoverAction): ActResult =
-    if i < 0 or i >= ms.len: return (false, "")
-    ide.recoverAct(ms[i], a))
+  try:
+    discard sweepDeadSessions(ide.projectRecoveryDir)
+    let ms = ide.leftoverCopies
+    result = ms.len
+    if ms.len == 0 or ide.askRecover == nil: return
+    ide.askRecover(ide.recoverRows(ms), proc(i: int, a: RecoverAction): ActResult =
+      if i < 0 or i >= ms.len: return (false, "")
+      try: ide.recoverAct(ms[i], a)
+      except CatchableError as e: (false, "Cannot do that: " & e.msg))
+  except CatchableError as e:
+    ide.say "Cannot look for recovered changes: " & e.msg
 
 # ------------------------------------------------------------------ history
 

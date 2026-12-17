@@ -1,7 +1,7 @@
 ## Recovery copies of unsaved work: written from the idle hook after a pause
 ## (and while typing goes on), only on change; deleted on save, discard, clean
 ## close and a normal quit; offered again after a crash.
-import std/[os, strutils, tempfiles, unittest, times, sequtils]
+import std/[os, strutils, tempfiles, unittest, times, sequtils, json]
 when defined(linux): import std/posix
 import nimvcl
 import ide/[mainform, project, uniteditor, session, recovery, fileio, ideconfig]
@@ -409,6 +409,54 @@ suite "sessions and whole copies":
     check act(0, raRestore).ok
     let e = ide.editorOf("unit1")
     check e.textViewVisible and e.formText.text == "" and e.modified
+    doAssert ide.closeProject()
+
+  test "damaged or foreign manifests are skipped, never trusted":
+    doAssert ide.newApplication(root / "Corrupt", "Corrupt")
+    let path = ide.project.filePath
+    let ed = ide.openUnit("unit1")
+    ed.code.insertAt((0, 0), "# good\n")
+    ide.recoveryFlush()
+    let good = ide.copies[0]
+    let dir = ide.projectRecoveryDir
+    let text = readFile(manifestPath(dir, good.session, good.unit))
+    ide.crash()
+    var n = 0
+    proc bad(edit: proc(j: JsonNode)) =
+      ## A copy of the good manifest under another session, changed by `edit`.
+      inc n
+      let session = "00000000000000" & align($n, 2, '0')
+      var j = parseJson(text)
+      j["session"] = %session
+      for k in ["code", "form"]:
+        if j[k]["present"].getBool:
+          j[k]["file"] = %(j[k]["file"].getStr.replace(good.session, session))
+      edit(j)
+      writeFile(manifestPath(dir, session, "unit1"), ($j).replace("\"@INF@\"", "1e309"))
+      copyFile(dir / good.code.file, dir / j["code"]["file"].getStr.extractFilename)
+    bad(proc(j: JsonNode) = j["time"] = %1e99)
+    bad(proc(j: JsonNode) = j["time"] = %"@INF@")
+    bad(proc(j: JsonNode) = j["time"] = %(-5.0))
+    bad(proc(j: JsonNode) = j["time"] = %"yesterday")
+    bad(proc(j: JsonNode) = j.delete("nimFile"))
+    bad(proc(j: JsonNode) = j["nimFile"] = %"relative/unit1.nim")
+    bad(proc(j: JsonNode) = j["gen"] = %0)
+    bad(proc(j: JsonNode) = j["gen"] = %1e20)
+    bad(proc(j: JsonNode) = j["code"]["file"] = %"../../outside.nim")
+    bad(proc(j: JsonNode) = j["code"]["sha1"] = %"xyz")
+    bad(proc(j: JsonNode) = j["code"]["present"] = %false)
+    bad(proc(j: JsonNode) = j["nimDisk"]["mtime"] = %1e300)
+    bad(proc(j: JsonNode) = j["nimDisk"] = %[1, 2])
+    bad(proc(j: JsonNode) = j["version"] = %1)
+    bad(proc(j: JsonNode) = j["unit"] = %("u".repeat(5000)))
+    writeFile(dir / "0000000000000099.unit1.json", "{not json")
+    writeFile(dir / "0000000000000098.unit1.json", "[]")
+    check listRecovery(dir).len == 1
+    var act: proc(i: int, a: RecoverAction): ActResult
+    let rows = ide.offered(path, act)
+    check rows.len == 1 and rows[0].time != "?"
+    check act(0, raDiscard).ok
+    check formatLocalTime(1e99) == "?" and formatLocalTime(NaN) == "?"
     doAssert ide.closeProject()
 
 suite "normal quit and options":

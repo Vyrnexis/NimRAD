@@ -21,7 +21,7 @@
 ## longer running means the IDE stopped unexpectedly; `listRecovery` finds it
 ## when the project is opened again.
 
-import std/[json, os, strutils, times, sets, sysrand]
+import std/[json, os, strutils, times, sets, sysrand, math]
 import ./[fileio, sha1hex]
 when defined(posix): import std/posix
 elif defined(windows): import std/winlean
@@ -207,19 +207,49 @@ proc `%`(d: DiskState): JsonNode =
 proc `%`(p: Payload): JsonNode =
   %*{"present": p.present, "file": p.file, "size": p.size, "sha1": p.sha1}
 
-proc toDiskState(j: JsonNode): DiskState =
-  if j == nil or j.kind != JObject: return
-  result.stamp = j{"stamp"}.getStr
-  result.size = j{"size"}.getBiggestInt
-  result.mtime = j{"mtime"}.getFloat
-  result.sha1 = j{"sha1"}.getStr
+const
+  MaxManifestBytes = 64 * 1024
+  MaxTime = 32503680000.0   ## the year 3000: anything later is not a time
 
-proc toPayload(j: JsonNode): Payload =
-  if j == nil or j.kind != JObject: return
-  result.present = j{"present"}.getBool
-  result.file = j{"file"}.getStr
-  result.size = j{"size"}.getBiggestInt
-  result.sha1 = j{"sha1"}.getStr
+proc isSha1(s: string): bool = s.len == 40 and allCharsInSet(s, {'0'..'9', 'a'..'f'})
+
+proc saneTime(t: float): bool = t.classify in {fcNormal, fcZero} and t >= 0 and t <= MaxTime
+
+proc strField(j: JsonNode, key: string, v: var string, maxLen = 4096): bool =
+  let n = j{key}
+  if n == nil or n.kind != JString or n.str.len > maxLen: return false
+  v = n.str
+  true
+
+proc intField(j: JsonNode, key: string, v: var int64): bool =
+  let n = j{key}
+  if n == nil or n.kind != JInt or n.num < 0: return false
+  v = n.num
+  true
+
+proc floatField(j: JsonNode, key: string, v: var float): bool =
+  let n = j{key}
+  if n == nil: return false
+  case n.kind
+  of JFloat: v = n.fnum
+  of JInt: v = n.num.float
+  else: return false
+  saneTime(v)
+
+proc toDiskState(j: JsonNode, d: var DiskState): bool =
+  if j == nil or j.kind != JObject: return false
+  if not (strField(j, "stamp", d.stamp, 64) and intField(j, "size", d.size) and
+          floatField(j, "mtime", d.mtime) and strField(j, "sha1", d.sha1, 40)):
+    return false
+  d.sha1.len == 0 or isSha1(d.sha1)
+
+proc toPayload(j: JsonNode, p: var Payload): bool =
+  if j == nil or j.kind != JObject: return false
+  let pr = j{"present"}
+  if pr == nil or pr.kind != JBool: return false
+  p.present = pr.bval
+  strField(j, "file", p.file, 255) and intField(j, "size", p.size) and
+    strField(j, "sha1", p.sha1, 40)
 
 proc toJson*(m: RecoveryManifest): JsonNode =
   %*{"version": ManifestVersion, "session": m.session, "unit": m.unit, "gen": m.gen,
@@ -227,26 +257,44 @@ proc toJson*(m: RecoveryManifest): JsonNode =
      "code": %m.code, "form": %m.form, "nimDisk": %m.nimDisk, "formDisk": %m.formDisk}
 
 proc parseManifest*(text: string, m: var RecoveryManifest): bool =
-  ## False when `text` is not a manifest.
+  ## False when `text` is not a whole, consistent manifest (a damaged or
+  ## foreign file is skipped, never trusted): every field is there with its
+  ## type, times are real times, the payload names are the ones this session,
+  ## unit and generation have, and a copy holds at least one text.
+  if text.len > MaxManifestBytes: return false
   try:
     let j = parseJson(text)
-    if j.kind != JObject or j{"version"}.getInt != ManifestVersion: return false
-    m.session = j{"session"}.getStr
-    m.unit = j{"unit"}.getStr
-    m.gen = j{"gen"}.getInt
-    m.nimFile = j{"nimFile"}.getStr
-    m.formFile = j{"formFile"}.getStr
-    m.time = j{"time"}.getFloat
-    m.code = toPayload(j{"code"})
-    m.form = toPayload(j{"form"})
-    m.nimDisk = toDiskState(j{"nimDisk"})
-    m.formDisk = toDiskState(j{"formDisk"})
-    m.unit.len > 0 and isSessionId(m.session) and (m.code.present or m.form.present)
+    if j.kind != JObject: return false
+    let v = j{"version"}
+    if v == nil or v.kind != JInt or v.num != ManifestVersion: return false
+    var gen: int64
+    if not (strField(j, "session", m.session, 16) and strField(j, "unit", m.unit, 200) and
+            intField(j, "gen", gen) and strField(j, "nimFile", m.nimFile) and
+            strField(j, "formFile", m.formFile) and floatField(j, "time", m.time) and
+            toPayload(j{"code"}, m.code) and toPayload(j{"form"}, m.form) and
+            toDiskState(j{"nimDisk"}, m.nimDisk) and toDiskState(j{"formDisk"}, m.formDisk)):
+      return false
+    if gen < 1 or gen > high(int32): return false
+    m.gen = gen.int
+    if not isSessionId(m.session) or m.unit.len == 0: return false
+    if m.nimFile.len == 0 or not m.nimFile.isAbsolute: return false
+    if m.formFile.len > 0 and not m.formFile.isAbsolute: return false
+    if not (m.code.present or m.form.present): return false
+    if m.form.present and m.formFile.len == 0: return false
+    for (p, ext) in [(m.code, ".nim"), (m.form, ".nif")]:
+      if p.present:
+        if p.file != payloadName(m.session, m.unit, m.gen, ext) or not isSha1(p.sha1):
+          return false
+      elif p.file.len > 0 or p.size != 0 or p.sha1.len > 0:
+        return false
+    true
   except CatchableError:
     false
 
 proc readManifest(path: string, m: var RecoveryManifest): bool =
-  try: parseManifest(readFile(path), m)
+  try:
+    if symlinkExists(path) or getFileSize(path) > MaxManifestBytes: return false
+    parseManifest(readFile(path), m)
   except CatchableError: false
 
 proc payloadFiles(m: RecoveryManifest): seq[string] =
@@ -389,5 +437,8 @@ proc recoveredCopyPath*(original: string): string =
     inc n
 
 proc formatLocalTime*(t: float): string =
-  ## `t` (seconds since the epoch) as local `yyyy-MM-dd HH:mm:ss`.
-  fromUnixFloat(t).local.format("yyyy-MM-dd HH:mm:ss")
+  ## `t` (seconds since the epoch) as local `yyyy-MM-dd HH:mm:ss` ("?" for a
+  ## time that is none).
+  if not saneTime(t): return "?"
+  try: fromUnixFloat(t).local.format("yyyy-MM-dd HH:mm:ss")
+  except CatchableError: "?"
