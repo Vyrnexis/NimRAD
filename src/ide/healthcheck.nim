@@ -72,6 +72,7 @@ type
     projectDir*: string      ## Active project directory ("" when no project is open)
     osName*: string          ## Host OS and CPU architecture
     checking*: bool          ## True while background probes are still running
+    incomplete*: bool        ## True when the check stopped before finishing
 
   HealthInput* = object
     ## Plain-value inputs to `gatherHealth` (safe to pass to a worker thread).
@@ -390,6 +391,7 @@ proc failPendingRows*(report: var HealthReport, reason: string) =
       r.value = "Check failed"
       r.detail = reason
   report.checking = false
+  report.incomplete = true
 
 proc gatherHealth*(input: HealthInput,
                    cancel: ptr Atomic[bool] = nil): HealthReport {.gcsafe.} =
@@ -412,11 +414,14 @@ proc gatherHealth*(input: HealthInput,
   result.rows.add checkSdlLib(hcSdlImage, sdl3_image.version())
   check(hcFormatter, hstToolchain, checkFormatter(input, cancel))
   check(hcLangServer, hstLsp, checkLangServer(input, cancel))
+  result.incomplete = cancel != nil and cancel[].load
 
 proc healthSummary*(report: HealthReport): tuple[okCount, warnCount, missingCount: int, text: string] =
   ## Counts rows by status and produces a one-line summary.
   if report.checking:
     return (0, 0, 0, "Checking environment...")
+  if report.incomplete:
+    return (0, 0, 0, "Health check did not finish.")
   for r in report.rows:
     case r.status
     of hsOk: inc result.okCount

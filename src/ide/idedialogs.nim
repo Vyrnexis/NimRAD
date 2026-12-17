@@ -817,9 +817,14 @@ proc healthStatusIcon(s: HealthStatus): int =
   of hsMissing: icError
 
 type
+  HealthGather* = proc(input: HealthInput,
+                       cancel: ptr Atomic[bool]): HealthReport {.nimcall, gcsafe.}
+    ## What the worker runs; tests replace `gatherHealth`.
+
   HealthJobArgs = object
     gen: int
     input: HealthInput
+    gather: HealthGather
     cancel, done: ptr Atomic[bool]   ## owned by the `HealthJob`
 
   HealthJob = ref object
@@ -869,15 +874,15 @@ proc healthWorker(a: HealthJobArgs) {.thread.} =
   var r: HealthReport
   try:
     {.cast(gcsafe).}:
-      r = gatherHealth(a.input, cancel = a.cancel)
-  except CatchableError:
+      r = a.gather(a.input, a.cancel)
+  except CatchableError as e:
     r = pendingHealthReport(a.input)
-    r.checking = false
+    failPendingRows(r, "The check failed: " & e.msg)
   runOnUi(HealthJobMsg(gen: a.gen, report: r), deliverHealthMsg)
   a.done[].store true            # last: the UI thread may free the job now
 
 proc runHealthCheckDialog(owner: Form, initial: HealthReport, icons: ImageList,
-                          asyncInput: ptr HealthInput,
+                          asyncInput: ptr HealthInput, gather: HealthGather,
                           onCopy: proc(text: string),
                           onSave: proc(text: string): string): SettingsTarget =
   let d = newForm(owner, 740, 440)
@@ -954,7 +959,7 @@ proc runHealthCheckDialog(owner: Form, initial: HealthReport, icons: ImageList,
       sf.color = currentTheme().textMuted
     elif summary.missingCount > 0:
       sf.color = rgb(0xdc, 0x26, 0x26)
-    elif summary.warnCount > 0:
+    elif current.incomplete or summary.warnCount > 0:
       sf.color = rgb(0xd9, 0x77, 0x06)
     else:
       sf.color = rgb(0x16, 0xa3, 0x4a)
@@ -973,8 +978,9 @@ proc runHealthCheckDialog(owner: Form, initial: HealthReport, icons: ImageList,
     lv.endUpdate()
     if current.rows.len > 0:
       lv.itemIndex = clamp(if prevIdx >= 0: prevIdx else: 0, 0, current.rows.high)
-    copyBtn.enabled = not current.checking
-    saveBtn.enabled = not current.checking
+    let finished = not current.checking and not current.incomplete
+    copyBtn.enabled = finished
+    saveBtn.enabled = finished
     updateSelection()
 
   var requestedTarget = hstNone
@@ -1029,7 +1035,7 @@ proc runHealthCheckDialog(owner: Form, initial: HealthReport, icons: ImageList,
     job = HealthJob()
     try:
       createThread(job.thread, healthWorker,
-                   HealthJobArgs(gen: myGen, input: asyncInput[],
+                   HealthJobArgs(gen: myGen, input: asyncInput[], gather: gather,
                                  cancel: addr job.cancel, done: addr job.done))
       healthJobs.add job
     except CatchableError as e:
@@ -1057,13 +1063,15 @@ proc showHealthCheckDialog*(owner: Form, report: HealthReport, icons: ImageList,
                             onCopy: proc(text: string) = nil,
                             onSave: proc(text: string): string = nil): SettingsTarget =
   ## Project Health Check modal dialog with a pre-gathered `report`.
-  runHealthCheckDialog(owner, report, icons, nil, onCopy, onSave)
+  runHealthCheckDialog(owner, report, icons, nil, nil, onCopy, onSave)
 
 proc showHealthCheckAsync*(owner: Form, input: HealthInput, icons: ImageList,
                            onCopy: proc(text: string) = nil,
-                           onSave: proc(text: string): string = nil): SettingsTarget =
+                           onSave: proc(text: string): string = nil,
+                           gather: HealthGather = gatherHealth): SettingsTarget =
   ## Project Health Check modal dialog (`Tools > Project Health Check...`):
   ## shows `"Checking..."` rows immediately and runs external probes off the UI
   ## thread, filling in results when done.
   var inp = input
-  runHealthCheckDialog(owner, pendingHealthReport(inp), icons, addr inp, onCopy, onSave)
+  runHealthCheckDialog(owner, pendingHealthReport(inp), icons, addr inp, gather,
+                       onCopy, onSave)

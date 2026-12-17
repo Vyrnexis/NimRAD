@@ -1,4 +1,4 @@
-import std/[unittest, os, strutils, monotimes, times]
+import std/[unittest, os, strutils, monotimes, times, atomics]
 import nimvcl
 import ide/[healthcheck, idedialogs, ideform, icons, proctree, toolchain]
 
@@ -381,10 +381,47 @@ suite "healthcheck dialog":
       check waitHealthJobs(2_000)      # the dump was killed, the rest skipped
       Application.processMessages(10)
 
+  test "a failing worker shows failed rows and keeps export disabled":
+    proc failing(input: HealthInput,
+                 cancel: ptr Atomic[bool]): HealthReport {.nimcall, gcsafe.} =
+      raise newException(ValueError, "boom")
+    let prevLoop = modalLoopProc
+    var ran = false
+    modalLoopProc = proc(f: Form) =
+      var lv: ListView
+      var exports: seq[Button]
+      proc scan(c: Control) =
+        if c of ListView: lv = ListView(c)
+        elif c of Button:
+          if "Copy" in Button(c).caption or "Save" in Button(c).caption:
+            exports.add Button(c)
+        if c of Container:
+          for ch in Container(c).children: scan(ch)
+      scan(f)
+      let deadline = getMonoTime() + initDuration(milliseconds = 3_000)
+      while getMonoTime() < deadline and lv.items[1].subItems[1] == "Checking...":
+        Application.processMessages(10)
+      check lv.items[1].subItems[1] == "Check failed"
+      for item in 0 ..< lv.items.count:
+        check lv.items[item].subItems[1] != "Checking..."
+      check exports.len == 2
+      for b in exports: check not b.enabled
+      ran = true
+      f.modalResult = mrCancel
+    try:
+      discard showHealthCheckAsync(nil, HealthInput(appVersion: "0.11.1"),
+                                   makeIdeIcons(16, dark = false), gather = failing)
+      check ran
+      check waitHealthJobs(2_000)
+    finally:
+      modalLoopProc = prevLoop
+
   test "failPendingRows replaces Checking... rows with failures":
     var report = pendingHealthReport(HealthInput(appVersion: "0.11.1"))
     failPendingRows(report, "boom")
     check not report.checking
+    check report.incomplete
+    check "did not finish" in exportHealthReport(report)
     check findRow(report, "Nim compiler").value == "Check failed"
     check findRow(report, "Language server").status == hsWarning
 
