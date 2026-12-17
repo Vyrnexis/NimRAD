@@ -124,7 +124,8 @@ when defined(posix):
     ## Track a process group spawned with its own I/O (e.g. forkpty).
     Child(pid: int(pid), fd: -1)
 
-  proc startChild*(exe: string, args: seq[string], workDir: string): Child =
+  proc startChild*(exe: string, args: seq[string], workDir: string,
+                   stdoutOnly = false): Child =
     ## Raises `OSError` when the program cannot be started.
     var cmd = findLaunchExe(exe)
     if cmd.len == 0: raise newException(OSError, "no such program")
@@ -159,7 +160,10 @@ when defined(posix):
     # no input: a program that reads stdin sees the end of the file at once
     discard posix_spawn_file_actions_addopen(acts, 0, "/dev/null", O_RDONLY, 0)
     discard posix_spawn_file_actions_adddup2(acts, fds[1], 1)
-    discard posix_spawn_file_actions_adddup2(acts, fds[1], 2)
+    if stdoutOnly:
+      discard posix_spawn_file_actions_addopen(acts, 2, "/dev/null", O_WRONLY, 0)
+    else:
+      discard posix_spawn_file_actions_adddup2(acts, fds[1], 2)
     if fds[1] > 2:
       discard posix_spawn_file_actions_addclose(acts, fds[1])
     var mask, defaults: Sigset
@@ -629,7 +633,8 @@ elif defined(windows):
       exitFlag = true
       exitStatus = int(status)
 
-  proc startChild*(exe: string, args: seq[string], workDir: string): Child =
+  proc startChild*(exe: string, args: seq[string], workDir: string,
+                   stdoutOnly = false): Child =
     ## Raises `OSError` when the program cannot be started.
     var cmd = findLaunchExe(exe)
     if cmd.len == 0: raise newException(OSError, "no such program")
@@ -653,7 +658,14 @@ elif defined(windows):
         inRd = createFileW(wnul, GENERIC_READ, FILE_SHARE_READ or FILE_SHARE_WRITE,
                            addr sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0)
         if inRd == INVALID_HANDLE_VALUE: raiseOSError(osLastError())
-        pi = spawnSuspended(cmd, args, workDir, inRd, outWr, outWr)
+        if stdoutOnly:
+          var errWr = createFileW(wnul, GENERIC_WRITE, FILE_SHARE_READ or FILE_SHARE_WRITE,
+                                  addr sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0)
+          if errWr == INVALID_HANDLE_VALUE: raiseOSError(osLastError())
+          defer: closeIfValid(errWr)
+          pi = spawnSuspended(cmd, args, workDir, inRd, outWr, errWr)
+        else:
+          pi = spawnSuspended(cmd, args, workDir, inRd, outWr, outWr)
       except OSError:
         closeIfValid(outRd)
         raise
@@ -814,9 +826,11 @@ elif defined(windows):
       discard closeHandle(Handle(c.job))
       c.job = 0
 else:
-  proc startChild*(exe: string, args: seq[string], workDir: string): Child =
+  proc startChild*(exe: string, args: seq[string], workDir: string,
+                   stdoutOnly = false): Child =
     let found = findLaunchExe(exe)
     let cmd = if found.len > 0: found else: exe      # osproc reports the failure
+    if stdoutOnly: raise newException(OSError, "stdout-only capture unavailable")
     result.process = startProcess(cmd, workDir, args, nil, {poUsePath, poStdErrToStdOut})
     result.pid = result.process.processID
     # no input: close our end of the stdin pipe so a program that reads it sees
@@ -911,10 +925,11 @@ when defined(posix) or defined(windows):
 
 proc runChildCapture*(exe: string, args: openArray[string], workDir: string,
                       timeoutMs = 10_000, maxBytes = 1024 * 1024,
-                      cancel: ptr Atomic[bool] = nil):
+                      cancel: ptr Atomic[bool] = nil, stdoutOnly = false):
                       tuple[ok: bool, exitCode: int, timedOut: bool, output: string,
                             cancelled: bool] =
-  ## Runs `exe` with stdout and stderr merged and collects its output (at most
+  ## Runs `exe` with stdout and stderr merged (or discards stderr with
+  ## `stdoutOnly` on POSIX and Windows) and collects its output (at most
   ## `maxBytes`; the rest is read and dropped so the child never blocks on a
   ## full pipe). After `timeoutMs` (a monotonic deadline, checked before every
   ## read, so a child that never stops writing is stopped too) the process
@@ -924,7 +939,7 @@ proc runChildCapture*(exe: string, args: openArray[string], workDir: string,
   ## the program cannot be started. When `cancel` (another thread's flag) turns
   ## true the process tree is killed within one poll (50 ms) and `cancelled`
   ## is set (and `ok` is false).
-  var child = startChild(exe, @args, workDir)
+  var child = startChild(exe, @args, workDir, stdoutOnly)
   var failed = false
   let deadline = getMonoTime() + initDuration(milliseconds = max(timeoutMs, 1))
   try:
