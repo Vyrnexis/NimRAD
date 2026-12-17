@@ -1,0 +1,58 @@
+## Non-mutating comparisons against the active source or form buffer.
+import std/os
+import nimvcl
+import ./[ideform, uniteditor, fileio, gitdiff]
+
+proc currentText(ed: UnitEditor, form: bool): string =
+  # Never switch views or apply pending form edits just to preview a diff.
+  if not form: return ed.code.text
+  if ed.textViewVisible or ed.textPending: return ed.formText.text
+  if ed.designModified: return ed.pendingFormText
+  if ed.hasDesigner: return ed.designNfmText
+  decodeFileText(readFile(ed.watchedFiles[1]))
+
+proc compareVersion*(ide: IdeForm, ed: UnitEditor, form: bool,
+                     oldBytes, caption: string): ActResult =
+  let files = ed.watchedFiles
+  if files.len <= ord(form): return (false, "The editor has no matching file")
+  let file = files[ord(form)]
+  let oldText = decodeFileText(oldBytes)
+  let current = ed.currentText(form)
+  if oldText == current:
+    result = (false, "No changes")
+  else:
+    ide.showDiff(file.extractFilename, caption, lineDiff(oldText, current))
+    result = (true, "Compared " & file.extractFilename & " with " & caption)
+  ide.say result.msg
+
+proc compareSaved*(ide: IdeForm, ed: UnitEditor) =
+  if ed == nil: return
+  let form = not ed.codeShown
+  let files = ed.watchedFiles
+  if files.len <= ord(form):
+    ide.say "The editor has no saved file"
+    return
+  try:
+    discard ide.compareVersion(ed, form, readFile(files[ord(form)]), "Saved")
+  except CatchableError as e:
+    ide.say "Cannot compare with saved file: " & e.msg
+
+proc compareHead*(ide: IdeForm, ed: UnitEditor) =
+  if ed == nil: return
+  let form = not ed.codeShown
+  let files = ed.watchedFiles
+  if files.len <= ord(form):
+    ide.say "The editor has no file to compare"
+    return
+  let file = files[ord(form)]
+  ide.say "Reading Git HEAD for " & file.extractFilename & "..."
+  requestGitHead(file, proc(content, error: string) =
+    # Ignore a reply for a tab that was closed or renamed during the query.
+    if ed notin ide.editors or file notin ed.watchedFiles: return
+    if error.len > 0:
+      ide.say error
+      return
+    try:
+      discard ide.compareVersion(ed, form, content, "Git HEAD")
+    except CatchableError as e:
+      ide.say "Cannot compare with Git HEAD: " & e.msg)

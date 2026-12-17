@@ -7,7 +7,7 @@ import nimvcl/dsl/[props, props_std]
 import ./[bookmarks, project, messages, ideconfig, icons, actions, palette,
           projecttree, messagespanel, todopanel, terminalpanel, clippanel, codeexplorer, uniteditor, quickfix,
           ideform, idedialogs, ideeditors, designcmds, treereorder, projectcommands, buildcontroller,
-          quickfixes, findcmds, codecmds, outlinecmds, lspcmds, navhistory, healthcheck, restorecmds]
+          quickfixes, findcmds, codecmds, outlinecmds, lspcmds, navhistory, healthcheck, restorecmds, comparecmds]
 
 proc setDark*(ide: IdeForm, dark: bool) =
   ide.settings.theme = if dark: "dark" else: "light"
@@ -199,6 +199,8 @@ proc connectActions*(ide: IdeForm) =
   on aSaveProjectAs: discard ide.saveProjectAs()
   on aSaveAll: ide.saveAll()
   on aRevealFile: discard ide.revealActiveFile()
+  on aCompareSaved: ide.compareSaved(ide.activeEditor)
+  on aCompareHead: ide.compareHead(ide.activeEditor)
   on aLocalHistory: ide.showLocalHistory()
   on aClose:
     let ed = ide.activeEditor
@@ -340,6 +342,8 @@ proc buildMenu*(ide: IdeForm) =
   file.addAct a[aSaveProjectAs]
   file.addAct a[aSaveAll]
   file.addSeparator()
+  file.addAct a[aCompareSaved]
+  file.addAct a[aCompareHead]
   file.addAct a[aLocalHistory]
   file.addAct a[aRevealFile]
   file.addAct a[aClose]
@@ -627,6 +631,8 @@ proc buildDocking*(ide: IdeForm) =
   let tabCopyPath = tabPm.addItem("Copy File Path", proc(s: MenuItem) =
     let f = if popupTarget != nil: ide.editorFilePath(popupTarget) else: ""
     if f.len > 0: Application.clipboard = f)
+  tabPm.items.addAct ide.acts[aCompareSaved]
+  tabPm.items.addAct ide.acts[aCompareHead]
   let tabHistory = tabPm.addItem("Local History...", proc(s: MenuItem) =
     if popupTarget != nil: ide.showLocalHistory(popupTarget))
   tabPm.addSeparator()

@@ -224,6 +224,28 @@ proc askRecoverDefault*(owner: Form, rows: seq[RecoverRow],
   withModal(r.form):
     discard
 
+proc showDiffDefault*(file, caption: string, data: sink LineDiff) =
+  # showModal chooses the active window as parent. Do not keep large
+  # comparison snapshots in the main form's owned components after close.
+  let d = newForm(nil, 1100, 700)
+  d.caption = "Compare " & file & " with " & caption
+  d.borderStyle = bsSizeable
+  d.constraints = constraints(minWidth = 520, minHeight = 260)
+  d.position = poScreenCenter
+  let view = newDiffView(d)
+  view.align = alClient
+  let lexer = if file.splitFile.ext in [".nim", ".nims", ".nimble"]: newNimHighlighter()
+              else: nil
+  view.setComparison(data, caption & " - " & file, "Current - " & file, lexer)
+  d.onShow = proc(s: Control) = d.activeControl = view
+  d.keyPreview = true
+  d.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
+    if key == keyEscape:
+      d.modalResult = mrCancel
+      key = Key(0)
+  withModal(d):
+    discard
+
 proc showHistoryDefault*(owner: Form, title: string, rows: seq[HistoryRow],
                          act: proc(i: int, a: HistoryAction): ActResult) =
   ## The Local History window: Open and Restore close it, Save as Copy does not.

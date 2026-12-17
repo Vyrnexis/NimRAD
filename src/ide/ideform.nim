@@ -340,6 +340,8 @@ type
       ## The Recover unsaved changes dialog: the leftover copies, and `act` for
       ## the buttons (row `i` of `rows`). Closing it without choosing keeps the
       ## rest for next time. Without a hook nothing is asked.
+    showDiff*: proc(file, caption: string, data: sink LineDiff)
+      ## Read-only comparison of a version with the current editor.
     showHistory*: proc(title: string, rows: seq[HistoryRow], act: proc(i: int, a: HistoryAction): ActResult)
       ## The Local History window of one unit: its versions, newest first.
     pickSavePath*: proc(title, suggested: string): string
