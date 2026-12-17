@@ -394,8 +394,11 @@ proc prepareProjectRename*(ide: IdeForm, newFile: string): string =
   ## and its history stay the project's; nothing is moved or copied. What
   ## an earlier project of that file left in the history is moved aside
   ## (unless it is this project's own, from before a rename back). "" when
-  ## done, else why not: the rename must not go on.
-  if ide.project == nil or not ide.storeUsable: return ""
+  ## done, else why not (also when the store goes through a link): the
+  ## rename must not go on.
+  if ide.project == nil: return ""
+  # unusable, its copies could not be found under the new name: no rename
+  if not ide.storeUsable: return "the recovery or history store goes through a link"
   let base = ide.storageBase
   let oldDir = ide.projectRecoveryDir
   let newDir = recoveryDir(base, newFile)

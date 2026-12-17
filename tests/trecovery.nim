@@ -835,6 +835,36 @@ suite "sessions and whole copies":
     check rows.len == 1 and rows[0].unit == "unit1"
     doAssert ide.closeProject()
 
+  test "Save Project As stops when the store goes through a link":
+    # the rename went on without a redirect: the copies kept under the old
+    # name were not offered any more
+    doAssert ide.newApplication(root / "PRenLink", "PRenLink")
+    let path = ide.project.filePath
+    let ed = ide.openUnit("unit1")
+    ed.code.insertAt((0, 0), "# kept\n")
+    ide.recoveryFlush()
+    ide.crash()
+    let hist = historyRoot(root, path)
+    let elsewhere = root / "elsewhere-history"
+    createDir elsewhere
+    createDir hist.parentDir
+    createSymlink(elsewhere, hist)
+    doAssert ide.openProject(path)
+    var errors: seq[string]
+    ide.showError = proc(text: string) = errors.add text
+    var ok: bool
+    try: ok = ide.renameProject("PRenLink2")
+    finally: ide.showError = proc(text: string) = raise newException(ValueError, text)
+    check not ok and errors.len == 1 and "link" in errors[0]
+    check ide.project.filePath == path and fileExists(path)
+    check not fileExists(ide.project.dir / "PRenLink2.nimproj")
+    doAssert ide.closeProject()
+    removeFile hist
+    var act: proc(i: int, a: RecoverAction): ActResult
+    check ide.offered(path, act).len == 1
+    check act(0, raDiscard).ok
+    doAssert ide.closeProject()
+
   test "Save Project As stops when the old name cannot be recorded":
     # the rename went on, and the copies under the old name were not found
     doAssert ide.newApplication(root / "PRenFail", "PRenFail")
