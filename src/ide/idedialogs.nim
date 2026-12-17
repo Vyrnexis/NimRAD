@@ -514,7 +514,7 @@ proc spin(parent: Container, value, lo, hi: int, left, top: float32, width = 96'
   result.maxValue = hi
 
 proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil): OptionsDialog =
-  ## Builds the Options dialog (640 x 480, four pages) with the values of `o`.
+  ## Builds the Options dialog (640 x 480, six pages) with the values of `o`.
   let d = OptionsDialog()
   let f = newForm(nil, 640, 480)
   d.form = f
