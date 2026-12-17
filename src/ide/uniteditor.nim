@@ -71,6 +71,9 @@ type
     generatedStubs: Table[string, string]  ## exact stubs inserted since the last save
     fFormText: CodeEdit            ## the text of the form file, made on first use (see `viewFormAsText`)
     fTextBase: string              ## the form text `fFormText` was filled with; edits are measured against it
+    fBaseGen: int                  ## changes with `fTextBase`
+    fPendingKey: (int, int)        ## the text version and `fBaseGen` `fPendingVal` is for
+    fPendingVal: bool              ## `textPending` then
     fTextProblem: string           ## why the last `applyText` could not build the form
     fSplit: bool                   ## form and code are shown side by side (see `showSplitView`)
     fSplitter: Splitter            ## the divider between them, made on first use
@@ -220,7 +223,14 @@ proc formTextNow(e: UnitEditor): string =
 
 proc textPending*(e: UnitEditor): bool =
   ## The text view holds edits that are not applied to the form yet.
-  e.fFormText != nil and e.fFormText.modified and e.formTextNow != e.fTextBase
+  ## Cheap when asked again (every idle look asks `modified`): the text is
+  ## compared only when it or its base changed since.
+  if e.fFormText == nil or not e.fFormText.modified: return false
+  let key = (e.fFormText.model.version, e.fBaseGen + 1)   # never the (0, 0) of a new editor
+  if key != e.fPendingKey:
+    e.fPendingKey = key
+    e.fPendingVal = e.formTextNow != e.fTextBase
+  e.fPendingVal
 
 proc modified*(e: UnitEditor): bool =
   not e.isExternal and (e.fDesignDirty or e.fPendingNfm.len > 0 or e.fCode.modified or
@@ -1841,6 +1851,7 @@ proc loadFormText(e: UnitEditor, text: string) =
   ## Makes the text view hold `text` as its unedited base (no undo history).
   let ed = e.ensureFormText()
   e.fTextBase = text
+  inc e.fBaseGen
   ed.text = text
   ed.modified = false
   e.checkModified()
@@ -1914,6 +1925,7 @@ proc applyText(e: UnitEditor, reveal = true): bool =
   e.fPendingNfm = ""
   e.fExtra = nil
   e.fTextBase = text
+  inc e.fBaseGen
   e.fFormText.modified = false
   e.refreshInspector()
   if keepDirty: e.touchDesign() else: e.checkModified()
@@ -1969,6 +1981,7 @@ proc applyTextForSave(e: UnitEditor) =
   e.fDesignDirty = false
   e.fPendingNfm = ""
   e.fTextBase = text
+  inc e.fBaseGen
   e.fFormText.modified = false
   e.say "Saved " & path.extractFilename & " as text, it cannot be loaded: " & e.fTextProblem
   e.refreshInspector()
