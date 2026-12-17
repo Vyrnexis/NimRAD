@@ -248,10 +248,11 @@ proc showDiffDefault*(file, caption: string, data: sink LineDiff) =
 
 proc showHistoryDefault*(owner: Form, title: string, rows: seq[HistoryRow],
                          act: proc(i: int, a: HistoryAction): ActResult) =
-  ## The Local History window: Open and Restore close it, Save as Copy does not.
+  ## Open and Restore close the list. Compare and Save as Copy keep it open.
   let r = newRowDialog(owner, title, "Saved versions, newest first:",
     [("Saved", 180), ("File", 300), ("Size", 120)],
-    ["&Open", "&Restore", "Save as &Copy..."])
+    ["&Open", "Co&mpare", "&Restore", "Save as &Copy..."])
+  r.form.constraints = constraints(minWidth = 570, minHeight = 260)
   for row in rows:
     let it = r.lv.items.add(row.time)
     it.subItems.add row.file
@@ -264,8 +265,9 @@ proc showHistoryDefault*(owner: Form, title: string, rows: seq[HistoryRow],
     if res.msg.len > 0: r.status.caption = res.msg
     if res.ok and a in {haOpen, haRestore}: r.form.modalResult = mrOk
   r.buttons[0].onClick = proc(s: Control) = run(haOpen)
-  r.buttons[1].onClick = proc(s: Control) = run(haRestore)
-  r.buttons[2].onClick = proc(s: Control) = run(haSaveCopy)
+  r.buttons[1].onClick = proc(s: Control) = run(haCompare)
+  r.buttons[2].onClick = proc(s: Control) = run(haRestore)
+  r.buttons[3].onClick = proc(s: Control) = run(haSaveCopy)
   r.lv.onDblClick = proc(s: Control) = run(haOpen)
   withModal(r.form):
     discard

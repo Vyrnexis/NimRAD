@@ -43,7 +43,7 @@ const defs: array[ActId, ActDef] = [
   (aSaveAll, "Save &All", "Save every unit and the project", "Shift+Ctrl+S", icSaveAll),
   (aCompareSaved, "Compare with Saved", "Compare the current editor with the file on disk", "", -1),
   (aCompareHead, "Compare with Git HEAD", "Compare the current editor with the last Git commit", "", -1),
-  (aLocalHistory, "Local &History...", "Saved versions of the current unit: open, restore or save a copy", "", -1),
+  (aLocalHistory, "Local &History...", "Open, compare, restore or copy saved versions of the current unit", "", -1),
   (aRevealFile, "Re&veal in File Manager", "Show the current file in the system file manager", "", -1),
   (aClose, "&Close", "Close the current unit", "Ctrl+W", icClose),
   (aExit, "E&xit", "Quit the IDE", "Alt+F4", icExit),

@@ -201,6 +201,37 @@ suite "local history in the IDE":
     let vs = listVersions(ide.projectHistoryRoot, "unit1", ".nif")
     check vs.len == 1 and "Form1Y" in readFile(vs[0].path)
 
+  test "Compare reads versions without applying code or pending form edits":
+    let ed = ide.openUnit("unit1")
+    let oldDiff = ide.showDiff
+    defer: ide.showDiff = oldDiff
+    var file, left, right: string
+    ide.showDiff = proc(name, caption: string, data: sink LineDiff) =
+      check caption.startsWith("History ")
+      file = name
+      left = data.left.join("\n")
+      right = data.right.join("\n")
+    ed.showCode()
+    check ide.showLocalHistory(ed)
+    check act(1, haCompare).msg == "No changes"
+    let before = ed.code.text
+    ed.code.insertAt((0, 0), "# new\n")
+    check act(2, haCompare).ok
+    check file == "unit1.nim" and left.startsWith("# v1\n")
+    check right == "# new\n" & before and ed.code.text == right
+    discard ed.code.undo()
+    check not ed.modified and ed.code.text == before
+    check ed.viewFormAsText()
+    let path = ide.project.dir / "unit1.nif"
+    let saved = readFile(path)
+    ed.formText.insertAt((0, 0), "pending\n")
+    check act(0, haCompare).ok
+    check file == "unit1.nif" and left == decodeFileText(saved)
+    check right == ed.formText.text and right.startsWith("pending\n")
+    check ed.textPending and ed.textViewVisible and readFile(path) == saved
+    discard ed.formText.undo()
+    check not ed.modified
+
   test "the Local History window: Open, Restore, Save as copy":
     let ed = ide.openUnit("unit1")
     ed.showCode()
@@ -277,7 +308,7 @@ suite "local history in the IDE":
     let before = ed.code.text
     let vs = listVersions(ide.projectHistoryRoot, "unit1")
     removeFile vs[2].path
-    for a in [haRestore, haOpen, haSaveCopy]:
+    for a in [haRestore, haOpen, haSaveCopy, haCompare]:
       let r = act(2, a)
       check not r.ok and "no longer" in r.msg
     check ed.code.text == before and not ed.modified

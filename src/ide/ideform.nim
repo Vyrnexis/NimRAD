@@ -123,6 +123,7 @@ type
   HistoryAction* = enum
     ## What the Local History window does with one version.
     haOpen         ## a read-only tab of the version
+    haCompare      ## compare the version with the current buffer
     haRestore      ## the version replaces the editor's text (one undo step, unsaved)
     haSaveCopy     ## write the version beside the original
 

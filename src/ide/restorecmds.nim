@@ -5,7 +5,7 @@
 
 import std/[os, strutils, algorithm]
 import nimvcl
-import ./[ideform, ideeditors, uniteditor, recovery, localhistory, recoverycmds, fileio, project]
+import ./[ideform, ideeditors, uniteditor, recovery, localhistory, recoverycmds, fileio, project, comparecmds]
 
 
 proc askPath(ide: IdeForm, title, suggested: string): string =
@@ -263,6 +263,15 @@ proc historyAct*(ide: IdeForm, ed: UnitEditor, v: HistoryVersion, a: HistoryActi
     let tab = ide.openExternalFile(v.path, name & " @ " & formatLocalTime(v.time) & " [RO]")
     if tab == nil: return (false, "Cannot open the version")
     (true, "Opened " & name & " of " & formatLocalTime(v.time))
+  of haCompare:
+    var text: string
+    let err = readVersion(v, text)
+    if err.len > 0: return (false, err)
+    if ed notin ide.editors: return (false, "The editor is closed")
+    try:
+      ide.compareVersion(ed, v.ext != ".nim", text, "History " & formatLocalTime(v.time))
+    except CatchableError as e:
+      (false, "Cannot compare this version: " & e.msg)
   of haRestore:
     var text: string
     let err = readVersion(v, text)          # before the editor is touched
