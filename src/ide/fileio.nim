@@ -238,6 +238,24 @@ proc writePrivateFile*(path, content: string) =
   ## See `writeAtomic`: the IDE's own storage (0600, links refused).
   writeAtomic(path, content, true)
 
+proc fileHolds*(path, content: string): bool =
+  ## The file at `path` is exactly `content` (read in chunks of 1 MB, so a
+  ## large file is not read into memory at once). False when unreadable.
+  try:
+    if getFileSize(path) != content.len: return false
+    var f: File
+    if not open(f, path, fmRead): return false
+    defer: close(f)
+    var buf = newString(1024 * 1024)
+    var off = 0
+    while off < content.len:
+      let n = f.readBuffer(addr buf[0], min(buf.len, content.len - off))
+      if n <= 0: return false
+      if not equalMem(addr buf[0], unsafeAddr content[off], n): return false
+      off += n
+    f.readBuffer(addr buf[0], 1) == 0       # nothing after it
+  except CatchableError: false
+
 proc privateDir*(dir: string) =
   ## Makes sure `dir` is a folder of the IDE's own storage: created readable
   ## by its owner only (0700; its parent must exist), tightened when it is

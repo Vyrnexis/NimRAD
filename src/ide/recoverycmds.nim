@@ -306,20 +306,16 @@ proc recoveryAdopt*(ide: IdeForm, ed: UnitEditor, m: RecoveryManifest) =
   ide.recovery.docs[ed] = d
 
 proc savedIntact*(ed: UnitEditor): string =
-  ## After a save: "" when every file it wrote is on disk with the bytes
-  ## written (compared in full; a file larger than `DigestBytes` by its
-  ## size), else what is wrong. A file that is not stays unsaved, with the
-  ## content written (`keepUnsaved`), so its recovery copy keeps it and no
-  ## history version is kept.
+  ## After a save: "" when every file it wrote is on disk with exactly the
+  ## bytes written (compared in full, whatever the size), else what is
+  ## wrong. A file that is not stays unsaved, with the content written
+  ## (`keepUnsaved`), so its recovery copy keeps it and no history version
+  ## is kept.
   for (f, content) in ed.savedFiles:
-    var size = -1'i64
-    try: size = getFileSize(f)
-    except OSError: discard
-    var same = size == content.len
-    if same and content.len <= DigestBytes:
-      try: same = readFile(f) == content
-      except CatchableError: same = false
-    if not same:
+    if not fileHolds(f, content):
+      var size = -1'i64
+      try: size = getFileSize(f)
+      except OSError: discard
       ed.keepUnsaved(f, content)
       if result.len > 0: result.add "; "
       result.add f.extractFilename & " on disk is not what was saved" &

@@ -217,6 +217,25 @@ suite "recovery copies":
     check "FormSame" in readFile(nif) and not ed.modified
     doAssert ide.closeProject()
 
+  test "a large file of the right size but other bytes is not taken as saved":
+    # files over 1 MB were checked by their size only
+    doAssert ide.newApplication(root / "BigSame", "BigSame")
+    let ed = ide.openUnit("unit1")
+    let nimP = ide.project.dir / "unit1.nim"
+    let content = "# x\n".repeat(400_000)          # 1.6 MB
+    var bad = content
+    bad[1_500_000] = 'y'
+    writeFile(nimP, bad)
+    ed.savedFiles = @[(nimP, content)]
+    check "not what was saved" in savedIntact(ed)
+    check ed.code.modified
+    writeFile(nimP, content)
+    ed.savedFiles = @[(nimP, content)]
+    check savedIntact(ed) == ""
+    ed.savedFiles.setLen 0
+    discard ed.code.undo()
+    doAssert ide.closeProject()
+
   test "the disk state is of the bytes the editor read, not of a second read":
     # the file was read for the editor and read again for its SHA-1: a change
     # in between gave the editor one text and the base another
