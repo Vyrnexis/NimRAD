@@ -848,8 +848,10 @@ file, readable by you only):
   **Open** shows a version in a read-only tab, **Restore** puts it into the
   editor as one undo step (unsaved), **Save as Copy...** writes it beside the
   original as `<unit>.<date-time>.nim`. Renaming a unit (File > Save As) or the
-  project (Save Project As) takes its history and recovery copies along; a new
-  unit with an old name starts with an empty history.
+  project (Save Project As) takes its history along (Save Project As copies it,
+  and finishes the next time the project opens if it was interrupted), and
+  recovery copies kept under the old name are still offered; a new unit with
+  an old name starts with an empty history.
 * **Limits.** At most 50 versions per file, none older than 30 days and at most
   50 MB per project; the oldest go first. The cleanup runs in the background
   when a project opens.
