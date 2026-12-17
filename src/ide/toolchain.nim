@@ -207,6 +207,24 @@ proc nimLibPath*(): string {.gcsafe.} =
   var p: string
   discover(p, result)
 
+proc findNimLangServer*(configuredPath = "", fallback = true): string {.gcsafe.} =
+  ## The `nimlangserver` to run: `configuredPath` when it exists (a path or a
+  ## name in PATH), else (when `fallback`) `nimlangserver` in PATH, else the one
+  ## in nimble's `bin` directory. "" when there is none.
+  if configuredPath.len > 0:
+    if fileExists(configuredPath): return absolutePath(configuredPath)
+    result = findExe(configuredPath)
+    if result.len > 0 or not fallback: return
+  result = findExe("nimlangserver")
+  if result.len > 0: return
+  var dirs: seq[string]
+  let nimbleDir = getEnv("NIMBLE_DIR")
+  if nimbleDir.len > 0: dirs.add nimbleDir / "bin"
+  dirs.add getHomeDir() / ".nimble" / "bin"
+  for d in dirs:
+    let p = d / addFileExt("nimlangserver", ExeExt)
+    if fileExists(p): return p
+
 proc resetToolchainCache*() {.gcsafe.} =
   ## Clears the cached `nim dump` result (for unit tests).
   {.cast(gcsafe).}:

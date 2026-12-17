@@ -25,7 +25,8 @@
 
 import std/[os, json, tables, monotimes, times, atomics, strutils]
 import nimvcl
-import ./[proctree, lspproto]
+import ./[proctree, lspproto, toolchain]
+export findNimLangServer
 
 type
   LspState* = enum lsOff, lsStarting, lsReady, lsFailed
@@ -54,24 +55,6 @@ const
   MaxCrashes* = 3          ## unexpected ends within `CrashWindowSec` before giving up
   CrashWindowSec = 60
   StopGraceMs = 150         ## how long `stopLsp` lets the server end by itself
-
-proc findNimLangServer*(configuredPath = "", fallback = true): string =
-  ## The `nimlangserver` to run: `configuredPath` when it exists (a path or a
-  ## name in PATH), else (when `fallback`) `nimlangserver` in PATH, else the one
-  ## in nimble's `bin` directory. "" when there is none.
-  if configuredPath.len > 0:
-    if fileExists(configuredPath): return absolutePath(configuredPath)
-    result = findExe(configuredPath)
-    if result.len > 0 or not fallback: return
-  result = findExe("nimlangserver")
-  if result.len > 0: return
-  var dirs: seq[string]
-  let nimbleDir = getEnv("NIMBLE_DIR")
-  if nimbleDir.len > 0: dirs.add nimbleDir / "bin"
-  dirs.add getHomeDir() / ".nimble" / "bin"
-  for d in dirs:
-    let p = d / addFileExt("nimlangserver", ExeExt)
-    if fileExists(p): return p
 
 # ----------------------------------------------------------------- threads
 
