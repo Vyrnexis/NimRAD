@@ -1,6 +1,6 @@
 ## Unit tests for `PipedChild` and `startChildPiped` (LSP stdio JSON-RPC transport).
 import std/[unittest, os, tempfiles]
-when defined(posix): import std/[strutils, times]
+when defined(posix): import std/[strutils, times, posix]
 import ide/proctree
 
 when defined(posix):
@@ -163,6 +163,29 @@ suite "Child guards and runChildCapture":
       check r.timedOut
       check not r.ok
       check epochTime() - t0 < 5.0
+
+    test "a timeout also kills a descendant that ignores SIGTERM":
+      # the leader closes stdio and dies of the SIGTERM; the grandchild traps it
+      let tmp = createTempDir("nimrad-proctree-kill-", "")
+      defer: removeDir tmp
+      let pidFile = tmp / "grandchild.pid"
+      let r = runChildCapture("/bin/sh",
+        ["-c", "exec >/dev/null 2>&1; " &
+               "/bin/sh -c 'trap \"\" TERM; echo $$ > \"$1\"; exec sleep 30' sh \"$1\" & " &
+               "sleep 30", "sh", pidFile], "", timeoutMs = 500)
+      check r.timedOut
+      check r.exitCode == 128 + 15
+      let grandchild = parseInt(readFile(pidFile).strip)
+      proc alive(pid: int): bool =
+        if posix.kill(Pid(pid), 0) != 0: return false
+        when defined(linux):       # a zombie waiting for init is already dead
+          try: result = " Z " notin readFile("/proc/" & $pid & "/stat")
+          except IOError: result = false
+        else:
+          result = true
+      let until = epochTime() + 3.0
+      while alive(grandchild) and epochTime() < until: sleep 10
+      check not alive(grandchild)
 
     test "more than 64 pending kills are all escalated":
       # ignore SIGTERM so every child needs the SIGKILL escalation

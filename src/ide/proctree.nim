@@ -233,6 +233,7 @@ when defined(posix):
   type PendingKill = object
     pid: int
     at: MonoTime
+    reaped: bool ## the leader is reaped; only other group members are left
 
   var
     escalatorLock: Lock
@@ -406,10 +407,18 @@ when defined(posix):
         if pendingKills[i].pid == pid: pendingKills.del(i)
         else: inc i
 
+  proc groupAlive(pid: int): bool =
+    ## Whether the process group `pid` has members. While it has one, neither
+    ## the group id nor the leader's pid can be given to another process.
+    kill(Pid(-pid), 0) == 0
+
   proc reapChild(pid: int): int =
     ## Waits for `pid` to end, then reaps it with `escalatorLock` held, so the
     ## escalator's "still unreaped?" check and its SIGKILL can never straddle
-    ## the reap (after which the pid may belong to another process).
+    ## the reap (after which the pid may belong to another process). When a
+    ## `killTree` escalation is pending and the group outlives its leader (a
+    ## descendant that ignored the SIGTERM), the escalation stays, aimed at the
+    ## group alone.
     if pid <= 0: return -1
     while true:
       var info: SigInfo
@@ -424,7 +433,18 @@ when defined(posix):
           r = waitpid(Pid(pid), status, WNOHANG)
           if r < 0 and errno == EINTR: continue
           break
-        if r != 0: removePendingKillLocked(pid)
+        {.cast(gcsafe).}:
+          if r > 0:
+            for k in pendingKills.mitems:
+              if k.pid == pid:
+                if groupAlive(pid) and escalatorStarted and not escalatorStopping:
+                  k.reaped = true
+                else:
+                  discard kill(Pid(-pid), SIGKILL)   # ESRCH when the group is empty
+                  removePendingKillLocked(pid)
+                break
+          elif r < 0:
+            removePendingKillLocked(pid)
       if r < 0: return -1
       if r == 0: continue          # not reapable yet after all: wait again
       return (if WIFSIGNALED(status): 128 + int(WTERMSIG(status))
@@ -440,27 +460,30 @@ when defined(posix):
     c.closePipes()
     reapChild(c.pid)
 
-  proc escalateOne(pid: int) =
-    ## After the grace period: SIGKILL for what ignored the SIGTERM. Only signal
-    ## while `pid` is still our unreaped child (`waitid` returns 0), so a reaped
-    ## child's PID/PGID can never be killed after OS reuse. Call with
-    ## `escalatorLock` held (`reapChild` reaps only under it).
+  proc escalateOne(k: PendingKill) =
+    ## After the grace period: SIGKILL for what ignored the SIGTERM. Signals the
+    ## leader only while it is still our unreaped child (`waitid` returns 0), so
+    ## a reaped child's pid can never be killed after OS reuse; once reaped, only
+    ## its surviving group is signalled. Call with `escalatorLock` held
+    ## (`reapChild` reaps only under it).
+    if k.reaped:
+      discard kill(Pid(-k.pid), SIGKILL)
+      return
     var info: SigInfo
     var rc: cint
     while true:
-      rc = waitid(cPPID, Id(pid), info, cWEXITED or WNOHANG or cWNOWAIT)
+      rc = waitid(cPPID, Id(k.pid), info, cWEXITED or WNOHANG or cWNOWAIT)
       if rc < 0 and errno == EINTR: continue
       break
     if rc == 0:
-      discard kill(Pid(-pid), SIGKILL)
-      discard kill(Pid(pid), SIGKILL)
+      discard kill(Pid(-k.pid), SIGKILL)
+      discard kill(Pid(k.pid), SIGKILL)
 
   proc escalateAllLocked() =
     ## SIGKILL for every pending kill now. Call with `escalatorLock` held.
     {.cast(gcsafe).}:
       while pendingKills.len > 0:
-        let pid = pendingKills.pop().pid
-        escalateOne(pid)
+        escalateOne(pendingKills.pop())
 
   proc escalatorLoop() {.thread.} =
     while true:
@@ -477,10 +500,12 @@ when defined(posix):
           var nextWait = KillGraceMs
           var escalated = false
           while i < pendingKills.len:
-            if now >= pendingKills[i].at:
-              let pid = pendingKills[i].pid
+            if pendingKills[i].reaped and not groupAlive(pendingKills[i].pid):
+              pendingKills.del(i)        # nothing left: never signal that id again
+            elif now >= pendingKills[i].at:
+              let k = pendingKills[i]
               pendingKills.del(i)
-              escalateOne(pid)
+              escalateOne(k)
               escalated = true
             else:
               let rem = int(inMilliseconds(pendingKills[i].at - now))
@@ -500,7 +525,8 @@ when defined(posix):
     withLock escalatorLock:
       {.cast(gcsafe).}:
         for k in pendingKills:
-          if k.pid == pid: return
+          if k.pid == pid and not k.reaped: return
+        removePendingKillLocked(pid)
         pendingKills.add PendingKill(
           pid: pid, at: getMonoTime() + initDuration(milliseconds = KillGraceMs))
       if not escalatorStarted and not escalatorStopping:
