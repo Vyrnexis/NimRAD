@@ -94,18 +94,33 @@ type ProcInfo = object
   first, last: int                ## line range; `last` excludes trailing blanks
   bodyLine: int                   ## first line after the header (== last+1 when none)
 
-proc parseProcs(s: Src): seq[ProcInfo] =
+proc bodyEnd(s: Src, cls: openArray[LineClass], first: int): int =
+  ## Skip blank lines and standalone comments between indented statements.
+  result = first
+  for k in first + 1 ..< cls.len:
+    if cls[k] == lcBlank: continue
+    if cls[k] == lcInside or s.lines[k][0] in {' ', '\t'}:
+      result = k
+    elif cls[k] != lcComment:
+      break
+
+proc parseProcs(s: Src, loadFormEnd: var int): seq[ProcInfo] =
   ## Top-level `proc`/`func`/`method` definitions (column 0). A definition goes on
   ## while the lines are indented, blank, comments, or inside a multi-line
   ## string; comments and strings come from the lexer (see `classifyLines`).
   let n = s.codeLines
   let cls = classifyLines(s.lines[0 ..< n])
+  loadFormEnd = -1
   var i = 0
   while i < n:
     let l = s.lines[i]
     var kw = 0
     if cls[i] != lcCode:
       inc i
+      continue
+    if l.startsWith("loadForm") and identAt(l, 0) == "loadForm":
+      loadFormEnd = s.bodyEnd(cls, i)
+      i = loadFormEnd + 1
       continue
     for k in ["proc ", "func ", "method "]:
       if l.startsWith(k): kw = k.len
@@ -149,22 +164,11 @@ proc parseProcs(s: Src): seq[ProcInfo] =
           var e = 0
           while e < ty.len and (isIdentByte(ty[e]) or ty[e] == '.'): inc e
           info.firstType = ty[0 ..< e]
-    # extent: following lines that are blank, indented, a comment, or inside a literal
-    var last = i
-    var k = i + 1
-    while k < n:
-      let m = s.lines[k]
-      if cls[k] == lcBlank: inc k
-      elif cls[k] == lcInside or m[0] in {' ', '\t'}:
-        last = k
-        inc k
-      elif cls[k] == lcComment: inc k        # a comment at column 0 does not end the body
-      else: break
-    info.last = last
+    info.last = s.bodyEnd(cls, i)
     # a one-line proc `proc f() = body` has its body on the header line
     info.bodyLine = j + 1
     result.add info
-    i = max(last, i) + 1
+    i = info.last + 1
 
 proc findProc(procs: seq[ProcInfo], name: string): int =
   for i, p in procs:
@@ -174,6 +178,7 @@ proc findProc(procs: seq[ProcInfo], name: string): int =
 var
   procsText: string                ## the text `procsCache` was parsed from
   procsCache: seq[ProcInfo]
+  loadFormEndCache: int            ## last loadForm including its optional field block
   procsValid = false
 
 proc parseProcsCached(src: string, s: Src): seq[ProcInfo] =
@@ -181,7 +186,7 @@ proc parseProcsCached(src: string, s: Src): seq[ProcInfo] =
   ## change asks `hasProc` and `ensureHandler` about the same text, and lexing is the
   ## cost. (The IDE runs this on the UI thread only.)
   if not (procsValid and procsText == src):
-    procsCache = parseProcs(s)
+    procsCache = parseProcs(s, loadFormEndCache)
     procsText = src
     procsValid = true
   procsCache
@@ -214,7 +219,7 @@ proc ensureHandler*(src, formType, handlerName, eventParams: string,
   ## `proc handlerName(self: formType, eventParams) =` + `  discard`.
   ## An existing proc of that name (any signature) is left alone. The stub goes
   ## after the last proc whose first parameter is `formType`, else after the
-  ## `loadForm` line, else after the imports, else at the end. The caret is on
+  ## `loadForm` declaration, else after the imports, else at the end. The caret is on
   ## the first body line (column of the indentation).
   var s = split(src)
   let procs = parseProcsCached(src, s)
@@ -225,9 +230,7 @@ proc ensureHandler*(src, formType, handlerName, eventParams: string,
   var at = -1                       # insert after this line
   for p in procs:
     if sameIdent(p.firstType, formType): at = p.last
-  if at < 0:
-    for i in 0 ..< s.codeLines:
-      if s.lines[i].startsWith("loadForm"): at = i
+  if at < 0: at = loadFormEndCache
   if at < 0:
     for i in 0 ..< s.codeLines:
       let l = s.lines[i]

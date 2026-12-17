@@ -52,6 +52,23 @@ suite "ensureHandler":
     check lines[6] == ""            # separated from helper
     check lines[7].startsWith("proc helper")
 
+  test "the first handler follows all loadForm fields, even across comments and blanks":
+    let fields = """loadForm Form1, "unit1.nif": # per-instance fields
+  var
+    counter: int
+
+# shared with the caller
+    items*: seq[string]
+"""
+    let tail = "## A separate declaration\nconst example = \"\"\"\nloadForm Fake, \"other.nif\"\n\"\"\"\n"
+    for eol in ["\n", "\r\n"]:
+      let src = (fields & "\n" & tail).replace("\n", eol)
+      let r = ensureHandler(src, "Form1", "aClick", "sender: Control")
+      check r.text == (fields & "\nproc aClick(self: Form1, sender: Control) =\n  discard\n\n" &
+                       tail).replace("\n", eol)
+      check r.text.splitLines[r.line] == "  discard"
+      check renameLoadFormPath(src, "unit1.nif", "second.nif") == src.replace("unit1.nif", "second.nif")
+
   test "empty file and missing trailing newline":
     let r = ensureHandler("", "Form1", "aClick", "sender: Control")
     check r.text == "proc aClick(self: Form1, sender: Control) =\n  discard\n"
