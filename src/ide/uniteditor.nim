@@ -607,14 +607,6 @@ const DigestBytes* = 1024 * 1024
 proc boundedDigest(data: string): string =
   if data.len <= DigestBytes: sha1Hex(data) else: ""
 
-proc fileDigest(path: string): string =
-  ## The SHA-1 of the file at `path` as it is now ("" when larger than
-  ## `DigestBytes` (checked before reading) or unreadable).
-  try:
-    if getFileSize(path) > DigestBytes: return ""
-    boundedDigest(readFile(path))
-  except CatchableError: ""
-
 proc readNfm(e: UnitEditor): string =
   let path = e.project.nfmPathOf(e.fUnit)
   e.fNfmStamp = fileStamp(path)           # before reading: a change meanwhile is noticed
@@ -1614,8 +1606,9 @@ proc loadCode(e: UnitEditor) =
   e.fNimStamp = fileStamp(path)
   e.fNimDigest = ""
   if fileExists(path):
-    e.fCode.loadFromFile(path)
-    e.fNimDigest = fileDigest(path)
+    let data = readFile(path)             # once: the digest is of the bytes the editor holds
+    e.fCode.text = data
+    e.fNimDigest = boundedDigest(data)
   e.fCode.highlighter = newNimHighlighter()
   e.fCode.fileName = path
 
@@ -1721,11 +1714,13 @@ proc reloadCode(e: UnitEditor, path: string): bool =
   for s in 0 ..< BookmarkSlots:
     savedMarks[s] = if e.bookmarks != nil: e.bookmarks.lineOf(s) else: -1
   let stamp = fileStamp(path)             # before reading: a change meanwhile is noticed
-  try: e.fCode.loadFromFile(path)
+  var data: string
+  try: data = readFile(path)              # once: the digest is of the bytes the editor holds
   except IOError, OSError: return false
+  e.fCode.text = data
   e.generatedStubs.clear()
   e.fNimStamp = stamp
-  e.fNimDigest = fileDigest(path)
+  e.fNimDigest = boundedDigest(data)
   let maxLine = max(0, e.fCode.lineCount - 1)
   if e.bookmarks != nil and e.fCode.lineCount > 0:
     for s in 0 ..< BookmarkSlots:

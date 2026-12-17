@@ -217,6 +217,28 @@ suite "recovery copies":
     check "FormSame" in readFile(nif) and not ed.modified
     doAssert ide.closeProject()
 
+  test "the disk state is of the bytes the editor read, not of a second read":
+    # the file was read for the editor and read again for its SHA-1: a change
+    # in between gave the editor one text and the base another
+    doAssert ide.newApplication(root / "OneRead", "OneRead")
+    let ed = ide.openUnit("unit1")
+    let nimP = ide.project.dir / "unit1.nim"
+    let first = "# on disk\n" & readFile(nimP)
+    writeFile(nimP, first)
+    let prev = ed.code.onChange
+    var once = false
+    ed.code.onChange = proc(s: Control) =
+      if not once:
+        once = true
+        writeFile(nimP, first & "# changed meanwhile\n")
+      if prev != nil: prev(s)
+    try: check ed.reloadFromDisk(nim = true, nfm = false)
+    finally: ed.code.onChange = prev
+    check once
+    check ed.code.text.startsWith("# on disk\n") and "meanwhile" notin ed.code.text
+    check ed.diskDigests.nim == sha1Hex(first)
+    doAssert ide.closeProject()
+
   test "deleted when the tab is discarded, and when the edit is undone":
     doAssert ide.newApplication(root / "Discard", "Discard")
     var ed = ide.openUnit("unit1")
