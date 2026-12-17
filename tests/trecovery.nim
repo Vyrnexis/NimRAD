@@ -3,6 +3,7 @@
 ## close and a normal quit; offered again after a crash.
 import std/[os, strutils, tempfiles, unittest, times, sequtils, json]
 when defined(posix): import std/posix
+when defined(windows): import std/winlean
 import nimvcl
 import ide/[mainform, project, uniteditor, session, recovery, fileio, ideconfig, localhistory, sha1hex]
 
@@ -10,6 +11,13 @@ let root = createTempDir("nimrad-recovery-", "")
 Application.init()
 
 var clock = 1000.0
+
+proc removeLink(p: string) =
+  ## Removes a link made with `createSymlink` (on Windows a directory link,
+  ## which `removeFile` and `removeDir` cannot remove).
+  when defined(windows):
+    if removeDirectoryW(newWideCString(p)) == 0: raiseOSError(osLastError(), p)
+  else: removeFile p
 
 proc newIde(base = root): IdeForm =
   result = newIdeForm(settingsFile = base / "settings.json", diskCheckDelay = 3600)
@@ -885,8 +893,7 @@ suite "sessions and whole copies":
     check ide.project.filePath == path and fileExists(path)
     check not fileExists(ide.project.dir / "PRenLink2.nimproj")
     doAssert ide.closeProject()
-    when defined(windows): removeDir hist     # a directory link (its target is empty)
-    else: removeFile hist
+    removeLink hist
     var act: proc(i: int, a: RecoverAction): ActResult
     check ide.offered(path, act).len == 1
     check act(0, raDiscard).ok
@@ -1391,6 +1398,8 @@ suite "scheduling":
     check w.clearProjectHistory().deleted == 0
     check fileExists(old)
     doAssert w.closeProject()
+    removeLink base / "recovery"
+    removeLink base / "history"
 
 suite "normal quit and options":
   test "a normal quit leaves no copies":
