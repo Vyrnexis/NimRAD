@@ -88,6 +88,14 @@ Turn each reproduction into a failing regression test first, including the two s
 
 **Release rule (agreed 2026-12-17).** The feature items below, except the AI assistant and debugger integration, ship together as **nimvcl 0.9.0** followed by **NimRAD 0.12.0**. Until then, features do not bump either version: they collect on `main`, and NimRAD CI builds against nimvcl `main` (`NIMVCL_REF` in `.github/workflows/ci.yml`). At release, set that back to the nimvcl tag that `nimrad.nimble` requires. Real bug fixes may still get patch releases at any time: nimvcl 0.8.x, plus NimRAD 0.11.x only when NimRAD code changes. The AI assistant and debugger integration come later, in 0.13.0 or after.
 
+**Required before either release.** Once feature work is complete, review the full codebases of both nimvcl and NimRAD. Hold both version bumps, tags and releases until both reviews are complete and all release blockers are fixed and verified.
+
+- [ ] Review nimvcl in full.
+- [ ] Review NimRAD in full, including its integration with the proposed nimvcl release.
+- [ ] Record the commits reviewed, findings by severity, fixes, deferred items and remaining risks. Review subsequent changes and rerun both full test suites and relevant benchmarks before tagging.
+
+For each repository, check logic and edge cases, error handling and data integrity, security and privacy, memory and resource lifetimes, concurrency, performance and UI responsiveness. Assess code size, duplication, dead code and refactoring opportunities. Check API and file-format compatibility, cross-platform behaviour, accessibility, test coverage, dependencies and documentation.
+
 Order for this cycle: **Phase A** (small, in parallel): hover tooltips, project health check, commands in Quick Open, sticky scroll. **Phase B** (one at a time, each with a short design agreed first): recovery and local history, side-by-side diff, review changes before applying, Replace in Files. **Phase C**: named build and run profiles, test explorer, colour and font pickers, designer preview and accessibility checks.
 
 Code from [drift](https://github.com/drift-editor/drift) is AGPL-3.0 and must not be copied into NimRAD or nimvcl (both MIT). Use it for ideas only. Its focim-derived parts come from [Araq/focim](https://github.com/Araq/focim), which is MIT and can be ported with attribution.
