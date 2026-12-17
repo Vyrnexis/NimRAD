@@ -118,7 +118,7 @@ suite "recovery copies":
       check ide.copies.len == 1
       var errors: seq[string]
       ide.showError = proc(text: string) = errors.add text
-      discard signal(SIGXFSZ, SIG_IGN)
+      let oldXfsz = signal(SIGXFSZ, SIG_IGN)     # EFBIG instead of the signal
       var lim, saved: RLimit
       doAssert getrlimit(RLIMIT_FSIZE, saved) == 0
       lim = saved
@@ -126,7 +126,9 @@ suite "recovery copies":
       doAssert setrlimit(RLIMIT_FSIZE, lim) == 0
       var ok: bool
       try: ok = ide.trySave(ed)
-      finally: doAssert setrlimit(RLIMIT_FSIZE, saved) == 0
+      finally:
+        doAssert setrlimit(RLIMIT_FSIZE, saved) == 0
+        discard signal(SIGXFSZ, oldXfsz)           # as the other tests expect
       ide.showError = proc(text: string) = raise newException(ValueError, text)
       check not ok and errors.len == 1
       check ed.modified
@@ -558,7 +560,8 @@ suite "sessions and whole copies":
 
   when defined(posix):
     test "the store is readable by its owner only, and a link in it is refused":
-      discard umask(0o022)
+      let oldMask = umask(0o022)
+      defer: discard umask(oldMask)
       doAssert ide.newApplication(root / "Private", "Private")
       let ed = ide.openUnit("unit1")
       ed.code.insertAt((0, 0), "# secret\n")
