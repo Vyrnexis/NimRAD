@@ -1,7 +1,7 @@
 ## The real dialogs behind the hooks of `IdeForm` (`askSave`, `showError`,
 ## `askText`, `pickFile`, `pickItem`); tests replace the hooks.
 
-import std/[os, sequtils, strutils, tables, atomics]
+import std/[os, sequtils, strutils, tables, atomics, monotimes, times]
 import nimvcl
 import ./[actions, project, ideform, findinfiles, ideconfig, colorschemes, quickopen,
           icons, healthcheck]
@@ -820,19 +820,47 @@ type
   HealthJobArgs = object
     gen: int
     input: HealthInput
+    cancel, done: ptr Atomic[bool]   ## owned by the `HealthJob`
+
+  HealthJob = ref object
+    ## One worker. The UI thread keeps it until the worker has set `done`, so
+    ## it never waits for a running one.
+    thread: Thread[HealthJobArgs]
+    cancel, done: Atomic[bool]
 
   HealthJobMsg = object
     gen: int
     report: HealthReport
 
 var
-  healthThread: Thread[HealthJobArgs]
-  healthThreadUsed: bool
+  healthJobs: seq[HealthJob]   ## UI thread only
   healthGen: int
-  healthCancel: Atomic[bool]
   healthDeliverCb: proc(r: HealthReport)
 
+proc reapHealthJobs() =
+  ## Joins the workers that have finished (which does not block).
+  for i in countdown(healthJobs.high, 0):
+    if healthJobs[i].done.load:
+      joinThread healthJobs[i].thread
+      healthJobs.delete(i)
+
+proc waitHealthJobs*(timeoutMs: int): bool =
+  ## Waits up to `timeoutMs` for abandoned health workers (for shutdown and
+  ## tests); false when one is still running.
+  let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
+  while true:
+    reapHealthJobs()
+    if healthJobs.len == 0: return true
+    if getMonoTime() >= deadline: return false
+    sleep 5
+
+proc shutdownHealthCheck*() =
+  ## Cancels the health workers and gives them a moment to stop their probes.
+  for job in healthJobs: job.cancel.store true
+  discard waitHealthJobs(2_000)
+
 proc deliverHealthMsg(m: HealthJobMsg) =
+  reapHealthJobs()
   if m.gen != healthGen: return
   let cb = healthDeliverCb
   if cb != nil: cb(m.report)
@@ -841,11 +869,12 @@ proc healthWorker(a: HealthJobArgs) {.thread.} =
   var r: HealthReport
   try:
     {.cast(gcsafe).}:
-      r = gatherHealth(a.input, cancel = addr healthCancel)
+      r = gatherHealth(a.input, cancel = a.cancel)
   except CatchableError:
     r = pendingHealthReport(a.input)
     r.checking = false
   runOnUi(HealthJobMsg(gen: a.gen, report: r), deliverHealthMsg)
+  a.done[].store true            # last: the UI thread may free the job now
 
 proc runHealthCheckDialog(owner: Form, initial: HealthReport, icons: ImageList,
                           asyncInput: ptr HealthInput,
@@ -989,22 +1018,26 @@ proc runHealthCheckDialog(owner: Form, initial: HealthReport, icons: ImageList,
 
   populate(initial)
 
+  var job: HealthJob
   if asyncInput != nil:
-    if healthThreadUsed:
-      joinThread healthThread
-      healthThreadUsed = false
+    reapHealthJobs()
     inc healthGen
     let myGen = healthGen
-    healthCancel.store false
     healthDeliverCb = proc(r: HealthReport) =
       if myGen == healthGen:
         populate(r)
+    job = HealthJob()
     try:
-      createThread(healthThread, healthWorker, HealthJobArgs(gen: myGen, input: asyncInput[]))
-      healthThreadUsed = true
-    except CatchableError:
+      createThread(job.thread, healthWorker,
+                   HealthJobArgs(gen: myGen, input: asyncInput[],
+                                 cancel: addr job.cancel, done: addr job.done))
+      healthJobs.add job
+    except CatchableError as e:
+      job = nil
       healthDeliverCb = nil
-      populate(gatherHealth(asyncInput[]))
+      var failed = current
+      failPendingRows(failed, "Could not start the check: " & e.msg)
+      populate(failed)
 
   d.onShow = proc(s: Control) =
     d.activeControl = lv
@@ -1014,12 +1047,11 @@ proc runHealthCheckDialog(owner: Form, initial: HealthReport, icons: ImageList,
         result = requestedTarget
   finally:
     if asyncInput != nil:
-      inc healthGen
+      inc healthGen              # a late result is dropped
       healthDeliverCb = nil
-      healthCancel.store true
-      if healthThreadUsed:
-        joinThread healthThread
-        healthThreadUsed = false
+      if job != nil:
+        job.cancel.store true    # the worker finishes on its own
+      reapHealthJobs()
 
 proc showHealthCheckDialog*(owner: Form, report: HealthReport, icons: ImageList,
                             onCopy: proc(text: string) = nil,

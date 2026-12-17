@@ -1,6 +1,6 @@
 import std/[unittest, os, strutils, monotimes, times]
 import nimvcl
-import ide/[healthcheck, idedialogs, ideform, icons, proctree]
+import ide/[healthcheck, idedialogs, ideform, icons, proctree, toolchain]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -349,6 +349,42 @@ suite "healthcheck dialog":
       check activeTab == OptionsPageLsp
     finally:
       modalLoopProc = prevLoop
+
+  when defined(posix):
+    test "closing the dialog stops a slow nim dump without waiting for it":
+      let root = getTempDir() / ("nimrad-hc-slow-" & $getCurrentProcessId())
+      removeDir root
+      createDir root
+      let oldPath = getEnv("PATH")
+      let prevLoop = modalLoopProc
+      defer:
+        putEnv("PATH", oldPath)
+        modalLoopProc = prevLoop
+        resetToolchainCache()
+        removeDir root
+      writeFile(root / "nim", "#!/bin/sh\ntouch \"$0.started\"\nexec sleep 8\n")
+      setFilePermissions(root / "nim", {fpUserRead, fpUserWrite, fpUserExec})
+      putEnv("PATH", root & ":" & oldPath)
+      resetToolchainCache()
+      modalLoopProc = proc(f: Form) =
+        let until = getMonoTime() + initDuration(milliseconds = 3_000)
+        while not fileExists(root / "nim.started") and getMonoTime() < until:
+          sleep 5
+        f.modalResult = mrCancel
+      let t0 = getMonoTime()
+      discard showHealthCheckAsync(nil, HealthInput(appVersion: "0.11.1",
+        formatter: "nimpretty", lspEnabled: false), makeIdeIcons(16, dark = false))
+      check fileExists(root / "nim.started")
+      check inMilliseconds(getMonoTime() - t0) < 2_000
+      check waitHealthJobs(2_000)      # the dump was killed, the rest skipped
+      Application.processMessages(10)
+
+  test "failPendingRows replaces Checking... rows with failures":
+    var report = pendingHealthReport(HealthInput(appVersion: "0.11.1"))
+    failPendingRows(report, "boom")
+    check not report.checking
+    check findRow(report, "Nim compiler").value == "Check failed"
+    check findRow(report, "Language server").status == hsWarning
 
   test "showHealthCheckAsync shows Checking... then populates from worker thread":
     let icons = makeIdeIcons(16, dark = false)

@@ -267,6 +267,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
     ide.programReset()
     ide.stopFileWatch(shutdown = true)
     if ide.terminal != nil: ide.terminal.shutdown()
+    shutdownHealthCheck()                # stops health probes before proctree's escalator
     shutdownFormatJob()                  # kills a running formatter before proctree's escalator stops
     shutdownGitDiff()                    # stop git worker before proctree's escalator
     stopSuggest()                        # before the builder stops proctree's escalator

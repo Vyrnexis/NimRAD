@@ -140,6 +140,8 @@ proc probeVersion*(exe: string, args: openArray[string] = ["--version"],
   ## success, launch failure, nonzero exit, timeout, cancellation, or empty output.
   if exe.len == 0:
     return ProbeResult(outcome: poLaunchError, errorMsg: "empty executable path")
+  if cancel != nil and cancel[].load:
+    return ProbeResult(outcome: poCancelled)
   try:
     let r = runChildCapture(exe, args, getTempDir(),
                             timeoutMs = max(timeoutMs, 100), cancel = cancel)
@@ -179,16 +181,17 @@ proc probeWarningText(toolLabel: string, p: ProbeResult): string =
   elif reason.len > 0: reason[0].toUpperAscii & reason[1 .. ^1]
   else: "Version check failed"
 
-proc resolveConfiguredNim*(nimPath: string): string {.gcsafe.} =
+proc resolveConfiguredNim*(nimPath: string,
+                           cancel: ptr Atomic[bool] = nil): string {.gcsafe.} =
   ## The compiler a build would launch for `nimPath` ("" = "nim"), resolved by
   ## the builder's `resolveNimExe` and the launcher's `findLaunchExe`; "" when
   ## the build could not start it.
   let p = nimPath.strip
-  let found = findLaunchExe(resolveNimExe(if p.len == 0: "nim" else: p))
+  let found = findLaunchExe(resolveNimExe(if p.len == 0: "nim" else: p, cancel))
   if found.len > 0: result = absolutePath(found)
 
 proc checkNimCompiler(input: HealthInput, cancel: ptr Atomic[bool]): HealthCheckRow {.gcsafe.} =
-  let exe = resolveConfiguredNim(input.nimPath)
+  let exe = resolveConfiguredNim(input.nimPath, cancel)
   if exe.len == 0:
     return HealthCheckRow(
       name: "Nim compiler",
@@ -301,7 +304,8 @@ proc checkFormatter(input: HealthInput, cancel: ptr Atomic[bool]): HealthCheckRo
       detail: "Select nimpretty or nph in Tools > Options > Toolchain & Lint",
       settingsHint: hstToolchain)
   let toolName = formatterName(kind)
-  let exe = resolveFormatterExe(kind, input.formatterExeOverride, cached = false)
+  let exe = resolveFormatterExe(kind, input.formatterExeOverride, cached = false,
+                                cancel = cancel)
   if exe.len == 0:
     return HealthCheckRow(
       name: "Formatter",
@@ -394,10 +398,20 @@ proc pendingHealthReport*(input: HealthInput): HealthReport =
                    detail: "", settingsHint: hstLsp)
   ]
 
+proc failPendingRows*(report: var HealthReport, reason: string) =
+  ## Turns the rows still `"Checking..."` into explicit failures.
+  for r in report.rows.mitems:
+    if r.value == "Checking...":
+      r.status = hsWarning
+      r.value = "Check failed"
+      r.detail = reason
+  report.checking = false
+
 proc gatherHealth*(input: HealthInput,
                    cancel: ptr Atomic[bool] = nil): HealthReport {.gcsafe.} =
   ## Collects all health check rows for the current IDE configuration. Safe to
   ## call from a worker thread when `input` carries plain values from the UI thread.
+  ## Once `cancel` turns true the remaining checks are skipped.
   result.projectDir = input.projectDir
   result.osName = hostOS & " / " & hostCPU
   result.checking = false
@@ -407,13 +421,19 @@ proc gatherHealth*(input: HealthInput,
     value: (if input.appVersion.len > 0: input.appVersion else: "unknown"),
     detail: result.osName,
     settingsHint: hstNone)
-  result.rows.add checkNimCompiler(input, cancel)
-  result.rows.add checkNimvcl(input, cancel)
+  template check(label: string, hint: SettingsTarget, row: HealthCheckRow) =
+    if cancel != nil and cancel[].load:
+      result.rows.add HealthCheckRow(name: label, status: hsWarning,
+                                     value: "Cancelled", settingsHint: hint)
+    else:
+      result.rows.add row
+  check("Nim compiler", hstToolchain, checkNimCompiler(input, cancel))
+  check("nimvcl", hstNone, checkNimvcl(input, cancel))
   result.rows.add checkSdlLib("SDL3", sdl3.getVersion())
   result.rows.add checkSdlLib("SDL3_ttf", sdl3_ttf.version())
   result.rows.add checkSdlLib("SDL3_image", sdl3_image.version())
-  result.rows.add checkFormatter(input, cancel)
-  result.rows.add checkLangServer(input, cancel)
+  check("Formatter", hstToolchain, checkFormatter(input, cancel))
+  check("Language server", hstLsp, checkLangServer(input, cancel))
 
 proc healthSummary*(report: HealthReport): tuple[okCount, warnCount, missingCount: int, text: string] =
   ## Counts rows by status and produces a one-line summary.
