@@ -548,6 +548,27 @@ A unit made by an older version (it imports `nimvcl/core/[control, form,
 application]` and `nimvcl/controls/common` instead of the prelude) keeps
 working unchanged. A unit without the markers (`import nimvcl`) is never changed and keeps building as before.
 
+**Keeping state on a form.** With nimvcl 0.9.0 or its development branch,
+add a colon to the existing `loadForm` line and declare typed fields under
+`var`. For example, after adding a button named `Button1`, double-click it
+and use this handler to count clicks.
+
+```nim
+loadForm Form1, "unit1.nif":
+  var
+    clicks: int
+    customerName*: string
+
+proc Button1Click(self: Form1, sender: Control) =
+  inc self.clicks
+  self.Button1.caption = self.customerName & " " & $self.clicks
+```
+
+Each form instance starts with its own zero counter. Another unit can set
+`customerName` because it has a `*`. Keep constants at module level and set
+non-default values after construction. The fields stay in the Nim unit when
+you save the designer or rename the unit.
+
 **Component classes of your own.** A form can use a class that is not nimvcl's.
 When a unit of the project declares the class (`Badge* = ref object of Panel`) or
 registers it (`registerClass(Badge, parent = Panel)`), a form that has an object of
