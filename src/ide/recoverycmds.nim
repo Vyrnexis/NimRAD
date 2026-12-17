@@ -112,13 +112,17 @@ proc endRecoverySession(ide: IdeForm) =
 
 proc refreshBase(d: var RecoveryDoc, ed: UnitEditor) =
   ## The disk state the copy is compared with later: the files as this editor
-  ## read (or last wrote) them, hashed while they are still that way.
+  ## read (or last wrote) them, with the SHA-1 taken then (not now: the file
+  ## may have changed since without its size and time showing it).
   let st = ed.diskStamps
   if d.baseStamps == st and (d.nimBase.stamp.len > 0 or st.nim.len == 0): return
   d.baseStamps = st
-  d.nimBase = diskState(ed.nimFileOf, st.nim)
+  let dg = ed.diskDigests
+  d.nimBase = diskState(ed.nimFileOf, st.nim, hash = false)
+  d.nimBase.sha1 = dg.nim
   let ff = ed.formFileOf
-  d.formBase = if ff.len > 0: diskState(ff, st.nfm) else: DiskState()
+  d.formBase = if ff.len > 0: diskState(ff, st.nfm, hash = false) else: DiskState()
+  if ff.len > 0: d.formBase.sha1 = dg.nfm
 
 proc writeCopy(ide: IdeForm, ed: UnitEditor, d: var RecoveryDoc): bool =
   ## False only when the copy could not be written (said once).

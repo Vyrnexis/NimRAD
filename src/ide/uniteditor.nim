@@ -19,7 +19,7 @@ import std/[os, strutils, tables, sets, times, algorithm]
 import nimvcl
 import nimvcl/dsl/[props, props_std, nfm, nifform]
 import nimvcl/controls/[inspector, propeditors]
-import ./[project, codegen, fileio, formfile, nimsource, unitimports, bookmarks]
+import ./[project, codegen, fileio, formfile, nimsource, unitimports, bookmarks, sha1hex]
 from ./ideconfig import DefaultTabWidth
 from ./fastsyms import FileSyms, extractNimSyms
 from ./wordindex import FileWordIndex, buildFileWordIndex
@@ -94,6 +94,7 @@ type
     fAncStamp: string              ## path, size and time of the file `fAnc` was read from
     fAncChecked: float             ## when the stamp was last compared with the file (`epochTime`)
     fNimStamp, fNfmStamp: string   ## size and time of the `.nim` / form file when read or last written
+    fNimDigest, fNfmDigest: string ## their SHA-1 then ("" = larger than `DigestBytes`, or unknown)
     fDiskNotified: string          ## the disk stamps a conflict with unsaved edits was last reported for
     fGoneNotified: string          ## the vanished files the idle poll last asked about
     fBusy: bool                    ## ignore designer callbacks while rebuilding
@@ -265,6 +266,11 @@ proc changeKey*(e: UnitEditor): tuple[code, design, gen, text, pending: int] =
   (e.fCode.model.version, e.fDesignEdits, e.fDesignGen,
    (if e.fFormText != nil: e.fFormText.model.version else: -1),
    e.fPendingNfm.len + 1_000_003 * e.fUnsavedNfm.len)
+
+proc diskDigests*(e: UnitEditor): tuple[nim, nfm: string] =
+  ## The SHA-1 of the `.nim` and the form file as this editor last read or
+  ## wrote them ("" when unknown or too large).
+  (e.fNimDigest, e.fNfmDigest)
 
 proc diskStamps*(e: UnitEditor): tuple[nim, nfm: string] =
   ## The size and time (`fileio.fileStamp`) of the `.nim` and the form file when
@@ -594,10 +600,25 @@ proc nfmDir(e: UnitEditor): string =
   ## Image paths of the form are relative to the folder of its form file.
   e.project.nfmPathOf(e.fUnit).parentDir
 
+const DigestBytes* = 1024 * 1024
+  ## Files up to this size get a SHA-1 when read or written (about 5 ms per MB).
+
+proc boundedDigest(data: string): string =
+  if data.len <= DigestBytes: sha1Hex(data) else: ""
+
+proc fileDigest(path: string): string =
+  ## The SHA-1 of the file at `path` as it is now ("" when larger than
+  ## `DigestBytes` (checked before reading) or unreadable).
+  try:
+    if getFileSize(path) > DigestBytes: return ""
+    boundedDigest(readFile(path))
+  except CatchableError: ""
+
 proc readNfm(e: UnitEditor): string =
   let path = e.project.nfmPathOf(e.fUnit)
   e.fNfmStamp = fileStamp(path)           # before reading: a change meanwhile is noticed
   result = readFile(path)
+  e.fNfmDigest = boundedDigest(result)
   e.fNfmEol = if "\r\n" in result: "\r\n" else: "\n"
 
 proc addTile(e: UnitEditor, comp: Component, className: string) =
@@ -1421,9 +1442,12 @@ proc recreateVanished*(e: UnitEditor) =
   ## the next `save` writes them (a form file from the designer).
   let gone = e.vanishedFiles
   for f in gone:
-    if f == e.project.nimPathOf(e.fUnit): e.fNimStamp = ""
+    if f == e.project.nimPathOf(e.fUnit):
+      e.fNimStamp = ""
+      e.fNimDigest = ""
     else:
       e.fNfmStamp = ""
+      e.fNfmDigest = ""
       if e.fDesigner != nil: e.fDesignDirty = true
   e.fGoneNotified = ""
   e.checkModified()
@@ -1557,6 +1581,7 @@ proc save*(e: UnitEditor) =
   if nfm.len > 0:
     writeFileAtomic(e.project.nfmPathOf(e.fUnit), nfm)
     e.fNfmStamp = fileStamp(e.project.nfmPathOf(e.fUnit))
+    e.fNfmDigest = boundedDigest(nfm)
     e.savedFiles.add (e.project.nfmPathOf(e.fUnit), nfm)
     e.fDesignDirty = false
     e.fPendingNfm = ""
@@ -1576,6 +1601,7 @@ proc save*(e: UnitEditor) =
     let content = e.fileText
     writeFileAtomic(target, content)
     e.fNimStamp = fileStamp(path)
+    e.fNimDigest = boundedDigest(content)
     e.savedFiles.add (path, content)
     e.fCode.modified = false
   e.generatedStubs.clear()
@@ -1585,8 +1611,10 @@ proc save*(e: UnitEditor) =
 proc loadCode(e: UnitEditor) =
   let path = e.project.nimPathOf(e.fUnit)
   e.fNimStamp = fileStamp(path)
+  e.fNimDigest = ""
   if fileExists(path):
     e.fCode.loadFromFile(path)
+    e.fNimDigest = fileDigest(path)
   e.fCode.highlighter = newNimHighlighter()
   e.fCode.fileName = path
 
@@ -1696,6 +1724,7 @@ proc reloadCode(e: UnitEditor, path: string): bool =
   except IOError, OSError: return false
   e.generatedStubs.clear()
   e.fNimStamp = stamp
+  e.fNimDigest = fileDigest(path)
   let maxLine = max(0, e.fCode.lineCount - 1)
   if e.bookmarks != nil and e.fCode.lineCount > 0:
     for s in 0 ..< BookmarkSlots:
@@ -1741,6 +1770,7 @@ proc reloadFromDisk*(e: UnitEditor, nim = true, nfm = true, safe = false): bool 
       except CatchableError as ex:
         ok = false
         e.fNfmStamp = fileStamp(path)       # not tried again until it changes
+        e.fNfmDigest = ""
         e.say "cannot reload " & path.extractFilename & ": " & ex.msg
     if ok:
       var dropped = false
@@ -1986,6 +2016,7 @@ proc applyTextForSave(e: UnitEditor) =
   let path = e.project.nfmPathOf(e.fUnit)
   writeFileAtomic(path, if e.fNfmEol == "\r\n": text.replace("\n", "\r\n") else: text)
   e.fNfmStamp = fileStamp(path)
+  e.fNfmDigest = boundedDigest(if e.fNfmEol == "\r\n": text.replace("\n", "\r\n") else: text)
   e.savedFiles.add (path, if e.fNfmEol == "\r\n": text.replace("\n", "\r\n") else: text)
   let insp = e.fInsp
   if insp != nil: e.unbindInspector()

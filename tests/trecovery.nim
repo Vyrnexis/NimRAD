@@ -4,7 +4,7 @@
 import std/[os, strutils, tempfiles, unittest, times, sequtils, json]
 when defined(posix): import std/posix
 import nimvcl
-import ide/[mainform, project, uniteditor, session, recovery, fileio, ideconfig, localhistory]
+import ide/[mainform, project, uniteditor, session, recovery, fileio, ideconfig, localhistory, sha1hex]
 
 let root = createTempDir("nimrad-recovery-", "")
 Application.init()
@@ -516,6 +516,30 @@ suite "sessions and whole copies":
     check ide.offered(path, act).len == 1
     check act(0, raRestore).ok
     check ide.editorOf("unit1").code.text.startsWith("\xEF\xBB\xBF# zero width\n")
+    doAssert ide.closeProject()
+
+  test "the disk state is the one editing began with, not the one at the first copy":
+    doAssert ide.newApplication(root / "Baseline", "Baseline")
+    let path = ide.project.filePath
+    let ed = ide.openUnit("unit1")
+    let f = ide.project.dir / "unit1.nim"
+    let st = fileStamp(f)
+    let t = getLastModificationTime(f)
+    let disk = readFile(f)
+    # someone replaces the file with another text of the same size and time
+    writeFile(f, disk.replace("unit1", "unitX"))
+    setLastModificationTime(f, t)
+    ed.code.insertAt((0, 0), "# edit\n")
+    ide.recoveryFlush()
+    ide.crash()
+    var rows: seq[RecoverRow]
+    var act: proc(i: int, a: RecoverAction): ActResult
+    rows = ide.offered(path, act)
+    check rows.len == 1
+    if fileStamp(f) == st:                     # the file system kept the time exactly
+      check rows[0].changed and rows[0].status == "file changed on disk since"
+    check ide.copies[0].nimDisk.sha1 == sha1Hex(disk)
+    check act(0, raDiscard).ok
     doAssert ide.closeProject()
 
   test "a copy whose manifest is damaged is put aside, not deleted":
