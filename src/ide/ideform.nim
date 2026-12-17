@@ -145,6 +145,9 @@ type
     hasCopy*: bool              ## a copy of this editor is on disk
     unit*: string               ## the unit name its copy was written under
     adopted*: seq[RecoveryManifest]  ## copies of ended sessions restored into it
+    failures*: int              ## writes that failed in a row
+    retryAt*: float             ## no write before this (monotonic seconds) after a failure
+    reported*: bool             ## the failure was said (once, until a write works)
     changedAt*: float           ## when `seen` was noticed (monotonic seconds)
     dirtySince*: float          ## when the first change after the last copy was noticed (0 = none)
     baseStamps*: tuple[nim, nfm: string]  ## the editor's disk stamps `nimBase`/`formBase` belong to
@@ -162,6 +165,7 @@ type
     session*: string            ## this window's session id ("" before its first copy)
     sessionDir*: string         ## the folder the session marker is in
     nextGen*: int               ## the generation of the session's next copy
+    cursor*: int                ## the editor the next tick looks at first (round robin)
 
   WatchedState* = tuple[msgs, units: int, state: BuildState, prop: string,
                         hasSel, designer: bool]

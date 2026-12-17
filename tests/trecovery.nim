@@ -591,6 +591,52 @@ suite "sessions and whole copies":
       doAssert ide.closeProject()
       removeFile ide.storageBase / "recovery" / projectKey(root / "Linked" / "Linked.nimproj")
 
+suite "scheduling":
+  test "an editor whose copy fails waits longer each time, is said once, holds up no other":
+    doAssert ide.newApplication(root / "Fail", "Fail")
+    let a = ide.openUnit("unit1")
+    let b = ide.openUnit(ide.project.name)  # the program file: a second editor
+    check b != nil and ide.editors.find(a) < ide.editors.find(b)
+    a.code.insertAt((0, 0), "# a\n")
+    b.code.insertAt((0, 0), "# b\n")
+    ide.recovery.cursor = 0                  # the look starts at the first tab
+    var tries = 0
+    let saved = atomicWriteHook
+    atomicWriteHook = proc(path: string) =
+      if ".unit1." in path.extractFilename:
+        inc tries
+        raise newException(IOError, "disk full")
+    ide.tick(3)
+    check tries == 1
+    check "Cannot write the recovery copy of unit1" in ide.status.panels[ord spMessage].text
+    ide.status.panels[ord spMessage].text = ""
+    for i in 0 ..< 20: ide.tick(0.25)       # 5 s of idle looks
+    var others = 0
+    for m in ide.copies:
+      if m.unit == ide.project.name: inc others
+    check others == 1                       # the other editor got its turn
+    check tries in 2 .. 3                   # 2 s, then 4 s later: not every look
+    check ide.status.panels[ord spMessage].text == ""   # said once
+    atomicWriteHook = saved
+    for i in 0 ..< 40: ide.tick(0.25)
+    check ide.recovered("unit1").startsWith("# a\n")
+    check ide.recovery.docs[a].failures == 0
+    doAssert ide.closeProject()
+
+  test "the real idle loop writes the copy after a pause":
+    let r = newIde()                         # the window the IDE's idle hook is for
+    r.recovery.clock = nil                   # the monotonic clock
+    r.recovery.pauseDelay = 0.3
+    doAssert r.newApplication(root / "Idle", "Idle")
+    let ed = r.openUnit("unit1")
+    ed.code.insertAt((0, 0), "# idle\n")
+    let deadline = epochTime() + 10
+    while r.copies.len == 0 and epochTime() < deadline:
+      Application.processMessages(50)
+    check r.copies.len == 1
+    check r.recovered("unit1").startsWith("# idle\n")
+    doAssert r.closeProject()
+
 suite "normal quit and options":
   test "a normal quit leaves no copies":
     let q = newIde()

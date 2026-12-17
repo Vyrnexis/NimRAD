@@ -19,6 +19,9 @@ import ./[ideform, ideconfig, uniteditor, recovery, localhistory, project, filei
 const
   TickInterval = 0.25       ## seconds between two looks of the idle hook
   WakeMs = 500              ## the timer that wakes the idle loop while a copy is due
+  MaxBackoff = 60.0         ## the longest wait before a failed copy is tried again
+  BigLines = 20_000         ## an editor this long (about 1 MB) is copied only in a pause...
+  BigMaxDelayFactor = 4.0   ## ...or after this many times `maxDelay` of typing
 
 proc monoNow(): float = getMonoTime().ticks.float / 1e9
 
@@ -125,10 +128,18 @@ proc writeCopy(ide: IdeForm, ed: UnitEditor, d: var RecoveryDoc): bool =
     for a in d.adopted: removeRecovery(dir, a)
     d.adopted.setLen 0
     ide.recovery.lastError = ""
+    if d.reported: ide.say "The recovery copy of " & ed.unitName & " is written again"
+    d.failures = 0
+    d.retryAt = 0
+    d.reported = false
     true
   except CatchableError as e:
-    if ide.recovery.lastError != e.msg:      # said once, not every tick
-      ide.recovery.lastError = e.msg
+    # tried again later, waiting longer each time; said once per editor
+    inc d.failures
+    d.retryAt = ide.now + min(MaxBackoff, 2.0 * float(1 shl min(d.failures - 1, 6)))
+    ide.recovery.lastError = e.msg
+    if not d.reported:
+      d.reported = true
       ide.say "Cannot write the recovery copy of " & ed.unitName & ": " & e.msg
     false
 
@@ -144,18 +155,33 @@ proc setWake(ide: IdeForm, on: bool) =
   elif ide.recovery.timer != nil and ide.recovery.timer.enabled:
     ide.recovery.timer.enabled = false
 
+proc isBig(ed: UnitEditor): bool =
+  ## Long enough that building its text for a copy is felt while typing.
+  var n = ed.code.lineCount
+  if ed.formText != nil: n += ed.formText.lineCount
+  n > BigLines
+
 proc recoveryTick*(ide: IdeForm, now: float) =
   ## One look at the open editors (`now`: monotonic seconds). Writes the copy
   ## of at most one editor whose unsaved text changed since its last copy and
-  ## has rested for `pauseDelay` (or changed for `maxDelay`); deletes the copy
-  ## of an editor that is no longer modified (undone to the saved text).
+  ## has rested for `pauseDelay` (or changed for `maxDelay`; a very long one
+  ## only in a pause, or after `BigMaxDelayFactor` times that); deletes the
+  ## copy of an editor that is no longer modified (undone to the saved text).
+  ## The editors take turns (the look starts after the last one written), so
+  ## one whose copy keeps failing (and waits longer each time) does not hold
+  ## up the others.
   if not ide.settings.recoveryEnabled or ide.project == nil or ide.recovery.quitting:
     ide.setWake(false)
     return
   ide.recovery.lastTick = now
   var pending = false
   var wrote = false
-  for ed in ide.editors:
+  let eds = ide.editors
+  let n = eds.len
+  let start = if n > 0: ide.recovery.cursor mod n else: 0
+  for step in 0 ..< n:
+    let i = (start + step) mod n
+    let ed = eds[i]
     if ed.isExternal: continue           # read-only tabs are never recovered
     if not ed.modified:
       ide.recoveryForget ed
@@ -170,15 +196,18 @@ proc recoveryTick*(ide: IdeForm, now: float) =
     if d.hasCopy and k == d.written:
       ide.recovery.docs[ed] = d
       continue
-    if not wrote and (now - d.changedAt >= ide.recovery.pauseDelay or
-                      now - d.dirtySince >= ide.recovery.maxDelay):
+    let paused = now - d.changedAt >= ide.recovery.pauseDelay
+    let maxDelay = if ed.isBig: ide.recovery.maxDelay * BigMaxDelayFactor
+                   else: ide.recovery.maxDelay
+    let due = (paused or now - d.dirtySince >= maxDelay) and now >= d.retryAt
+    if not wrote and due:
       wrote = true
+      ide.recovery.cursor = i + 1
       if ide.writeCopy(ed, d):
         d.hasCopy = true
         d.written = k
         d.dirtySince = 0
       else:
-        d.dirtySince = now              # try again later, not every tick
         pending = true
     else:
       pending = true
