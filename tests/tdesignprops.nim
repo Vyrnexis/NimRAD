@@ -285,12 +285,18 @@ suite "colours in the designer":
     let p = Panel(r.ed.find("Panel1"))
     let l = Label(r.ed.find("Label1"))
     r.ed.designer.select(Control(p))
-    check r.insp.setValue("color", pvColor(hex"#336699"))
+    r.pick proc(d: Form): ModalResult =
+      ColorDialogForm(d).picker.selectedColor = hex"#336699"
+      mrOk
+    r.insp.openExtra("color")
     check p.color == hex"#336699" and not p.parentColor
     check r.insp.isBold("color")
     r.ed.designer.select(Control(l))
     r.insp.setExpanded("font", true)
-    check r.insp.setValue("font.color", pvColor(hex"#aa0000"))
+    r.pick proc(d: Form): ModalResult =
+      ColorDialogForm(d).picker.selectedColor = hex"#aa0000"
+      mrOk
+    r.insp.openExtra("font.color")
     check l.fontColor == hex"#aa0000"
     check r.insp.valueTextOf("font.color").toLowerAscii.contains("aa0000")
     check r.insp.indexOfProp("textColor") < 0
@@ -306,5 +312,30 @@ suite "colours in the designer":
     r.ed.reloadFromDisk()
     check Panel(r.ed.find("Panel1")).color == hex"#336699"
     check Label(r.ed.find("Label1")).fontColor == hex"#aa0000"
+
+  test "font picker preserves cancellation, undo and saved styles":
+    let r = rig("fontpicker")
+    r.drop "Label"
+    let label = Label(r.ed.find("Label1"))
+    let before = label.font
+    var accept = false
+    r.pick proc(d: Form): ModalResult =
+      var spec = FontDialogForm(d).selectedFont
+      spec.size = 23
+      spec.style.incl fsBold
+      FontDialogForm(d).setFont(spec)
+      if accept: mrOk else: mrCancel
+    r.insp.openExtra("font")
+    check label.font == before
+    accept = true
+    r.insp.openExtra("font")
+    check label.font.size == 23 and fsBold in label.font.style
+    check r.ed.designer.undo()
+    check Label(r.ed.find("Label1")).font == before
+    check r.ed.designer.redo()
+    r.ed.save()
+    r.ed.reloadFromDisk()
+    let saved = Label(r.ed.find("Label1")).font
+    check saved.size == 23 and fsBold in saved.style
 
 removeDir root                           # the projects built here are large
