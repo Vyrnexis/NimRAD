@@ -107,6 +107,30 @@ proc bodyEnd(s: Src, cls: openArray[LineClass], first: int): int =
     elif cls[k] != lcComment:
       break
 
+proc loadFormHeader(s: Src, first: int): tuple[last: int, path: Tok] =
+  ## Track parentheses only in code, ignoring comments and quoted paths.
+  let lexer = newNimHighlighter()
+  var state, depth: int
+  var tokens: seq[Token]
+  for i in first ..< s.codeLines:
+    result.last = i
+    tokens.setLen 0
+    let line = s.lines[i]
+    state = lexer.lexLine(line, state, tokens)
+    for t in tokens:
+      if t.kind == tkString and result.path.len == 0:
+        result.path = Tok(line: i, start: t.start, len: t.len, kind: t.kind)
+      elif t.kind == tkPunct:
+        case line[t.start]
+        of '(': inc depth
+        of ')': dec depth
+        of ':', ';': return
+        else: discard
+    if depth <= 0: break
+
+proc isLoadForm(line: string): bool =
+  line.startsWith("loadForm") and identAt(line, 0) == "loadForm"
+
 proc parseProcs(s: Src, loadFormEnd: var int): seq[ProcInfo] =
   ## Top-level `proc`/`func`/`method` definitions (column 0). A definition goes on
   ## while the lines are indented, blank, comments, or inside a multi-line
@@ -121,8 +145,8 @@ proc parseProcs(s: Src, loadFormEnd: var int): seq[ProcInfo] =
     if cls[i] != lcCode:
       inc i
       continue
-    if l.startsWith("loadForm") and identAt(l, 0) == "loadForm":
-      loadFormEnd = s.bodyEnd(cls, i)
+    if l.isLoadForm:
+      loadFormEnd = s.bodyEnd(cls, s.loadFormHeader(i).last)
       i = loadFormEnd + 1
       continue
     for k in ["proc ", "func ", "method "]:
@@ -578,7 +602,10 @@ proc renameImport*(src, oldUnit, newUnit: string, dir = ""): string =
 proc renameLoadFormPath*(src, oldNfm, newNfm: string): string =
   ## Updates the file name in `loadForm Type, "old.nif"`.
   var s = split(src)
-  for i in 0 ..< s.lines.len:
-    if s.lines[i].startsWith("loadForm"):
-      s.lines[i] = s.lines[i].replace("\"" & oldNfm & "\"", "\"" & newNfm & "\"")
+  let cls = classifyLines(s.lines)
+  for i, line in s.lines:
+    if cls[i] == lcCode and line.isLoadForm:
+      let path = s.loadFormHeader(i).path
+      if path.len > 0 and s.text(path) == "\"" & oldNfm & "\"":
+        s.lines[path.line][path.start ..< path.start + path.len] = "\"" & newNfm & "\""
   s.join

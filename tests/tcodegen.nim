@@ -331,3 +331,15 @@ suite "loadForm source boundaries":
         let tail = comment & "\nproc helper() = discard\n"
         let r = ensureHandler(call & "\n\n" & tail, "Form1", "aClick", "")
         check r.text.endsWith("\n\n" & tail)
+
+  test "a multiline loadForm and its fields stay together":
+    let call = "loadForm( # )\n  Form1,\n  \"unit1.nif\"\n):\n  var\n    counter: int\n"
+    let r = ensureHandler(call, "Form1", "aClick", "")
+    check r.text.startsWith(call & "\nproc aClick")
+    check renameLoadFormPath(call, "unit1.nif", "second.nif") == call.replace("unit1.nif", "second.nif")
+
+  test "Save As only changes the real form path":
+    let example = "loadForm Form1, \"unit1.nif\""
+    let tail = " # \"unit1.nif\"\n#[\n" & example & "\n]#\nconst doc = \"\"\"\n" & example & "\n\"\"\"\n"
+    check renameLoadFormPath(example & tail, "unit1.nif", "second.nif") ==
+      "loadForm Form1, \"second.nif\"" & tail
