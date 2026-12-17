@@ -287,6 +287,7 @@ proc touchDesign(e: UnitEditor) =
   if e.fBusy: return
   inc e.fDesignEdits
   e.fDesignDirty = true
+  e.fUnsavedNfm = ""                   # the designer holds the newer form
   e.checkModified()
   if e.onDesignChanged != nil: e.onDesignChanged(e)
 
@@ -1962,13 +1963,15 @@ proc applyText(e: UnitEditor, reveal = true): bool =
   if ex != nil:
     e.showTextProblem(ex, reveal)
     return false
-  let keepDirty = text != e.fTextBase or e.fPendingNfm.len > 0
+  # a form text a save did not get to disk whole is not on disk: still unsaved
+  let keepDirty = text != e.fTextBase or e.fPendingNfm.len > 0 or e.fUnsavedNfm.len > 0
   var dropped = false
   if not e.rebuildDesign(text, false, false, dropped):
     e.fTextProblem = e.loadError
     if reveal: e.showFormText()
     return false
   e.fPendingNfm = ""
+  e.fUnsavedNfm = ""                   # superseded by the form built from the text
   e.fExtra = nil
   e.fTextBase = text
   inc e.fBaseGen
@@ -2014,10 +2017,12 @@ proc applyTextForSave(e: UnitEditor) =
   # edit); the unit is then like a form that failed to load, with the text view.
   let text = e.formTextNow
   let path = e.project.nfmPathOf(e.fUnit)
-  writeFileAtomic(path, if e.fNfmEol == "\r\n": text.replace("\n", "\r\n") else: text)
+  let content = if e.fNfmEol == "\r\n": text.replace("\n", "\r\n") else: text
+  writeFileAtomic(path, content)
+  e.fUnsavedNfm = ""                   # this text is newer than a save that failed
   e.fNfmStamp = fileStamp(path)
-  e.fNfmDigest = boundedDigest(if e.fNfmEol == "\r\n": text.replace("\n", "\r\n") else: text)
-  e.savedFiles.add (path, if e.fNfmEol == "\r\n": text.replace("\n", "\r\n") else: text)
+  e.fNfmDigest = boundedDigest(content)
+  e.savedFiles.add (path, content)
   let insp = e.fInsp
   if insp != nil: e.unbindInspector()
   e.teardownDesign()

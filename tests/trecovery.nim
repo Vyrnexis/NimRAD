@@ -164,6 +164,34 @@ suite "recovery copies":
     check ide.copies.len == 0
     doAssert ide.closeProject()
 
+  test "a form whose save failed: newer form text is what the next save writes":
+    # the text of the failed save was written again over the newer text (the
+    # size matched, so the save counted as done and the newer form was lost)
+    doAssert ide.newApplication(root / "Superseded", "Superseded")
+    let ed = ide.openUnit("unit1")
+    check ed.viewFormAsText()
+    check replaceAllCode(ed.formText, ed.formText.text.replace("Form1", "FormLong"))
+    ed.code.insertAt((0, 0), "# code\n")
+    let nif = ide.project.dir / "unit1.nif"
+    let nimP = ide.project.dir / "unit1.nim"
+    var errors: seq[string]
+    ide.showError = proc(text: string) = errors.add text
+    let saved = atomicWriteHook
+    atomicWriteHook = proc(path: string) =
+      if path == nimP: writeFile(nif, "x")
+    try: check not ide.trySave(ed)
+    finally: atomicWriteHook = saved
+    check ed.textViewVisible
+    # same length, and it does not build: written as text
+    let newer = ed.formText.text.replace("FormLong", "FormLonZ").replace("(caption", "(captioq")
+    check "(captioq" in newer
+    check replaceAllCode(ed.formText, newer)
+    discard ide.trySave(ed)
+    ide.showError = proc(text: string) = raise newException(ValueError, text)
+    check readFile(nif).replace("\r\n", "\n") == newer
+    check not ed.modified
+    doAssert ide.closeProject()
+
   test "deleted when the tab is discarded, and when the edit is undone":
     doAssert ide.newApplication(root / "Discard", "Discard")
     var ed = ide.openUnit("unit1")
