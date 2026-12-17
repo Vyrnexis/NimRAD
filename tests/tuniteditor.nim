@@ -215,11 +215,14 @@ suite "unit editor":
 
   test "rename a component updates the code and still compiles":
     let r = rig("app2")
+    const fields = "loadForm Form1, \"unit1.nif\":\n  var\n    counter: int\n    items*: seq[string]"
+    r.ed.code.text = r.ed.code.text.replace("loadForm Form1, \"unit1.nif\"", fields)
     let b = r.dropButton()
     r.host.click(b.center, 2)           # stub Button1Click
     r.ed.showCode()
     # use the button in the handler
-    r.ed.code.text = r.ed.code.text.replace("  discard\n", "  self.Button1.caption = \"x\"\n")
+    r.ed.code.text = r.ed.code.text.replace("  discard\n",
+      "  inc self.counter\n  self.Button1.caption = $self.counter\n")
     r.ed.showDesigner()
     check r.insp.setValue("name", pvString("okButton"))
     check b.name == "okButton"
@@ -228,6 +231,9 @@ suite "unit editor":
     check r.ed.code.text.contains("proc Button1Click")      # handlers keep their names
     r.ed.save()
     check readFile(r.proj.dir / "unit1.nif").contains("(object :okButton Button")
+    let saved = readFile(r.proj.dir / "unit1.nim").replace("\r\n", "\n")
+    check fields & "\n\nproc Button1Click" in saved
+    check "inc self.counter" in saved
     check r.proj.compiles()
     # refused: duplicate, invalid, keyword
     r.ed.beginCreate "Edit"

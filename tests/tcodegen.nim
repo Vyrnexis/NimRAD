@@ -52,6 +52,23 @@ suite "ensureHandler":
     check lines[6] == ""            # separated from helper
     check lines[7].startsWith("proc helper")
 
+  test "the first handler follows all loadForm fields, even across comments and blanks":
+    let fields = """loadForm Form1, "unit1.nif": # per-instance fields
+  var
+    counter: int
+
+# shared with the caller
+    items*: seq[string]
+"""
+    let tail = "## A separate declaration\nconst example = \"\"\"\nloadForm Fake, \"other.nif\"\n\"\"\"\n"
+    for eol in ["\n", "\r\n"]:
+      let src = (fields & "\n" & tail).replace("\n", eol)
+      let r = ensureHandler(src, "Form1", "aClick", "sender: Control")
+      check r.text == (fields & "\nproc aClick(self: Form1, sender: Control) =\n  discard\n\n" &
+                       tail).replace("\n", eol)
+      check r.text.splitLines[r.line] == "  discard"
+      check renameLoadFormPath(src, "unit1.nif", "second.nif") == src.replace("unit1.nif", "second.nif")
+
   test "empty file and missing trailing newline":
     let r = ensureHandler("", "Form1", "aClick", "sender: Control")
     check r.text == "proc aClick(self: Form1, sender: Control) =\n  discard\n"
@@ -306,3 +323,23 @@ suite "the parsed procs of the last text are remembered":
     check hasProc(changed, "otherClick")
     check ensureHandler(changed, "Form1", "okButtonClick", "sender: Control").inserted
     check hasProc(unit, "okButtonClick")
+
+suite "loadForm source boundaries":
+  test "keep a following block comment with its declaration":
+    for call in ["loadForm Form1, \"unit1.nif\"", "loadForm Form1, \"unit1.nif\":\n  var count: int"]:
+      for comment in ["#[\nHelper section\n]#", "##[\nHelper docs\n]##"]:
+        let tail = comment & "\nproc helper() = discard\n"
+        let r = ensureHandler(call & "\n\n" & tail, "Form1", "aClick", "")
+        check r.text.endsWith("\n\n" & tail)
+
+  test "a multiline loadForm and its fields stay together":
+    let call = "loadForm( # )\n  Form1,\n  \"unit1.nif\"\n):\n  var\n    counter: int\n"
+    let r = ensureHandler(call, "Form1", "aClick", "")
+    check r.text.startsWith(call & "\nproc aClick")
+    check renameLoadFormPath(call, "unit1.nif", "second.nif") == call.replace("unit1.nif", "second.nif")
+
+  test "Save As only changes the real form path":
+    let example = "loadForm Form1, \"unit1.nif\""
+    let tail = " # \"unit1.nif\"\n#[\n" & example & "\n]#\nconst doc = \"\"\"\n" & example & "\n\"\"\"\n"
+    check renameLoadFormPath(example & tail, "unit1.nif", "second.nif") ==
+      "loadForm Form1, \"second.nif\"" & tail

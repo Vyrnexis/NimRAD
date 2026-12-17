@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Custom form fields.** Add typed `var` declarations under `loadForm` in a form unit. Each instance gets its own fields. NimRAD inserts generated handlers after the field block and preserves it when saving or renaming a unit.
+
 - **Side-by-side comparison.** From **File** or the editor tab menu, use **Compare with Saved** or **Compare with Git HEAD** to review the current code or form as text. F7 and Shift+F7 move between changes. Comparing leaves the editor and files untouched.
 
 - **Recovery of unsaved work.** Units with unsaved changes are copied a moment after you stop typing (and at least every 30 seconds), outside the project folder. After a crash, opening the project offers **Recover Unsaved Changes**: per file the time of the copy and whether the file changed on disk since, with Restore (as unsaved changes, one undo back to the file), Save as Copy and Discard. Saving, discarding and a normal quit delete the copies. Copies are kept per project file and per window, readable by you only, and checked (size and SHA-1) before they are used.
