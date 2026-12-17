@@ -83,6 +83,10 @@ suite "healthcheck export":
     check versionToken("1.2") == "1.2"
     check versionToken("nimlangserver 1.12.0-rc.1 (built by x)") == "1.12.0-rc.1"
     check versionToken("built by x") == ""
+    check versionToken("1.0-alice") == "1.0"
+    check versionToken("2.4.4-acme.corp") == "2.4.4"
+    check versionToken("0.9.0-beta2") == "0.9.0-beta2"
+    check versionToken("2.5.1-0a1b2c3d") == "2.5.1-0a1b2c3d"
     check versionToken("/mnt/Acme-1.0-secret/bin") == ""
     check versionToken("-I/mnt/Acme/2.0/secret 3.1") == "3.1"
 
@@ -114,11 +118,24 @@ suite "healthcheck export":
     let md = exportHealthReport(report, "/home/x")
     check "Project: `<project>`" in md
     check "**NimRAD**: OK — version 0.11.1\n" in md
-    check "**Nim compiler**: Missing — not found (`<path>/nim`)" in md
-    check "**nimvcl**: Missing — not found (`<path>/nimvcl.nim`)" in md
-    check "**Formatter**: Missing — nimpretty, not found (`<path>/nimpretty`)" in md
+    check "**Nim compiler**: Missing — not found (`<path>`)" in md
+    check "**nimvcl**: Missing — not found (`<path>`)" in md
+    check "**Formatter**: Missing — nimpretty, not found (`<path>`)" in md
     for bad in ["Acme", "BigClient", "built"]:
       check bad notin md
+
+  test "a missing configured folder exports no part of its path":
+    let report = gatherHealth(HealthInput(
+      appVersion: "0.11.1",
+      nimPath: "/mnt/Acme/secret",
+      formatter: "nimpretty",
+      formatterExeOverride: "/mnt/Acme/secret",
+      lspPath: "/mnt/Acme/secret",
+      nimvclSrcOverride: "/mnt/Acme/secret",
+      timeoutMs: 1_000))
+    let md = exportHealthReport(report, "/home/x")
+    check "secret" notin md
+    check "Acme" notin md
 
 suite "healthcheck gathering":
   test "gathers real toolchain and SDL3 versions":

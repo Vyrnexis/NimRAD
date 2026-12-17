@@ -440,6 +440,19 @@ proc healthSummary*(report: HealthReport): tuple[okCount, warnCount, missingCoun
 
 # ------------------------------------------------------------- export
 
+proc safeSuffix(x: string): bool =
+  ## Whether a version suffix (after `-`) may be shared: digits, a known
+  ## pre-release word (`alpha`, `beta`, `rc`, `dev`, `pre`, `git`) followed by
+  ## digits and dots, or a commit hash. Anything else could be a name.
+  if x.len == 0: return false
+  if x.allCharsInSet(Digits + {'.'}): return true
+  if x.len >= 7 and x.allCharsInSet(HexDigits): return true
+  let low = x.toLowerAscii
+  for w in ["alpha", "beta", "rc", "dev", "pre", "git"]:
+    if low.startsWith(w) and low[w.len .. ^1].allCharsInSet(Digits + {'.'}):
+      return true
+  false
+
 proc versionToken*(s: string): string =
   ## The first version number (`1.2`, `1.2.3`, with an optional `-suffix`)
   ## standing on its own in `s`, "" when there is none. Numbers inside paths
@@ -466,10 +479,10 @@ proc versionToken*(s: string): string =
             inc j
             discard digits(j)
           if j + 1 < s.len and s[j] == '-' and s[j + 1] in Letters + Digits:
-            let dash = j
-            inc j
-            while j < s.len and j - dash <= MaxSuffix and s[j] in Letters + Digits + {'.'}:
-              inc j
+            var k = j + 1
+            while k < s.len and k - j <= MaxSuffix and s[k] in Letters + Digits + {'.'}:
+              inc k
+            if safeSuffix(s[j + 1 ..< k]): j = k
           result = s[i ..< j]
           result.removeSuffix('.')
           return
@@ -567,7 +580,9 @@ proc exportHealthReport*(report: HealthReport, home = getHomeDir(),
   for r in report.rows:
     var line = "- **" & ComponentNames[r.component] & "**: " &
                statusLabel(r.status) & " — " & exportSummary(r)
-    let path = exportPath(r.path, home, proj)
+    # a path that was not found may name a folder, not a tool: say nothing of it
+    let path = if r.status == hsMissing and r.path.strip.len > 0: "<path>"
+               else: exportPath(r.path, home, proj)
     if path.len > 0:
       line.add " (`" & path & "`)"
     lines.add line
