@@ -885,7 +885,8 @@ suite "sessions and whole copies":
     check ide.project.filePath == path and fileExists(path)
     check not fileExists(ide.project.dir / "PRenLink2.nimproj")
     doAssert ide.closeProject()
-    removeFile hist
+    when defined(windows): removeDir hist     # a directory link (its target is empty)
+    else: removeFile hist
     var act: proc(i: int, a: RecoverAction): ActResult
     check ide.offered(path, act).len == 1
     check act(0, raDiscard).ok
