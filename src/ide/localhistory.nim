@@ -113,6 +113,11 @@ proc newestOf(dir: string): var NewestOf =
     newestCache[dir] = n
   newestCache[dir]
 
+proc newestOnDisk(dir, ext: string): string =
+  ## The newest version of `ext` files in `dir` as the folder lists it now.
+  for v in versionsIn(dir):
+    if v.ext == ext: return v.path
+
 proc addVersionLocked(root, unit, ext, content: string, now: Time): string =
   let dir = unitDir(root, unit)
   var n = addr newestOf(dir)
@@ -124,7 +129,19 @@ proc addVersionLocked(root, unit, ext, content: string, now: Time): string =
     if n.newest[at].sha1.len == 0:            # once per unit and session
       try: n.newest[at].sha1 = sha1Hex(readFile(n.newest[at].path))
       except CatchableError: discard
-    if n.newest[at].sha1 == hash and fileExists(n.newest[at].path): return ""
+    if n.newest[at].sha1 == hash:
+      # skipped only when it is still the newest on disk: another IDE may
+      # have kept a version since (the cache is this process's)
+      if newestOnDisk(dir, ext) == n.newest[at].path: return ""
+      inc historyEpoch
+      n = addr newestOf(dir)
+      at = -1
+      for i, e in n.newest:
+        if e.ext == ext: at = i
+      if at >= 0 and n.newest[at].size == content.len:
+        try:
+          if readFile(n.newest[at].path) == content: return ""
+        except CatchableError: discard
   privateStore(dir, 3)
   # whole milliseconds (the precision of the names), later than every kept
   # version of the unit, so its versions stay in save order

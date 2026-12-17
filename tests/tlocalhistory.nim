@@ -48,6 +48,16 @@ suite "history store":
     removeFile p1                            # gone: the same text is kept again
     check addVersion(r, "u", ".nim", "same\n").len > 0
 
+  test "a version another IDE kept meanwhile is not taken for this one":
+    let r = root / "two-ides"
+    let t0 = fromUnix(1_700_000_000)
+    check addVersion(r, "u", ".nim", "A\n", t0).len > 0
+    # another IDE process saves B (its own cache, the same folder)
+    writeFile(r / "u" / "20231114T231000000Z.nim", "B\n")
+    check addVersion(r, "u", ".nim", "A\n", t0 + 20.minutes).len > 0   # A again: kept
+    let vs = listVersions(r, "u")
+    check vs.len == 3 and readFile(vs[0].path) == "A\n"
+
   test "retention: count per file, age, size per project":
     let r = root / "ret"
     let now = fromUnix(1_800_000_000)
