@@ -237,11 +237,16 @@ column or row).
 
 ### Colours and fonts
 
-`color` and the `font` group (expand it with the arrow; `font.color` is the
-text colour) show a swatch of the value. Click the row for a drop-down of
-colours, or type a name or `#rrggbb`. A colour that you set is shown in bold,
-like any property that differs from its default; a control keeps following its
-parent's colour until you set one.
+In the Object Inspector, select `color`, `font` or `font.color` and click
+**...** or press **Ctrl+Enter**. The colour picker previews presets, hex
+values and RGBA channels. The font picker previews the family, size and
+styles. Choose **OK** to apply the change or **Esc** to cancel. When you
+change the font of several controls together, each keeps its text colour.
+
+You can still expand `font` with the arrow to edit individual properties.
+Click a colour value to open the palette or type a name or `#rrggbb`.
+A control follows its parent's colour until you set its own. Undo restores
+the previous value and whether the control inherited it.
 
 The `font.family` drop-down lists three groups: **Bundled** (the fonts that
 come with nimvcl: `sans`, `mono`, ...), **Project** (the fonts of the project)
