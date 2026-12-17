@@ -714,8 +714,8 @@ suite "sessions and whole copies":
     check act(0, raDiscard).ok
     doAssert ide.closeProject()
     check ide.offered(newPath, act).len == 0
-    check not dirExists(oldDir)                # nothing left there: the redirect goes too
-    check formers(ide.projectRecoveryDir).len == 0
+    check not dirExists(oldDir)                # nothing left there
+    check formers(ide.projectRecoveryDir).len == 1   # the old key stays the project's
     doAssert ide.closeProject()
 
   test "Save Project As in one window: the copies another window writes are not stranded":
@@ -743,30 +743,96 @@ suite "sessions and whole copies":
     check ide.editorOf("unit1").code.text.startsWith("# later\n# window B\n")
     doAssert ide.closeProject()
 
-  test "Save Project As: the history is copied, and a copy cut short is finished later":
+  test "Save Project As copies no history: it is read from the earlier key, also after a rename back":
+    # the history was copied to the new key on the UI thread (and copied
+    # again on every opening after a rename back), and a version already at
+    # the new place counted as copied while the old one was deleted
     doAssert ide.newApplication(root / "PRenHist", "PRenHist")
-    let ed = ide.openUnit("unit1")
+    var ed = ide.openUnit("unit1")
+    for i in 1 .. 3:
+      ed.code.insertAt((0, 0), "# v" & $i & "\n")
+      check ide.trySave(ed)
+      sleep 3                                    # versions are named by the millisecond
+    let firstRoot = ide.projectHistoryRoot
+    var historyWrites = 0
+    let saved = atomicWriteHook
+    atomicWriteHook = proc(path: string) =
+      if (root / "history") in path: inc historyWrites
+    try:
+      check ide.renameProject("PRenHist2")
+      ed = ide.openUnit("unit1")
+      ed.code.insertAt((0, 0), "# v4\n")
+      check ide.trySave(ed)                      # one version, under the new key
+      sleep 3
+      check ide.renameProject("PRenHist")        # and back
+      let path = ide.project.filePath
+      doAssert ide.closeProject()
+      doAssert ide.openProject(path)
+      doAssert ide.closeProject()
+      doAssert ide.openProject(path)
+    finally: atomicWriteHook = saved
+    check historyWrites == 1
+    check listVersions(firstRoot, "unit1").len == 3   # where they were
+    ed = ide.openUnit("unit1")
+    let vs = ide.historyOf(ed)
+    check vs.len == 4                            # each version once
+    var texts: seq[string]
+    for v in vs:
+      var t: string
+      check readVersion(v, t) == ""
+      texts.add t.splitLines()[0]
+    check texts == @["# v4", "# v3", "# v2", "# v1"]
+    doAssert ide.closeProject()
+
+  test "Clear History covers the history from before a Save Project As":
+    # it cleared the new key only: the versions under the old one came back
+    doAssert ide.newApplication(root / "PRenClear", "PRenClear")
+    var ed = ide.openUnit("unit1")
     for i in 1 .. 3:
       ed.code.insertAt((0, 0), "# v" & $i & "\n")
       check ide.trySave(ed)
     let oldRoot = ide.projectHistoryRoot
-    check listVersions(oldRoot, "unit1").len == 3
     let saved = atomicWriteHook
-    var n = 0
-    atomicWriteHook = proc(path: string) =
-      if (root / "history") in path and not path.startsWith(oldRoot) and path.endsWith(".nim"):
-        inc n
-        if n == 2: raise newException(IOError, "disk full")   # the second version copied
-    try: check ide.renameProject("PRenHist2")
+    var cut = 0
+    atomicWriteHook = proc(path: string) =   # a history copy, if any, cut short
+      if (root / "history") in path and not path.startsWith(oldRoot):
+        inc cut
+        if cut == 2: raise newException(IOError, "disk full")
+    try: check ide.renameProject("PRenClear2")
     finally: atomicWriteHook = saved
-    check listVersions(oldRoot, "unit1").len == 3            # nothing deleted
-    let newPath = ide.project.filePath
-    let newRoot = ide.projectHistoryRoot
+    ed = ide.openUnit("unit1")
+    check ide.historyOf(ed).len == 3
+    let (n, _) = ide.clearProjectHistory()
+    check n == 3
+    let path = ide.project.filePath
     doAssert ide.closeProject()
-    doAssert ide.openProject(newPath)                         # finishes it
-    check listVersions(newRoot, "unit1").len == 3
-    check not dirExists(oldRoot)
-    check formers(ide.projectRecoveryDir).len == 0
+    doAssert ide.openProject(path)
+    ed = ide.openUnit("unit1")
+    check ide.historyOf(ed).len == 0
+    check listVersions(oldRoot, "unit1").len == 0
+    doAssert ide.closeProject()
+
+  test "Save Project As: a window that first edits after the rename is not stranded":
+    # the redirect went once the old key was empty, before that window had
+    # written anything there
+    doAssert ide.newApplication(root / "PRenLate", "PRenLate")
+    let path = ide.project.filePath
+    doAssert ide.closeProject()
+    let other = newIde()
+    doAssert other.openProject(path)
+    doAssert ide.openProject(path)
+    check ide.renameProject("PRenLate2")
+    let newPath = ide.project.filePath
+    doAssert ide.closeProject()
+    var act: proc(i: int, a: RecoverAction): ActResult
+    check ide.offered(newPath, act).len == 0     # the old key is empty now
+    doAssert ide.closeProject()
+    let edB = other.openUnit("unit1")
+    edB.code.insertAt((0, 0), "# late\n")
+    other.recoveryFlush()
+    other.crash()
+    let rows = ide.offered(newPath, act)
+    check rows.len == 1 and rows[0].unit == "unit1"
     doAssert ide.closeProject()
 
   test "a restored copy whose own copy cannot be written: another window's Discard refuses it":

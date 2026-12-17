@@ -343,6 +343,26 @@ proc recoveryAdopted*(ide: IdeForm, m: RecoveryManifest): bool =
 
 # ----------------------------------------------------------------- history
 
+proc historyRootOf(recoveryDir: string): string =
+  ## The history folder of the key whose recovery folder is `recoveryDir`.
+  recoveryDir.parentDir.parentDir / "history" / recoveryDir.extractFilename
+
+proc historySources*(ide: IdeForm, unit: string): seq[tuple[root, unit: string]] =
+  ## Where the versions of `unit` are kept: the project's history, then that
+  ## of every key the project had before (Save Project As, followed back,
+  ## each key once), the program unit under the name it had there.
+  if ide.project == nil: return
+  var seen: seq[string]
+  var todo = @[(ide.projectRecoveryDir, unit)]
+  while todo.len > 0 and seen.len < 64:
+    let (dir, u) = todo[0]
+    todo.delete 0
+    if dir in seen: continue
+    seen.add dir
+    result.add (historyRootOf(dir), u)
+    for f in formers(dir):
+      todo.add (f.dir, if u == f.newName: f.oldName else: u)
+
 proc recordHistory*(ide: IdeForm, ed: UnitEditor) =
   ## After a successful save: the files it wrote become the newest versions of
   ## the unit (skipped when equal to the newest kept one). A failure is said in
@@ -361,40 +381,20 @@ proc recordHistory*(ide: IdeForm, ed: UnitEditor) =
 proc historyUnitRenamed*(ide: IdeForm, oldName, newName: string) =
   ## A unit was renamed: its local history goes with it.
   if ide.project == nil: return
-  try: discard renameUnitHistory(ide.projectHistoryRoot, oldName, newName)
+  try:
+    for (root, unit) in ide.historySources(oldName):   # also from before a Save Project As
+      discard renameUnitHistory(root, unit, newName)
   except CatchableError as e:
     ide.say "Renamed, but the local history of " & oldName & " stays under that name: " & e.msg
 
-proc historyRootOf(recoveryDir: string): string =
-  ## The history folder of the key whose recovery folder is `recoveryDir`.
-  recoveryDir.parentDir.parentDir / "history" / recoveryDir.extractFilename
-
-proc finishProjectMoves*(ide: IdeForm) =
-  ## Finishes what Save Project As left to do (`storeProjectRenamed`), also
-  ## after it was cut short: the history kept under each earlier key of the
-  ## project is copied to the next one, the earliest first, and deleted
-  ## there once all of it is copied; a redirect goes once nothing is left
-  ## under the earlier key (its copies were restored or discarded).
-  if ide.project == nil or not ide.storeUsable: return
-  let dirs = projectDirs(ide.projectRecoveryDir)
-  for i in countdown(dirs.high, 0):
-    for f in formers(dirs[i]):
-      try:
-        discard sweepDeadSessions(f.dir)   # what crashed sessions left besides copies
-        let gone = copyProjectHistory(historyRootOf(f.dir), historyRootOf(dirs[i]),
-                                      f.oldName, f.newName)
-        discard removeEmptyDir(f.dir)
-        if gone and not dirExists(f.dir): removeFile f.file
-      except CatchableError as e:
-        ide.say "The local history from before the project was renamed is not all moved yet: " & e.msg
-
 proc storeProjectRenamed*(ide: IdeForm, oldFile, oldName: string) =
   ## Save Project As renamed the `.nimproj` (and the program file): the
-  ## window's session on the old key ends. Nothing is moved: the new key
-  ## records the old one (`addFormer`), so the copies kept there (and those
-  ## other windows still on the old name write) are offered with the
-  ## project's, and the history is copied over (`finishProjectMoves`, which
-  ## the next opening runs again until it is done).
+  ## window's session on the old key ends. Nothing is moved or copied: the
+  ## new key records the old one (`addFormer`, kept for good), so the copies
+  ## under the old key (also those a window still on the old name writes
+  ## later) and its history stay the project's. What an earlier project of
+  ## that file left in the history is moved aside (unless it is this
+  ## project's own, from before a rename back).
   if ide.project == nil: return
   let base = ide.storageBase
   for ed, d in ide.recovery.docs: ide.dropCopies d
@@ -404,17 +404,17 @@ proc storeProjectRenamed*(ide: IdeForm, oldFile, oldName: string) =
   let newDir = ide.projectRecoveryDir
   if oldDir == newDir or not ide.storeUsable: return
   try:
-    discard retireProjectHistory(ide.projectHistoryRoot)   # an earlier project of that file
+    if newDir notin projectDirs(oldDir):
+      discard retireProjectHistory(ide.projectHistoryRoot)
     addFormer(newDir, oldDir, oldName, ide.project.name)
   except CatchableError as e:
     ide.say "Renamed, but the recovery copies and the local history stay under the old name: " & e.msg
-    return
-  ide.finishProjectMoves()
 
 proc historyUnitRemoved*(ide: IdeForm, name: string) =
   ## A unit left the project: a unit made later with its name starts afresh.
   if ide.project == nil: return
-  try: discard retireUnitHistory(ide.projectHistoryRoot, name)
+  try:
+    for (root, unit) in ide.historySources(name): discard retireUnitHistory(root, unit)
   except CatchableError: discard
 
 proc startHistoryCleanup*(ide: IdeForm): bool {.discardable.} =
@@ -422,7 +422,8 @@ proc startHistoryCleanup*(ide: IdeForm): bool {.discardable.} =
   ## (when a project opens). Nothing without history or with it off.
   if not ide.settings.historyEnabled or ide.project == nil: return false
   if not ide.storeUsable: return false
-  startRetention(ide.projectHistoryRoot, ide.retentionLimits)
+  for (root, _) in ide.historySources(ide.project.name):   # also from before a Save Project As
+    if startRetention(root, ide.retentionLimits): result = true
 
 proc clearProjectHistory*(ide: IdeForm, waitMs = 2_000): tuple[deleted: int, msg: string] =
   ## Deletes the local history of the open project. A cleanup still running
@@ -432,7 +433,11 @@ proc clearProjectHistory*(ide: IdeForm, waitMs = 2_000): tuple[deleted: int, msg
   cancelRetention()
   if not waitRetention(waitMs):
     return (-1, "The history cleanup is still running; try again in a moment")
-  let (n, left) = clearHistory(ide.projectHistoryRoot)
+  var n, left = 0
+  for (root, _) in ide.historySources(ide.project.name):   # also from before a Save Project As
+    let (d, l) = clearHistory(root)
+    n += d
+    left += l
   var msg = "Deleted " & $n & (if n == 1: " saved version" else: " saved versions") &
             " of " & ide.project.name
   if left > 0: msg.add "; " & $left & " could not be deleted"

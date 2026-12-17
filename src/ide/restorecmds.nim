@@ -3,7 +3,7 @@
 ## are hooks (`askRecover`, `showHistory`, `pickSavePath`; `idedialogs` has
 ## the real ones), so tests drive the same code.
 
-import std/[os, strutils]
+import std/[os, strutils, algorithm]
 import nimvcl
 import ./[ideform, ideeditors, uniteditor, recovery, localhistory, recoverycmds, fileio, project]
 
@@ -237,7 +237,11 @@ proc sizeText*(n: int64): string =
 proc historyOf*(ide: IdeForm, ed: UnitEditor): seq[HistoryVersion] =
   ## The kept versions of the unit of `ed`, newest first.
   if ide.project == nil or ed == nil or ed.isExternal: return
-  listVersions(ide.projectHistoryRoot, ed.unitName)
+  for (root, unit) in ide.historySources(ed.unitName):   # also from before a Save Project As
+    result.add listVersions(root, unit)
+  result.sort(proc(a, b: HistoryVersion): int =
+    result = cmp(b.time, a.time)
+    if result == 0: result = cmp(b.path, a.path))
 
 proc historyRows*(ide: IdeForm, ed: UnitEditor, vs: seq[HistoryVersion]): seq[HistoryRow] =
   for v in vs:

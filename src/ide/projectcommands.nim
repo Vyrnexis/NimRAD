@@ -124,7 +124,6 @@ proc activateProject(ide: IdeForm) =
     discard ide.openUnit(ide.project.units[0].name)
   ide.refreshGitBranch()
   discard ide.startFileWatch()
-  ide.finishProjectMoves()       # what a Save Project As left to do
   ide.startHistoryCleanup()      # retention, off the UI thread
   ide.offerRecovery()            # what an earlier run that stopped unexpectedly left
 

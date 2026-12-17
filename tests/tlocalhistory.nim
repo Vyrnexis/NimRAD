@@ -100,19 +100,6 @@ suite "history store":
     discard applyRetention(r, RetentionLimits(maxVersions: 50, maxDays: 30, maxBytes: 0))
     check not fileExists(d / "x.nim.1-1.tmp") and fileExists(d / "x.nim.1-2.tmp")
 
-  test "copyProjectHistory: the program unit takes its new name; run again it finishes":
-    let a = root / "cpOld"
-    let b = root / "cpNew"
-    discard addVersion(a, "Old", ".nim", "main\n")
-    discard addVersion(a, "u", ".nim", "u1\n")
-    check copyProjectHistory(a, b, "Old", "New")
-    check not dirExists(a)
-    check listVersions(b, "New").len == 1 and listVersions(b, "Old").len == 0
-    check listVersions(b, "u").len == 1
-    discard addVersion(a, "u", ".nim", "u2\n", getTime() + 1.seconds)   # a window still on the old name
-    check copyProjectHistory(a, b, "Old", "New")
-    check listVersions(b, "u").len == 2
-
   test "a version saved while the cleanup empties its folder stays":
     raceRoot = root / "race"
     let now = getTime()
@@ -330,7 +317,7 @@ suite "local history in the IDE":
     check ide.renameUnit(name, "unitC")
     check listVersions(h, "unitC").len == 0
 
-  test "Save Project As takes the history along":
+  test "Save Project As keeps the history (read from where it is)":
     let oldRoot = ide.projectHistoryRoot
     let n1 = listVersions(oldRoot, "unit1").len
     check n1 > 0
@@ -341,11 +328,10 @@ suite "local history in the IDE":
     doAssert ide.trySave(m)
     check listVersions(oldRoot, oldName).len == 1
     check ide.renameProject(oldName & "2")
-    let root = ide.projectHistoryRoot
-    check root != oldRoot and not dirExists(oldRoot)
-    check listVersions(root, "unit1").len == n1
-    check listVersions(root, ide.project.name).len == 1
-    check listVersions(root, oldName).len == 0
+    check ide.projectHistoryRoot != oldRoot
+    check listVersions(oldRoot, "unit1").len == n1          # nothing moved
+    check ide.historyOf(ide.openUnit("unit1")).len == n1
+    check ide.historyOf(ide.openMain()).len == 1           # the program unit, under its new name
 
   test "the count limit applies at each save; cleanup runs at project open":
     ide.settings.historyMaxVersions = 2
@@ -383,9 +369,10 @@ suite "local history in the IDE":
   test "Clear history for this project":
     check listVersions(ide.projectHistoryRoot, "unit1").len > 0
     var total = 0                              # retired folders included
-    for kind, d in walkDir(ide.projectHistoryRoot):
-      if kind == pcDir:
-        for f in walkFiles(d / "*"): inc total
+    for (root, _) in ide.historySources(ide.project.name):   # also from before a Save Project As
+      for kind, d in walkDir(root):
+        if kind == pcDir:
+          for f in walkFiles(d / "*"): inc total
     check total > 0 and ide.clearProjectHistory().deleted == total
     check not dirExists(ide.projectHistoryRoot)
     let ed = ide.openUnit("unit1")

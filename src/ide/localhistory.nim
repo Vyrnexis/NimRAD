@@ -337,43 +337,6 @@ proc retireProjectHistory*(root: string, now = getTime()): int =
         retireDir(d, now)
         inc result
 
-proc copyProjectHistory*(oldRoot, newRoot, oldUnit, newUnit: string): bool =
-  ## Save Project As: the history in `oldRoot` is copied to `newRoot` (the
-  ## program unit `oldUnit` under its new name `newUnit`), and deleted there
-  ## only once all of it is copied and synced. A version the new place has
-  ## already is not copied again, so a copy cut short is finished by running
-  ## this again (also for versions a window still on the old name saved
-  ## since). True when nothing is left in `oldRoot`. Raises when a version
-  ## cannot be copied (nothing is deleted then).
-  if oldRoot == newRoot: return true
-  withLock historyLock:
-    inc historyEpoch
-    if not (dirExists(oldRoot) or symlinkExists(oldRoot)): return true
-    if not isStoreDir(oldRoot, 2): return false
-    var copied: seq[string]
-    var synced = true
-    for kind, d in walkDir(oldRoot):
-      if kind != pcDir or not isStoreDir(d, 3): continue
-      let name = d.extractFilename
-      let dst = newRoot / (if name == safeName(oldUnit): safeName(newUnit) else: name)
-      privateStore(dst, 3)
-      for k, f in walkDir(d):
-        if k != pcFile or f.endsWith(".tmp"): continue
-        let target = dst / f.extractFilename
-        if not (fileExists(target) or symlinkExists(target)):
-          writePrivateFile(target, readFile(f))
-        copied.add f
-      if not syncDir(dst): synced = false
-    if not synced: return false          # the copies may not be on disk yet
-    for f in copied: discard removeQuietly(f)
-    for kind, d in walkDir(oldRoot):
-      if kind != pcDir or not isStoreDir(d, 3): continue
-      for k, f in walkDir(d):              # what an interrupted write left
-        if k == pcFile and f.endsWith(".tmp"): discard removeQuietly(f)
-      discard removeEmptyDir(d)
-    discard removeEmptyDir(oldRoot)
-    result = not dirExists(oldRoot)
-
 # ------------------------------------------------------- background cleanup
 
 type
