@@ -799,6 +799,35 @@ suite "sessions and whole copies":
     doAssert other.closeProject()
     doAssert ide.closeProject()
 
+  test "a restored copy whose own copy's folder sync fails is kept and marked":
+    # the crashed copy was deleted although the window's copy might not
+    # survive a power loss
+    doAssert ide.newApplication(root / "AdoptSync", "AdoptSync")
+    let path = ide.project.filePath
+    let ed = ide.openUnit("unit1")
+    ed.code.insertAt((0, 0), "# crashed\n")
+    ide.recoveryFlush()
+    let crashed = ide.copies[0]
+    ide.crash()
+    var actA, actB: proc(i: int, a: RecoverAction): ActResult
+    let other = newIde()
+    check other.offered(path, actB).len == 1
+    check ide.offered(path, actA).len == 1
+    let dir = ide.projectRecoveryDir
+    syncDirHook = proc(d: string): bool = d != dir
+    var r: ActResult
+    try: r = actA(0, raRestore)
+    finally: syncDirHook = nil
+    check r.ok and "kept" in r.msg
+    check fileExists(manifestPath(dir, crashed.session, "unit1"))
+    let d = actB(0, raDiscard)
+    check not d.ok and "another window" in d.msg
+    ide.editorOf("unit1").code.insertAt((0, 0), "# more\n")
+    ide.recoveryFlush()                          # on disk for sure now
+    check not fileExists(manifestPath(dir, crashed.session, "unit1"))
+    doAssert other.closeProject()
+    doAssert ide.closeProject()
+
   test "a copy whose manifest is damaged is put aside, not deleted":
     doAssert ide.newApplication(root / "Aside", "Aside")
     let path = ide.project.filePath

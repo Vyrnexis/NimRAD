@@ -158,7 +158,8 @@ proc recoverAct*(ide: IdeForm, m: RecoveryManifest, a: RecoverAction): ActResult
     ide.recoveryAdopt(ed, m)
     # the window's own copy of the restored text first; only then does the
     # crashed session's copy go (kept when this copy cannot be written)
-    let published = ide.recoveryPublish(ed)
+    # kept too when the copy is written but its folder sync failed
+    let published = ide.recoveryPublish(ed) and not ide.holdsAdopted(ed, m)
     var marked = true
     if not published:                 # another window must not discard it meanwhile
       try: markAdopted(dir, m.session, m.unit, ide.adopterId)

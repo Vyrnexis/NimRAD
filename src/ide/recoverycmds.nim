@@ -156,11 +156,11 @@ proc writeCopy(ide: IdeForm, ed: UnitEditor, d: var RecoveryDoc): bool =
                              formFile: ed.formFileOf, time: epochTime(),
                              code: Payload(present: hasCode), form: Payload(present: hasForm),
                              nimDisk: d.nimBase, formDisk: d.formBase)
-    writeRecovery(dir, m, if hasCode: ed.code.text else: "",
+    let durable = writeRecovery(dir, m, if hasCode: ed.code.text else: "",
                   if hasForm: ed.pendingFormText else: "")
     d.unit = ed.unitName
-    # the restored copies are in this one now
-    ide.dropAdopted(d)
+    # the restored copies are in this one now; they go once it is on disk
+    if durable: ide.dropAdopted(d)
     ide.recovery.lastError = ""
     if d.reported: ide.say "The recovery copy of " & ed.unitName & " is written again"
     d.failures = 0
@@ -328,6 +328,12 @@ proc recoveryReset*(ide: IdeForm) =
   ide.recovery.docs.clear()
   ide.endRecoverySession()
   ide.setWake(false)
+
+proc holdsAdopted*(ide: IdeForm, ed: UnitEditor, m: RecoveryManifest): bool =
+  ## The editor `ed` still answers for the restored copy `m` (its own copy
+  ## of the text is not on disk for sure yet).
+  for a in ide.recovery.docs.getOrDefault(ed).adopted:
+    if a.session == m.session and a.unit == m.unit: return true
 
 proc recoveryAdopted*(ide: IdeForm, m: RecoveryManifest): bool =
   ## An open editor answers for the leftover copy `m` (it was restored).

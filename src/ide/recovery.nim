@@ -430,14 +430,16 @@ proc payloadsBelow(dir, prefix: string, gen: int): seq[string] =
     let g = payloadGen(name, prefix)
     if g > 0 and g < gen: result.add name
 
-proc writeRecovery*(dir: string, m: var RecoveryManifest, code, form: string) =
+proc writeRecovery*(dir: string, m: var RecoveryManifest, code, form: string): bool {.discardable.} =
   ## Publishes a new copy of `m.unit` for `m.session` (generation `m.gen`):
   ## the payloads first (new files), then the manifest (atomically). The copy
   ## it replaces stays as the older one; the ones before that go, once the
   ## folder is synced (`syncDir`: the new names are on disk, or the system
   ## cannot tell, and then the older copy is what a lost update falls back
   ## to). On an error nothing of the new copy stays and the copy before is
-  ## still whole. Raises on a write error.
+  ## still whole. Raises on a write error; false when the copy is written but
+  ## the folder sync failed (it may not survive a power loss: what it was to
+  ## replace must stay).
   privateStore(dir, 2)
   let mp = manifestPath(dir, m.session, m.unit)
   var old: RecoveryManifest
@@ -461,7 +463,8 @@ proc writeRecovery*(dir: string, m: var RecoveryManifest, code, form: string) =
   except CatchableError:
     for f in written: discard removeQuietly(dir / f)
     raise
-  if syncDir(dir) and hadOld:
+  result = syncDir(dir)
+  if result and hadOld:
     for f in payloadsBelow(dir, copyPrefix(mp.extractFilename), old.gen):
       discard removeQuietly(dir / f)
 
