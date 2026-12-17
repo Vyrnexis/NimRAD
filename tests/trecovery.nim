@@ -459,6 +459,40 @@ suite "sessions and whole copies":
     check e.textViewVisible and e.formText.text == "" and e.modified
     doAssert ide.closeProject()
 
+  test "a copy whose manifest is damaged is put aside, not deleted":
+    doAssert ide.newApplication(root / "Aside", "Aside")
+    let path = ide.project.filePath
+    let ed = ide.openUnit("unit1")
+    ed.code.insertAt((0, 0), "# only here\n")
+    ide.recoveryFlush()
+    let m = ide.copies[0]
+    let dir = ide.projectRecoveryDir
+    ide.crash()
+    writeFile(manifestPath(dir, m.session, m.unit), "{damaged")
+    var act: proc(i: int, a: RecoverAction): ActResult
+    check ide.offered(path, act).len == 0
+    let kept = dir / "quarantine" / m.code.file
+    check fileExists(kept) and readFile(kept).startsWith("# only here\n")
+    check not fileExists(dir / m.code.file)
+    doAssert ide.closeProject()
+    setLastModificationTime(kept, getTime() - initDuration(days = 31))
+    check ide.offered(path, act).len == 0    # aged out
+    check not fileExists(kept)
+    doAssert ide.closeProject()
+
+  test "the writer publishes nothing the reader would reject":
+    let d = root / "agree" / "recovery" / "key"
+    var m = RecoveryManifest(session: newSessionId(), unit: "u", gen: 1, nimFile: root / "u.nim",
+                             time: epochTime(), code: Payload(present: true),
+                             nimDisk: DiskState(stamp: "1|-5.0", size: 1, mtime: -5.0))
+    writeRecovery(d, m, "x", "")               # a file from before 1970 is still a file
+    check listRecovery(d, all = true).len == 1
+    var long = m
+    long.unit = "u".repeat(201)
+    long.gen = 2
+    expect IOError: writeRecovery(d, long, "x", "")
+    check listRecovery(d, all = true).len == 1 and toSeq(walkDir(d)).len == 2
+
   test "damaged or foreign manifests are skipped, never trusted":
     doAssert ide.newApplication(root / "Corrupt", "Corrupt")
     let path = ide.project.filePath

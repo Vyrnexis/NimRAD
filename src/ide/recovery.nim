@@ -228,15 +228,23 @@ proc isSha1(s: string): bool = s.len == 40 and allCharsInSet(s, {'0'..'9', 'a'..
 
 proc saneTime(t: float): bool = t.classify in {fcNormal, fcZero} and t >= 0 and t <= MaxTime
 
-proc strField(j: JsonNode, key: string, v: var string, maxLen = 4096): bool =
+proc saneMtime(t: float): bool =
+  ## A file's time may be before 1970, but it is a number of this world.
+  t.classify in {fcNormal, fcZero, fcSubnormal} and abs(t) <= MaxTime
+
+const
+  MaxUnitLen* = 200          ## longer unit names get no recovery copy (file name limits)
+  MaxPathLen = 4096
+
+proc strField(j: JsonNode, key: string, v: var string): bool =
   let n = j{key}
-  if n == nil or n.kind != JString or n.str.len > maxLen: return false
+  if n == nil or n.kind != JString: return false
   v = n.str
   true
 
 proc intField(j: JsonNode, key: string, v: var int64): bool =
   let n = j{key}
-  if n == nil or n.kind != JInt or n.num < 0: return false
+  if n == nil or n.kind != JInt: return false
   v = n.num
   true
 
@@ -247,33 +255,57 @@ proc floatField(j: JsonNode, key: string, v: var float): bool =
   of JFloat: v = n.fnum
   of JInt: v = n.num.float
   else: return false
-  saneTime(v)
+  true
 
 proc toDiskState(j: JsonNode, d: var DiskState): bool =
-  if j == nil or j.kind != JObject: return false
-  if not (strField(j, "stamp", d.stamp, 64) and intField(j, "size", d.size) and
-          floatField(j, "mtime", d.mtime) and strField(j, "sha1", d.sha1, 40)):
-    return false
-  d.sha1.len == 0 or isSha1(d.sha1)
+  j != nil and j.kind == JObject and strField(j, "stamp", d.stamp) and
+    intField(j, "size", d.size) and floatField(j, "mtime", d.mtime) and
+    strField(j, "sha1", d.sha1)
 
 proc toPayload(j: JsonNode, p: var Payload): bool =
   if j == nil or j.kind != JObject: return false
   let pr = j{"present"}
   if pr == nil or pr.kind != JBool: return false
   p.present = pr.bval
-  strField(j, "file", p.file, 255) and intField(j, "size", p.size) and
-    strField(j, "sha1", p.sha1, 40)
+  strField(j, "file", p.file) and intField(j, "size", p.size) and strField(j, "sha1", p.sha1)
 
 proc toJson*(m: RecoveryManifest): JsonNode =
   %*{"version": ManifestVersion, "session": m.session, "unit": m.unit, "gen": m.gen,
      "nimFile": m.nimFile, "formFile": m.formFile, "time": m.time,
      "code": %m.code, "form": %m.form, "nimDisk": %m.nimDisk, "formDisk": %m.formDisk}
 
+proc checkDisk(d: DiskState): bool =
+  d.stamp.len <= 64 and d.size >= 0 and saneMtime(d.mtime) and (d.sha1.len == 0 or isSha1(d.sha1))
+
+proc validManifest*(m: RecoveryManifest): string =
+  ## "" when `m` is a whole, consistent copy, else what is wrong. The writer
+  ## checks a copy with it before publishing and the reader every manifest
+  ## it reads, so nothing published is ever rejected: the session id, a unit
+  ## name of at most `MaxUnitLen`, a generation, absolute paths, a time that
+  ## is a time, the payload names this session, unit and generation have
+  ## (with a size and SHA-1), at least one text, and the disk states.
+  if not isSessionId(m.session): return "not a session id"
+  if m.unit.len == 0 or m.unit.len > MaxUnitLen: return "the unit name is too long for a recovery copy"
+  if m.gen < 1 or m.gen > high(int32): return "not a generation"
+  if m.nimFile.len == 0 or m.nimFile.len > MaxPathLen or not m.nimFile.isAbsolute:
+    return "not a path of the unit"
+  if m.formFile.len > MaxPathLen or (m.formFile.len > 0 and not m.formFile.isAbsolute):
+    return "not a path of the form"
+  if not saneTime(m.time): return "not a time"
+  if not (m.code.present or m.form.present): return "no text"
+  if m.form.present and m.formFile.len == 0: return "a form text without a form"
+  for (p, ext) in [(m.code, ".nim"), (m.form, ".nif")]:
+    if p.present:
+      if p.file != payloadName(m.session, m.unit, m.gen, ext) or p.size < 0 or not isSha1(p.sha1):
+        return "a text without its file"
+    elif p.file.len > 0 or p.size != 0 or p.sha1.len > 0:
+      return "a file of a text that is not there"
+  if not (checkDisk(m.nimDisk) and checkDisk(m.formDisk)): return "not a state of a file"
+
 proc parseManifest*(text: string, m: var RecoveryManifest): bool =
-  ## False when `text` is not a whole, consistent manifest (a damaged or
-  ## foreign file is skipped, never trusted): every field is there with its
-  ## type, times are real times, the payload names are the ones this session,
-  ## unit and generation have, and a copy holds at least one text.
+  ## False when `text` is not a manifest whose every field has its type and
+  ## that `validManifest` accepts (a damaged or foreign file is skipped,
+  ## never trusted).
   if text.len > MaxManifestBytes: return false
   try:
     let j = parseJson(text)
@@ -281,7 +313,7 @@ proc parseManifest*(text: string, m: var RecoveryManifest): bool =
     let v = j{"version"}
     if v == nil or v.kind != JInt or v.num != ManifestVersion: return false
     var gen: int64
-    if not (strField(j, "session", m.session, 16) and strField(j, "unit", m.unit, 200) and
+    if not (strField(j, "session", m.session) and strField(j, "unit", m.unit) and
             intField(j, "gen", gen) and strField(j, "nimFile", m.nimFile) and
             strField(j, "formFile", m.formFile) and floatField(j, "time", m.time) and
             toPayload(j{"code"}, m.code) and toPayload(j{"form"}, m.form) and
@@ -289,18 +321,7 @@ proc parseManifest*(text: string, m: var RecoveryManifest): bool =
       return false
     if gen < 1 or gen > high(int32): return false
     m.gen = gen.int
-    if not isSessionId(m.session) or m.unit.len == 0: return false
-    if m.nimFile.len == 0 or not m.nimFile.isAbsolute: return false
-    if m.formFile.len > 0 and not m.formFile.isAbsolute: return false
-    if not (m.code.present or m.form.present): return false
-    if m.form.present and m.formFile.len == 0: return false
-    for (p, ext) in [(m.code, ".nim"), (m.form, ".nif")]:
-      if p.present:
-        if p.file != payloadName(m.session, m.unit, m.gen, ext) or not isSha1(p.sha1):
-          return false
-      elif p.file.len > 0 or p.size != 0 or p.sha1.len > 0:
-        return false
-    true
+    validManifest(m).len == 0
   except CatchableError:
     false
 
@@ -330,17 +351,21 @@ proc writeRecovery*(dir: string, m: var RecoveryManifest, code, form: string) =
   let mp = manifestPath(dir, m.session, m.unit)
   var old: RecoveryManifest
   let hadOld = fileExists(mp) and readManifest(mp, old)
+  for (p, text, ext) in [(addr m.code, code, ".nim"), (addr m.form, form, ".nif")]:
+    if p[].present:
+      p[].file = payloadName(m.session, m.unit, m.gen, ext)
+      p[].size = text.len
+      p[].sha1 = sha1Hex(text)
+    else:
+      p[] = Payload()
+  let why = validManifest(m)              # what the reader would reject is not published
+  if why.len > 0: raise newException(IOError, "cannot copy " & m.unit & ": " & why)
   var written: seq[string]
   try:
-    for (p, text, ext) in [(addr m.code, code, ".nim"), (addr m.form, form, ".nif")]:
-      if p[].present:
-        p[].file = payloadName(m.session, m.unit, m.gen, ext)
-        p[].size = text.len
-        p[].sha1 = sha1Hex(text)
-        writePrivateFile(dir / p[].file, text)
-        written.add p[].file
-      else:
-        p[] = Payload()
+    for (p, text) in [(m.code, code), (m.form, form)]:
+      if p.present:
+        writePrivateFile(dir / p.file, text)
+        written.add p.file
     writePrivateFile(mp, $m.toJson & "\n")
   except CatchableError:
     for f in written: discard removeQuietly(dir / f)
@@ -389,41 +414,83 @@ proc listRecovery*(dir: string, all = false): seq[RecoveryManifest] =
       swap(result[j - 1], result[j])
       dec j
 
-proc sweepDeadSessions*(dir: string): int =
-  ## Deletes what sessions that are no longer running left besides their
-  ## copies: their markers, and payloads no manifest names (a copy cut short).
+const QuarantineDays* = 30   ## what the sweep cannot use is kept this long
+
+proc copyPrefix(name: string): string =
+  ## `<session>.<unit>` of a manifest (`.json`) or payload (`.<gen>.nim|.nif`)
+  ## name ("" for anything else).
+  if name.endsWith(".json"): return name[0 ..< name.len - 5]
+  if name.endsWith(".nim") or name.endsWith(".nif"):
+    let stem = name[0 ..< name.len - 4]
+    let dot = stem.rfind('.')
+    if dot > 0 and stem[dot + 1 .. ^1].len > 0 and allCharsInSet(stem[dot + 1 .. ^1], Digits):
+      return stem[0 ..< dot]
+
+proc sweepDeadSessions*(dir: string, now = getTime()): int =
+  ## Tidies what sessions that are no longer running left besides their
+  ## copies. Payloads of an older generation of a readable copy and markers
+  ## of sessions with nothing left are deleted. Nothing that may hold the
+  ## only text of something is deleted: a manifest that cannot be read, its
+  ## payloads, and payloads no manifest was written for (a first copy cut
+  ## short) go to `quarantine/`, where they are deleted after
+  ## `QuarantineDays`. Gives how many files were deleted.
   if not isStoreDir(dir, 2): return
-  var keep: HashSet[string]
-  var files: seq[string]
+  var names: seq[string]
   for kind, path in walkDir(dir):
-    if kind != pcFile: continue
-    let name = path.extractFilename
-    files.add name
-    if name.endsWith(".json"):
-      var m: RecoveryManifest
-      if readManifest(path, m):
-        for f in m.payloadFiles: keep.incl f
+    if kind == pcFile: names.add path.extractFilename
   var alive: seq[(string, bool)]
-  for name in files:
-    let dot = name.find('.')
-    if dot != 16 or not isSessionId(name[0 ..< 16]): continue
-    let session = name[0 ..< 16]
-    var live = false
-    var known = false
+  proc live(session: string): bool =
     for (s, l) in alive:
-      if s == session:
-        known = true
-        live = l
-    if not known:
-      live = sessionAlive(dir, session)
-      alive.add (session, live)
-    if live or name.endsWith(".json") or name in keep: continue
-    if name.endsWith(".session"):
-      var hasCopies = false
-      for f in files:
-        if f.startsWith(session & ".") and f.endsWith(".json"): hasCopies = true
-      if hasCopies: continue
-    if removeQuietly(dir / name): inc result
+      if s == session: return l
+    result = sessionAlive(dir, session)
+    alive.add (session, result)
+  var good: HashSet[string]          # prefixes with a readable manifest
+  var keep: HashSet[string]          # the payloads those name
+  var manifests: HashSet[string]     # prefixes with any manifest
+  for name in names:
+    if name.endsWith(".json") and name.len > 17 and isSessionId(name[0 ..< 16]):
+      let prefix = copyPrefix(name)
+      manifests.incl prefix
+      var m: RecoveryManifest
+      if readManifest(dir / name, m):
+        good.incl prefix
+        for f in m.payloadFiles: keep.incl f
+  var quarantine: seq[string]
+  for name in names:
+    if name.len < 17 or name[16] != '.' or not isSessionId(name[0 ..< 16]): continue
+    if live(name[0 ..< 16]) or name.endsWith(".session"): continue
+    let prefix = copyPrefix(name)
+    if prefix.len == 0 or name in keep: continue
+    if prefix in good:
+      if not name.endsWith(".json") and removeQuietly(dir / name): inc result   # an older generation
+    else:
+      quarantine.add name           # unreadable, or never published
+  if quarantine.len > 0:
+    try:
+      let q = dir / "quarantine"
+      privateDir q
+      for name in quarantine:
+        try: moveFile(dir / name, q / name)
+        except OSError: discard
+    except CatchableError: discard
+  for name in names:                 # markers of sessions with nothing left
+    if not name.endsWith(".session") or name.len != 24 or not isSessionId(name[0 ..< 16]): continue
+    let session = name[0 ..< 16]
+    if live(session): continue
+    var left = false
+    for kind, path in walkDir(dir):
+      let n = path.extractFilename
+      if kind == pcFile and n.startsWith(session & ".") and not n.endsWith(".session"): left = true
+    if not left and removeQuietly(dir / name): inc result
+  let q = dir / "quarantine"
+  if isStoreDir(q, 3):
+    let cutoff = now - initDuration(days = QuarantineDays)
+    for kind, path in walkDir(q):
+      if kind != pcFile: continue
+      try:
+        if getLastModificationTime(path) < cutoff and removeQuietly(path): inc result
+      except OSError: discard
+    discard removeEmptyDir(q)
   discard removeEmptyDir(dir)
 
 proc readPayload*(dir: string, p: Payload, text: var string): string =
