@@ -711,6 +711,8 @@ proc refreshActions*(ide: IdeForm) =
   a[aSaveProjectAs].enabled = hasProject
   a[aSaveAll].enabled = hasProject
   a[aRevealFile].enabled = ed != nil or hasProject
+  a[aCompareSaved].enabled = ed != nil
+  a[aCompareHead].enabled = ed != nil
   a[aLocalHistory].enabled = writable
   a[aClose].enabled = ed != nil
   a[aUndo].enabled = writable and (not designer or ed.designer.canUndo)

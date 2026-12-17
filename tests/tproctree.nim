@@ -120,6 +120,12 @@ suite "Child guards and runChildCapture":
     c.waitExited()
     check c.waitChild() == -1
 
+  when defined(posix):
+    test "stdout-only capture keeps bytes and excludes diagnostics":
+      let r = runChildCapture("/bin/sh", ["-c", "echo warning >&2; printf ' a\\r\\n\\000b '"],
+                              "", stdoutOnly = true)
+      check r.ok and r.exitCode == 0 and r.output == " a\r\n\0b "
+
   test "runChildCapture raises OSError for a missing executable":
     expect OSError:
       discard runChildCapture(getTempDir() / "does-not-exist-xyz", [], "")

@@ -123,6 +123,7 @@ type
   HistoryAction* = enum
     ## What the Local History window does with one version.
     haOpen         ## a read-only tab of the version
+    haCompare      ## compare the version with the current buffer
     haRestore      ## the version replaces the editor's text (one undo step, unsaved)
     haSaveCopy     ## write the version beside the original
 
@@ -340,6 +341,9 @@ type
       ## The Recover unsaved changes dialog: the leftover copies, and `act` for
       ## the buttons (row `i` of `rows`). Closing it without choosing keeps the
       ## rest for next time. Without a hook nothing is asked.
+    compareGeneration*: int  ## Invalidates late Git comparisons.
+    showDiff*: proc(file, caption: string, data: sink LineDiff)
+      ## Read-only comparison of a version with the current editor.
     showHistory*: proc(title: string, rows: seq[HistoryRow], act: proc(i: int, a: HistoryAction): ActResult)
       ## The Local History window of one unit: its versions, newest first.
     pickSavePath*: proc(title, suggested: string): string

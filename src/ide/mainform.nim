@@ -25,14 +25,17 @@ from ./builder import shutdownBuilder
 from ./formatjob import shutdownFormatJob
 from ./nimsuggest import stopSuggest
 from ./terminalpanel import shutdown
-from ./gitdiff import GitDiffReply, GitBranchReply, setGitPosters, deliverGitDiff,
+from ./gitdiff import GitHeadReply, deliverGitHead, GitDiffReply, GitBranchReply, setGitPosters, deliverGitDiff,
                       deliverGitBranch, shutdownGitDiff
 from ./filewatch import setWatchPoster, deliverWatchSignal
 import ./[ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, quickopen, ideui,
-          recoverycmds, restorecmds]
+          recoverycmds, restorecmds, comparecmds]
 from ./localhistory import shutdownRetention
 export ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, quickopen, ideui,
-       recoverycmds, restorecmds
+       recoverycmds, restorecmds, comparecmds
+
+proc postGitHeadReply(r: sink GitHeadReply) {.nimcall, gcsafe.} =
+  runOnUi(r, deliverGitHead)
 
 proc postGitDiffReply(r: sink GitDiffReply) {.nimcall, gcsafe.} =
   runOnUi(r, deliverGitDiff)
@@ -46,7 +49,7 @@ proc postWatchSignal() {.nimcall, gcsafe, raises: [].} =
   except Exception:
     discard
 
-setGitPosters(postGitDiffReply, postGitBranchReply)
+setGitPosters(postGitDiffReply, postGitBranchReply, postGitHeadReply)
 setWatchPoster(postWatchSignal)
 
 proc rememberWindow*(ide: IdeForm) =
@@ -162,6 +165,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   ide.askColor = askColorDefault
   ide.askRecover = proc(rows: seq[RecoverRow], act: proc(i: int, a: RecoverAction): ActResult) =
     askRecoverDefault(ide, rows, act)
+  ide.showDiff = showDiffDefault
   ide.showHistory = proc(title: string, rows: seq[HistoryRow], act: proc(i: int, a: HistoryAction): ActResult) =
     showHistoryDefault(ide, title, rows, act)
   ide.pickSavePath = pickSavePathDefault(ide)
@@ -262,6 +266,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   ide.onCodeEdit = proc(ed: UnitEditor) = ide.onCodeEdited(ed)
   ide.onCancelAutoComplete = proc() = cancelAutoComplete()
   ide.onCloseQuery = proc(sender: Form, canClose: var bool) =
+    inc ide.compareGeneration
     # ask for every modified unit first (Cancel keeps the window open), then
     # save the chosen ones the way Save All does
     var chosen: seq[UnitEditor]

@@ -5,11 +5,17 @@ import std/[unittest, os, tables, strutils, times]
 import ide/[gitdiff, proctree]
 
 var
+  headChan: Channel[GitHeadReply]
   diffChan: Channel[GitDiffReply]
   branchChan: Channel[GitBranchReply]
 
+headChan.open()
 diffChan.open()
 branchChan.open()
+
+proc testHeadPoster(r: sink GitHeadReply) {.nimcall, gcsafe.} =
+  {.cast(gcsafe).}:
+    headChan.send(r)
 
 proc testDiffPoster(r: sink GitDiffReply) {.nimcall, gcsafe.} =
   {.cast(gcsafe).}:
@@ -23,6 +29,11 @@ proc drainAsync(timeoutSec = 5.0) =
   let deadline = epochTime() + timeoutSec
   while epochTime() < deadline:
     var got = false
+    while true:
+      let (ok, r) = headChan.tryRecv()
+      if not ok: break
+      deliverGitHead(r)
+      got = true
     while true:
       let (ok, r) = diffChan.tryRecv()
       if not ok: break
@@ -162,8 +173,36 @@ suite "gitdiff live queries":
     runGit(repoDir, ["config", "user.name", "NimRAD Test"])
     runGit(repoDir, ["config", "user.email", "test@example.com"])
     runGit(repoDir, ["checkout", "-b", "feature-gutter"])
-    runGit(repoDir, ["add", "sample.txt"])
+    let nested = repoDir / "sub dir" / "a b.nim"
+    let original = "  line1\r\nline2\n\0tail "
+    createDir(nested.parentDir)
+    writeFile(nested, original)
+    test "HEAD before the first commit":
+      check "No commit" in queryGitHeadSync(nested).error
+    runGit(repoDir, ["add", "sample.txt", "sub dir/a b.nim"])
     runGit(repoDir, ["commit", "-m", "initial"])
+
+    test "HEAD preserves exact bytes and rejects partial or unavailable content":
+      writeFile(nested, "unsaved on disk")
+      check queryGitHeadSync(nested) == (original, "")
+      check queryGitHeadSync(nested, maxBytes = original.len).content == original
+      let large = queryGitHeadSync(nested, maxBytes = original.len - 1)
+      check large.error.len > 0 and large.content.len == 0
+      check "untracked" in queryGitHeadSync(repoDir / "untracked.nim").error
+      check "outside" in queryGitHeadSync(tmpRoot / "outside.nim").error
+
+    test "HEAD requests return via the poster and respect reset":
+      setGitPosters(testDiffPoster, testBranchPoster, testHeadPoster)
+      var replies: seq[string]
+      requestGitHead(nested, proc(content, error: string) = replies.add content & error)
+      check replies.len == 0
+      check waitFor(proc(): bool = replies.len == 1)
+      check replies == @[original]
+      requestGitHead(nested, proc(content, error: string) = replies.add "stale")
+      resetGitDiff()
+      requestGitHead(nested, proc(content, error: string) = replies.add content & error)
+      check waitFor(proc(): bool = replies.len == 2)
+      check replies == @[original, original]
 
     test "sync branch and diff in real git repo":
       let br = queryGitBranchSync(repoDir)

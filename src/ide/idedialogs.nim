@@ -224,12 +224,35 @@ proc askRecoverDefault*(owner: Form, rows: seq[RecoverRow],
   withModal(r.form):
     discard
 
+proc showDiffDefault*(file, caption: string, data: sink LineDiff) =
+  # showModal chooses the active window as parent. Do not keep large
+  # comparison snapshots in the main form's owned components after close.
+  let d = newForm(nil, 1100, 700)
+  d.caption = "Compare " & file & " with " & caption
+  d.borderStyle = bsSizeable
+  d.constraints = constraints(minWidth = 520, minHeight = 260)
+  d.position = poScreenCenter
+  let view = newDiffView(d)
+  view.align = alClient
+  let lexer = if file.splitFile.ext in [".nim", ".nims", ".nimble"]: newNimHighlighter()
+              else: nil
+  view.setComparison(data, caption & " - " & file, "Current - " & file, lexer)
+  d.onShow = proc(s: Control) = d.activeControl = view
+  d.keyPreview = true
+  d.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
+    if key == keyEscape:
+      d.modalResult = mrCancel
+      key = Key(0)
+  withModal(d):
+    discard
+
 proc showHistoryDefault*(owner: Form, title: string, rows: seq[HistoryRow],
                          act: proc(i: int, a: HistoryAction): ActResult) =
-  ## The Local History window: Open and Restore close it, Save as Copy does not.
+  ## Open and Restore close the list. Compare and Save as Copy keep it open.
   let r = newRowDialog(owner, title, "Saved versions, newest first:",
     [("Saved", 180), ("File", 300), ("Size", 120)],
-    ["&Open", "&Restore", "Save as &Copy..."])
+    ["&Open", "Co&mpare", "&Restore", "Save as &Copy..."])
+  r.form.constraints = constraints(minWidth = 570, minHeight = 260)
   for row in rows:
     let it = r.lv.items.add(row.time)
     it.subItems.add row.file
@@ -242,8 +265,9 @@ proc showHistoryDefault*(owner: Form, title: string, rows: seq[HistoryRow],
     if res.msg.len > 0: r.status.caption = res.msg
     if res.ok and a in {haOpen, haRestore}: r.form.modalResult = mrOk
   r.buttons[0].onClick = proc(s: Control) = run(haOpen)
-  r.buttons[1].onClick = proc(s: Control) = run(haRestore)
-  r.buttons[2].onClick = proc(s: Control) = run(haSaveCopy)
+  r.buttons[1].onClick = proc(s: Control) = run(haCompare)
+  r.buttons[2].onClick = proc(s: Control) = run(haRestore)
+  r.buttons[3].onClick = proc(s: Control) = run(haSaveCopy)
   r.lv.onDblClick = proc(s: Control) = run(haOpen)
   withModal(r.form):
     discard
