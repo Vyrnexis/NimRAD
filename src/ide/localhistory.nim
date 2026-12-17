@@ -325,23 +325,54 @@ proc renameUnitHistory*(root, oldUnit, newUnit: string, now = getTime()): bool =
     moveDir(src, dst)
     result = true
 
-proc moveProjectHistory*(oldRoot, newRoot: string, now = getTime()): int =
-  ## The project's `.nimproj` was renamed: its history (`oldRoot`) goes to
-  ## the new key (`newRoot`). A unit that has versions there already (an
-  ## earlier project of that name) has them moved aside first. Gives how
-  ## many unit folders moved.
-  if oldRoot == newRoot: return
+proc retireProjectHistory*(root: string, now = getTime()): int =
+  ## Save Project As to a file an earlier project had: what that one left in
+  ## `root` is moved aside before the history of the project now there comes
+  ## in. Gives how many unit folders were moved aside.
   withLock historyLock:
     inc historyEpoch
-    if not isStoreDir(oldRoot, 2): return
-    privateStore(newRoot, 2)
+    if not isStoreDir(root, 2): return
+    for kind, d in walkDir(root):
+      if kind == pcDir and ".retired-" notin d.extractFilename:
+        retireDir(d, now)
+        inc result
+
+proc copyProjectHistory*(oldRoot, newRoot, oldUnit, newUnit: string): bool =
+  ## Save Project As: the history in `oldRoot` is copied to `newRoot` (the
+  ## program unit `oldUnit` under its new name `newUnit`), and deleted there
+  ## only once all of it is copied and synced. A version the new place has
+  ## already is not copied again, so a copy cut short is finished by running
+  ## this again (also for versions a window still on the old name saved
+  ## since). True when nothing is left in `oldRoot`. Raises when a version
+  ## cannot be copied (nothing is deleted then).
+  if oldRoot == newRoot: return true
+  withLock historyLock:
+    inc historyEpoch
+    if not (dirExists(oldRoot) or symlinkExists(oldRoot)): return true
+    if not isStoreDir(oldRoot, 2): return false
+    var copied: seq[string]
+    var synced = true
     for kind, d in walkDir(oldRoot):
-      if kind != pcDir: continue
-      let dst = newRoot / d.extractFilename
-      if dirExists(dst) or symlinkExists(dst): retireDir(dst, now)
-      moveDir(d, dst)
-      inc result
+      if kind != pcDir or not isStoreDir(d, 3): continue
+      let name = d.extractFilename
+      let dst = newRoot / (if name == safeName(oldUnit): safeName(newUnit) else: name)
+      privateStore(dst, 3)
+      for k, f in walkDir(d):
+        if k != pcFile or f.endsWith(".tmp"): continue
+        let target = dst / f.extractFilename
+        if not (fileExists(target) or symlinkExists(target)):
+          writePrivateFile(target, readFile(f))
+        copied.add f
+      if not syncDir(dst): synced = false
+    if not synced: return false          # the copies may not be on disk yet
+    for f in copied: discard removeQuietly(f)
+    for kind, d in walkDir(oldRoot):
+      if kind != pcDir or not isStoreDir(d, 3): continue
+      for k, f in walkDir(d):              # what an interrupted write left
+        if k == pcFile and f.endsWith(".tmp"): discard removeQuietly(f)
+      discard removeEmptyDir(d)
     discard removeEmptyDir(oldRoot)
+    result = not dirExists(oldRoot)
 
 # ------------------------------------------------------- background cleanup
 

@@ -14,7 +14,9 @@
 ##   written (atomically) after them. The payloads of the copy before stay
 ##   (they go with the next copy, and only once the folder is synced), so a
 ##   crash at any moment, or a folder update the system lost, leaves a
-##   complete copy.
+##   complete copy;
+## * `<old key>.former`: the project had that key before a Save Project As;
+##   the copies kept under it are the project's (`projectDirs`).
 ##
 ## `<base>` is the folder of the settings file and the project key is the
 ## SHA-1 of the canonical path of the project's `.nimproj`.
@@ -58,6 +60,7 @@ type
     time*: float          ## when the copy was written (seconds since the epoch, UTC)
     code*, form*: Payload ## the code and the form text, when they were copied
     nimDisk*, formDisk*: DiskState
+    dir*: string          ## the folder it was found in (`listRecovery`; not written)
 
   DiskStatus* = enum
     dsUnchanged    ## the file is as it was when editing began
@@ -459,6 +462,7 @@ proc listRecovery*(dir: string, all = false): seq[RecoveryManifest] =
     if not readManifest(path, m): continue
     if manifestPath(dir, m.session, m.unit).extractFilename != path.extractFilename: continue
     if not all and sessionAlive(dir, m.session): continue
+    m.dir = dir
     result.add m
   for i in 1 ..< result.len:
     var j = i
@@ -551,30 +555,52 @@ proc sweepDeadSessions*(dir: string, now = getTime()): int =
     discard removeEmptyDir(q)
   discard removeEmptyDir(dir)
 
-proc moveRecoveryStore*(oldDir, newDir: string): int =
-  ## The project's `.nimproj` was renamed: the copies of sessions that are
-  ## not running (and the quarantine) go to the new key. Gives how many
-  ## files moved.
-  if oldDir == newDir or not isStoreDir(oldDir, 2): return
-  for kind, path in walkDir(oldDir):
-    if kind != pcFile: continue
+# ------------------------------------------------------- Save Project As
+
+type
+  Former* = object
+    ## The key a project had before a Save Project As (`<old key>.former` in
+    ## the recovery folder of the new one).
+    dir*: string             ## the recovery folder of that key
+    key*: string
+    oldName*, newName*: string ## the program unit's name then and after
+    file*: string            ## the redirect itself
+
+proc addFormer*(newDir, oldDir, oldName, newName: string) =
+  ## The project of `oldDir` is the one of `newDir` now: the copies kept in
+  ## `oldDir` (and written there by other windows still on the old name)
+  ## stay where they are, and are the project's (`projectDirs`). Raises when
+  ## it cannot be written.
+  privateStore(newDir, 2)
+  writePrivateFile(newDir / oldDir.extractFilename & ".former", oldName & "\n" & newName & "\n")
+
+proc formers*(dir: string): seq[Former] =
+  ## The keys the project of `dir` had before it (the last rename only).
+  if not isStoreDir(dir, 2): return
+  for kind, path in walkDir(dir):
     let name = path.extractFilename
-    if name.len < 17 or name[16] != '.' or not isSessionId(name[0 ..< 16]): continue
-    if sessionAlive(oldDir, name[0 ..< 16]): continue
-    privateStore(newDir, 2)
-    moveFile(path, newDir / name)
-    inc result
-  let q = oldDir / "quarantine"
-  if isStoreDir(q, 3):
-    for kind, path in walkDir(q):
-      if kind != pcFile: continue
-      privateStore(newDir, 2)
-      privateDir(newDir / "quarantine")
-      moveFile(path, newDir / "quarantine" / path.extractFilename)
-      inc result
-    discard removeEmptyDir(q)
-  syncDir newDir
-  discard removeEmptyDir(oldDir)
+    if kind != pcFile or not name.endsWith(".former"): continue
+    let key = name[0 ..< name.len - 7]
+    if key.len != 40 or not allCharsInSet(key, {'0'..'9', 'a'..'f'}): continue
+    var text: string
+    try:
+      if symlinkExists(path) or getFileSize(path) > 2 * MaxUnitLen + 4: continue
+      text = readFile(path)
+    except CatchableError: continue
+    let lines = text.splitLines
+    if lines.len < 2 or lines[0].len == 0 or lines[1].len == 0: continue
+    result.add Former(dir: dir.parentDir / key, key: key, oldName: lines[0],
+                      newName: lines[1], file: path)
+
+proc projectDirs*(dir: string): seq[string] =
+  ## `dir` and the recovery folders of every key its project had before
+  ## (through every Save Project As), each once, nearest first.
+  result = @[dir]
+  var i = 0
+  while i < result.len and result.len < 64:
+    for f in formers(result[i]):
+      if f.dir notin result: result.add f.dir
+    inc i
 
 proc readPayload*(dir: string, p: Payload, text: var string): string =
   ## Reads the text `p` of a copy into `text`, checking its size and SHA-1.

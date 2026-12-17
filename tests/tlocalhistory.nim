@@ -100,6 +100,19 @@ suite "history store":
     discard applyRetention(r, RetentionLimits(maxVersions: 50, maxDays: 30, maxBytes: 0))
     check not fileExists(d / "x.nim.1-1.tmp") and fileExists(d / "x.nim.1-2.tmp")
 
+  test "copyProjectHistory: the program unit takes its new name; run again it finishes":
+    let a = root / "cpOld"
+    let b = root / "cpNew"
+    discard addVersion(a, "Old", ".nim", "main\n")
+    discard addVersion(a, "u", ".nim", "u1\n")
+    check copyProjectHistory(a, b, "Old", "New")
+    check not dirExists(a)
+    check listVersions(b, "New").len == 1 and listVersions(b, "Old").len == 0
+    check listVersions(b, "u").len == 1
+    discard addVersion(a, "u", ".nim", "u2\n", getTime() + 1.seconds)   # a window still on the old name
+    check copyProjectHistory(a, b, "Old", "New")
+    check listVersions(b, "u").len == 2
+
   test "a version saved while the cleanup empties its folder stays":
     raceRoot = root / "race"
     let now = getTime()

@@ -45,8 +45,9 @@ proc leftoverCopies*(ide: IdeForm): seq[RecoveryManifest] =
   ## an earlier run left behind.
   ## Copies of a window still running (this one or another) are not.
   if ide.project == nil: return
-  for m in listRecovery(ide.projectRecoveryDir):
-    if not ide.recoveryAdopted(m): result.add m
+  for dir in projectDirs(ide.projectRecoveryDir):   # and under the names it had
+    for m in listRecovery(dir):
+      if not ide.recoveryAdopted(m): result.add m
 
 proc recoverRows*(ide: IdeForm, ms: seq[RecoveryManifest]): seq[RecoverRow] =
   for m in ms:
@@ -130,7 +131,7 @@ proc copyFits(ide: IdeForm, m: RecoveryManifest): string =
 proc recoverAct*(ide: IdeForm, m: RecoveryManifest, a: RecoverAction): ActResult =
   ## One button of the Recover dialog for the copy `m`. The texts of the copy
   ## are read and checked before anything else is done with them.
-  let dir = ide.projectRecoveryDir
+  let dir = ide.copyDir(m)
   case a
   of raRestore:
     let fits = ide.copyFits(m)
@@ -205,7 +206,7 @@ proc offerRecovery*(ide: IdeForm): int {.discardable.} =
   if not ide.settings.recoveryEnabled or ide.project == nil: return
   if not ide.storeUsable: return
   try:
-    discard sweepDeadSessions(ide.projectRecoveryDir)
+    for dir in projectDirs(ide.projectRecoveryDir): discard sweepDeadSessions(dir)
     let ms = ide.leftoverCopies
     result = ms.len
     if ms.len == 0 or ide.askRecover == nil: return

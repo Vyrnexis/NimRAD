@@ -684,12 +684,70 @@ suite "sessions and whole copies":
     ide.recoveryFlush()                      # this window's session on the old key
     let oldDir = ide.projectRecoveryDir
     check ide.renameProject("PRen2")
-    check not dirExists(oldDir)
-    let left = listRecovery(ide.projectRecoveryDir)
+    check listRecovery(oldDir, all = true).len == 1        # the kept one, where it was
+    let left = ide.leftoverCopies
     check left.len == 1
     var t: string
-    check readPayload(ide.projectRecoveryDir, left[0].code, t) == "" and t.startsWith("# kept\n")
-    check removeRecovery(ide.projectRecoveryDir, left[0])
+    check readPayload(left[0].dir, left[0].code, t) == "" and t.startsWith("# kept\n")
+    let newPath = ide.project.filePath
+    doAssert ide.closeProject()
+    check ide.offered(newPath, act).len == 1
+    check act(0, raDiscard).ok
+    doAssert ide.closeProject()
+    check ide.offered(newPath, act).len == 0
+    check not dirExists(oldDir)                # nothing left there: the redirect goes too
+    check formers(ide.projectRecoveryDir).len == 0
+    doAssert ide.closeProject()
+
+  test "Save Project As in one window: the copies another window writes are not stranded":
+    # the copies of a window still on the old name stayed under the old key,
+    # where nothing looked once the project had the new name
+    doAssert ide.newApplication(root / "PRenTwo", "PRenTwo")
+    let path = ide.project.filePath
+    doAssert ide.closeProject()
+    let other = newIde()
+    doAssert other.openProject(path)
+    let edB = other.openUnit("unit1")
+    edB.code.insertAt((0, 0), "# window B\n")
+    other.recoveryFlush()
+    doAssert ide.openProject(path)
+    check ide.renameProject("PRenTwo2")
+    let newPath = ide.project.filePath
+    edB.code.insertAt((0, 0), "# later\n")
+    other.recoveryFlush()                    # still on the old key
+    other.crash()
+    doAssert ide.closeProject()
+    var act: proc(i: int, a: RecoverAction): ActResult
+    let rows = ide.offered(newPath, act)
+    check rows.len == 1 and rows[0].unit == "unit1"
+    check act(0, raRestore).ok
+    check ide.editorOf("unit1").code.text.startsWith("# later\n# window B\n")
+    doAssert ide.closeProject()
+
+  test "Save Project As: the history is copied, and a copy cut short is finished later":
+    doAssert ide.newApplication(root / "PRenHist", "PRenHist")
+    let ed = ide.openUnit("unit1")
+    for i in 1 .. 3:
+      ed.code.insertAt((0, 0), "# v" & $i & "\n")
+      check ide.trySave(ed)
+    let oldRoot = ide.projectHistoryRoot
+    check listVersions(oldRoot, "unit1").len == 3
+    let saved = atomicWriteHook
+    var n = 0
+    atomicWriteHook = proc(path: string) =
+      if (root / "history") in path and not path.startsWith(oldRoot) and path.endsWith(".nim"):
+        inc n
+        if n == 2: raise newException(IOError, "disk full")   # the second version copied
+    try: check ide.renameProject("PRenHist2")
+    finally: atomicWriteHook = saved
+    check listVersions(oldRoot, "unit1").len == 3            # nothing deleted
+    let newPath = ide.project.filePath
+    let newRoot = ide.projectHistoryRoot
+    doAssert ide.closeProject()
+    doAssert ide.openProject(newPath)                         # finishes it
+    check listVersions(newRoot, "unit1").len == 3
+    check not dirExists(oldRoot)
+    check formers(ide.projectRecoveryDir).len == 0
     doAssert ide.closeProject()
 
   test "a copy whose manifest is damaged is put aside, not deleted":
