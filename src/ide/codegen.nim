@@ -97,7 +97,10 @@ type ProcInfo = object
 proc bodyEnd(s: Src, cls: openArray[LineClass], first: int): int =
   ## Skip blank lines and standalone comments between indented statements.
   result = first
+  var topComment = false
   for k in first + 1 ..< cls.len:
+    if cls[k] == lcInside and topComment: continue
+    topComment = cls[k] == lcComment and s.lines[k][0] == '#'
     if cls[k] == lcBlank: continue
     if cls[k] == lcInside or s.lines[k][0] in {' ', '\t'}:
       result = k

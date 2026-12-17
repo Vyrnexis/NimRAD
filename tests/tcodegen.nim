@@ -323,3 +323,11 @@ suite "the parsed procs of the last text are remembered":
     check hasProc(changed, "otherClick")
     check ensureHandler(changed, "Form1", "okButtonClick", "sender: Control").inserted
     check hasProc(unit, "okButtonClick")
+
+suite "loadForm source boundaries":
+  test "keep a following block comment with its declaration":
+    for call in ["loadForm Form1, \"unit1.nif\"", "loadForm Form1, \"unit1.nif\":\n  var count: int"]:
+      for comment in ["#[\nHelper section\n]#", "##[\nHelper docs\n]##"]:
+        let tail = comment & "\nproc helper() = discard\n"
+        let r = ensureHandler(call & "\n\n" & tail, "Form1", "aClick", "")
+        check r.text.endsWith("\n\n" & tail)
