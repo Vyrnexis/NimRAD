@@ -1,10 +1,11 @@
-## What the Recover unsaved changes dialog does: the rows it shows and the
-## actions of its buttons. The dialog itself is a hook (`askRecover`,
-## `pickSavePath`; `idedialogs` has the real ones), so tests drive the same code.
+## What the Recover unsaved changes dialog and the Local History window do:
+## the rows they show and the actions of their buttons. The dialogs themselves
+## are hooks (`askRecover`, `showHistory`, `pickSavePath`; `idedialogs` has
+## the real ones), so tests drive the same code.
 
 import std/[os, strutils, tables]
 import nimvcl
-import ./[ideform, ideeditors, uniteditor, recovery, recoverycmds, fileio, project]
+import ./[ideform, ideeditors, uniteditor, recovery, localhistory, recoverycmds, fileio, project]
 
 func normEol(s: string): string = s.replace("\r\n", "\n")
 
@@ -109,3 +110,84 @@ proc offerRecovery*(ide: IdeForm): int {.discardable.} =
   ide.askRecover(ide.recoverRows(ms), proc(i: int, a: RecoverAction): ActResult =
     if i < 0 or i >= ms.len: return (false, "")
     ide.recoverAct(ms[i], a))
+
+# ------------------------------------------------------------------ history
+
+proc sizeText*(n: int64): string =
+  if n < 1024: $n & " B"
+  elif n < 1024 * 1024: formatFloat(n.float / 1024, ffDecimal, 1) & " KB"
+  else: formatFloat(n.float / (1024 * 1024), ffDecimal, 1) & " MB"
+
+proc historyOf*(ide: IdeForm, ed: UnitEditor): seq[HistoryVersion] =
+  ## The kept versions of the unit of `ed`, newest first.
+  if ide.project == nil or ed == nil or ed.isExternal: return
+  listVersions(ide.projectHistoryRoot, ed.unitName)
+
+proc historyRows*(ide: IdeForm, ed: UnitEditor, vs: seq[HistoryVersion]): seq[HistoryRow] =
+  for v in vs:
+    let file = if v.ext == ".nim": ed.watchedFiles[0] else:
+               (if ed.watchedFiles.len > 1: ed.watchedFiles[1] else: ed.unitName & v.ext)
+    result.add HistoryRow(time: formatLocalTime(v.time), file: file.extractFilename,
+                          size: sizeText(v.size))
+
+proc historyAct*(ide: IdeForm, ed: UnitEditor, v: HistoryVersion, a: HistoryAction): ActResult =
+  ## One button of the Local History window for the version `v` of `ed`'s unit.
+  let files = ed.watchedFiles
+  let original = if v.ext == ".nim" or files.len < 2: files[0] else: files[1]
+  let name = original.extractFilename
+  case a
+  of haOpen:
+    let tab = ide.openExternalFile(v.path, name & " @ " & formatLocalTime(v.time) & " [RO]")
+    if tab == nil: return (false, "Cannot open the version")
+    (true, "Opened " & name & " of " & formatLocalTime(v.time))
+  of haRestore:
+    var cur = ed
+    if ide.editors.find(cur) < 0:
+      cur = ide.openUnit(ed.unitName)
+      if cur == nil: return (false, "Cannot open " & ed.unitName)
+    else: discard ide.openUnit(cur.unitName)
+    let text = try: readFile(v.path).normEol except CatchableError: ""
+    var changed: bool
+    if v.ext == ".nim":
+      if cur.isForm and not cur.codeShown: cur.showCode()
+      changed = cur.code.putText(text)
+    else:
+      if not (cur.isForm and cur.viewFormAsText()):
+        return (false, "Cannot show the form of " & cur.unitName & " as text")
+      changed = cur.formText.putText(text)
+    ide.updateTabs()
+    ide.updateStatus()
+    ide.actionsDirty = true
+    let msg = if changed: "Restored " & name & " of " & formatLocalTime(v.time) &
+                          " (unsaved; Undo goes back)"
+              else: name & " is already that version"
+    ide.say msg
+    (changed, msg)
+  of haSaveCopy:
+    let path = ide.askPath("Save Version As", copyName(original, v.time))
+    if path.len == 0: return (false, "")
+    try:
+      writeFileAtomic(path, readFile(v.path))
+    except CatchableError as e:
+      return (false, "Cannot save the copy: " & e.msg)
+    let msg = "Saved " & path.extractFilename
+    ide.say msg
+    (true, msg)
+
+proc showLocalHistory*(ide: IdeForm, ed: UnitEditor = nil): bool {.discardable.} =
+  ## File > Local History: the versions of the active unit (or `ed`'s).
+  let e = if ed != nil: ed else: ide.activeEditor
+  if e == nil or e.isExternal or ide.project == nil:
+    ide.say "Local History: open a unit of the project first"
+    return false
+  let vs = ide.historyOf(e)
+  if vs.len == 0:
+    ide.say(if ide.settings.historyEnabled: "No saved versions of " & e.unitName & " yet"
+            else: "Local history is off (Tools > Options > Recovery & History)")
+    return false
+  if ide.showHistory == nil: return false
+  ide.showHistory("Local History - " & e.unitName, ide.historyRows(e, vs),
+    proc(i: int, a: HistoryAction): ActResult =
+      if i < 0 or i >= vs.len: return (false, "")
+      ide.historyAct(e, vs[i], a))
+  true

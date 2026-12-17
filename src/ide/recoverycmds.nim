@@ -1,5 +1,6 @@
-## The IDE side of recovery copies: idle snapshots of unsaved editors and
-## their deletion on save / close / quit. The dialog is in `restorecmds`.
+## The IDE side of recovery copies and the local history: idle snapshots of
+## unsaved editors, their deletion on save / close / quit, and a history
+## version for every save. The dialogs are in `restorecmds`.
 ##
 ## Performance: nothing happens per keystroke. The idle hook (`recoveryIdle`)
 ## only compares a few integers per open editor (`UnitEditor.changeKey`), at
@@ -7,12 +8,13 @@
 ## editor's text is written once it has not changed for `pauseDelay` seconds
 ## (2 s), or after `maxDelay` seconds (30 s) while typing goes on, and only
 ## when it changed since its last copy. A timer wakes the idle loop while a
-## copy is due and is off otherwise. With recovery off nothing is written.
+## copy is due and is off otherwise. With recovery and history both off,
+## nothing is written and no thread is started.
 
-import std/[os, tables, times, monotimes]
+import std/[os, strutils, tables, times, monotimes]
 from nimvcl/dsl/props import hash   # of an editor (a `ref RootObj`), for the tables
 import nimvcl
-import ./[ideform, ideconfig, uniteditor, recovery, project]
+import ./[ideform, ideconfig, uniteditor, recovery, localhistory, project]
 
 const
   TickInterval = 0.25       ## seconds between two looks of the idle hook
@@ -21,12 +23,20 @@ const
 proc monoNow(): float = getMonoTime().ticks.float / 1e9
 
 proc storageBase*(ide: IdeForm): string =
-  ## Where recovery copies go: the folder of the settings file
+  ## Where recovery copies and history go: the folder of the settings file
   ## (so tests that pass their own settings file never touch the real one).
   if ide.settingsFile.len > 0: ide.settingsFile.parentDir else: settingsDir()
 
 proc projectRecoveryDir*(ide: IdeForm): string =
   if ide.project == nil: "" else: recoveryDir(ide.storageBase, ide.project.dir)
+
+proc projectHistoryRoot*(ide: IdeForm): string =
+  if ide.project == nil: "" else: historyRoot(ide.storageBase, ide.project.dir)
+
+proc retentionLimits*(ide: IdeForm): RetentionLimits =
+  let s = ide.settings
+  RetentionLimits(maxVersions: s.historyMaxVersions, maxDays: s.historyMaxDays,
+                  maxBytes: s.historyMaxMB.int64 * 1024 * 1024)
 
 proc now(ide: IdeForm): float =
   if ide.recovery.clock != nil: ide.recovery.clock() else: monoNow()
@@ -188,3 +198,33 @@ proc recoveryReset*(ide: IdeForm) =
   ## The project closed (its editors are gone): forget their state.
   ide.recovery.docs.clear()
   ide.setWake(false)
+
+# ----------------------------------------------------------------- history
+
+proc recordHistory*(ide: IdeForm, ed: UnitEditor) =
+  ## After a successful save: the files it wrote become the newest versions of
+  ## the unit (skipped when equal to the newest kept one). A failure is said in
+  ## the status bar; the save itself stands.
+  if not ide.settings.historyEnabled or ide.project == nil or ed == nil or ed.isExternal: return
+  if ed.savedFiles.len == 0: return
+  let root = ide.projectHistoryRoot
+  for f in ed.savedFiles:
+    let ext = if f.toLowerAscii.endsWith(".nim"): ".nim" else: ".nif"
+    try:
+      let content = readFile(f)
+      if addVersion(root, ed.unitName, ext, content).len > 0:
+        discard pruneUnit(root, ed.unitName, ext, ide.settings.historyMaxVersions)
+    except CatchableError as e:
+      ide.say "Saved, but not kept in the local history: " & e.msg
+
+proc startHistoryCleanup*(ide: IdeForm): bool {.discardable.} =
+  ## Applies the retention limits to the project's history on a worker thread
+  ## (when a project opens). Nothing without history or with it off.
+  if not ide.settings.historyEnabled or ide.project == nil: return false
+  startRetention(ide.projectHistoryRoot, ide.retentionLimits)
+
+proc clearProjectHistory*(ide: IdeForm): int =
+  ## Deletes the local history of the open project; gives how many versions went.
+  if ide.project == nil: return 0
+  discard waitRetention(2_000)          # a cleanup must not walk what goes now
+  clearHistory(ide.projectHistoryRoot)

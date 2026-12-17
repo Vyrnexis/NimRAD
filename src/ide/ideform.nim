@@ -114,6 +114,16 @@ type
     unit*, file*, time*, status*: string
     changed*: bool              ## the file changed on disk (or vanished) since
 
+  HistoryAction* = enum
+    ## What the Local History window does with one version.
+    haOpen         ## a read-only tab of the version
+    haRestore      ## the version replaces the editor's text (one undo step, unsaved)
+    haSaveCopy     ## write the version beside the original
+
+  HistoryRow* = object
+    ## One version in the Local History window (display texts).
+    time*, file*, size*: string
+
   ActResult* = tuple[ok: bool, msg: string]
     ## The answer of a dialog action: `ok` false when nothing was done; `msg`
     ## for the dialog's status line.
@@ -313,6 +323,8 @@ type
       ## The Recover unsaved changes dialog: the leftover copies, and `act` for
       ## the buttons (row `i` of `rows`). Closing it without choosing keeps the
       ## rest for next time. Without a hook nothing is asked.
+    showHistory*: proc(title: string, rows: seq[HistoryRow], act: proc(i: int, a: HistoryAction): ActResult)
+      ## The Local History window of one unit: its versions, newest first.
     pickSavePath*: proc(title, suggested: string): string
       ## Asks where to write a copy, starting at `suggested`; "" when cancelled. Without
       ## a hook `suggested` is used as it is.

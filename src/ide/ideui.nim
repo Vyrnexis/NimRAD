@@ -7,7 +7,7 @@ import nimvcl/dsl/[props, props_std]
 import ./[bookmarks, project, messages, ideconfig, icons, actions, palette,
           projecttree, messagespanel, todopanel, terminalpanel, clippanel, codeexplorer, uniteditor, quickfix,
           ideform, idedialogs, ideeditors, designcmds, treereorder, projectcommands, buildcontroller,
-          quickfixes, findcmds, codecmds, outlinecmds, lspcmds, navhistory, healthcheck]
+          quickfixes, findcmds, codecmds, outlinecmds, lspcmds, navhistory, healthcheck, restorecmds]
 
 proc setDark*(ide: IdeForm, dark: bool) =
   ide.settings.theme = if dark: "dark" else: "light"
@@ -191,6 +191,7 @@ proc connectActions*(ide: IdeForm) =
   on aSaveProjectAs: discard ide.saveProjectAs()
   on aSaveAll: ide.saveAll()
   on aRevealFile: discard ide.revealActiveFile()
+  on aLocalHistory: ide.showLocalHistory()
   on aClose:
     let ed = ide.activeEditor
     if ed != nil: discard ide.closeEditor(ed)
@@ -331,6 +332,7 @@ proc buildMenu*(ide: IdeForm) =
   file.addAct a[aSaveProjectAs]
   file.addAct a[aSaveAll]
   file.addSeparator()
+  file.addAct a[aLocalHistory]
   file.addAct a[aRevealFile]
   file.addAct a[aClose]
   file.addSeparator()
@@ -617,6 +619,8 @@ proc buildDocking*(ide: IdeForm) =
   let tabCopyPath = tabPm.addItem("Copy File Path", proc(s: MenuItem) =
     let f = if popupTarget != nil: ide.editorFilePath(popupTarget) else: ""
     if f.len > 0: Application.clipboard = f)
+  let tabHistory = tabPm.addItem("Local History...", proc(s: MenuItem) =
+    if popupTarget != nil: ide.showLocalHistory(popupTarget))
   tabPm.addSeparator()
   tabPm.items.addAct ide.acts[aToggleView]
   tabPm.items.addAct ide.acts[aSplitView]
@@ -638,6 +642,7 @@ proc buildDocking*(ide: IdeForm) =
     tabAll.enabled = ide.editors.len > 0
     tabSave.enabled = t != nil and t.modified
     tabCopyPath.enabled = t != nil and ide.editorFilePath(t).len > 0
+    tabHistory.enabled = t != nil and not t.isExternal and ide.project != nil
   ide.pages.popupMenu = tabPm
   # Object TreeView context menu
   let treePm = newPopupMenu(ide)

@@ -30,6 +30,7 @@ from ./gitdiff import GitDiffReply, GitBranchReply, setGitPosters, deliverGitDif
 from ./filewatch import setWatchPoster, deliverWatchSignal
 import ./[ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, quickopen, ideui,
           recoverycmds, restorecmds]
+from ./localhistory import shutdownRetention
 export ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, quickopen, ideui,
        recoverycmds, restorecmds
 
@@ -161,6 +162,8 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   ide.askColor = askColorDefault
   ide.askRecover = proc(rows: seq[RecoverRow], act: proc(i: int, a: RecoverAction): ActResult) =
     askRecoverDefault(ide, rows, act)
+  ide.showHistory = proc(title: string, rows: seq[HistoryRow], act: proc(i: int, a: HistoryAction): ActResult) =
+    showHistoryDefault(ide, title, rows, act)
   ide.pickSavePath = pickSavePathDefault(ide)
   ide.askEditorOptions = proc(o: var EditorOptions): bool =
     askEditorOptionsDefault(o, ide.optionsInitialPage)
@@ -281,6 +284,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
     resetAutoComplete()
     ide.stopProjectLsp()
     ide.recoveryQuit()                   # every unit was saved or discarded
+    shutdownRetention()
     ide.rememberOpenUnits()
     ide.rememberWindow()
     if ide.focusMode: ide.toggleMaximizeEditor()   # never persist Focus Mode's hidden panels

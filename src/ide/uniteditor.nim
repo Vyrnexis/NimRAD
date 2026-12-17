@@ -46,6 +46,9 @@ type
     loadError*: string
       ## Why the form could not be loaded ("" when fine); the unit then only
       ## has its code view and `save` leaves the form file alone.
+    savedFiles*: seq[string]
+      ## The files the last `save` wrote (the `.nim`, the form file or both),
+      ## for the local history.
     externalPath*: string
       ## The absolute, normalized path of a file outside the project that this
       ## editor shows read-only ("" for an editor of a project unit), see
@@ -1512,6 +1515,7 @@ proc save*(e: UnitEditor) =
   ## text that does not build is written as it is (see `applyTextForSave`).
   ## A no-op for an external (read-only) editor.
   if e.isExternal: return
+  e.savedFiles.setLen 0
   e.applyTextForSave()
   e.removeEmptyHandlers()
   # the unsaved form, or the changes kept when it could not be rebuilt
@@ -1522,6 +1526,7 @@ proc save*(e: UnitEditor) =
   if nfm.len > 0:
     writeFileAtomic(e.project.nfmPathOf(e.fUnit), nfm)
     e.fNfmStamp = fileStamp(e.project.nfmPathOf(e.fUnit))
+    e.savedFiles.add e.project.nfmPathOf(e.fUnit)
     e.fDesignDirty = false
     e.fPendingNfm = ""
     if e.fUnit.isForm:
@@ -1538,6 +1543,7 @@ proc save*(e: UnitEditor) =
       except OSError: discard
     e.fCode.saveCopyTo(target)
     e.fNimStamp = fileStamp(path)
+    e.savedFiles.add path
     e.fCode.modified = false
   e.generatedStubs.clear()
   e.fDiskNotified = ""
@@ -1944,6 +1950,7 @@ proc applyTextForSave(e: UnitEditor) =
   let path = e.project.nfmPathOf(e.fUnit)
   writeFileAtomic(path, if e.fNfmEol == "\r\n": text.replace("\n", "\r\n") else: text)
   e.fNfmStamp = fileStamp(path)
+  e.savedFiles.add path
   let insp = e.fInsp
   if insp != nil: e.unbindInspector()
   e.teardownDesign()
