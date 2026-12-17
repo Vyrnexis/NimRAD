@@ -151,6 +151,31 @@ suite "local history in the IDE":
     removeFile found
     check ed.code.text == before
 
+  test "Save as copy: never over the unit's own files; asks before replacing":
+    let ed = ide.openUnit("unit1")
+    check ide.showLocalHistory(ed)
+    let unitFile = ide.project.dir / "unit1.nim"
+    let saved = readFile(unitFile)
+    var answer = false
+    var asked = 0
+    ide.askOverwrite = proc(text: string): bool =
+      inc asked
+      answer
+    var dest = unitFile
+    ide.pickSavePath = proc(title, suggested: string): string = dest
+    let r = act(2, haSaveCopy)
+    check not r.ok and readFile(unitFile) == saved
+    dest = ide.project.dir / "unit1.nif"           # the unit's form file
+    check not act(2, haSaveCopy).ok
+    dest = ide.project.dir / "other.nim"
+    writeFile(dest, "mine\n")
+    check not act(2, haSaveCopy).ok and asked == 1 and readFile(dest) == "mine\n"
+    answer = true
+    check act(2, haSaveCopy).ok and readFile(dest).startsWith("# v1\n")
+    removeFile dest
+    ide.askOverwrite = proc(text: string): bool = true
+    ide.pickSavePath = nil
+
   test "the count limit applies at each save; cleanup runs at project open":
     ide.settings.historyMaxVersions = 2
     let ed = ide.openUnit("unit1")

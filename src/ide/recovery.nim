@@ -426,13 +426,17 @@ proc readPayload*(dir: string, p: Payload, text: var string): string =
     return p.file & " is damaged (not what was written)"
   text = data
 
-proc recoveredCopyPath*(original: string): string =
+proc recoveredCopyPath*(original: string, alsoExt = ""): string =
   ## `<name>.recovered<ext>` beside `original`; `.recovered2`, `.recovered3`...
-  ## when that exists already.
+  ## when that exists already (or, with `alsoExt`, the same name with that
+  ## extension: the form file that goes with it).
   let (d, name, ext) = splitFile(original)
+  proc taken(p: string): bool =
+    fileExists(p) or symlinkExists(p) or dirExists(p) or
+      (alsoExt.len > 0 and fileExists(p.changeFileExt(alsoExt)))
   result = d / name & ".recovered" & ext
   var n = 2
-  while fileExists(result) and n < 1000:
+  while taken(result) and n < 1000:
     result = d / name & ".recovered" & $n & ext
     inc n
 

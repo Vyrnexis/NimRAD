@@ -498,6 +498,45 @@ suite "sessions and whole copies":
     check act(0, raDiscard).ok
     doAssert ide.closeProject()
 
+  test "Save as Copy: never over the originals; asks before replacing":
+    doAssert ide.newApplication(root / "Dest", "Dest")
+    let path = ide.project.filePath
+    let dir = ide.project.dir
+    let ed = ide.openUnit("unit1")
+    check ed.viewFormAsText()
+    ed.code.insertAt((0, 0), "# dest\n")
+    check replaceAllCode(ed.formText, ed.formText.text.replace("Form1", "FormD"))
+    ide.recoveryFlush()
+    ide.crash()
+    let nim0 = readFile(dir / "unit1.nim")
+    let nif0 = readFile(dir / "unit1.nif")
+    var act: proc(i: int, a: RecoverAction): ActResult
+    check ide.offered(path, act).len == 1
+    var dest = ""
+    ide.pickSavePath = proc(title, suggested: string): string = dest
+    dest = dir / "unit1.nim"                     # the original
+    check not act(0, raSaveCopy).ok
+    dest = dir / "copy.nif"                      # the code would go where the form goes
+    check not act(0, raSaveCopy).ok and not fileExists(dir / "copy.nif")
+    dest = "unit1.recovered.nim"                 # relative: in the project folder
+    writeFile(dir / "unit1.recovered.nif", "theirs\n")
+    var asked = 0
+    ide.askOverwrite = proc(text: string): bool =
+      inc asked
+      false
+    check not act(0, raSaveCopy).ok and asked == 1
+    check readFile(dir / "unit1.recovered.nif") == "theirs\n"
+    check not fileExists(dir / "unit1.recovered.nim")
+    check readFile(dir / "unit1.nim") == nim0 and readFile(dir / "unit1.nif") == nif0
+    # the suggested name: free for both files
+    ide.pickSavePath = nil
+    check act(0, raSaveCopy).ok and asked == 1
+    check readFile(dir / "unit1.recovered2.nim").startsWith("# dest\n")
+    check "FormD" in readFile(dir / "unit1.recovered2.nif")
+    ide.askOverwrite = proc(text: string): bool = true
+    check act(0, raDiscard).ok
+    doAssert ide.closeProject()
+
 suite "normal quit and options":
   test "a normal quit leaves no copies":
     let q = newIde()

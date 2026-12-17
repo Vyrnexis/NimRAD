@@ -241,6 +241,6 @@ proc copyName*(original: string, time: float): string =
   let stamp = fromUnixFloat(time).local.format("yyyyMMdd-HHmmss")
   result = d / name & "." & stamp & ext
   var n = 2
-  while fileExists(result) and n < 1000:
+  while (fileExists(result) or symlinkExists(result) or dirExists(result)) and n < 1000:
     result = d / name & "." & stamp & "-" & $n & ext
     inc n
