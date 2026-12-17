@@ -892,6 +892,19 @@ proc killTree*(c: PipedChild) =
   ## Terminates `c` and any descendants in its process group / job object.
   killTree(c.pid, c.job)
 
+when defined(posix) or defined(windows):
+  const
+    FirstPollUs = 50          ## first wait for a child that closed its pipe
+    MaxPollUs = 10_000
+
+  proc pauseUs(us: int) =
+    when defined(posix):
+      var req = Timespec(tv_sec: posix.Time(0), tv_nsec: us * 1000)
+      var rem: Timespec
+      discard nanosleep(req, rem)     # an early wake-up only polls sooner
+    else:
+      sleep max(1, us div 1000)
+
 proc runChildCapture*(exe: string, args: openArray[string], workDir: string,
                       timeoutMs = 10_000, maxBytes = 1024 * 1024,
                       cancel: ptr Atomic[bool] = nil):
@@ -940,6 +953,9 @@ proc runChildCapture*(exe: string, args: openArray[string], workDir: string,
     if not result.timedOut and not result.cancelled and not failed:
       # A child may close stdout/stderr and keep running past the deadline.
       when defined(posix) or defined(windows):
+        # Usually the child is only microseconds from its exit: back off from
+        # a very short wait so a fast program costs next to nothing.
+        var waitUs = FirstPollUs
         while not child.hasExited():
           if cancel != nil and cancel[].load:
             result.cancelled = true
@@ -949,8 +965,9 @@ proc runChildCapture*(exe: string, args: openArray[string], workDir: string,
             result.timedOut = true
             killTree(child.pid, child.job)
             break
-          let rem = max(1, int(inMilliseconds(deadline - getMonoTime())))
-          sleep min(10, rem)
+          let remUs = max(1, int(inMicroseconds(deadline - getMonoTime())))
+          pauseUs(min(waitUs, remUs))
+          waitUs = min(waitUs * 2, MaxPollUs)
     child.waitExited()
     result.exitCode = child.waitChild()
   result.ok = not failed and not result.timedOut and not result.cancelled

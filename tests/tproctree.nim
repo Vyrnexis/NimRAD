@@ -187,6 +187,12 @@ suite "Child guards and runChildCapture":
       while alive(grandchild) and epochTime() < until: sleep 10
       check not alive(grandchild)
 
+    test "fast programs are not slowed by the exit poll":
+      let t0 = epochTime()
+      for i in 0 ..< 50:
+        check runChildCapture("/bin/true", [], "").ok
+      check epochTime() - t0 < 0.5
+
     test "more than 64 pending kills are all escalated":
       # ignore SIGTERM so every child needs the SIGKILL escalation
       var kids: seq[Child]
