@@ -784,6 +784,32 @@ suite "sessions and whole copies":
     check texts == @["# v4", "# v3", "# v2", "# v1"]
     doAssert ide.closeProject()
 
+  test "a unit given the program's earlier name does not take the program's history":
+    # the earlier key's history of the program "Alpha" was moved aside and
+    # replaced by that of unit1, renamed "Alpha" after the project became Bravo
+    doAssert ide.newApplication(root / "MapAlpha", "Alpha")
+    let m = ide.openMain()
+    m.code.insertAt((0, 0), "# main\n")
+    check ide.trySave(m)
+    var u = ide.openUnit("unit1")
+    u.code.insertAt((0, 0), "# unit\n")
+    check ide.trySave(u)
+    check ide.renameProject("Bravo")
+    check ide.renameUnit("unit1", "Alpha")
+    proc firstLines(vs: seq[HistoryVersion]): seq[string] =
+      for v in vs:
+        var t: string
+        doAssert readVersion(v, t) == ""
+        result.add t.splitLines()[0]
+    check ide.historyOf(ide.openMain()).firstLines == @["# main"]
+    check ide.historyOf(ide.openUnit("Alpha")).firstLines == @["# unit"]
+    let path = ide.project.filePath
+    doAssert ide.closeProject()
+    doAssert ide.openProject(path)
+    check ide.historyOf(ide.openMain()).firstLines == @["# main"]
+    check ide.historyOf(ide.openUnit("Alpha")).firstLines == @["# unit"]
+    doAssert ide.closeProject()
+
   test "Clear History covers the history from before a Save Project As":
     # it cleared the new key only: the versions under the old one came back
     doAssert ide.newApplication(root / "PRenClear", "PRenClear")

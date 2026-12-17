@@ -329,6 +329,26 @@ proc renameUnitHistory*(root, oldUnit, newUnit: string, now = getTime()): bool =
     moveDir(src, dst)
     result = true
 
+proc mergeUnitHistory*(srcRoot, srcUnit, dstRoot, dstUnit: string): int =
+  ## Moves the versions of `srcUnit` in `srcRoot` to `dstUnit` in `dstRoot`
+  ## (a rename within the store), beside the versions there; one whose name
+  ## is taken there stays where it is. Gives how many moved.
+  withLock historyLock:
+    inc historyEpoch
+    let src = unitDir(srcRoot, srcUnit)
+    if not isStoreDir(src, 3): return
+    let dst = unitDir(dstRoot, dstUnit)
+    privateStore(dst, 3)                    # made when missing; a link is refused
+    for v in versionsIn(src):
+      let target = dst / v.path.extractFilename
+      if fileExists(target) or symlinkExists(target): continue
+      try:
+        moveFile(v.path, target)
+        inc result
+      except OSError: discard
+    syncDir dst
+    discard removeEmptyDir(src)
+
 proc retireProjectHistory*(root: string, now = getTime()): int =
   ## Save Project As to a file an earlier project had: what that one left in
   ## `root` is moved aside before the history of the project now there comes

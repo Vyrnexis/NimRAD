@@ -350,8 +350,12 @@ proc historyRootOf(recoveryDir: string): string =
 proc historySources*(ide: IdeForm, unit: string): seq[tuple[root, unit: string]] =
   ## Where the versions of `unit` are kept: the project's history, then that
   ## of every key the project had before (Save Project As, followed back,
-  ## each key once), the program unit under the name it had there.
+  ## each key once). The program unit is looked up under the name it had
+  ## there; any other unit under its own name, but not where that name was
+  ## the program's (a unit given a name the program had before is another
+  ## unit than that program).
   if ide.project == nil: return
+  let program = unit == ide.project.name
   var seen: seq[string]
   var todo = @[(ide.projectRecoveryDir, unit)]
   while todo.len > 0 and seen.len < 64:
@@ -361,7 +365,8 @@ proc historySources*(ide: IdeForm, unit: string): seq[tuple[root, unit: string]]
     seen.add dir
     result.add (historyRootOf(dir), u)
     for f in formers(dir):
-      todo.add (f.dir, if u == f.newName: f.oldName else: u)
+      if program: todo.add (f.dir, if u == f.newName: f.oldName else: u)
+      elif u != f.oldName: todo.add (f.dir, u)
 
 proc recordHistory*(ide: IdeForm, ed: UnitEditor) =
   ## After a successful save: the files it wrote become the newest versions of
@@ -379,11 +384,19 @@ proc recordHistory*(ide: IdeForm, ed: UnitEditor) =
       ide.say "Saved, but not kept in the local history: " & e.msg
 
 proc historyUnitRenamed*(ide: IdeForm, oldName, newName: string) =
-  ## A unit was renamed: its local history goes with it.
+  ## A unit was renamed: its local history goes with it, also the versions
+  ## from before a Save Project As (moved to the project's history, where
+  ## the new name cannot be the program's of an earlier key). What an
+  ## earlier unit called `newName` left is moved aside first.
   if ide.project == nil: return
+  let cur = ide.projectHistoryRoot
   try:
-    for (root, unit) in ide.historySources(oldName):   # also from before a Save Project As
-      discard renameUnitHistory(root, unit, newName)
+    let sources = ide.historySources(oldName)
+    for (root, _) in ide.historySources(newName):   # an earlier unit of that name
+      if root != cur: discard retireUnitHistory(root, newName)
+    discard renameUnitHistory(cur, oldName, newName)
+    for (root, unit) in sources:
+      if root != cur: discard mergeUnitHistory(root, unit, cur, newName)
   except CatchableError as e:
     ide.say "Renamed, but the local history of " & oldName & " stays under that name: " & e.msg
 
