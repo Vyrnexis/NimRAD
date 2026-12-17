@@ -25,7 +25,7 @@ from ./builder import shutdownBuilder
 from ./formatjob import shutdownFormatJob
 from ./nimsuggest import stopSuggest
 from ./terminalpanel import shutdown
-from ./gitdiff import GitDiffReply, GitBranchReply, setGitPosters, deliverGitDiff,
+from ./gitdiff import GitHeadReply, deliverGitHead, GitDiffReply, GitBranchReply, setGitPosters, deliverGitDiff,
                       deliverGitBranch, shutdownGitDiff
 from ./filewatch import setWatchPoster, deliverWatchSignal
 import ./[ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, quickopen, ideui,
@@ -33,6 +33,9 @@ import ./[ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcon
 from ./localhistory import shutdownRetention
 export ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, quickopen, ideui,
        recoverycmds, restorecmds
+
+proc postGitHeadReply(r: sink GitHeadReply) {.nimcall, gcsafe.} =
+  runOnUi(r, deliverGitHead)
 
 proc postGitDiffReply(r: sink GitDiffReply) {.nimcall, gcsafe.} =
   runOnUi(r, deliverGitDiff)
@@ -46,7 +49,7 @@ proc postWatchSignal() {.nimcall, gcsafe, raises: [].} =
   except Exception:
     discard
 
-setGitPosters(postGitDiffReply, postGitBranchReply)
+setGitPosters(postGitDiffReply, postGitBranchReply, postGitHeadReply)
 setWatchPoster(postWatchSignal)
 
 proc rememberWindow*(ide: IdeForm) =

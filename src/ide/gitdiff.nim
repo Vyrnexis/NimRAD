@@ -27,6 +27,12 @@ type
     inRepo*: bool
     branch*: string
 
+  GitHeadReply* = object
+    gen*: int
+    file*, content*, error*: string
+
+  GitHeadPoster* = proc(r: sink GitHeadReply) {.nimcall, gcsafe.}
+  GitHeadCallback* = proc(content, error: string)
   GitDiffPoster* = proc(r: sink GitDiffReply) {.nimcall, gcsafe.}
   GitBranchPoster* = proc(r: sink GitBranchReply) {.nimcall, gcsafe.}
   GitDiffCallback* = proc(file: string, inRepo: bool, diffs: Table[int, GitLineKind])
@@ -147,6 +153,28 @@ proc queryGitDiffSync*(file: string, timeoutMs = 3000): tuple[inRepo: bool, diff
   except CatchableError:
     discard
 
+proc queryGitHeadSync*(file: string, timeoutMs = 3000, maxBytes = 16 * 1024 * 1024):
+    tuple[content, error: string] =
+  ## Use Git's ./ syntax relative to the file's own directory, including
+  ## nested worktrees. Never strip whitespace or present a truncated blob.
+  try:
+    if not gitAvailable(): return ("", "Git was not found on PATH")
+    let dir = file.parentDir
+    if not hasGitDir(dir): return ("", "This file is outside a Git working tree")
+    let r = runChildCapture("git", ["show", "--no-textconv", "HEAD:./" & file.extractFilename, "--"],
+                            dir, timeoutMs, maxBytes + 1, stdoutOnly = true)
+    if r.timedOut: return ("", "Reading Git HEAD timed out")
+    if not r.ok: return ("", "Cannot read Git HEAD")
+    if r.exitCode != 0:
+      let head = runChildCapture("git", ["rev-parse", "--verify", "HEAD"], dir, timeoutMs)
+      if not head.ok or head.exitCode != 0:
+        return ("", "No commit at Git HEAD")
+      return ("", "Cannot find this file at Git HEAD (it may be untracked)")
+    if r.output.len > maxBytes: return ("", "Git HEAD file is too large to compare")
+    return (r.output, "")
+  except CatchableError as e:
+    return ("", "Cannot read Git HEAD: " & e.msg)
+
 # -------------------------------------------------- async worker & UI delivery
 
 type
@@ -164,6 +192,9 @@ var
   workerStop: bool
   generation: Atomic[int]
 
+  pendingHeads: seq[string]               ## guarded by workLock
+  headTrack: Table[string, TrackEntry]    ## guarded by workLock
+  headPoster: GitHeadPoster               ## guarded by workLock
   pendingDiffs: seq[string]               ## guarded by workLock
   pendingBranches: seq[string]            ## guarded by workLock
   diffTrack: Table[string, TrackEntry]    ## guarded by workLock
@@ -173,6 +204,7 @@ var
   branchPoster: GitBranchPoster           ## guarded by workLock
 
   # UI-thread-only callback maps
+  headCallbacks: Table[string, GitHeadCallback]
   diffCallbacks: Table[string, GitDiffCallback]
   branchCallbacks: Table[string, GitBranchCallback]
 
@@ -191,17 +223,23 @@ proc normKey(path: string): string =
 proc workerLoop() {.thread.} =
   {.cast(gcsafe).}:
     while true:
-      var isDiff = false
+      var isHead, isDiff: bool
       var key = ""
       var reqGen = 0
       var snapSerial = 0
       withLock workLock:
-        while not workerStop and pendingDiffs.len == 0 and pendingBranches.len == 0:
+        while not workerStop and pendingHeads.len == 0 and
+            pendingDiffs.len == 0 and pendingBranches.len == 0:
           wait(workCond, workLock)
         if workerStop:
           break
         reqGen = currentGen()
-        if pendingDiffs.len > 0:
+        if pendingHeads.len > 0:
+          isHead = true
+          key = pendingHeads[0]
+          pendingHeads.delete(0)
+          snapSerial = headTrack.getOrDefault(key).serial
+        elif pendingDiffs.len > 0:
           isDiff = true
           key = pendingDiffs[0]
           pendingDiffs.delete(0)
@@ -212,7 +250,18 @@ proc workerLoop() {.thread.} =
           pendingBranches.delete(0)
           snapSerial = branchTrack.getOrDefault(key).serial
 
-      if isDiff:
+      if isHead:
+        let res = queryGitHeadSync(key)
+        var posterFn: GitHeadPoster
+        withLock workLock:
+          if not workerStop and reqGen == currentGen() and
+              key in headTrack and headTrack[key].serial == snapSerial:
+            headTrack[key].postedSerial = snapSerial
+            inc headTrack[key].postedCount
+            posterFn = headPoster
+        if posterFn != nil:
+          posterFn(GitHeadReply(gen: reqGen, file: key, content: res.content, error: res.error))
+      elif isDiff:
         let res = queryGitDiffSync(key)
         var posterFn: GitDiffPoster = nil
         withLock workLock:
@@ -266,11 +315,33 @@ proc advanceDelivery(key: string; track: var Table[string, TrackEntry]): bool =
   track[key] = entry
   false
 
-proc setGitPosters*(onDiff: GitDiffPoster, onBranch: GitBranchPoster) =
+proc setGitPosters*(onDiff: GitDiffPoster, onBranch: GitBranchPoster,
+                    onHead: GitHeadPoster = nil) =
   ## Installs the thread-safe UI posters used by the worker thread.
   withLock workLock:
     diffPoster = onDiff
     branchPoster = onBranch
+    headPoster = onHead
+
+proc deliverGitHead*(r: GitHeadReply) =
+  {.cast(gcsafe).}:
+    if r.gen != currentGen(): return
+    withLock workLock:
+      if not advanceDelivery(r.file, headTrack): return
+    var cb: GitHeadCallback
+    if headCallbacks.pop(r.file, cb) and cb != nil:
+      cb(r.content, r.error)
+
+proc requestGitHead*(file: string, cb: GitHeadCallback) =
+  ## UI thread. Explicit comparisons take priority over queued gutter refreshes.
+  if cb == nil: return
+  let key = normKey(file)
+  var queued = false
+  withLock workLock:
+    if key.len > 0 and headPoster != nil:
+      queued = enqueueRequest(key, pendingHeads, headTrack)
+  if queued: headCallbacks[key] = cb
+  else: cb("", "Cannot start the Git HEAD query")
 
 proc deliverGitDiff*(r: GitDiffReply) =
   ## UI thread: delivers a diff reply unless dropped by generation or coalescing.
@@ -332,10 +403,13 @@ proc resetGitDiff*() =
   ## UI thread: bumps the generation counter and drops pending work and callbacks.
   discard generation.fetchAdd(1)
   withLock workLock:
+    pendingHeads.setLen(0)
+    headTrack.clear()
     pendingDiffs.setLen(0)
     pendingBranches.setLen(0)
     diffTrack.clear()
     branchTrack.clear()
+  headCallbacks.clear()
   diffCallbacks.clear()
   branchCallbacks.clear()
 
@@ -344,6 +418,8 @@ proc shutdownGitDiff*() =
   discard generation.fetchAdd(1)
   var needJoin = false
   withLock workLock:
+    pendingHeads.setLen(0)
+    headTrack.clear()
     pendingDiffs.setLen(0)
     pendingBranches.setLen(0)
     diffTrack.clear()
@@ -357,5 +433,6 @@ proc shutdownGitDiff*() =
     withLock workLock:
       workerStarted = false
       workerStop = false
+  headCallbacks.clear()
   diffCallbacks.clear()
   branchCallbacks.clear()
