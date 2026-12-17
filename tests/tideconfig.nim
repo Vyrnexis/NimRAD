@@ -200,6 +200,7 @@ suite "settings":
     check d.editorShowIndentGuides and not d.editorShowWhitespace
     check d.editorHighlightCurrentLine and d.editorHighlightBrackets
     check d.editorCodeFolding and not d.editorShowMinimap and d.editorEnsureTrailingNewline
+    check d.editorStickyScroll
     check d.colorScheme == "default" and d.tokenOverrides.len == 0
     check not d.styleCheck and not d.checkOnSave
     check d.formatter == "nimpretty" and not d.formatOnSave
@@ -210,6 +211,7 @@ suite "settings":
     s.editorHighlightBrackets = false
     s.editorCodeFolding = false
     s.editorShowMinimap = true
+    s.editorStickyScroll = false
     s.editorEnsureTrailingNewline = false
     s.colorScheme = "catppuccin-mocha"
     s.tokenOverrides["keyword"] = TokenOverride(color: "#ff8800", hasBold: true, bold: true)

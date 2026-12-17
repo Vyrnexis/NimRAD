@@ -235,7 +235,7 @@ type
     family*: ComboBox
     fontSize*, tabWidth*: SpinEdit
     insertSpaces*, lineNumbers*, indentGuides*, whitespace*, currentLine*,
-      brackets*, folding*, minimap*, trailingNewline*: CheckBox
+      brackets*, folding*, minimap*, trailingNewline*, sticky*: CheckBox
     # syntax colors
     scheme*: ComboBox
     tokens*: ListBox
@@ -316,6 +316,7 @@ proc load*(d: OptionsDialog, o: EditorOptions) =
   d.brackets.checked = o.highlightBrackets
   d.folding.checked = o.codeFolding
   d.minimap.checked = o.showMinimap
+  d.sticky.checked = o.stickyScroll
   d.trailingNewline.checked = o.ensureTrailingNewline
   d.scheme.itemIndex = max(d.schemeIds.find(normalizeColorScheme(o.colorScheme)), 0)
   d.overrides = cleanTokenOverrides(o.tokenOverrides)
@@ -350,6 +351,7 @@ proc collect*(d: OptionsDialog): EditorOptions =
   result.highlightBrackets = d.brackets.checked
   result.codeFolding = d.folding.checked
   result.showMinimap = d.minimap.checked
+  result.stickyScroll = d.sticky.checked
   result.ensureTrailingNewline = d.trailingNewline.checked
   result.colorScheme = d.selectedScheme
   result.tokenOverrides = cleanTokenOverrides(d.overrides)
@@ -409,6 +411,7 @@ proc newOptionsDialog*(o: EditorOptions): OptionsDialog =
   d.brackets = newCheckBox(box, "Highlight matching brackets", false, 296, 56, 270)
   d.folding = newCheckBox(box, "Code folding", false, 296, 86, 270)
   d.trailingNewline = newCheckBox(box, "End files with a line break on save", false, 296, 116, 270)
+  d.sticky = newCheckBox(box, "Sticky scroll (pin block headers)", false, 296, 146, 270)
 
   # --------------------------------------------------------- Syntax Colors
   let sc = newTabSheet(pc, "Syntax Colors")
