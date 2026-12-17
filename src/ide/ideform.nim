@@ -166,6 +166,7 @@ type
     sessionDir*: string         ## the folder the session marker is in
     nextGen*: int               ## the generation of the session's next copy
     cursor*: int                ## the editor the next tick looks at first (round robin)
+    storeWarned*: bool          ## a link in the store was said (once)
 
   WatchedState* = tuple[msgs, units: int, state: BuildState, prop: string,
                         hasSel, designer: bool]

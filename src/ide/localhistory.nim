@@ -59,7 +59,7 @@ proc parseStamp(name: string, t: var float): bool =
 
 proc versionsIn(dir: string): seq[HistoryVersion] =
   ## The versions in one unit folder, newest first.
-  if not isStoreDir(dir): return
+  if not isStoreDir(dir, 3): return
   let unit = dir.extractFilename
   for kind, path in walkDir(dir):
     if kind != pcFile: continue
@@ -188,7 +188,7 @@ proc applyRetention*(root: string, lim: RetentionLimits, now = getTime(),
   ## versions were deleted. Empty unit folders go too (only when empty: a
   ## version saved meanwhile stays). Each unit is done under the history
   ## lock, so saves go on between them. Errors are ignored.
-  if not isStoreDir(root): return
+  if not isStoreDir(root, 2): return
   let cutoff = now.toUnixFloat - lim.maxDays.float * 86400.0
   var kept: seq[HistoryVersion]
   var units: seq[string]
@@ -235,7 +235,7 @@ proc clearHistory*(root: string): tuple[deleted, left: int] =
   ## Deletes the whole history of the project, one version at a time (never
   ## a folder with what is in it); gives how many versions went and how many
   ## could not be deleted.
-  if not isStoreDir(root): return
+  if not isStoreDir(root, 2): return
   withLock historyLock:
     inc historyEpoch
     for kind, dir in walkDir(root):
@@ -252,7 +252,7 @@ proc retireLocked(root, unit: string, now: Time): bool =
   ## Moves the history of `unit` aside (`<unit>.retired-<time>`): no unit
   ## shows it any more, the cleanup deletes it with age.
   let src = unitDir(root, unit)
-  if not isStoreDir(src): return false
+  if not isStoreDir(src, 3): return false
   var dst = src & ".retired-" & stampName(now)
   var n = 2
   while dirExists(dst) or fileExists(dst) or symlinkExists(dst):
@@ -276,7 +276,7 @@ proc renameUnitHistory*(root, oldUnit, newUnit: string, now = getTime()): bool =
   withLock historyLock:
     inc historyEpoch
     let src = unitDir(root, oldUnit)
-    if not isStoreDir(src): return false
+    if not isStoreDir(src, 3): return false
     discard retireLocked(root, newUnit, now)
     moveDir(src, unitDir(root, newUnit))
     result = true

@@ -36,6 +36,19 @@ proc projectRecoveryDir*(ide: IdeForm): string =
 proc projectHistoryRoot*(ide: IdeForm): string =
   if ide.project == nil: "" else: historyRoot(ide.storageBase, ide.project.filePath)
 
+proc storeUsable*(ide: IdeForm): bool =
+  ## The project's recovery and history folders have no link on the way from
+  ## the settings folder: otherwise they are not used (said once).
+  if ide.project == nil: return false
+  for (dir, what) in [(ide.projectRecoveryDir, "recovery"), (ide.projectHistoryRoot, "history")]:
+    if not linkFree(dir, 2):
+      if not ide.recovery.storeWarned:
+        ide.recovery.storeWarned = true
+        ide.say "The " & what & " store of this project goes through a link (" & dir &
+                "); recovery and history leave it alone"
+      return false
+  true
+
 proc retentionLimits*(ide: IdeForm): RetentionLimits =
   let s = ide.settings
   RetentionLimits(maxVersions: s.historyMaxVersions, maxDays: s.historyMaxDays,
@@ -319,6 +332,7 @@ proc startHistoryCleanup*(ide: IdeForm): bool {.discardable.} =
   ## Applies the retention limits to the project's history on a worker thread
   ## (when a project opens). Nothing without history or with it off.
   if not ide.settings.historyEnabled or ide.project == nil: return false
+  if not ide.storeUsable: return false
   startRetention(ide.projectHistoryRoot, ide.retentionLimits)
 
 proc clearProjectHistory*(ide: IdeForm, waitMs = 2_000): tuple[deleted: int, msg: string] =

@@ -229,6 +229,17 @@ proc privateStore*(dir: string, levels: int) =
   createDir d
   for i in countdown(chain.high, 0): privateDir chain[i]
 
-proc isStoreDir*(dir: string): bool =
-  ## A folder of the IDE's storage to look into: there, and not a link.
-  dirExists(dir) and not symlinkExists(dir)
+proc linkFree*(dir: string, levels: int): bool =
+  ## Neither `dir` nor its `levels - 1` parents (the folders of the store
+  ## below the settings folder) is a symbolic link; missing ones are fine.
+  var d = dir
+  for _ in 0 ..< levels:
+    if d.len == 0 or symlinkExists(d): return d.len == 0
+    d = d.parentDir
+  true
+
+proc isStoreDir*(dir: string, levels: int): bool =
+  ## A folder of the IDE's storage to look into, delete in or move: there,
+  ## and no link on the way to it from the settings folder (`levels` folders
+  ## of the store, `dir` included), so nothing outside the store is touched.
+  dirExists(dir) and linkFree(dir, levels)

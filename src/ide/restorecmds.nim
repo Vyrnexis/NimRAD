@@ -183,6 +183,7 @@ proc offerRecovery*(ide: IdeForm): int {.discardable.} =
   ## here may stop the project from opening: an error is said and the copies
   ## stay for next time.
   if not ide.settings.recoveryEnabled or ide.project == nil: return
+  if not ide.storeUsable: return
   try:
     discard sweepDeadSessions(ide.projectRecoveryDir)
     let ms = ide.leftoverCopies

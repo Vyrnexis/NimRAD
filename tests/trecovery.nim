@@ -11,8 +11,8 @@ Application.init()
 
 var clock = 1000.0
 
-proc newIde(): IdeForm =
-  result = newIdeForm(settingsFile = root / "settings.json", diskCheckDelay = 3600)
+proc newIde(base = root): IdeForm =
+  result = newIdeForm(settingsFile = base / "settings.json", diskCheckDelay = 3600)
   result.showWindow(1200, 800)
   result.showError = proc(text: string) = raise newException(ValueError, text)
   result.askSave = proc(name: string): SaveChoice = scDiscard
@@ -666,6 +666,33 @@ suite "scheduling":
     check r.copies.len == 1
     check r.recovered("unit1").startsWith("# idle\n")
     doAssert r.closeProject()
+
+  test "a store reached through a link is left alone":
+    let base = root / "linkbase"
+    let outside = root / "outside-store2"
+    createDir base
+    createDir outside / "recovery"
+    createDir outside / "history"
+    createSymlink(outside / "recovery", base / "recovery")
+    createSymlink(outside / "history", base / "history")
+    let w = newIde(base)
+    doAssert w.newApplication(root / "LinkStore", "LinkStore")
+    let path = w.project.filePath
+    let key = projectKey(path)
+    let orphan = outside / "recovery" / key / "0000000000000001.unit1.1.nim"
+    createDir orphan.parentDir
+    writeFile(orphan, "not the IDE's to delete\n")
+    let old = outside / "history" / key / "unit1" / "20000101T000000000Z.nim"
+    createDir old.parentDir
+    writeFile(old, "ancient but not the IDE's\n")
+    doAssert w.closeProject()
+    doAssert w.openProject(path)
+    check waitRetention(5_000)
+    check fileExists(orphan) and fileExists(old)
+    check w.recovery.storeWarned            # said (once)
+    check w.clearProjectHistory().deleted == 0
+    check fileExists(old)
+    doAssert w.closeProject()
 
 suite "normal quit and options":
   test "a normal quit leaves no copies":

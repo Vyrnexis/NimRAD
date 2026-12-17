@@ -181,8 +181,9 @@ proc endSession*(dir, session: string) =
   ## The session is over (its copies are gone or kept on purpose).
   liveSessions.excl session
   if session.len > 0 and dir.len > 0:
-    try: removeFile sessionPath(dir, session)
-    except OSError: discard
+    if linkFree(dir, 2):
+      try: removeFile sessionPath(dir, session)
+      except OSError: discard
 
 proc forgetSession*(session: string) =
   ## Tests: the session stops as if its process had died (its files stay).
@@ -351,6 +352,7 @@ proc writeRecovery*(dir: string, m: var RecoveryManifest, code, form: string) =
 proc removeRecovery*(dir: string, m: RecoveryManifest): bool {.discardable.} =
   ## Deletes the copy `m` (its manifest first, then its payloads); true when
   ## nothing of it is left. The folder goes too once it is empty.
+  if not isStoreDir(dir, 2): return not dirExists(dir)
   let mp = manifestPath(dir, m.session, m.unit)
   var cur: RecoveryManifest
   var files = m.payloadFiles
@@ -373,7 +375,7 @@ proc removeSessionCopy*(dir, session, unit: string): bool {.discardable.} =
 proc listRecovery*(dir: string, all = false): seq[RecoveryManifest] =
   ## The copies in `dir` of sessions that are no longer running (with `all`,
   ## of every session), oldest first; unreadable ones are skipped.
-  if not isStoreDir(dir): return
+  if not isStoreDir(dir, 2): return
   for kind, path in walkDir(dir):
     if kind != pcFile or not path.endsWith(".json"): continue
     var m: RecoveryManifest
@@ -390,7 +392,7 @@ proc listRecovery*(dir: string, all = false): seq[RecoveryManifest] =
 proc sweepDeadSessions*(dir: string): int =
   ## Deletes what sessions that are no longer running left besides their
   ## copies: their markers, and payloads no manifest names (a copy cut short).
-  if not isStoreDir(dir): return
+  if not isStoreDir(dir, 2): return
   var keep: HashSet[string]
   var files: seq[string]
   for kind, path in walkDir(dir):
@@ -431,7 +433,7 @@ proc readPayload*(dir: string, p: Payload, text: var string): string =
   if not p.present: return "not part of the copy"
   if p.file.len == 0 or p.file.extractFilename != p.file: return "the copy names no file"
   let path = dir / p.file
-  if symlinkExists(path) or not isStoreDir(dir): return p.file & " is not a file of the recovery store"
+  if symlinkExists(path) or not isStoreDir(dir, 2): return p.file & " is not a file of the recovery store"
   var data: string
   try: data = readFile(path)
   except CatchableError as e: return "cannot read " & p.file & ": " & e.msg
