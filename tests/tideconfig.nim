@@ -100,6 +100,32 @@ suite "settings":
     check loadSettings(path).recordTerminalHistory
     removeFile path
 
+  test "recovery and local history: defaults, round trip, clamping and bad values":
+    let d = defaultSettings()
+    check d.recoveryEnabled and d.historyEnabled
+    check d.historyMaxVersions == 50 and d.historyMaxDays == 30 and d.historyMaxMB == 50
+    let path = getTempDir() / ("nimrad-rh-" & $getCurrentProcessId() & ".json")
+    var s = defaultSettings()
+    s.recoveryEnabled = false
+    s.historyEnabled = false
+    s.historyMaxVersions = 7
+    s.historyMaxDays = 90
+    s.historyMaxMB = 5
+    check saveSettings(s, path)
+    let back = loadSettings(path)
+    check back == s
+    let j = parseJson(readFile(path))
+    check not j["recoveryEnabled"].getBool and j["historyMaxVersions"].getInt == 7
+    writeFile(path, """{"historyMaxVersions": 0, "historyMaxDays": 999999, "historyMaxMB": -3}""")
+    let c = loadSettings(path)
+    check c.historyMaxVersions == MinHistoryMaxVersions
+    check c.historyMaxDays == MaxHistoryMaxDays
+    check c.historyMaxMB == MinHistoryMaxMB
+    writeFile(path, """{"recoveryEnabled": "no", "historyEnabled": 1, "historyMaxVersions": "9"}""")
+    let b = loadSettings(path)
+    check b.recoveryEnabled and b.historyEnabled and b.historyMaxVersions == 50
+    removeFile path
+
   test "clipboard byte limit: default, round trip, clamping and bad values":
     check defaultSettings().clipboardMaxBytes == 64 * 1024
     let path = getTempDir() / ("nimrad-cl-" & $getCurrentProcessId() & ".json")
