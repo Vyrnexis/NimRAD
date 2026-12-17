@@ -2,7 +2,7 @@
 ## count, age and size, and the Local History window's actions.
 import std/[os, strutils, tempfiles, unittest, times]
 import nimvcl
-import ide/[mainform, project, uniteditor, session, localhistory, ideconfig]
+import ide/[mainform, project, uniteditor, session, localhistory, ideconfig, recovery]
 
 let root = createTempDir("nimrad-history-", "")
 
@@ -192,6 +192,29 @@ suite "local history in the IDE":
     check act(0, haRestore).ok and ed.code.text == "" and ed.modified
     discard ed.code.undo()
     check ed.code.text == before and not ed.modified
+
+  test "Restore of a file with a BOM: the BOM is not doubled":
+    var ed = ide.openUnit("unit1")
+    doAssert ide.closeEditor(ed)
+    let f = ide.project.dir / "unit1.nim"
+    writeFile(f, "\xEF\xBB\xBF" & readFile(f).replace("\n", "\r\n"))
+    ed = ide.openUnit("unit1")
+    ed.showCode()
+    ed.code.insertAt((0, 0), "# bom1\n")
+    doAssert ide.trySave(ed)
+    ed.code.insertAt((0, 0), "# bom2\n")
+    doAssert ide.trySave(ed)
+    let vs = listVersions(ide.projectHistoryRoot, "unit1", ".nim")
+    check readFile(vs[1].path).startsWith("\xEF\xBB\xBF# bom1\r\n")
+    check ide.showLocalHistory(ed)
+    var i = -1                               # the window lists all of the unit's versions
+    for k, v in listVersions(ide.projectHistoryRoot, "unit1"):
+      if v.path == vs[1].path: i = k
+    check i >= 0 and act(i, haRestore).ok
+    check ed.code.text.startsWith("# bom1\n") and '\r' notin ed.code.text
+    doAssert ide.trySave(ed)
+    let disk = readFile(f)
+    check disk.startsWith("\xEF\xBB\xBF# bom1\r\n") and not disk[3 .. ^1].startsWith("\xEF\xBB\xBF")
 
   test "the count limit applies at each save; cleanup runs at project open":
     ide.settings.historyMaxVersions = 2

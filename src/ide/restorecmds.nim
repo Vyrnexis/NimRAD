@@ -7,7 +7,6 @@ import std/[os, strutils]
 import nimvcl
 import ./[ideform, ideeditors, uniteditor, recovery, localhistory, recoverycmds, fileio, project]
 
-func normEol(s: string): string = s.replace("\r\n", "\n")
 
 proc askPath(ide: IdeForm, title, suggested: string): string =
   if ide.pickSavePath == nil: suggested else: ide.pickSavePath(title, suggested)
@@ -133,9 +132,9 @@ proc recoverAct*(ide: IdeForm, m: RecoveryManifest, a: RecoverAction): ActResult
       return (false, "Cannot show the form of " & m.unit & " as text; use Save as Copy")
     var done: seq[string]
     if m.hasCode:
-      if ed.code.putText(code.normEol): done.add "code"
+      if ed.code.putText(decodeFileText(code)): done.add "code"
     if m.hasForm:
-      if ed.formText.putText(form.normEol): done.add "form"
+      if ed.formText.putText(decodeFileText(form)): done.add "form"
     ide.recoveryAdopt(ed, m)
     ide.updateTabs()
     ide.updateStatus()
@@ -232,7 +231,7 @@ proc historyAct*(ide: IdeForm, ed: UnitEditor, v: HistoryVersion, a: HistoryActi
     var text: string
     let err = readVersion(v, text)          # before the editor is touched
     if err.len > 0: return (false, err)
-    text = text.normEol
+    text = decodeFileText(text)             # as a file is loaded: no BOM, "\n" line ends
     var cur = ed
     if ide.editors.find(cur) < 0:
       cur = ide.openUnit(ed.unitName)
