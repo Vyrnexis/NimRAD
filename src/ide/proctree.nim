@@ -95,13 +95,15 @@ when defined(windows):
   proc terminateProcess(process: Handle, exitCode: cuint): WINBOOL
     {.stdcall, dynlib: "kernel32", importc: "TerminateProcess".}
 
-proc resolveExe(exe: string): string =
-  ## A bare name ("nim") is looked up in PATH; findExe also tries the
-  ## executable suffixes of the platform (nim.exe, ...).
+proc findLaunchExe*(exe: string): string {.gcsafe.} =
+  ## The program `startChild` runs for `exe`, "" when there is none. A bare
+  ## name ("nim") is looked up in PATH (findExe also tries the executable
+  ## suffixes of the platform), else it names a file in the current directory.
   result = exe
   if not (exe.isAbsolute or '/' in exe or '\\' in exe):
     let found = findExe(exe)
     if found.len > 0: result = found
+  if not fileExists(result): result = ""
 
 when defined(posix):
   when defined(macosx):
@@ -124,8 +126,8 @@ when defined(posix):
 
   proc startChild*(exe: string, args: seq[string], workDir: string): Child =
     ## Raises `OSError` when the program cannot be started.
-    var cmd = resolveExe(exe)
-    if not fileExists(cmd): raise newException(OSError, "no such program")
+    var cmd = findLaunchExe(exe)
+    if cmd.len == 0: raise newException(OSError, "no such program")
     if workDir.len > 0: cmd = absolutePath(cmd)
     var fds: array[2, cint]
     # close-on-exec from the start, so a program spawned by another thread meanwhile
@@ -275,8 +277,8 @@ when defined(posix):
         # Spawned children still get default signal handlers via POSIX_SPAWN_SETSIGDEF.
         discard signal(SIGPIPE, SIG_IGN)
         sigpipeIgnored = true
-    var cmd = resolveExe(exe)
-    if not fileExists(cmd): raise newException(OSError, "no such program")
+    var cmd = findLaunchExe(exe)
+    if cmd.len == 0: raise newException(OSError, "no such program")
     if workDir.len > 0: cmd = absolutePath(cmd)
 
     var inPipe: array[2, cint] = [-1'i32, -1'i32]
@@ -629,8 +631,8 @@ elif defined(windows):
 
   proc startChild*(exe: string, args: seq[string], workDir: string): Child =
     ## Raises `OSError` when the program cannot be started.
-    var cmd = resolveExe(exe)
-    if not fileExists(cmd): raise newException(OSError, "no such program")
+    var cmd = findLaunchExe(exe)
+    if cmd.len == 0: raise newException(OSError, "no such program")
     if workDir.len > 0: cmd = absolutePath(cmd)
     var sa: SECURITY_ATTRIBUTES
     sa.nLength = sizeof(SECURITY_ATTRIBUTES).int32
@@ -724,8 +726,8 @@ elif defined(windows):
                         stderrLog = ""): PipedChild =
     ## Starts a child with separate stdin/stdout pipes and stderr redirected to
     ## `stderrLog` (or `NUL` when empty), assigned to a kill-on-close Job Object.
-    var cmd = resolveExe(exe)
-    if not fileExists(cmd): raise newException(OSError, "no such program")
+    var cmd = findLaunchExe(exe)
+    if cmd.len == 0: raise newException(OSError, "no such program")
     if workDir.len > 0: cmd = absolutePath(cmd)
 
     var sa: SECURITY_ATTRIBUTES
@@ -813,7 +815,8 @@ elif defined(windows):
       c.job = 0
 else:
   proc startChild*(exe: string, args: seq[string], workDir: string): Child =
-    let cmd = resolveExe(exe)
+    let found = findLaunchExe(exe)
+    let cmd = if found.len > 0: found else: exe      # osproc reports the failure
     result.process = startProcess(cmd, workDir, args, nil, {poUsePath, poStdErrToStdOut})
     result.pid = result.process.processID
     # no input: close our end of the stdin pipe so a program that reads it sees
@@ -848,7 +851,8 @@ else:
   proc startChildPiped*(exe: string, args: seq[string], workDir: string,
                         stderrLog = ""): PipedChild =
     discard stderrLog
-    let cmd = resolveExe(exe)
+    let found = findLaunchExe(exe)
+    let cmd = if found.len > 0: found else: exe      # osproc reports the failure
     result.process = startProcess(cmd, workDir, args, nil, {poUsePath})
     result.pid = result.process.processID
 

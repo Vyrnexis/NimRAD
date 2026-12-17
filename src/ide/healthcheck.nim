@@ -180,28 +180,12 @@ proc probeWarningText(toolLabel: string, p: ProbeResult): string =
   else: "Version check failed"
 
 proc resolveConfiguredNim*(nimPath: string): string {.gcsafe.} =
-  ## Resolves the configured Nim compiler matching `builder.nim` / `toolchain.nim`:
-  ## bare `"nim"` uses `toolchain.resolveNimExe`; other bare names search PATH
-  ## first; explicit paths check disk (including `.exe` on Windows).
+  ## The compiler a build would launch for `nimPath` ("" = "nim"), resolved by
+  ## the builder's `resolveNimExe` and the launcher's `findLaunchExe`; "" when
+  ## the build could not start it.
   let p = nimPath.strip
-  let isBareNim =
-    when defined(windows):
-      p.len == 0 or p.cmpIgnoreCase("nim") == 0 or p.cmpIgnoreCase("nim.exe") == 0
-    else:
-      p.len == 0 or p == "nim" or p == "nim.exe"
-  if isBareNim:
-    let resolved = resolveNimExe("nim")
-    if fileExists(resolved): return resolved
-    return findExe("nim")
-  if not (p.isAbsolute or '/' in p or '\\' in p):
-    let onPath = findExe(p)
-    if onPath.len > 0: return onPath
-    return ""
-  if fileExists(p): return normalizedPath(absolutePath(p))
-  when defined(windows):
-    let withExt = addFileExt(p, ExeExt)
-    if fileExists(withExt): return normalizedPath(absolutePath(withExt))
-  ""
+  let found = findLaunchExe(resolveNimExe(if p.len == 0: "nim" else: p))
+  if found.len > 0: result = absolutePath(found)
 
 proc checkNimCompiler(input: HealthInput, cancel: ptr Atomic[bool]): HealthCheckRow {.gcsafe.} =
   let exe = resolveConfiguredNim(input.nimPath)
