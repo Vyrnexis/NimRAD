@@ -194,6 +194,18 @@ proc recoveryAdopt*(ide: IdeForm, ed: UnitEditor) =
   d.written = (-1, -1, -1, -1, -1)
   ide.recovery.docs[ed] = d
 
+proc savedIntact*(ed: UnitEditor): string =
+  ## After a save: "" when every file it wrote is on disk with the size
+  ## written, else what is wrong. Until then the recovery copy stays and no
+  ## history version is kept.
+  for (f, content) in ed.savedFiles:
+    var size = -1'i64
+    try: size = getFileSize(f)
+    except OSError: discard
+    if size != content.len:
+      return f.extractFilename & " on disk is not what was saved (" & $size & " of " &
+             $content.len & " bytes)"
+
 proc recoveryReset*(ide: IdeForm) =
   ## The project closed (its editors are gone): forget their state.
   ide.recovery.docs.clear()
@@ -208,10 +220,9 @@ proc recordHistory*(ide: IdeForm, ed: UnitEditor) =
   if not ide.settings.historyEnabled or ide.project == nil or ed == nil or ed.isExternal: return
   if ed.savedFiles.len == 0: return
   let root = ide.projectHistoryRoot
-  for f in ed.savedFiles:
+  for (f, content) in ed.savedFiles:
     let ext = if f.toLowerAscii.endsWith(".nim"): ".nim" else: ".nif"
     try:
-      let content = readFile(f)
       if addVersion(root, ed.unitName, ext, content).len > 0:
         discard pruneUnit(root, ed.unitName, ext, ide.settings.historyMaxVersions)
     except CatchableError as e:

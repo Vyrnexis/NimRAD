@@ -1159,6 +1159,10 @@ proc saveEditor*(ide: IdeForm, ed: UnitEditor) =
   # before it reconciles handler bindings and code.
   let kids = if ed.isForm and ed.mayWriteForm: ide.openDescendants(ed.unitName) else: @[]
   ed.save()
+  let broken = ed.savedIntact
+  if broken.len > 0:
+    ed.code.modified = true       # the text is not safe on disk: keep it unsaved, and its copy
+    raise newException(IOError, broken)
   ide.recoveryForget ed           # the saved text is on disk now
   ide.recordHistory ed
   ide.todoDirty = true

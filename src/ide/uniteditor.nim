@@ -46,9 +46,10 @@ type
     loadError*: string
       ## Why the form could not be loaded ("" when fine); the unit then only
       ## has its code view and `save` leaves the form file alone.
-    savedFiles*: seq[string]
-      ## The files the last `save` wrote (the `.nim`, the form file or both),
-      ## for the local history.
+    savedFiles*: seq[tuple[path, content: string]]
+      ## The files the last `save` wrote (the `.nim`, the form file or both)
+      ## and the exact bytes written, for the check after the save and the
+      ## local history (no reading back).
     externalPath*: string
       ## The absolute, normalized path of a file outside the project that this
       ## editor shows read-only ("" for an editor of a project unit), see
@@ -1507,6 +1508,12 @@ proc removeEmptyHandlers*(e: UnitEditor) =
 proc applyTextForSave(e: UnitEditor)
   ## Makes the text view's unapplied edits part of what `save` writes.
 
+proc fileText*(e: UnitEditor): string =
+  ## The code as `save` writes it: the file's line ending, its BOM, and the
+  ## trailing line break when the editor adds one.
+  result = if e.fCode.hasBom: "\xEF\xBB\xBF" else: ""
+  result.add e.fCode.model.toText(e.fCode.ensureTrailingNewline)
+
 proc save*(e: UnitEditor) =
   ## Writes the form file (when the form changed) and the `.nim` (when the code
   ## changed); both are clean afterwards. The control imports between the
@@ -1526,14 +1533,14 @@ proc save*(e: UnitEditor) =
   if nfm.len > 0:
     writeFileAtomic(e.project.nfmPathOf(e.fUnit), nfm)
     e.fNfmStamp = fileStamp(e.project.nfmPathOf(e.fUnit))
-    e.savedFiles.add e.project.nfmPathOf(e.fUnit)
+    e.savedFiles.add (e.project.nfmPathOf(e.fUnit), nfm)
     e.fDesignDirty = false
     e.fPendingNfm = ""
     if e.fUnit.isForm:
       e.setCodeText(syncFromNfm(e.codeOf, nfm, e.nfmDir, e.project.importAll,
                                 e.project.userClassImports(e.unitName)))
   if e.fCode.modified or not fileExists(e.project.nimPathOf(e.fUnit)):
-    # `saveCopyTo` writes atomically and keeps the file's permissions; the text
+    # `writeFileAtomic` checks every step and keeps the file's permissions; the text
     # is marked saved only once the file is in place. A symbolic link is
     # written through (the link stays, its target is replaced).
     let path = e.project.nimPathOf(e.fUnit)
@@ -1541,9 +1548,10 @@ proc save*(e: UnitEditor) =
     if symlinkExists(path):
       try: target = expandFilename(path)
       except OSError: discard
-    e.fCode.saveCopyTo(target)
+    let content = e.fileText
+    writeFileAtomic(target, content)
     e.fNimStamp = fileStamp(path)
-    e.savedFiles.add path
+    e.savedFiles.add (path, content)
     e.fCode.modified = false
   e.generatedStubs.clear()
   e.fDiskNotified = ""
@@ -1950,7 +1958,7 @@ proc applyTextForSave(e: UnitEditor) =
   let path = e.project.nfmPathOf(e.fUnit)
   writeFileAtomic(path, if e.fNfmEol == "\r\n": text.replace("\n", "\r\n") else: text)
   e.fNfmStamp = fileStamp(path)
-  e.savedFiles.add path
+  e.savedFiles.add (path, if e.fNfmEol == "\r\n": text.replace("\n", "\r\n") else: text)
   let insp = e.fInsp
   if insp != nil: e.unbindInspector()
   e.teardownDesign()

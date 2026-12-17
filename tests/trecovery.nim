@@ -2,6 +2,7 @@
 ## (and while typing goes on), only on change; deleted on save, discard, clean
 ## close and a normal quit; offered again after a crash.
 import std/[os, strutils, tempfiles, unittest, times]
+when defined(linux): import std/posix
 import nimvcl
 import ide/[mainform, project, uniteditor, session, recovery, fileio, ideconfig]
 
@@ -95,6 +96,34 @@ suite "recovery copies":
     check ide.copies.len == 0
     check not dirExists(ide.projectRecoveryDir)
     doAssert ide.closeProject()
+
+  when defined(linux):
+    test "a save cut short by a file size limit keeps the copy and the edit":
+      var RLIMIT_FSIZE {.importc: "RLIMIT_FSIZE", header: "<sys/resource.h>".}: cint
+      doAssert ide.newApplication(root / "Short", "Short")
+      let ed = ide.openUnit("unit1")
+      let disk = readFile(ide.project.dir / "unit1.nim")
+      ed.code.insertAt((0, 0), "# " & "x".repeat(620) & "\n")
+      ide.recoveryFlush()
+      check ide.copies.len == 1
+      var errors: seq[string]
+      ide.showError = proc(text: string) = errors.add text
+      discard signal(SIGXFSZ, SIG_IGN)
+      var lim, saved: RLimit
+      doAssert getrlimit(RLIMIT_FSIZE, saved) == 0
+      lim = saved
+      lim.rlim_cur = 64
+      doAssert setrlimit(RLIMIT_FSIZE, lim) == 0
+      var ok: bool
+      try: ok = ide.trySave(ed)
+      finally: doAssert setrlimit(RLIMIT_FSIZE, saved) == 0
+      ide.showError = proc(text: string) = raise newException(ValueError, text)
+      check not ok and errors.len == 1
+      check ed.modified
+      check readFile(ide.project.dir / "unit1.nim") == disk
+      check ide.copies.len == 1                  # the copy is the only safe text
+      check not dirExists(ide.projectHistoryRoot / "unit1")
+      doAssert ide.closeProject()
 
   test "deleted when the tab is discarded, and when the edit is undone":
     doAssert ide.newApplication(root / "Discard", "Discard")
