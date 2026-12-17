@@ -644,6 +644,13 @@ settings apply immediately to every open editor and persist in `settings.json`:
 * **Privacy:** remember Terminal commands, remember clipboard texts, and the
   largest clipboard text kept (see *Privacy* below).
 
+**Tools > Project Health Check...** (also in the Command Palette) inspects the
+active Nim compiler, nimvcl source and version, SDL3 / SDL3_ttf / SDL3_image
+runtime versions, configured formatter, language server, and IDE version. Select
+any row to open its matching Settings page, or use **Copy Report** / **Save
+Report...** to export a Markdown report with your home folder (`~`), project
+folder (`<project>`), and username (`<user>`) redacted.
+
 ![Code editor with the Catppuccin Mocha syntax color scheme](images/ide-code-catppuccin.png)
 
 **Quick Open** (`Ctrl+P`, Search menu), **Go to Symbol in File** (`Shift+Ctrl+O`, Search menu), and **Command Palette** (`Shift+Ctrl+P`, Tools menu).

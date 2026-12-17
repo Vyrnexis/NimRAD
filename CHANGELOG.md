@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Project Health Check.** **Tools > Project Health Check...** (and Command Palette) reports the active Nim compiler, nimvcl source and version, SDL3 / SDL3_ttf / SDL3_image runtime versions, formatter, language server and IDE version, links directly to the matching Settings page, and copies or saves a Markdown report with local paths and usernames redacted.
+
 ## 0.11.1 - 2026-12-16
 
 Requires nimvcl 0.8.4 (`>= 0.8.4 & < 0.9.0`), nim-lang/sdl3 1.2 and Nim 2.4 or newer. nimvcl 0.8.4 uses the `sdl3_image` module of sdl3 1.2 (on Linux that loads `libSDL3_image.so`, from the development package, like SDL3 and SDL3_ttf).
