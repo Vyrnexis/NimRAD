@@ -393,6 +393,24 @@ suite "sessions and whole copies":
     check act(0, raDiscard).ok
     doAssert ide.closeProject()
 
+  test "an emptied form text is recovered":
+    doAssert ide.newApplication(root / "Empty", "Empty")
+    let path = ide.project.filePath
+    let ed = ide.openUnit("unit1")
+    check ed.viewFormAsText()
+    check replaceAllCode(ed.formText, "")
+    check ed.modified
+    ide.tick(3)
+    let ms = ide.copies
+    check ms.len == 1 and ms[0].hasForm and not ms[0].hasCode
+    ide.crash()
+    var act: proc(i: int, a: RecoverAction): ActResult
+    check ide.offered(path, act).len == 1
+    check act(0, raRestore).ok
+    let e = ide.editorOf("unit1")
+    check e.textViewVisible and e.formText.text == "" and e.modified
+    doAssert ide.closeProject()
+
 suite "normal quit and options":
   test "a normal quit leaves no copies":
     let q = newIde()

@@ -103,8 +103,7 @@ proc refreshBase(d: var RecoveryDoc, ed: UnitEditor) =
 proc writeCopy(ide: IdeForm, ed: UnitEditor, d: var RecoveryDoc): bool =
   ## False only when the copy could not be written (said once).
   let hasCode = ed.code.modified
-  let formText = if ed.isForm and ed.designModified: ed.pendingFormText else: ""
-  let hasForm = formText.len > 0
+  let hasForm = ed.isForm and ed.designModified    # an empty form text is a copy too
   if not hasCode and not hasForm: return true      # nothing a copy could hold
   d.refreshBase(ed)
   try:
@@ -120,7 +119,7 @@ proc writeCopy(ide: IdeForm, ed: UnitEditor, d: var RecoveryDoc): bool =
                              code: Payload(present: hasCode), form: Payload(present: hasForm),
                              nimDisk: d.nimBase, formDisk: d.formBase)
     writeRecovery(dir, m, if hasCode: ed.code.text else: "",
-                  formText)
+                  if hasForm: ed.pendingFormText else: "")
     d.unit = ed.unitName
     # the restored copies are in this one now
     for a in d.adopted: removeRecovery(dir, a)
