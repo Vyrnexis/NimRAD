@@ -1,6 +1,6 @@
 ## Atomic writes: content, permissions, symbolic links, no temporary file left.
 import std/[unittest, os, strutils, tempfiles]
-when defined(linux): import std/posix
+when defined(linux): import std/[posix, atomics]
 import ide/fileio
 
 suite "writeFileAtomic":
@@ -64,6 +64,39 @@ suite "writeFileAtomic":
       for k, p in walkDir(dir):
         check not p.endsWith(".tmp")
 
+  when defined(linux):
+    test "the content is never readable by others before the file has its permissions":
+      # the temporary file was made 0666 less the umask and only narrowed to
+      # the file's 0600 after the write: a private file was open to others
+      # while it was written (and after a crash)
+      let sub = dir / "perm"
+      createDir sub
+      let f = sub / "secret.txt"
+      writeFile(f, "old")
+      setFilePermissions(f, {fpUserRead, fpUserWrite})
+      let mask = umask(0o022)
+      var stop, wide: Atomic[bool]
+      var flags = (sub, addr stop, addr wide)
+      var th: Thread[ptr (string, ptr Atomic[bool], ptr Atomic[bool])]
+      createThread(th, proc (a: ptr (string, ptr Atomic[bool], ptr Atomic[bool])) {.thread.} =
+        while not a[1][].load:
+          for k, p in walkDir(a[0]):
+            if p.endsWith(".tmp"):
+              var st: Stat
+              if stat(p.cstring, st) == 0 and (st.st_mode.int and 0o077) != 0:
+                a[2][].store(true)
+      , addr flags)
+      let big = "x".repeat(32 * 1024 * 1024)
+      for i in 0 ..< 6:
+        if wide.load: break
+        writeFileAtomic(f, big)
+      stop.store(true)
+      joinThread th
+      discard umask(mask)
+      check not wide.load
+      check getFilePermissions(f) == {fpUserRead, fpUserWrite}
+      removeDir sub
+
   test "a file at a temporary name is never written through nor removed":
     let f = dir / "taken.txt"
     writeFile(f, "old\n")
@@ -76,6 +109,17 @@ suite "writeFileAtomic":
     check readFile(f) == "new\n"
     for t in theirs: check readFile(t) == "theirs\n"
     for t in theirs: removeFile t
+
+  test "a name outside the ANSI code page is written under that name":
+    # Windows: the narrow fopen read "é" in the ANSI code page ("Ã©")
+    let sub = dir / "names"
+    createDir sub
+    writeFileAtomic(sub / "é ж 字.txt", "x")
+    var left: seq[string]
+    for k, p in walkDir(sub): left.add p.extractFilename
+    check left == @["é ж 字.txt"]
+    check readFile(sub / "é ж 字.txt") == "x"
+    removeDir sub
 
   test "relPosix uses slashes":
     check relPosix(dir / "sub" / "x.nim", dir) == "sub/x.nim"

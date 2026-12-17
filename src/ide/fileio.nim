@@ -65,17 +65,26 @@ var atomicWriteHook*: proc(path: string) {.closure.}
   ## from it simulates a write that fails.
 
 when defined(posix):
-  proc createExclusive(tmp: string, mode: Mode): (bool, cint) =
-    ## Creates `tmp` (never an existing file or link: `O_EXCL`); false when
-    ## the name is taken.
-    let fd = posix.open(tmp.cstring, O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC, mode)
+  proc c_rename(a, b: cstring): cint {.importc: "rename", header: "<stdio.h>".}
+
+  let newFileMode = block:
+    ## What a new file gets: 0666 less the umask, read once at start (the
+    ## umask is never changed afterwards, which would race other threads).
+    let mask = umask(0)
+    discard umask(mask)
+    Mode(0o666 and not mask.int)
+
+  proc createExclusive(tmp: string): (bool, cint) =
+    ## Creates `tmp` readable by its owner only (never an existing file or
+    ## link: `O_EXCL`); false when the name is taken.
+    let fd = posix.open(tmp.cstring, O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC, Mode(0o600))
     if fd >= 0: return (true, fd)
     if errno == EEXIST: return (false, -1.cint)
     raiseOSError(osLastError(), tmp)
 
-  proc writeAllChecked(tmp: string, fd: cint, content: string) =
-    ## Writes all of `content` to the new file `fd`, syncs it to disk and
-    ## closes it, checking every step.
+  proc writeAllChecked(tmp: string, fd: cint, content: string, mode: Mode) =
+    ## Writes all of `content` to the new file `fd`, gives it `mode`, syncs
+    ## it to disk and closes it, checking every step.
     var closed = false
     try:
       var off = 0
@@ -86,23 +95,40 @@ when defined(posix):
           raiseOSError(osLastError(), tmp)
         if n == 0: raise newException(IOError, "cannot write " & tmp)
         off += n
+      if mode != Mode(0o600):
+        discard fchmod(fd, mode)              # a file system without modes: as made
       if fsync(fd) != 0: raiseOSError(osLastError(), tmp)
       closed = true
       if posix.close(fd) != 0: raiseOSError(osLastError(), tmp)
     finally:
       if not closed: discard posix.close(fd)
-else:
-  proc c_fopen(path, mode: cstring): File {.importc: "fopen", header: "<stdio.h>".}
+
+  proc replaceFile(tmp, path: string) =
+    ## Renames `tmp` over `path` in one step, or raises (never a copy).
+    if c_rename(tmp.cstring, path.cstring) != 0: raiseOSError(osLastError(), path)
+elif defined(windows):
+  import std/winlean
+  proc c_open_osfhandle(h: int, flags: cint): cint {.importc: "_open_osfhandle", header: "<io.h>".}
   proc c_fflush(f: File): cint {.importc: "fflush", header: "<stdio.h>".}
   proc c_ferror(f: File): cint {.importc: "ferror", header: "<stdio.h>".}
   proc c_fclose(f: File): cint {.importc: "fclose", header: "<stdio.h>".}
 
   proc createExclusive(tmp: string): (bool, File) =
-    ## Creates `tmp` ("x": never an existing file); false when the name is taken.
-    let f = c_fopen(tmp.cstring, "wbx")
-    if f != nil: return (true, f)
-    if fileExists(tmp) or symlinkExists(tmp) or dirExists(tmp): return (false, nil)
-    raise newException(IOError, "cannot create " & tmp)
+    ## Creates `tmp` (CREATE_NEW: never an existing file; a wide-char name,
+    ## so any characters); false when the name is taken.
+    let h = createFileW(newWideCString(tmp), GENERIC_WRITE, 0, nil, CREATE_NEW,
+                        FILE_ATTRIBUTE_NORMAL, 0)
+    if h == INVALID_HANDLE_VALUE:
+      if getLastError() in [ERROR_FILE_EXISTS.int32, 183'i32]:   # 183: ERROR_ALREADY_EXISTS
+        return (false, nil)
+      raiseOSError(osLastError(), tmp)
+    let fd = c_open_osfhandle(h.int, 0x8001)  # _O_BINARY | _O_WRONLY
+    var f: File
+    if fd < 0 or not open(f, FileHandle(fd), fmWrite):
+      discard closeHandle(h)
+      discard tryRemoveFile(tmp)
+      raise newException(IOError, "cannot open " & tmp)
+    (true, f)
 
   proc writeAllChecked(tmp: string, f: File, content: string) =
     ## Writes `content` to the new file `f`, checking the write, the flush and
@@ -116,6 +142,14 @@ else:
       if c_fclose(f) != 0: raise newException(IOError, "cannot close " & tmp)
     finally:
       if not closed: discard c_fclose(f)
+
+  proc replaceFile(tmp, path: string) =
+    ## Renames `tmp` over `path` in one step, or raises (never a copy).
+    if moveFileExW(newWideCString(tmp), newWideCString(path),
+                   MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH) == 0:
+      raiseOSError(osLastError(), path)
+else:
+  {.error: "fileio needs exclusive file creation on this system".}
 
 var syncDirHook*: proc(dir: string) {.closure.}
   ## Tests only: called with the folder by every `syncDir`.
@@ -159,10 +193,16 @@ proc writeAtomic(path, content: string, private: bool) =
       inc tmpCounter
       tmp = target & "." & $getCurrentProcessId() & "-" & $tmpCounter & ".tmp"
       when defined(posix):
-        let (ok, fd) = createExclusive(tmp, Mode(if private: 0o600 else: 0o666))
+        let (ok, fd) = createExclusive(tmp)
         if ok:
           created = true
-          writeAllChecked(tmp, fd, content)
+          # the permissions it will have, set before it is synced and named;
+          # until then readable by its owner only
+          var st: Stat
+          let mode = if private: Mode(0o600)
+                     elif posix.stat(target.cstring, st) == 0: Mode(st.st_mode.int and 0o7777)
+                     else: newFileMode
+          writeAllChecked(tmp, fd, content, mode)
           break
       else:
         let (ok, f) = createExclusive(tmp)
@@ -173,10 +213,7 @@ proc writeAtomic(path, content: string, private: bool) =
     if not created: raise newException(IOError, "cannot create a temporary file next to " & target)
     if getFileSize(tmp) != content.len:
       raise newException(IOError, "cannot write " & tmp & ": the file is incomplete")
-    if not private and fileExists(target):
-      try: setFilePermissions(tmp, getFilePermissions(target))
-      except OSError: discard
-    moveFile(tmp, target)
+    replaceFile(tmp, target)
   except CatchableError:
     if created:                              # only the file this call made
       try: removeFile tmp
