@@ -688,7 +688,12 @@ proc renameProject*(ide: IdeForm, newName: string): bool =
   let mainEd = ide.mainEditor
   if mainEd != nil and not ide.closeEditor(mainEd): return false
   try:
-    ide.project.renameProject(name)
+    ide.project.renameProject(name, proc(newProj: string) =
+      let why = ide.prepareProjectRename(newProj)
+      if why.len > 0:
+        raise newException(IOError, "the recovery store cannot record the old name (" & why &
+                                    "), so its copies would not be found")
+    )
   except CatchableError as e:
     ide.fail "Cannot rename the project: " & e.msg
     if mainEd != nil: discard ide.openMain()

@@ -387,28 +387,33 @@ proc historyUnitRenamed*(ide: IdeForm, oldName, newName: string) =
   except CatchableError as e:
     ide.say "Renamed, but the local history of " & oldName & " stays under that name: " & e.msg
 
-proc storeProjectRenamed*(ide: IdeForm, oldFile, oldName: string) =
-  ## Save Project As renamed the `.nimproj` (and the program file): the
-  ## window's session on the old key ends. Nothing is moved or copied: the
-  ## new key records the old one (`addFormer`, kept for good), so the copies
-  ## under the old key (also those a window still on the old name writes
-  ## later) and its history stay the project's. What an earlier project of
-  ## that file left in the history is moved aside (unless it is this
-  ## project's own, from before a rename back).
-  if ide.project == nil: return
+proc prepareProjectRename*(ide: IdeForm, newFile: string): string =
+  ## Before Save Project As renames the `.nimproj` to `newFile`: the new key
+  ## records the old one (`addFormer`, kept for good), so the copies under
+  ## the old key (also those a window still on the old name writes later)
+  ## and its history stay the project's; nothing is moved or copied. What
+  ## an earlier project of that file left in the history is moved aside
+  ## (unless it is this project's own, from before a rename back). "" when
+  ## done, else why not: the rename must not go on.
+  if ide.project == nil or not ide.storeUsable: return ""
   let base = ide.storageBase
+  let oldDir = ide.projectRecoveryDir
+  let newDir = recoveryDir(base, newFile)
+  if oldDir == newDir: return ""
+  try:
+    if newDir notin projectDirs(oldDir):
+      discard retireProjectHistory(historyRoot(base, newFile))
+    addFormer(newDir, oldDir, ide.project.name, newFile.splitFile.name)
+  except CatchableError as e:
+    return e.msg
+
+proc storeProjectRenamed*(ide: IdeForm, oldFile, oldName: string) =
+  ## Save Project As renamed the `.nimproj` (and the program file), see
+  ## `prepareProjectRename`: the window's session on the old key ends.
+  if ide.project == nil: return
   for ed, d in ide.recovery.docs: ide.dropCopies d
   ide.recovery.docs.clear()
   ide.endRecoverySession()
-  let oldDir = recoveryDir(base, oldFile)
-  let newDir = ide.projectRecoveryDir
-  if oldDir == newDir or not ide.storeUsable: return
-  try:
-    if newDir notin projectDirs(oldDir):
-      discard retireProjectHistory(ide.projectHistoryRoot)
-    addFormer(newDir, oldDir, oldName, ide.project.name)
-  except CatchableError as e:
-    ide.say "Renamed, but the recovery copies and the local history stay under the old name: " & e.msg
 
 proc historyUnitRemoved*(ide: IdeForm, name: string) =
   ## A unit left the project: a unit made later with its name starts afresh.

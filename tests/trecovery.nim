@@ -835,6 +835,25 @@ suite "sessions and whole copies":
     check rows.len == 1 and rows[0].unit == "unit1"
     doAssert ide.closeProject()
 
+  test "Save Project As stops when the old name cannot be recorded":
+    # the rename went on, and the copies under the old name were not found
+    doAssert ide.newApplication(root / "PRenFail", "PRenFail")
+    let path = ide.project.filePath
+    var errors: seq[string]
+    ide.showError = proc(text: string) = errors.add text
+    let saved = atomicWriteHook
+    atomicWriteHook = proc(path: string) =
+      if path.endsWith(".former"): raise newException(IOError, "disk full")
+    var ok: bool
+    try: ok = ide.renameProject("PRenFail2")
+    finally:
+      atomicWriteHook = saved
+      ide.showError = proc(text: string) = raise newException(ValueError, text)
+    check not ok and errors.len == 1 and "recovery store" in errors[0]
+    check ide.project.filePath == path and fileExists(path)
+    check not fileExists(ide.project.dir / "PRenFail2.nimproj")
+    doAssert ide.closeProject()
+
   test "a restored copy whose own copy cannot be written: another window's Discard refuses it":
     doAssert ide.newApplication(root / "AdoptFail", "AdoptFail")
     let path = ide.project.filePath

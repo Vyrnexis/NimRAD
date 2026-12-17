@@ -844,10 +844,13 @@ proc renameUnit*(p: Project, oldName, newName: string) =
     rollback undo
     raise
 
-proc renameProject*(p: Project, newName: string) =
+proc renameProject*(p: Project, newName: string,
+                    prepare: proc(newProj: string) {.closure.} = nil) =
   ## Renames the project: the `.nimproj` and, when it is named after the
   ## project, the main file move to the new name (same folder). Units are not
   ## touched; the program is built under the new name. All or nothing.
+  ## `prepare` is called with the new `.nimproj` once the rename is known to
+  ## be possible, before anything changes; raising from it stops the rename.
   if not validName(newName): raise newException(ProjectError, "bad project name " & newName)
   if newName == p.name: return
   let clash = p.styleClash(newName)
@@ -863,6 +866,7 @@ proc renameProject*(p: Project, newName: string) =
     raise newException(ProjectError, newMain & " already exists")
   if p.projectChangedOnDisk:
     raise newException(ProjectConflict, "Project changed on disk. Reopen it before renaming.")
+  if prepare != nil: prepare(newProj)
   let oldBytes = p.savedBytes
   let (oldProj, oldName, oldMainFile) = (p.filePath, p.name, p.mainFile)
   var undo: Undo
