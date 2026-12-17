@@ -9,7 +9,7 @@ import nimvcl/dsl/[props, props_std]
 import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
           projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker,
           lspcmds, osshell, formatter, formatjob, navhistory, colorswatch, occurrences, gitdiff,
-          recentfiles, breadcrumbs, fuzzy, formfile, filewatch]
+          recentfiles, breadcrumbs, fuzzy, formfile, filewatch, recoverycmds]
 from ./quickopen import QuickOpenItem, QuickOpenKind
 from ./lspclient import lspReady
 from ./toolchain import toolchainWarming
@@ -711,6 +711,7 @@ proc refreshActions*(ide: IdeForm) =
   a[aSaveProjectAs].enabled = hasProject
   a[aSaveAll].enabled = hasProject
   a[aRevealFile].enabled = ed != nil or hasProject
+  a[aLocalHistory].enabled = writable
   a[aClose].enabled = ed != nil
   a[aUndo].enabled = writable and (not designer or ed.designer.canUndo)
   a[aRedo].enabled = writable and (not designer or ed.designer.canRedo)
@@ -1004,11 +1005,12 @@ proc externalKey(path: string): string =
   when defined(windows) or defined(macosx): real.toLowerAscii
   else: real
 
-proc openExternalFile*(ide: IdeForm, filePath: string): UnitEditor =
+proc openExternalFile*(ide: IdeForm, filePath: string, title = ""): UnitEditor =
   ## Opens (or activates) a read-only tab of a file outside the project (a
   ## nimvcl or standard library unit); nil when the file is not there or cannot
   ## be read. A file that is a unit of the project opens as that unit. The same
-  ## file is one tab, whichever way its path is spelled.
+  ## file is one tab, whichever way its path is spelled. `title` replaces the
+  ## tab's usual `<file> [RO]` label.
   if filePath.len == 0 or not fileExists(filePath): return nil
   let path = normalizedPath(absolutePath(filePath))
   let unit = ide.unitOfFile(path)
@@ -1020,9 +1022,9 @@ proc openExternalFile*(ide: IdeForm, filePath: string): UnitEditor =
       ide.bindActive()
       return e
   # a label of its own when another read-only tab has the same file name
-  var label = path.extractFilename & " [RO]"
+  var label = if title.len > 0: title else: path.extractFilename & " [RO]"
   for e in ide.editors:
-    if e.isExternal and e.unitName == label:
+    if title.len == 0 and e.isExternal and e.unitName == label:
       label = path.parentDir.extractFilename / path.extractFilename & " [RO]"
       break
   let sheet = newTabSheet(ide.pages, label)
@@ -1157,6 +1159,11 @@ proc saveEditor*(ide: IdeForm, ed: UnitEditor) =
   # before it reconciles handler bindings and code.
   let kids = if ed.isForm and ed.mayWriteForm: ide.openDescendants(ed.unitName) else: @[]
   ed.save()
+  let broken = ed.savedIntact
+  if broken.len > 0:              # those files stay unsaved, and so does their copy
+    raise newException(IOError, broken)
+  ide.recoveryForget ed           # the saved text is on disk now
+  ide.recordHistory ed
   ide.todoDirty = true
   ide.refreshGitDiff ed
   ide.lspNotifySaved ed
@@ -1494,6 +1501,7 @@ proc closeEditor*(ide: IdeForm, ed: UnitEditor, promptSave = true): bool =
     ide.bound = nil
   let keep = if ide.activeIndex == i: nil else: ide.activeEditor  # a background tab stays active
   let sheet = ide.sheets[i]
+  ide.recoveryForget ed           # saved, discarded or unchanged: no copy is kept
   ide.lspCloseEditor ed
   if ide.occEd == ed: ide.occEd = nil
   if ide.bcEd == ed: ide.bcEd = nil

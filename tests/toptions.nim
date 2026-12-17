@@ -459,6 +459,47 @@ suite "options":
     check ide.editorOptions()
     check ide.terminal.recording and ide.clipboard.recording
 
+  test "the recovery and history options reach the settings, clamped":
+    ide.askEditorOptions = proc(o: var EditorOptions): bool =
+      check o.recoveryEnabled and o.historyEnabled and o.historyMaxVersions == 50
+      o.recoveryEnabled = false
+      o.historyEnabled = false
+      o.historyMaxVersions = 0
+      o.historyMaxDays = 7
+      o.historyMaxMB = 100_000
+      true
+    check ide.editorOptions()
+    let s = ide.settings
+    check not s.recoveryEnabled and not s.historyEnabled
+    check s.historyMaxVersions == MinHistoryMaxVersions and s.historyMaxDays == 7
+    check s.historyMaxMB == MaxHistoryMaxMB
+    check not loadSettings(settingsFile).recoveryEnabled
+    # the dialog's page: values in and out, Clear History only with a project
+    var o = ide.currentEditorOptions()
+    o.historyMaxVersions = 12
+    let d = newOptionsDialog(o)
+    check not d.recovery.checked and not d.history.checked
+    check d.historyVersions.value == 12 and d.historyDays.value == 7
+    check not d.clearHistory.enabled
+    d.recovery.checked = true
+    d.historyDays.value = 60
+    let back = d.collect()
+    check back.recoveryEnabled and not back.historyEnabled and back.historyMaxDays == 60
+    d.resetDefaults.onClick(d.resetDefaults)
+    check d.recovery.checked and d.history.checked and d.historyVersions.value == 50
+    d.form.free()
+    var cleared = 0
+    let d2 = newOptionsDialog(o, proc(): string =
+      inc cleared
+      "done")
+    check d2.clearHistory.enabled and d2.onClearHistory() == "done" and cleared == 1
+    d2.form.free()
+    ide.askEditorOptions = proc(o: var EditorOptions): bool =
+      o = defaultEditorOptions()
+      true
+    check ide.editorOptions()
+    check ide.settings.recoveryEnabled and ide.settings.historyEnabled
+
   test "styleCheck goes into the build options":
     ide.settings.styleCheck = true
     let on = ide.currentBuildOptions()
@@ -469,11 +510,11 @@ suite "options":
     check not off.styleCheck
     check "--styleCheck:hint" notin compileArgs(ide.project, off)
 
-  test "the Options dialog: five pages, a live preview, Reset Defaults":
+  test "the Options dialog: six pages, a live preview, Reset Defaults":
     var o = ide.currentEditorOptions()
     o.colorScheme = "one-dark"
     let d = newOptionsDialog(o)
-    check d.pages.pageCount == 5
+    check d.pages.pageCount == 6
     check d.scheme.items.count == builtinSchemes().len and builtinSchemes().len == 14
     check d.tokens.items.count == EditableTokenKinds.len
     check d.preview.readOnly and d.preview.highlighter != nil

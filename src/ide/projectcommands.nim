@@ -5,7 +5,8 @@
 import nimvcl
 import std/[os, strutils, sequtils]
 import ./[buildcheck, cmdargs, terminalpanel, project, formfile, icons, ideconfig, messagespanel, uniteditor, mainfile,
-          ideform, ideeditors, lspcmds, codecmds, projlock, nimsuggest, osshell, navhistory, recentfiles]
+          ideform, ideeditors, lspcmds, codecmds, projlock, nimsuggest, osshell, navhistory, recentfiles,
+          recoverycmds, restorecmds]
 
 proc lockDir(ide: IdeForm): string =
   if ide.projectLockDir.len > 0: ide.projectLockDir else: defaultLockDir()
@@ -72,6 +73,7 @@ proc closeProject*(ide: IdeForm): bool =
   if not ide.trySaveProject(closing = true): return false
   ide.rememberOpenUnits()      # before the editors go
   if not ide.closeAllEditors(): return false
+  ide.recoveryReset()
   resetAutoComplete()
   ide.stopFileWatch()
   ide.stopProjectLsp()
@@ -122,6 +124,8 @@ proc activateProject(ide: IdeForm) =
     discard ide.openUnit(ide.project.units[0].name)
   ide.refreshGitBranch()
   discard ide.startFileWatch()
+  ide.startHistoryCleanup()      # retention, off the UI thread
+  ide.offerRecovery()            # what an earlier run that stopped unexpectedly left
 
 proc openProject*(ide: IdeForm, path: string): bool =
   ## Opens a `.nimproj` (the current project is closed first). Refused while a
@@ -367,6 +371,7 @@ proc removeUnitFromProject(ide: IdeForm, u: ProjectUnit, ed: UnitEditor): bool =
     p.removeUnit(u.name)
     p.save()
     result = true
+    ide.historyUnitRemoved(u.name)
   except CatchableError as e:
     let failed = snap.restore(p)
     ide.fail "Cannot remove " & u.name & ": " & e.msg & undoneNote(failed)
@@ -662,6 +667,7 @@ proc renameUnit*(ide: IdeForm, oldName, newName: string): bool =
     ide.fail "Cannot rename " & oldName & ": " & e.msg
     if wasOpen: discard ide.openUnit(oldName)
     return false
+  ide.historyUnitRenamed(oldName, name)
   ide.reloadOthers()
   ide.refreshProject()
   if wasOpen:
@@ -678,14 +684,21 @@ proc renameProject*(ide: IdeForm, newName: string): bool =
   if name == ide.project.name: return true
   if not ide.saveAll(): return false      # a file that cannot be saved is reported; nothing is renamed
   let oldPath = ide.project.filePath
+  let oldName = ide.project.name
   let mainEd = ide.mainEditor
   if mainEd != nil and not ide.closeEditor(mainEd): return false
   try:
-    ide.project.renameProject(name)
+    ide.project.renameProject(name, proc(newProj: string) =
+      let why = ide.prepareProjectRename(newProj)
+      if why.len > 0:
+        raise newException(IOError, "the recovery store cannot record the old name (" & why &
+                                    "), so its copies would not be found")
+    )
   except CatchableError as e:
     ide.fail "Cannot rename the project: " & e.msg
     if mainEd != nil: discard ide.openMain()
     return false
+  ide.storeProjectRenamed(oldPath, oldName)
   ide.projectLock.release()
   ide.acquireLock(ide.project.filePath, ide.projectLock)
   if lspState() != lsOff: ide.startProjectLsp()   # the main file has a new name

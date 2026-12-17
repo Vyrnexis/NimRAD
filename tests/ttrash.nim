@@ -3,7 +3,7 @@
 ## remaining files accurately.
 import std/[unittest, os, strutils]
 import nimvcl
-import ide/[mainform, project, session, uniteditor]
+import ide/[mainform, project, session, uniteditor, fileio]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -210,10 +210,10 @@ suite "R4 move unit to trash":
     ed.code.insertAt((0, 0), "# keep on proj fail\n")
     ed.setFormText("(caption \"Form2\")", "(caption \"KeepOnProjFail\")")
 
-    # Block writeFileAtomic(projPath, ...) by placing a directory at its temp path
-    let blocker = projPath & "." & $getCurrentProcessId() & ".tmp"
-    createDir blocker
-    defer: removeDir blocker
+    # writeFileAtomic(projPath, ...) fails
+    atomicWriteHook = proc(path: string) =
+      if path == projPath: raise newException(IOError, "cannot write " & path)
+    defer: atomicWriteHook = nil
 
     resetHooks(save = scDiscard)
     check not ide.deleteUnitToTrash(uName)

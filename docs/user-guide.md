@@ -815,6 +815,51 @@ by default, saved in `settings.json` as `recordTerminalHistory`,
   History**, **Clear All**) do the same. Turning recording off does not erase
   what was already recorded: clear it as well.
 
+## Recovery and local history
+
+NimRAD keeps two kinds of copies of your work, both outside the project folder
+(in `recovery/` and `history/` next to `settings.json`, one folder per project
+file, readable by you only):
+
+* **Recovery of unsaved work.** While a unit has unsaved changes, its text (and,
+  for a changed form, the form file's text) is copied about 2 seconds after you
+  stop typing, and at least every 30 seconds while you keep typing; only when
+  it changed since the last copy. Saving, choosing **Don't Save**, closing an
+  unchanged tab and quitting normally delete the copies. Read-only tabs (files
+  outside the project, history versions) are never copied.
+* **Recover Unsaved Changes.** If NimRAD stopped unexpectedly (a crash, a kill,
+  a power loss), opening the project again lists the units with leftover
+  copies, the time of each copy and whether the file on disk is unchanged
+  since editing began or was changed since. **Restore** opens the unit with the
+  recovered text as unsaved changes (Undo goes back to the file; the file is not
+  touched; a form's recovered text opens in its text view, Alt+F12).
+  **Save as Copy...** writes it beside the original as
+  `<unit>.recovered.nim` (and `.nif`). **Discard** deletes the copy. Closing the
+  dialog keeps the remaining copies for the next time the project opens; they
+  stay until you restore or discard them, even if you edit the unit meanwhile.
+  Restore needs the unit to still have the file the copy was taken of and no
+  other unsaved changes (otherwise use Save as Copy). Save as Copy never writes over the unit's own
+  files or a file open in an editor, and asks before replacing another file.
+  Two NimRAD windows on the same project each keep their own copies; the other
+  window's copies are not offered while it runs.
+* **Local history.** Every save also keeps the saved file as a version (a save
+  identical to the newest version is not kept again). **File > Local History...**
+  (or right-click a tab) lists the versions of the current unit, newest first:
+  **Open** shows a version in a read-only tab, **Restore** puts it into the
+  editor as one undo step (unsaved), **Save as Copy...** writes it beside the
+  original as `<unit>.<date-time>.nim`. Renaming a unit (File > Save As) or the
+  project (Save Project As) takes its history along (after Save Project As the
+  versions from before are still listed), and recovery copies kept under the
+  old name are still offered; a new unit with an old name starts with an empty
+  history.
+* **Limits.** At most 50 versions per file, none older than 30 days and at most
+  50 MB per project; the oldest go first. The cleanup runs in the background
+  when a project opens.
+* **Options.** **Tools > Options > Recovery & History** turns either one off,
+  changes the three limits and has **Clear History for This Project**. With both
+  off nothing is written. Saved in `settings.json` as `recoveryEnabled`,
+  `historyEnabled`, `historyMaxVersions`, `historyMaxDays` and `historyMaxMB`.
+
 ## Keyboard shortcuts
 
 | Keys | Command |

@@ -128,6 +128,126 @@ proc pickFileDefault*(ide: IdeForm): proc(title: string, filters: seq[(string, s
     dlg.filters = filters & @[("All files", "*")]
     if dlg.executeModal(): dlg.fileName else: ""
 
+proc pickSavePathDefault*(ide: IdeForm): proc(title, suggested: string): string =
+  ## The path to write to, as editable text starting at `suggested`.
+  result = proc(title, suggested: string): string =
+    var v = suggested
+    if inputQuery(title, "File:", v) and v.strip.len > 0: v.strip else: ""
+
+type
+  RowDialog = object
+    form: Form
+    lv: ListView
+    status: Label
+    buttons: seq[Button]
+
+proc newRowDialog(owner: Form, caption, intro: string, columns: openArray[(string, int)],
+                  buttons: openArray[string]): RowDialog =
+  ## A sizeable dialog: an intro line, a report list, a status line and a row
+  ## of buttons (plus Close).
+  let d = newForm(owner, 700, 380)
+  d.caption = caption
+  d.borderStyle = bsSizeable
+  d.position = poScreenCenter
+  d.constraints = constraints(minWidth = 520, minHeight = 260)
+  result.form = d
+  let top = newPanel(d)
+  top.align = alTop
+  top.height = 40
+  top.borderStyle = pbNone
+  top.padding = spacing(12, 10, 12, 6)
+  let intro = newLabel(top, intro, 0, 0, 660)
+  intro.align = alClient
+  let bot = newPanel(d)
+  bot.align = alBottom
+  bot.height = 76
+  bot.borderStyle = pbNone
+  bot.padding = spacing(12, 6, 12, 10)
+  result.status = newLabel(bot, "", 0, 0, 660)
+  result.status.align = alTop
+  result.status.height = 24
+  result.status.muted = true
+  let bar = newPanel(bot)
+  bar.align = alClient
+  bar.borderStyle = pbNone
+  var x = 0'f32
+  for b in buttons:
+    let w = 24'f32 + b.len.float32 * 8
+    result.buttons.add newButton(bar, b, x, 4, w, 30)
+    x += w + 8
+  let close = newButton(bar, "Close", 0, 4, 84, 30)
+  close.align = alRight
+  close.modalResult = mrCancel
+  close.isCancel = true
+  let lv = newListView(d)
+  lv.align = alClient
+  lv.viewStyle = vsReport
+  lv.rowSelect = true
+  lv.readOnly = true
+  for (c, w) in columns: discard lv.columns.add(c, w.float32)
+  result.lv = lv
+  d.onShow = proc(s: Control) = d.activeControl = lv
+
+proc askRecoverDefault*(owner: Form, rows: seq[RecoverRow],
+                        act: proc(i: int, a: RecoverAction): ActResult) =
+  ## Recover unsaved changes: Restore, Save as Copy, Discard per row; Close
+  ## keeps the copies that are left for next time.
+  let r = newRowDialog(owner, "Recover Unsaved Changes",
+    "NimRAD did not close normally. These files had unsaved changes:",
+    [("File", 260), ("Copy saved", 150), ("On disk", 230)],
+    ["&Restore", "Save as &Copy...", "&Discard"])
+  var shown: seq[int]                 # list row -> index in `rows`
+  proc fill() =
+    r.lv.beginUpdate()
+    r.lv.items.clear()
+    for i in shown:
+      let it = r.lv.items.add(rows[i].file)
+      it.subItems.add rows[i].time
+      it.subItems.add (if rows[i].changed: "! " else: "") & rows[i].status
+    r.lv.endUpdate()
+    if shown.len > 0: r.lv.itemIndex = 0
+    for b in r.buttons: b.enabled = shown.len > 0
+  for i in 0 ..< rows.len: shown.add i
+  fill()
+  proc run(a: RecoverAction) =
+    let k = r.lv.itemIndex
+    if k < 0 or k >= shown.len: return
+    let res = act(shown[k], a)
+    if res.msg.len > 0: r.status.caption = res.msg
+    if res.ok and a in {raRestore, raDiscard}:
+      shown.delete k
+      fill()
+      if shown.len > 0: r.lv.itemIndex = min(k, shown.high)
+  r.buttons[0].onClick = proc(s: Control) = run(raRestore)
+  r.buttons[1].onClick = proc(s: Control) = run(raSaveCopy)
+  r.buttons[2].onClick = proc(s: Control) = run(raDiscard)
+  withModal(r.form):
+    discard
+
+proc showHistoryDefault*(owner: Form, title: string, rows: seq[HistoryRow],
+                         act: proc(i: int, a: HistoryAction): ActResult) =
+  ## The Local History window: Open and Restore close it, Save as Copy does not.
+  let r = newRowDialog(owner, title, "Saved versions, newest first:",
+    [("Saved", 180), ("File", 300), ("Size", 120)],
+    ["&Open", "&Restore", "Save as &Copy..."])
+  for row in rows:
+    let it = r.lv.items.add(row.time)
+    it.subItems.add row.file
+    it.subItems.add row.size
+  if rows.len > 0: r.lv.itemIndex = 0
+  proc run(a: HistoryAction) =
+    let k = r.lv.itemIndex
+    if k < 0 or k >= rows.len: return
+    let res = act(k, a)
+    if res.msg.len > 0: r.status.caption = res.msg
+    if res.ok and a in {haOpen, haRestore}: r.form.modalResult = mrOk
+  r.buttons[0].onClick = proc(s: Control) = run(haOpen)
+  r.buttons[1].onClick = proc(s: Control) = run(haRestore)
+  r.buttons[2].onClick = proc(s: Control) = run(haSaveCopy)
+  r.lv.onDblClick = proc(s: Control) = run(haOpen)
+  withModal(r.form):
+    discard
+
 proc radioColumn(d: Form, title: string, items: openArray[string], left, top, width: float32,
                  selected: int): seq[RadioButton] =
   let box = newGroupBox(d, title, left, top, width, 24 + 28 * items.len.float32 + 8)
@@ -259,6 +379,13 @@ type
     # privacy
     recordTerminal*, recordClipboard*: CheckBox
     clipLimit*: SpinEdit        ## KiB
+    # recovery and local history
+    recovery*, history*: CheckBox
+    historyVersions*, historyDays*, historyMB*: SpinEdit
+    clearHistory*: Button       ## Clear history for this project (disabled without a project)
+    clearHistoryNote*: Label
+    onClearHistory*: proc(): string
+      ## Deletes the open project's history now; the text says what was done.
     resetDefaults*: Button
     loading: bool               ## controls are being filled by code (no events)
 
@@ -334,6 +461,11 @@ proc load*(d: OptionsDialog, o: EditorOptions) =
   d.recordTerminal.checked = o.recordTerminalHistory
   d.recordClipboard.checked = o.recordClipboardHistory
   d.clipLimit.value = max(o.clipboardMaxBytes div 1024, 1)
+  d.recovery.checked = o.recoveryEnabled
+  d.history.checked = o.historyEnabled
+  d.historyVersions.value = o.historyMaxVersions
+  d.historyDays.value = o.historyMaxDays
+  d.historyMB.value = o.historyMaxMB
   d.loading = false
   d.refreshPreview()
 
@@ -370,14 +502,19 @@ proc collect*(d: OptionsDialog): EditorOptions =
   result.recordTerminalHistory = d.recordTerminal.checked
   result.recordClipboardHistory = d.recordClipboard.checked
   result.clipboardMaxBytes = d.clipLimit.value * 1024
+  result.recoveryEnabled = d.recovery.checked
+  result.historyEnabled = d.history.checked
+  result.historyMaxVersions = d.historyVersions.value
+  result.historyMaxDays = d.historyDays.value
+  result.historyMaxMB = d.historyMB.value
 
 proc spin(parent: Container, value, lo, hi: int, left, top: float32, width = 96'f32): SpinEdit =
   result = newSpinEdit(parent, value, left, top, width, 24)
   result.minValue = lo
   result.maxValue = hi
 
-proc newOptionsDialog*(o: EditorOptions): OptionsDialog =
-  ## Builds the Options dialog (640 x 480, four pages) with the values of `o`.
+proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil): OptionsDialog =
+  ## Builds the Options dialog (640 x 480, six pages) with the values of `o`.
   let d = OptionsDialog()
   let f = newForm(nil, 640, 480)
   d.form = f
@@ -484,6 +621,27 @@ proc newOptionsDialog*(o: EditorOptions): OptionsDialog =
                         16, 124, 560)
   pvNote.muted = true
 
+  # ------------------------------------------------- Recovery & History
+  let rh = newTabSheet(pc, "Recovery && History")
+  d.recovery = newCheckBox(rh, "Keep recovery copies of unsaved changes (every few seconds while editing)",
+                           false, 16, 16, 560)
+  d.history = newCheckBox(rh, "Keep a local history of saved versions", false, 16, 48, 560)
+  newLabel(rh, "Versions kept per file:", 36, 86, 250)
+  d.historyVersions = spin(rh, o.historyMaxVersions, MinHistoryMaxVersions, MaxHistoryMaxVersions, 300, 82, 110)
+  newLabel(rh, "Delete versions older than (days):", 36, 120, 250)
+  d.historyDays = spin(rh, o.historyMaxDays, MinHistoryMaxDays, MaxHistoryMaxDays, 300, 116, 110)
+  newLabel(rh, "Largest history per project (MB):", 36, 154, 250)
+  d.historyMB = spin(rh, o.historyMaxMB, MinHistoryMaxMB, MaxHistoryMaxMB, 300, 150, 110)
+  d.onClearHistory = onClearHistory
+  d.clearHistory = newButton(rh, "C&lear History for This Project", 16, 196, 240, 30)
+  d.clearHistory.enabled = onClearHistory != nil
+  d.clearHistoryNote = newLabel(rh, if onClearHistory != nil: "" else: "Open a project to clear its history.",
+                                266, 202, 330)
+  d.clearHistoryNote.muted = true
+  let rhNote = newLabel(rh, "Both are kept outside the project, in the settings folder. The oldest versions go first.",
+                        16, 244, 560)
+  rhNote.muted = true
+
   # ----------------------------------------------------------- buttons
   d.resetDefaults = newButton(f, "Reset &Defaults", 12, 432, 130, 32)
   addOkCancel(f, 436, 432, 90, 12)
@@ -516,6 +674,11 @@ proc newOptionsDialog*(o: EditorOptions): OptionsDialog =
     d.overrides.del tokenKey(d.selectedToken)
     d.refreshPreview()
   d.resetDefaults.onClick = proc(s: Control) = d.load(defaultEditorOptions())
+  d.clearHistory.onClick = proc(s: Control) =
+    if d.onClearHistory == nil: return
+    if messageDlg("Delete every saved version of this project's files?", mtWarning,
+                  {mbYes, mbCancel}, mbCancel, "Clear Local History") != mrYes: return
+    d.clearHistoryNote.caption = d.onClearHistory()
 
   d.load(o)
   d
@@ -526,10 +689,14 @@ const
   OptionsPageLsp* = 2
   OptionsPageToolchain* = 3
   OptionsPagePrivacy* = 4
+  OptionsPageRecovery* = 5
 
-proc askEditorOptionsDefault*(o: var EditorOptions, initialPage = 0): bool =
-  ## Tools > Options: Editor, Syntax Colors, Code Insight & LSP, Toolchain & Lint, Privacy.
-  let d = newOptionsDialog(o)
+proc askEditorOptionsDefault*(o: var EditorOptions, initialPage = 0,
+                              onClearHistory: proc(): string = nil): bool =
+  ## Tools > Options: Editor, Syntax Colors, Code Insight & LSP, Toolchain &
+  ## Lint, Privacy, Recovery & History. `onClearHistory` is what the Clear
+  ## History button does (nil without a project).
+  let d = newOptionsDialog(o, onClearHistory)
   if initialPage in 0 ..< d.pages.pageCount:
     d.pages.activePageIndex = initialPage
   d.form.activeControl = d.family

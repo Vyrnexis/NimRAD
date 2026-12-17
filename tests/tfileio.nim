@@ -1,5 +1,6 @@
 ## Atomic writes: content, permissions, symbolic links, no temporary file left.
 import std/[unittest, os, strutils, tempfiles]
+when defined(linux): import std/[posix, atomics]
 import ide/fileio
 
 suite "writeFileAtomic":
@@ -38,6 +39,107 @@ suite "writeFileAtomic":
       createSymlink("nowhere.txt", link)
       writeFileAtomic(link, "x")
       check readFile(link) == "x"
+
+  when defined(linux):
+    test "a write cut short by a file size limit raises and keeps the old file":
+      var RLIMIT_FSIZE {.importc: "RLIMIT_FSIZE", header: "<sys/resource.h>".}: cint
+      let f = dir / "limited.txt"
+      writeFile(f, "old\n")
+      let oldXfsz = signal(SIGXFSZ, SIG_IGN)    # EFBIG instead of the signal
+      var lim, saved: RLimit
+      doAssert getrlimit(RLIMIT_FSIZE, saved) == 0
+      lim = saved
+      lim.rlim_cur = 64
+      doAssert setrlimit(RLIMIT_FSIZE, lim) == 0
+      var failed = false
+      try:
+        writeFileAtomic(f, "x".repeat(620))
+      except CatchableError:
+        failed = true
+      finally:
+        doAssert setrlimit(RLIMIT_FSIZE, saved) == 0
+        discard signal(SIGXFSZ, oldXfsz)           # as the other tests expect
+      check failed
+      check readFile(f) == "old\n"
+      for k, p in walkDir(dir):
+        check not p.endsWith(".tmp")
+
+  when defined(linux):
+    test "the content is never readable by others before the file has its permissions":
+      # the temporary file was made 0666 less the umask and only narrowed to
+      # the file's 0600 after the write: a private file was open to others
+      # while it was written (and after a crash)
+      let sub = dir / "perm"
+      createDir sub
+      let f = sub / "secret.txt"
+      writeFile(f, "old")
+      setFilePermissions(f, {fpUserRead, fpUserWrite})
+      let mask = umask(0o022)
+      var stop, wide: Atomic[bool]
+      var flags = (sub, addr stop, addr wide)
+      var th: Thread[ptr (string, ptr Atomic[bool], ptr Atomic[bool])]
+      createThread(th, proc (a: ptr (string, ptr Atomic[bool], ptr Atomic[bool])) {.thread.} =
+        while not a[1][].load:
+          for k, p in walkDir(a[0]):
+            if p.endsWith(".tmp"):
+              var st: Stat
+              if stat(p.cstring, st) == 0 and (st.st_mode.int and 0o077) != 0:
+                a[2][].store(true)
+      , addr flags)
+      let big = "x".repeat(32 * 1024 * 1024)
+      for i in 0 ..< 6:
+        if wide.load: break
+        writeFileAtomic(f, big)
+      stop.store(true)
+      joinThread th
+      discard umask(mask)
+      check not wide.load
+      check getFilePermissions(f) == {fpUserRead, fpUserWrite}
+      removeDir sub
+
+  when defined(linux):
+    test "a new file gets the umask in force when it is written":
+      # the umask was read once at start
+      let sub = dir / "newmode"
+      createDir sub
+      let saved = umask(0o077)
+      try:
+        writeFileAtomic(sub / "private.txt", "x")
+        discard umask(0o002)
+        writeFileAtomic(sub / "shared.txt", "x")
+      finally:
+        discard umask(saved)
+      check getFilePermissions(sub / "private.txt") == {fpUserRead, fpUserWrite}
+      check getFilePermissions(sub / "shared.txt") ==
+        {fpUserRead, fpUserWrite, fpGroupRead, fpGroupWrite, fpOthersRead}
+      var n = 0
+      for k, p in walkDir(sub): inc n
+      check n == 2                                     # no probe left
+      removeDir sub
+
+  test "a file at a temporary name is never written through nor removed":
+    let f = dir / "taken.txt"
+    writeFile(f, "old\n")
+    var theirs: seq[string]
+    for k in 1 .. 60:                          # the names the next writes would use
+      let t = f & "." & $getCurrentProcessId() & "-" & $k & ".tmp"
+      writeFile(t, "theirs\n")
+      theirs.add t
+    writeFileAtomic(f, "new\n")
+    check readFile(f) == "new\n"
+    for t in theirs: check readFile(t) == "theirs\n"
+    for t in theirs: removeFile t
+
+  test "a name outside the ANSI code page is written under that name":
+    # Windows: the narrow fopen read "é" in the ANSI code page ("Ã©")
+    let sub = dir / "names"
+    createDir sub
+    writeFileAtomic(sub / "é ж 字.txt", "x")
+    var left: seq[string]
+    for k, p in walkDir(sub): left.add p.extractFilename
+    check left == @["é ж 字.txt"]
+    check readFile(sub / "é ж 字.txt") == "x"
+    removeDir sub
 
   test "relPosix uses slashes":
     check relPosix(dir / "sub" / "x.nim", dir) == "sub/x.nim"

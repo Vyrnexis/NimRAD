@@ -11,7 +11,7 @@ import ./icons
 
 type
   ActId* = enum
-    aNewApp, aNewForm, aNewInheritedForm, aOpenProject, aSave, aSaveAs, aSaveProjectAs, aSaveAll, aRevealFile, aClose, aExit,
+    aNewApp, aNewForm, aNewInheritedForm, aOpenProject, aSave, aSaveAs, aSaveProjectAs, aSaveAll, aLocalHistory, aRevealFile, aClose, aExit,
     aUndo, aRedo, aCut, aCopy, aPaste, aDelete, aSelectAll, aCodeComplete, aCodeTemplate, aParamHints, aFormatUnit, aRevertProp, aRevertComponent, aAlignDlg, aSizeDlg, aTabOrder,
     aFind, aReplace, aFindNext, aFindInFiles, aQuickOpen, aFileSymbols, aRecentFiles, aGotoLine, aGotoDef, aFindUsages, aRenameSymbol, aIntroduceVar, aExtractProc, aNavBack, aNavForward, aFindUnit, aQuickFix,
     aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewTerminal, aViewTerminalHistory, aViewClipboard, aViewExplorer, aViewPalette, aMaximizeEditor, aResetLayout, aToggleView, aSplitView, aViewFormAsText, aTheme,
@@ -40,6 +40,7 @@ const defs: array[ActId, ActDef] = [
   (aSaveAs, "Save &As...", "Save the current unit under another name", "", icSave),
   (aSaveProjectAs, "Save Project As&...", "Rename the project", "", -1),
   (aSaveAll, "Save &All", "Save every unit and the project", "Shift+Ctrl+S", icSaveAll),
+  (aLocalHistory, "Local &History...", "Saved versions of the current unit: open, restore or save a copy", "", -1),
   (aRevealFile, "Re&veal in File Manager", "Show the current file in the system file manager", "", -1),
   (aClose, "&Close", "Close the current unit", "Ctrl+W", icClose),
   (aExit, "E&xit", "Quit the IDE", "Alt+F4", icExit),

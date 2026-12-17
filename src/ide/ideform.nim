@@ -14,6 +14,7 @@ import std/[monotimes, os, tables, strutils]
 import ./[project, builder, ideconfig, actions, palette, projecttree,
           messagespanel, uniteditor, findinfiles, todopanel, codeexplorer,
           projlock, osshell, colorschemes, terminalpanel]
+from ./recovery import DiskState, RecoveryManifest
 from ./clippanel import ClipPanel
 from ./lspproto import LspDiag
 from ./messages import Message
@@ -101,6 +102,72 @@ type
     recordTerminalHistory*: bool = true
     recordClipboardHistory*: bool = true
     clipboardMaxBytes*: int = DefaultClipboardMaxBytes
+    # recovery and local history
+    recoveryEnabled*: bool = true
+    historyEnabled*: bool = true
+    historyMaxVersions*: int = DefaultHistoryMaxVersions
+    historyMaxDays*: int = DefaultHistoryMaxDays
+    historyMaxMB*: int = DefaultHistoryMaxMB
+
+  RecoverAction* = enum
+    ## What the Recover unsaved changes dialog does with one row.
+    raRestore      ## open the unit and put the recovered text in it, unsaved
+    raSaveCopy     ## write the recovered text beside the original
+    raDiscard      ## delete the recovery copy
+
+  RecoverRow* = object
+    ## One row of the Recover unsaved changes dialog (display texts).
+    unit*, file*, time*, status*: string
+    changed*: bool              ## the file changed on disk (or vanished) since
+
+  HistoryAction* = enum
+    ## What the Local History window does with one version.
+    haOpen         ## a read-only tab of the version
+    haRestore      ## the version replaces the editor's text (one undo step, unsaved)
+    haSaveCopy     ## write the version beside the original
+
+  HistoryRow* = object
+    ## One version in the Local History window (display texts).
+    time*, file*, size*: string
+
+  ActResult* = tuple[ok: bool, msg: string]
+    ## The answer of a dialog action: `ok` false when nothing was done; `msg`
+    ## for the dialog's status line.
+
+  EditKey* = tuple[code, design, gen, text, pending: int]
+    ## `UnitEditor.changeKey`.
+
+  RecoveryDoc* = object
+    ## The recovery state of one open editor (`recoverycmds`).
+    known*: bool                ## `seen` holds a key
+    seen*: EditKey              ## the last key noticed (a change restarts the pause)
+    written*: EditKey           ## the key of the copy on disk
+    hasCopy*: bool              ## a copy of this editor is on disk
+    unit*: string               ## the unit name its copy was written under
+    adopted*: seq[RecoveryManifest]  ## copies of ended sessions restored into it
+    failures*: int              ## writes that failed in a row
+    retryAt*: float             ## no write before this (monotonic seconds) after a failure
+    reported*: bool             ## the failure was said (once, until a write works)
+    changedAt*: float           ## when `seen` was noticed (monotonic seconds)
+    dirtySince*: float          ## when the first change after the last copy was noticed (0 = none)
+    baseStamps*: tuple[nim, nfm: string]  ## the editor's disk stamps `nimBase`/`formBase` belong to
+    nimBase*, formBase*: DiskState        ## the files on disk when editing began
+
+  RecoveryIdeState* = object
+    docs*: Table[UnitEditor, RecoveryDoc]
+    lastTick*: float            ## when the idle hook last looked (monotonic seconds)
+    timer*: Timer               ## wakes the idle loop while a copy is due (off otherwise)
+    quitting*: bool             ## the IDE is closing normally: no more copies
+    clock*: proc(): float       ## monotonic seconds (tests replace it)
+    pauseDelay*: float          ## seconds without typing before a copy (2.0)
+    maxDelay*: float            ## at least this often while typing goes on (30.0)
+    lastError*: string          ## the last write error said (said once)
+    session*: string            ## this window's session id ("" before its first copy)
+    sessionDir*: string         ## the folder the session marker is in
+    nextGen*: int               ## the generation of the session's next copy
+    cursor*: int                ## the editor the next tick looks at first (round robin)
+    storeWarned*: bool          ## a link in the store was said (once)
+    adopter*: string            ## this window's id in adopted marks ("" before the first)
 
   WatchedState* = tuple[msgs, units: int, state: BuildState, prop: string,
                         hasSel, designer: bool]
@@ -207,6 +274,7 @@ type
     lastBuildInfo*: string
     buildCount*: int
     lsp*: LspIdeState           ## the language server's documents and diagnostics (`lspcmds`)
+    recovery*: RecoveryIdeState ## recovery copies of unsaved work (`recoverycmds`)
     checkOnSavePending*: bool   ## a save asked for Syntax Check (`checkOnSave`; run at the next idle)
     navHistory*: NavHistory     ## Navigate Back / Forward (`Alt+Left` / `Alt+Right`)
     navSuppress*: bool          ## true while jumping via Back / Forward (do not re-record)
@@ -268,6 +336,15 @@ type
     askOrder*: proc(title: string, items: seq[string]): seq[int]
       ## A list the user puts in order (Move Up, Move Down): the indexes of
       ## `items` in the new order, or empty when cancelled.
+    askRecover*: proc(rows: seq[RecoverRow], act: proc(i: int, a: RecoverAction): ActResult)
+      ## The Recover unsaved changes dialog: the leftover copies, and `act` for
+      ## the buttons (row `i` of `rows`). Closing it without choosing keeps the
+      ## rest for next time. Without a hook nothing is asked.
+    showHistory*: proc(title: string, rows: seq[HistoryRow], act: proc(i: int, a: HistoryAction): ActResult)
+      ## The Local History window of one unit: its versions, newest first.
+    pickSavePath*: proc(title, suggested: string): string
+      ## Asks where to write a copy, starting at `suggested`; "" when cancelled. Without
+      ## a hook `suggested` is used as it is.
 
   ProjectOptions* = object
     ## The fields of the Project Options dialog (text as typed).

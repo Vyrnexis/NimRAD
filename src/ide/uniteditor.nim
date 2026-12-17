@@ -19,7 +19,7 @@ import std/[os, strutils, tables, sets, times, algorithm]
 import nimvcl
 import nimvcl/dsl/[props, props_std, nfm, nifform]
 import nimvcl/controls/[inspector, propeditors]
-import ./[project, codegen, fileio, formfile, nimsource, unitimports, bookmarks]
+import ./[project, codegen, fileio, formfile, nimsource, unitimports, bookmarks, sha1hex]
 from ./ideconfig import DefaultTabWidth
 from ./fastsyms import FileSyms, extractNimSyms
 from ./wordindex import FileWordIndex, buildFileWordIndex
@@ -46,6 +46,10 @@ type
     loadError*: string
       ## Why the form could not be loaded ("" when fine); the unit then only
       ## has its code view and `save` leaves the form file alone.
+    savedFiles*: seq[tuple[path, content: string]]
+      ## The files the last `save` wrote (the `.nim`, the form file or both)
+      ## and the exact bytes written, for the check after the save and the
+      ## local history (no reading back).
     externalPath*: string
       ## The absolute, normalized path of a file outside the project that this
       ## editor shows read-only ("" for an editor of a project unit), see
@@ -67,6 +71,9 @@ type
     generatedStubs: Table[string, string]  ## exact stubs inserted since the last save
     fFormText: CodeEdit            ## the text of the form file, made on first use (see `viewFormAsText`)
     fTextBase: string              ## the form text `fFormText` was filled with; edits are measured against it
+    fBaseGen: int                  ## changes with `fTextBase`
+    fPendingKey: (int, int)        ## the text version and `fBaseGen` `fPendingVal` is for
+    fPendingVal: bool              ## `textPending` then
     fTextProblem: string           ## why the last `applyText` could not build the form
     fSplit: bool                   ## form and code are shown side by side (see `showSplitView`)
     fSplitter: Splitter            ## the divider between them, made on first use
@@ -75,7 +82,9 @@ type
     fNfmEol: string
     fDesignDirty: bool
     fPendingNfm: string            ## unsaved form changes kept when a rebase could not build the form
+    fUnsavedNfm: string            ## the form text of a save that did not reach the disk whole
     fDesignGen: int                ## bumped whenever the design surface is torn down or built
+    fDesignEdits: int              ## bumped by every change of the designed form (`touchDesign`)
     fLastModified: bool
     fNames: Table[Component, string]
     fExtra: Component              ## selected through the tree, outside the designer
@@ -85,6 +94,7 @@ type
     fAncStamp: string              ## path, size and time of the file `fAnc` was read from
     fAncChecked: float             ## when the stamp was last compared with the file (`epochTime`)
     fNimStamp, fNfmStamp: string   ## size and time of the `.nim` / form file when read or last written
+    fNimDigest, fNfmDigest: string ## their SHA-1 then ("" = larger than `DigestBytes`, or unknown)
     fDiskNotified: string          ## the disk stamps a conflict with unsaved edits was last reported for
     fGoneNotified: string          ## the vanished files the idle poll last asked about
     fBusy: bool                    ## ignore designer callbacks while rebuilding
@@ -215,17 +225,25 @@ proc formTextNow(e: UnitEditor): string =
 
 proc textPending*(e: UnitEditor): bool =
   ## The text view holds edits that are not applied to the form yet.
-  e.fFormText != nil and e.fFormText.modified and e.formTextNow != e.fTextBase
+  ## Cheap when asked again (every idle look asks `modified`): the text is
+  ## compared only when it or its base changed since.
+  if e.fFormText == nil or not e.fFormText.modified: return false
+  let key = (e.fFormText.model.version, e.fBaseGen + 1)   # never the (0, 0) of a new editor
+  if key != e.fPendingKey:
+    e.fPendingKey = key
+    e.fPendingVal = e.formTextNow != e.fTextBase
+  e.fPendingVal
 
 proc modified*(e: UnitEditor): bool =
-  not e.isExternal and (e.fDesignDirty or e.fPendingNfm.len > 0 or e.fCode.modified or
+  not e.isExternal and (e.fDesignDirty or e.fPendingNfm.len > 0 or e.fUnsavedNfm.len > 0 or
+                        e.fCode.modified or
                         e.textPending)
 proc designModified*(e: UnitEditor): bool =
   ## The form has unsaved changes (the code may have too, see `modified`).
   ## Also true while the unsaved changes are only kept as text because the
   ## form could not be built on a changed ancestor (see `rebaseOnAncestor`), and
   ## while the text view has edits that are not applied yet.
-  e.fDesignDirty or e.fPendingNfm.len > 0 or e.textPending
+  e.fDesignDirty or e.fPendingNfm.len > 0 or e.fUnsavedNfm.len > 0 or e.textPending
 proc textViewVisible*(e: UnitEditor): bool = e.fFormText != nil and e.fFormText.visible
   ## The text of the form file is the active view (see `viewFormAsText`).
 proc codeShown*(e: UnitEditor): bool =
@@ -241,6 +259,24 @@ proc designGen*(e: UnitEditor): int = e.fDesignGen
   ## Changes every time the designed form is torn down or built again: the
   ## components of an earlier generation are freed (see `refreshTree`).
 
+proc changeKey*(e: UnitEditor): tuple[code, design, gen, text, pending: int] =
+  ## Changes whenever the unsaved state of the editor may have changed: the
+  ## code's text version, the design edits and generation, the text view's
+  ## version and the kept form text. Cheap: no text is built.
+  (e.fCode.model.version, e.fDesignEdits, e.fDesignGen,
+   (if e.fFormText != nil: e.fFormText.model.version else: -1),
+   e.fPendingNfm.len + 1_000_003 * e.fUnsavedNfm.len)
+
+proc diskDigests*(e: UnitEditor): tuple[nim, nfm: string] =
+  ## The SHA-1 of the `.nim` and the form file as this editor last read or
+  ## wrote them ("" when unknown or too large).
+  (e.fNimDigest, e.fNfmDigest)
+
+proc diskStamps*(e: UnitEditor): tuple[nim, nfm: string] =
+  ## The size and time (`fileio.fileStamp`) of the `.nim` and the form file when
+  ## this editor last read or wrote them ("" when never).
+  (e.fNimStamp, e.fNfmStamp)
+
 proc checkModified(e: UnitEditor) =
   let m = e.modified
   if m != e.fLastModified:
@@ -249,7 +285,9 @@ proc checkModified(e: UnitEditor) =
 
 proc touchDesign(e: UnitEditor) =
   if e.fBusy: return
+  inc e.fDesignEdits
   e.fDesignDirty = true
+  e.fUnsavedNfm = ""                   # the designer holds the newer form
   e.checkModified()
   if e.onDesignChanged != nil: e.onDesignChanged(e)
 
@@ -563,17 +601,17 @@ proc nfmDir(e: UnitEditor): string =
   ## Image paths of the form are relative to the folder of its form file.
   e.project.nfmPathOf(e.fUnit).parentDir
 
-proc fileStamp(path: string): string =
-  ## Size and modification time ("" when the file is not there).
-  try:
-    let i = getFileInfo(path)
-    $i.size & "|" & $i.lastWriteTime.toUnixFloat
-  except OSError: ""
+const DigestBytes* = 1024 * 1024
+  ## Files up to this size get a SHA-1 when read or written (about 5 ms per MB).
+
+proc boundedDigest(data: string): string =
+  if data.len <= DigestBytes: sha1Hex(data) else: ""
 
 proc readNfm(e: UnitEditor): string =
   let path = e.project.nfmPathOf(e.fUnit)
   e.fNfmStamp = fileStamp(path)           # before reading: a change meanwhile is noticed
   result = readFile(path)
+  e.fNfmDigest = boundedDigest(result)
   e.fNfmEol = if "\r\n" in result: "\r\n" else: "\n"
 
 proc addTile(e: UnitEditor, comp: Component, className: string) =
@@ -1397,9 +1435,12 @@ proc recreateVanished*(e: UnitEditor) =
   ## the next `save` writes them (a form file from the designer).
   let gone = e.vanishedFiles
   for f in gone:
-    if f == e.project.nimPathOf(e.fUnit): e.fNimStamp = ""
+    if f == e.project.nimPathOf(e.fUnit):
+      e.fNimStamp = ""
+      e.fNimDigest = ""
     else:
       e.fNfmStamp = ""
+      e.fNfmDigest = ""
       if e.fDesigner != nil: e.fDesignDirty = true
   e.fGoneNotified = ""
   e.checkModified()
@@ -1497,6 +1538,23 @@ proc removeEmptyHandlers*(e: UnitEditor) =
 proc applyTextForSave(e: UnitEditor)
   ## Makes the text view's unapplied edits part of what `save` writes.
 
+proc fileText*(e: UnitEditor): string =
+  ## The code as `save` writes it: the file's line ending, its BOM, and the
+  ## trailing line break when the editor adds one.
+  result = if e.fCode.hasBom: "\xEF\xBB\xBF" else: ""
+  result.add e.fCode.model.toText(e.fCode.ensureTrailingNewline)
+
+proc keepUnsaved*(e: UnitEditor, path, content: string) =
+  ## `save` wrote `content` to `path`, but it is not on disk whole: that file
+  ## stays unsaved with exactly that content (the code is the editor's text;
+  ## the form text is kept as it was written) until a save gets it there.
+  if e.isExternal or e.project == nil: return
+  if e.fUnit.isForm and path == e.project.nfmPathOf(e.fUnit):
+    e.fUnsavedNfm = content
+  else:
+    e.fCode.modified = true
+  e.checkModified()
+
 proc save*(e: UnitEditor) =
   ## Writes the form file (when the form changed) and the `.nim` (when the code
   ## changed); both are clean afterwards. The control imports between the
@@ -1505,23 +1563,27 @@ proc save*(e: UnitEditor) =
   ## text that does not build is written as it is (see `applyTextForSave`).
   ## A no-op for an external (read-only) editor.
   if e.isExternal: return
+  e.savedFiles.setLen 0
   e.applyTextForSave()
   e.removeEmptyHandlers()
   # the unsaved form, or the changes kept when it could not be rebuilt
   let nfm =
     if e.fDesigner != nil and e.fDesignDirty: e.designNfm
-    elif e.fDesigner == nil: e.fPendingNfm
-    else: ""
+    elif e.fDesigner == nil and e.fPendingNfm.len > 0: e.fPendingNfm
+    else: e.fUnsavedNfm             # a save that did not reach the disk: again
   if nfm.len > 0:
     writeFileAtomic(e.project.nfmPathOf(e.fUnit), nfm)
     e.fNfmStamp = fileStamp(e.project.nfmPathOf(e.fUnit))
+    e.fNfmDigest = boundedDigest(nfm)
+    e.savedFiles.add (e.project.nfmPathOf(e.fUnit), nfm)
     e.fDesignDirty = false
     e.fPendingNfm = ""
+    e.fUnsavedNfm = ""
     if e.fUnit.isForm:
       e.setCodeText(syncFromNfm(e.codeOf, nfm, e.nfmDir, e.project.importAll,
                                 e.project.userClassImports(e.unitName)))
   if e.fCode.modified or not fileExists(e.project.nimPathOf(e.fUnit)):
-    # `saveCopyTo` writes atomically and keeps the file's permissions; the text
+    # `writeFileAtomic` checks every step and keeps the file's permissions; the text
     # is marked saved only once the file is in place. A symbolic link is
     # written through (the link stays, its target is replaced).
     let path = e.project.nimPathOf(e.fUnit)
@@ -1529,8 +1591,11 @@ proc save*(e: UnitEditor) =
     if symlinkExists(path):
       try: target = expandFilename(path)
       except OSError: discard
-    e.fCode.saveCopyTo(target)
+    let content = e.fileText
+    writeFileAtomic(target, content)
     e.fNimStamp = fileStamp(path)
+    e.fNimDigest = boundedDigest(content)
+    e.savedFiles.add (path, content)
     e.fCode.modified = false
   e.generatedStubs.clear()
   e.fDiskNotified = ""
@@ -1539,8 +1604,11 @@ proc save*(e: UnitEditor) =
 proc loadCode(e: UnitEditor) =
   let path = e.project.nimPathOf(e.fUnit)
   e.fNimStamp = fileStamp(path)
+  e.fNimDigest = ""
   if fileExists(path):
-    e.fCode.loadFromFile(path)
+    let data = readFile(path)             # once: the digest is of the bytes the editor holds
+    e.fCode.text = data
+    e.fNimDigest = boundedDigest(data)
   e.fCode.highlighter = newNimHighlighter()
   e.fCode.fileName = path
 
@@ -1646,10 +1714,13 @@ proc reloadCode(e: UnitEditor, path: string): bool =
   for s in 0 ..< BookmarkSlots:
     savedMarks[s] = if e.bookmarks != nil: e.bookmarks.lineOf(s) else: -1
   let stamp = fileStamp(path)             # before reading: a change meanwhile is noticed
-  try: e.fCode.loadFromFile(path)
+  var data: string
+  try: data = readFile(path)              # once: the digest is of the bytes the editor holds
   except IOError, OSError: return false
+  e.fCode.text = data
   e.generatedStubs.clear()
   e.fNimStamp = stamp
+  e.fNimDigest = boundedDigest(data)
   let maxLine = max(0, e.fCode.lineCount - 1)
   if e.bookmarks != nil and e.fCode.lineCount > 0:
     for s in 0 ..< BookmarkSlots:
@@ -1695,6 +1766,7 @@ proc reloadFromDisk*(e: UnitEditor, nim = true, nfm = true, safe = false): bool 
       except CatchableError as ex:
         ok = false
         e.fNfmStamp = fileStamp(path)       # not tried again until it changes
+        e.fNfmDigest = ""
         e.say "cannot reload " & path.extractFilename & ": " & ex.msg
     if ok:
       var dropped = false
@@ -1702,6 +1774,7 @@ proc reloadFromDisk*(e: UnitEditor, nim = true, nfm = true, safe = false): bool 
       e.syncLoadedImports()
       e.fDesignDirty = false
       e.fPendingNfm = ""
+      e.fUnsavedNfm = ""
       e.fExtra = nil
       e.refreshFormText()
       e.refreshInspector()
@@ -1737,7 +1810,7 @@ proc pendingDesign*(e: UnitEditor): string =
   ## When an earlier rebase could not build the form, the changes it kept.
   if e.fDesigner != nil and e.fDesignDirty and e.fForm != nil: e.designNfm
   elif e.fDesigner == nil and e.fPendingNfm.len > 0: e.fPendingNfm
-  else: ""
+  else: e.fUnsavedNfm
 
 proc pendingFormText*(e: UnitEditor): string =
   ## The form file text that is not saved yet, as the text view (Alt+F12) shows
@@ -1820,6 +1893,7 @@ proc loadFormText(e: UnitEditor, text: string) =
   ## Makes the text view hold `text` as its unedited base (no undo history).
   let ed = e.ensureFormText()
   e.fTextBase = text
+  inc e.fBaseGen
   ed.text = text
   ed.modified = false
   e.checkModified()
@@ -1884,15 +1958,18 @@ proc applyText(e: UnitEditor, reveal = true): bool =
   if ex != nil:
     e.showTextProblem(ex, reveal)
     return false
-  let keepDirty = text != e.fTextBase or e.fPendingNfm.len > 0
+  # a form text a save did not get to disk whole is not on disk: still unsaved
+  let keepDirty = text != e.fTextBase or e.fPendingNfm.len > 0 or e.fUnsavedNfm.len > 0
   var dropped = false
   if not e.rebuildDesign(text, false, false, dropped):
     e.fTextProblem = e.loadError
     if reveal: e.showFormText()
     return false
   e.fPendingNfm = ""
+  e.fUnsavedNfm = ""                   # superseded by the form built from the text
   e.fExtra = nil
   e.fTextBase = text
+  inc e.fBaseGen
   e.fFormText.modified = false
   e.refreshInspector()
   if keepDirty: e.touchDesign() else: e.checkModified()
@@ -1935,8 +2012,12 @@ proc applyTextForSave(e: UnitEditor) =
   # edit); the unit is then like a form that failed to load, with the text view.
   let text = e.formTextNow
   let path = e.project.nfmPathOf(e.fUnit)
-  writeFileAtomic(path, if e.fNfmEol == "\r\n": text.replace("\n", "\r\n") else: text)
+  let content = if e.fNfmEol == "\r\n": text.replace("\n", "\r\n") else: text
+  writeFileAtomic(path, content)
+  e.fUnsavedNfm = ""                   # this text is newer than a save that failed
   e.fNfmStamp = fileStamp(path)
+  e.fNfmDigest = boundedDigest(content)
+  e.savedFiles.add (path, content)
   let insp = e.fInsp
   if insp != nil: e.unbindInspector()
   e.teardownDesign()
@@ -1947,6 +2028,7 @@ proc applyTextForSave(e: UnitEditor) =
   e.fDesignDirty = false
   e.fPendingNfm = ""
   e.fTextBase = text
+  inc e.fBaseGen
   e.fFormText.modified = false
   e.say "Saved " & path.extractFilename & " as text, it cannot be loaded: " & e.fTextProblem
   e.refreshInspector()

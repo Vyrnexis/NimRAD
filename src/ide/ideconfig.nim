@@ -13,6 +13,8 @@
 ##  "editorCodeFolding": true, "editorEnsureTrailingNewline": true,
 ##  "colorScheme": "one-dark", "tokenOverrides": {"keyword": {"color": "#ff8800", "bold": true}},
 ##  "styleCheck": false, "checkOnSave": false, "formatter": "nimpretty", "formatOnSave": false,
+##  "recoveryEnabled": true, "historyEnabled": true, "historyMaxVersions": 50,
+##  "historyMaxDays": 30, "historyMaxMB": 50,
 ##  "window": {"x": 100, "y": 60, "w": 1360, "h": 860, "maximized": false},
 ##  "codeTemplates": [{"name": "log", "description": "echo a line", "code": "echo \"|\""}],
 ##  "sessions": [{"project": "/home/me/app/app.nimproj", "units": ["app", "unit1"], "active": "unit1",
@@ -67,6 +69,15 @@ const
   MinClipboardMaxBytes* = 1024
   MaxClipboardMaxBytes* = 16 * 1024 * 1024
   MaxAutoCompleteMinChars* = 8
+  DefaultHistoryMaxVersions* = 50     ## versions kept per file (local history)
+  MinHistoryMaxVersions* = 1
+  MaxHistoryMaxVersions* = 1000
+  DefaultHistoryMaxDays* = 30         ## older versions are deleted
+  MinHistoryMaxDays* = 1
+  MaxHistoryMaxDays* = 3650
+  DefaultHistoryMaxMB* = 50           ## per project; the oldest versions go first
+  MinHistoryMaxMB* = 1
+  MaxHistoryMaxMB* = 10_000
 
 type
   Settings* = object
@@ -107,6 +118,11 @@ type
     checkOnSave*: bool             ## a save runs Syntax Check (when the language server is off)
     formatter*: string             ## "nimpretty", "nph" or "none"
     formatOnSave*: bool            ## a save formats the unit first
+    recoveryEnabled*: bool         ## unsaved work is copied now and then (`recovery`)
+    historyEnabled*: bool          ## every save also keeps the saved version (`localhistory`)
+    historyMaxVersions*: int       ## per file (`MinHistoryMaxVersions .. MaxHistoryMaxVersions`)
+    historyMaxDays*: int           ## older versions go (`MinHistoryMaxDays .. MaxHistoryMaxDays`)
+    historyMaxMB*: int             ## per project (`MinHistoryMaxMB .. MaxHistoryMaxMB`)
 
   ViewMode* = tuple[unit, mode: string]   ## mode: "design", "code" or "split"
   Session* = tuple[project: string, units: seq[string], active: string, views: seq[ViewMode]]
@@ -129,7 +145,10 @@ proc defaultSettings*(): Settings =
            editorHighlightCurrentLine: true, editorHighlightBrackets: true,
            editorCodeFolding: true, editorShowMinimap: false, editorStickyScroll: true, editorEnsureTrailingNewline: true,
            colorScheme: DefaultColorScheme, styleCheck: false, checkOnSave: false,
-           formatter: DefaultFormatter, formatOnSave: false)
+           formatter: DefaultFormatter, formatOnSave: false,
+           recoveryEnabled: true, historyEnabled: true,
+           historyMaxVersions: DefaultHistoryMaxVersions, historyMaxDays: DefaultHistoryMaxDays,
+           historyMaxMB: DefaultHistoryMaxMB)
 
 proc normalizeFormatter*(s: string): string =
   ## "nimpretty", "nph" or "none" (anything else).
@@ -267,6 +286,14 @@ proc loadSettings*(path = settingsPath()): Settings =
   if j.hasKey("autoCompleteMinChars") and j["autoCompleteMinChars"].kind == JInt:
     result.autoCompleteMinChars = j["autoCompleteMinChars"].getBiggestInt.clamp(
       MinAutoCompleteMinChars.BiggestInt, MaxAutoCompleteMinChars.BiggestInt).int
+  for (key, field, lo, hi) in [("historyMaxVersions", addr result.historyMaxVersions,
+                                MinHistoryMaxVersions, MaxHistoryMaxVersions),
+                               ("historyMaxDays", addr result.historyMaxDays,
+                                MinHistoryMaxDays, MaxHistoryMaxDays),
+                               ("historyMaxMB", addr result.historyMaxMB,
+                                MinHistoryMaxMB, MaxHistoryMaxMB)]:
+    if j.hasKey(key) and j[key].kind == JInt:
+      field[] = j[key].getBiggestInt.clamp(lo.BiggestInt, hi.BiggestInt).int
   for (key, field) in [("editorInsertSpaces", addr result.editorInsertSpaces),
                        ("editorLineNumbers", addr result.editorLineNumbers),
                        ("showHints", addr result.showHints),
@@ -285,7 +312,9 @@ proc loadSettings*(path = settingsPath()): Settings =
                        ("editorEnsureTrailingNewline", addr result.editorEnsureTrailingNewline),
                        ("styleCheck", addr result.styleCheck),
                        ("checkOnSave", addr result.checkOnSave),
-                       ("formatOnSave", addr result.formatOnSave)]:
+                       ("formatOnSave", addr result.formatOnSave),
+                       ("recoveryEnabled", addr result.recoveryEnabled),
+                       ("historyEnabled", addr result.historyEnabled)]:
     if j.hasKey(key) and j[key].kind == JBool: field[] = j[key].getBool
   if j.hasKey("colorScheme") and j["colorScheme"].kind == JString:
     result.colorScheme = normalizeColorScheme(j["colorScheme"].getStr)
@@ -368,6 +397,9 @@ proc saveSettings*(s: Settings, path = settingsPath()): bool =
                "colorScheme": s.colorScheme, "tokenOverrides": tokenOverridesJson(s.tokenOverrides),
                "styleCheck": s.styleCheck, "checkOnSave": s.checkOnSave,
                "formatter": s.formatter, "formatOnSave": s.formatOnSave,
+               "recoveryEnabled": s.recoveryEnabled, "historyEnabled": s.historyEnabled,
+               "historyMaxVersions": s.historyMaxVersions, "historyMaxDays": s.historyMaxDays,
+               "historyMaxMB": s.historyMaxMB,
                "codeTemplates": s.codeTemplates.mapIt(%*{"name": it.name, "description": it.description, "code": it.code}),
                "sessions": s.sessions.mapIt(sessionJson(it)),
                "window": {"x": s.window.x, "y": s.window.y, "w": s.window.w, "h": s.window.h,
