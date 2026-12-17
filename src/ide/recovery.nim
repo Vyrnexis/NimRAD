@@ -1,20 +1,30 @@
 ## Recovery copies of unsaved work: the store, without any UI.
 ##
 ## An editor with unsaved changes writes its text now and then (see
-## `recoverycmds`) to `<base>/recovery/<project key>/`:
+## `recoverycmds`) to `<base>/recovery/<project key>/`. Every IDE window that
+## has the project open is a *session* with its own id, and only touches its
+## own files there (and the copies the user restored into it):
 ##
-## * `<unit>.nim`: the code, when it is modified;
-## * `<unit>.nif`: the form text, when the form is modified;
-## * `<unit>.json`: the manifest (`RecoveryManifest`), written last.
+## * `<session>.session`: the process the session runs in (`SessionMarker`);
+## * `<session>.<unit>.<gen>.nim` / `.nif`: the code / form text of one copy.
+##   They are written once and never changed; every new copy of the unit gets
+##   the next generation `<gen>`;
+## * `<session>.<unit>.json`: the manifest (`RecoveryManifest`), naming the
+##   payload files of the newest copy with their size and SHA-1. It is
+##   written (atomically) after them, and the payloads of the copy before are
+##   deleted only then, so a crash at any moment leaves a complete copy.
 ##
 ## `<base>` is the folder of the settings file and the project key is the
 ## SHA-1 of the canonical project folder (as the Terminal history has it).
 ## Nothing is written into the project. A save, a discard, a clean close and a
-## normal quit delete the copies, so whatever is left means the IDE stopped
-## unexpectedly; `listRecovery` finds it when the project is opened again.
+## normal quit delete the session's copies, so a copy of a session that is no
+## longer running means the IDE stopped unexpectedly; `listRecovery` finds it
+## when the project is opened again.
 
-import std/[json, os, strutils, times]
+import std/[json, os, strutils, times, sets, sysrand]
 import ./[fileio, sha1hex]
+when defined(posix): import std/posix
+elif defined(windows): import std/winlean
 
 const
   MaxHashBytes* = 1024 * 1024
@@ -29,12 +39,22 @@ type
     mtime*: float         ## seconds since the epoch
     sha1*: string         ## of the content ("" = not computed)
 
+  Payload* = object
+    ## One text of a copy: its file (a bare name in the recovery folder) with
+    ## the size and SHA-1 it was written with.
+    present*: bool        ## part of the copy (its text may be empty)
+    file*: string
+    size*: int64
+    sha1*: string
+
   RecoveryManifest* = object
+    session*: string      ## the session that wrote it
     unit*: string         ## the unit's name (the project's name for the program file)
+    gen*: int             ## the generation of the payloads
     nimFile*: string      ## the unit's `.nim`
     formFile*: string     ## its form file ("" for a plain unit)
     time*: float          ## when the copy was written (seconds since the epoch, UTC)
-    hasCode*, hasForm*: bool  ## which texts were copied
+    code*, form*: Payload ## the code and the form text, when they were copied
     nimDisk*, formDisk*: DiskState
 
   DiskStatus* = enum
@@ -61,9 +81,6 @@ proc safeName*(unit: string): string =
     result.add(if c in {'a'..'z', 'A'..'Z', '0'..'9', '_', '-', '.'}: c else: '_')
   if result.len == 0 or result[0] == '.': result = "_" & result
 
-proc codePath*(dir, unit: string): string = dir / safeName(unit) & ".nim"
-proc formPath*(dir, unit: string): string = dir / safeName(unit) & ".nif"
-proc manifestPath*(dir, unit: string): string = dir / safeName(unit) & ".json"
 
 proc diskState*(path: string, stamp = "", hash = true): DiskState =
   ## `path` as it is now. `stamp` (when given) is the stamp an editor read the
@@ -95,8 +112,100 @@ proc diskStatus*(saved: DiskState, path: string): DiskStatus =
     except CatchableError: discard
   dsChanged
 
+const ManifestVersion = 2
+
+proc hasCode*(m: RecoveryManifest): bool = m.code.present
+proc hasForm*(m: RecoveryManifest): bool = m.form.present
+
+# ------------------------------------------------------------------ sessions
+
+proc newSessionId*(): string =
+  ## 16 random hex digits.
+  var b: array[8, byte]
+  if not urandom(b):
+    let t = epochTime()
+    for i in 0 ..< 8: b[i] = byte((int64(t * 1e6) shr (i * 8)) and 0xFF) xor byte(getCurrentProcessId() and 0xFF)
+  result = newStringOfCap(16)
+  for x in b: result.add toHex(x.int, 2).toLowerAscii
+
+proc isSessionId(s: string): bool =
+  s.len == 16 and allCharsInSet(s, {'0'..'9', 'a'..'f'})
+
+var liveSessions: HashSet[string]   ## the sessions of this process (UI thread)
+
+proc processToken(pid: int): string =
+  ## Tells a process from a later one with the same id: its start time, where
+  ## the system says it ("" elsewhere).
+  when defined(linux):
+    try:
+      let s = readFile("/proc/" & $pid & "/stat")
+      let fields = s[s.rfind(')') + 2 .. ^1].splitWhitespace
+      if fields.len > 19: return fields[19]
+    except CatchableError: discard
+  ""
+
+proc processAlive(pid: int, token: string): bool =
+  if pid <= 0: return false
+  when defined(posix):
+    if posix.kill(Pid(pid), 0) != 0 and errno != EPERM: return false
+    token.len == 0 or processToken(pid) == token
+  elif defined(windows):
+    let h = openProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, DWORD(pid))
+    if h == 0: return false
+    var code: int32
+    result = getExitCodeProcess(h, code) != 0 and code == STILL_ACTIVE
+    discard closeHandle(h)
+  else:
+    true
+
+proc sessionPath*(dir, session: string): string = dir / session & ".session"
+
+proc startSession*(dir, session: string) =
+  ## Marks `session` as running in this process (before its first copy).
+  liveSessions.incl session
+  createDir dir
+  let pid = getCurrentProcessId()
+  writeFileAtomic(sessionPath(dir, session), $pid & " " & processToken(pid) & "\n")
+
+proc endSession*(dir, session: string) =
+  ## The session is over (its copies are gone or kept on purpose).
+  liveSessions.excl session
+  if session.len > 0 and dir.len > 0:
+    try: removeFile sessionPath(dir, session)
+    except OSError: discard
+
+proc forgetSession*(session: string) =
+  ## Tests: the session stops as if its process had died (its files stay).
+  liveSessions.excl session
+
+proc sessionAlive*(dir, session: string): bool =
+  ## Whether the session that wrote copies in `dir` is still running: in this
+  ## process, or in another one that is still there.
+  if session in liveSessions: return true
+  var text: string
+  try: text = readFile(sessionPath(dir, session))
+  except CatchableError: return false
+  let parts = text.splitWhitespace
+  if parts.len == 0: return false
+  var pid: int
+  try: pid = parseInt(parts[0])
+  except ValueError: return false
+  if pid == getCurrentProcessId(): return false   # this process, but not one of its sessions
+  processAlive(pid, if parts.len > 1: parts[1] else: "")
+
+# ------------------------------------------------------------------ files
+
+proc manifestPath*(dir, session, unit: string): string =
+  dir / session & "." & safeName(unit) & ".json"
+
+proc payloadName(session, unit: string, gen: int, ext: string): string =
+  session & "." & safeName(unit) & "." & $gen & ext
+
 proc `%`(d: DiskState): JsonNode =
   %*{"stamp": d.stamp, "size": d.size, "mtime": d.mtime, "sha1": d.sha1}
+
+proc `%`(p: Payload): JsonNode =
+  %*{"present": p.present, "file": p.file, "size": p.size, "sha1": p.sha1}
 
 proc toDiskState(j: JsonNode): DiskState =
   if j == nil or j.kind != JObject: return
@@ -105,78 +214,169 @@ proc toDiskState(j: JsonNode): DiskState =
   result.mtime = j{"mtime"}.getFloat
   result.sha1 = j{"sha1"}.getStr
 
+proc toPayload(j: JsonNode): Payload =
+  if j == nil or j.kind != JObject: return
+  result.present = j{"present"}.getBool
+  result.file = j{"file"}.getStr
+  result.size = j{"size"}.getBiggestInt
+  result.sha1 = j{"sha1"}.getStr
+
 proc toJson*(m: RecoveryManifest): JsonNode =
-  %*{"unit": m.unit, "nimFile": m.nimFile, "formFile": m.formFile,
-     "time": m.time, "hasCode": m.hasCode, "hasForm": m.hasForm,
-     "nimDisk": %m.nimDisk, "formDisk": %m.formDisk}
+  %*{"version": ManifestVersion, "session": m.session, "unit": m.unit, "gen": m.gen,
+     "nimFile": m.nimFile, "formFile": m.formFile, "time": m.time,
+     "code": %m.code, "form": %m.form, "nimDisk": %m.nimDisk, "formDisk": %m.formDisk}
 
 proc parseManifest*(text: string, m: var RecoveryManifest): bool =
   ## False when `text` is not a manifest.
   try:
     let j = parseJson(text)
-    if j.kind != JObject or j{"unit"}.getStr.len == 0: return false
+    if j.kind != JObject or j{"version"}.getInt != ManifestVersion: return false
+    m.session = j{"session"}.getStr
     m.unit = j{"unit"}.getStr
+    m.gen = j{"gen"}.getInt
     m.nimFile = j{"nimFile"}.getStr
     m.formFile = j{"formFile"}.getStr
     m.time = j{"time"}.getFloat
-    m.hasCode = j{"hasCode"}.getBool
-    m.hasForm = j{"hasForm"}.getBool
+    m.code = toPayload(j{"code"})
+    m.form = toPayload(j{"form"})
     m.nimDisk = toDiskState(j{"nimDisk"})
     m.formDisk = toDiskState(j{"formDisk"})
-    m.hasCode or m.hasForm
+    m.unit.len > 0 and isSessionId(m.session) and (m.code.present or m.form.present)
   except CatchableError:
     false
 
-proc writeRecovery*(dir: string, m: RecoveryManifest, code, form: string) =
-  ## Writes the copy of one unit (each file atomically; the manifest last, so a
-  ## crash in between leaves the previous complete copy or none). A text that
-  ## is not part of this copy is removed. Raises on a write error.
-  createDir dir
-  if m.hasCode: writeFileAtomic(codePath(dir, m.unit), code)
-  elif fileExists(codePath(dir, m.unit)): removeFile codePath(dir, m.unit)
-  if m.hasForm: writeFileAtomic(formPath(dir, m.unit), form)
-  elif fileExists(formPath(dir, m.unit)): removeFile formPath(dir, m.unit)
-  writeFileAtomic(manifestPath(dir, m.unit), $m.toJson & "\n")
+proc readManifest(path: string, m: var RecoveryManifest): bool =
+  try: parseManifest(readFile(path), m)
+  except CatchableError: false
 
-proc removeRecovery*(dir, unit: string): bool {.discardable.} =
-  ## Deletes the copy of `unit` (true when there was one); the project's folder
-  ## goes too once it is empty. Errors are ignored.
-  for f in [manifestPath(dir, unit), codePath(dir, unit), formPath(dir, unit)]:
-    if fileExists(f):
-      result = true
-      try: removeFile f
-      except OSError: discard
+proc payloadFiles(m: RecoveryManifest): seq[string] =
+  for p in [m.code, m.form]:
+    if p.present and p.file.len > 0: result.add p.file
+
+proc removeQuietly(path: string): bool =
   try:
-    var empty = true
-    for _ in walkDir(dir):
-      empty = false
-      break
-    if empty and dirExists(dir): removeDir dir
+    if fileExists(path) or symlinkExists(path):
+      removeFile path
+      return true
   except OSError: discard
 
-proc hasRecovery*(dir, unit: string): bool = fileExists(manifestPath(dir, unit))
+proc writeRecovery*(dir: string, m: var RecoveryManifest, code, form: string) =
+  ## Publishes a new copy of `m.unit` for `m.session` (generation `m.gen`):
+  ## the payloads first (new files), then the manifest (atomically), then the
+  ## payloads of the copy it replaces go. On an error nothing of the new copy
+  ## stays and the copy before is still whole. Raises on a write error.
+  createDir dir
+  let mp = manifestPath(dir, m.session, m.unit)
+  var old: RecoveryManifest
+  let hadOld = fileExists(mp) and readManifest(mp, old)
+  var written: seq[string]
+  try:
+    for (p, text, ext) in [(addr m.code, code, ".nim"), (addr m.form, form, ".nif")]:
+      if p[].present:
+        p[].file = payloadName(m.session, m.unit, m.gen, ext)
+        p[].size = text.len
+        p[].sha1 = sha1Hex(text)
+        writeFileAtomic(dir / p[].file, text)
+        written.add p[].file
+      else:
+        p[] = Payload()
+    writeFileAtomic(mp, $m.toJson & "\n")
+  except CatchableError:
+    for f in written: discard removeQuietly(dir / f)
+    raise
+  if hadOld:
+    for f in old.payloadFiles:
+      if f notin written: discard removeQuietly(dir / f)
 
-proc listRecovery*(dir: string): seq[RecoveryManifest] =
-  ## The copies in `dir`, oldest first; unreadable ones are skipped.
+proc removeRecovery*(dir: string, m: RecoveryManifest): bool {.discardable.} =
+  ## Deletes the copy `m` (its manifest first, then its payloads); true when
+  ## nothing of it is left. The folder goes too once it is empty.
+  let mp = manifestPath(dir, m.session, m.unit)
+  var cur: RecoveryManifest
+  var files = m.payloadFiles
+  if readManifest(mp, cur) and cur.session == m.session:
+    for f in cur.payloadFiles:
+      if f notin files: files.add f
+  result = true
+  discard removeQuietly(mp)
+  if fileExists(mp): result = false
+  for f in files:
+    discard removeQuietly(dir / f)
+    if fileExists(dir / f): result = false
+  discard removeEmptyDir(dir)
+
+proc removeSessionCopy*(dir, session, unit: string): bool {.discardable.} =
+  ## Deletes the copy of `unit` that `session` wrote (true when nothing of it is left).
+  var m = RecoveryManifest(session: session, unit: unit)
+  removeRecovery(dir, m)
+
+proc listRecovery*(dir: string, all = false): seq[RecoveryManifest] =
+  ## The copies in `dir` of sessions that are no longer running (with `all`,
+  ## of every session), oldest first; unreadable ones are skipped.
   if not dirExists(dir): return
   for kind, path in walkDir(dir):
     if kind != pcFile or not path.endsWith(".json"): continue
     var m: RecoveryManifest
-    try:
-      if parseManifest(readFile(path), m) and safeName(m.unit) & ".json" == path.extractFilename:
-        result.add m
-    except CatchableError: discard
+    if not readManifest(path, m): continue
+    if manifestPath(dir, m.session, m.unit).extractFilename != path.extractFilename: continue
+    if not all and sessionAlive(dir, m.session): continue
+    result.add m
   for i in 1 ..< result.len:
     var j = i
     while j > 0 and result[j - 1].time > result[j].time:
       swap(result[j - 1], result[j])
       dec j
 
-proc readRecoveredCode*(dir, unit: string): string =
-  try: readFile(codePath(dir, unit)) except CatchableError: ""
+proc sweepDeadSessions*(dir: string): int =
+  ## Deletes what sessions that are no longer running left besides their
+  ## copies: their markers, and payloads no manifest names (a copy cut short).
+  if not dirExists(dir): return
+  var keep: HashSet[string]
+  var files: seq[string]
+  for kind, path in walkDir(dir):
+    if kind != pcFile: continue
+    let name = path.extractFilename
+    files.add name
+    if name.endsWith(".json"):
+      var m: RecoveryManifest
+      if readManifest(path, m):
+        for f in m.payloadFiles: keep.incl f
+  var alive: seq[(string, bool)]
+  for name in files:
+    let dot = name.find('.')
+    if dot != 16 or not isSessionId(name[0 ..< 16]): continue
+    let session = name[0 ..< 16]
+    var live = false
+    var known = false
+    for (s, l) in alive:
+      if s == session:
+        known = true
+        live = l
+    if not known:
+      live = sessionAlive(dir, session)
+      alive.add (session, live)
+    if live or name.endsWith(".json") or name in keep: continue
+    if name.endsWith(".session"):
+      var hasCopies = false
+      for f in files:
+        if f.startsWith(session & ".") and f.endsWith(".json"): hasCopies = true
+      if hasCopies: continue
+    if removeQuietly(dir / name): inc result
+  discard removeEmptyDir(dir)
 
-proc readRecoveredForm*(dir, unit: string): string =
-  try: readFile(formPath(dir, unit)) except CatchableError: ""
+proc readPayload*(dir: string, p: Payload, text: var string): string =
+  ## Reads the text `p` of a copy into `text`, checking its size and SHA-1.
+  ## Gives "" when it is whole, else what is wrong (`text` is then "").
+  text = ""
+  if not p.present: return "not part of the copy"
+  if p.file.len == 0 or p.file.extractFilename != p.file: return "the copy names no file"
+  let path = dir / p.file
+  var data: string
+  try: data = readFile(path)
+  except CatchableError as e: return "cannot read " & p.file & ": " & e.msg
+  if data.len != p.size or sha1Hex(data) != p.sha1:
+    return p.file & " is damaged (not what was written)"
+  text = data
 
 proc recoveredCopyPath*(original: string): string =
   ## `<name>.recovered<ext>` beside `original`; `.recovered2`, `.recovered3`...

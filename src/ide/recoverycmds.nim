@@ -14,7 +14,7 @@
 import std/[os, strutils, tables, times, monotimes]
 from nimvcl/dsl/props import hash   # of an editor (a `ref RootObj`), for the tables
 import nimvcl
-import ./[ideform, ideconfig, uniteditor, recovery, localhistory, project]
+import ./[ideform, ideconfig, uniteditor, recovery, localhistory, project, fileio]
 
 const
   TickInterval = 0.25       ## seconds between two looks of the idle hook
@@ -56,15 +56,39 @@ proc nimFileOf(ed: UnitEditor): string =
   let files = ed.watchedFiles
   if files.len > 0: files[0] else: ""
 
+proc dropCopies(ide: IdeForm, d: RecoveryDoc) =
+  ## Deletes the copy the editor wrote and the copies restored into it.
+  let dir = ide.projectRecoveryDir
+  if dir.len == 0: return
+  if d.hasCopy and ide.recovery.session.len > 0:
+    removeSessionCopy(dir, ide.recovery.session, d.unit)
+  for m in d.adopted: removeRecovery(dir, m)
+
 proc recoveryForget*(ide: IdeForm, ed: UnitEditor) =
-  ## The editor was saved, discarded or closed: its copy goes.
+  ## The editor was saved, discarded or closed: its copy goes. Only copies
+  ## this window answers for (the ones it wrote, and the ones restored into
+  ## the editor): a copy left by an earlier run that the user kept stays, and
+  ## so do the copies of another window on the same project.
   if ed == nil or ed.isExternal: return
-  ## Only a copy this editor answers for (one it wrote, or one it was restored
-  ## from): a copy left by an earlier run that the user kept stays.
   if not ide.recovery.docs.hasKey(ed): return
-  let had = ide.recovery.docs[ed].hasCopy
+  let d = ide.recovery.docs[ed]
   ide.recovery.docs.del ed
-  if had and ide.project != nil: removeRecovery(ide.projectRecoveryDir, ed.unitName)
+  ide.dropCopies d
+
+proc ensureSession(ide: IdeForm) =
+  ## The session marker, written before the first copy of the window.
+  let dir = ide.projectRecoveryDir
+  if ide.recovery.session.len > 0 and ide.recovery.sessionDir == dir: return
+  ide.recovery.session = newSessionId()
+  ide.recovery.sessionDir = dir
+  startSession(dir, ide.recovery.session)
+
+proc endRecoverySession(ide: IdeForm) =
+  if ide.recovery.session.len > 0:
+    endSession(ide.recovery.sessionDir, ide.recovery.session)
+    removeEmptyDir ide.recovery.sessionDir
+  ide.recovery.session = ""
+  ide.recovery.sessionDir = ""
 
 proc refreshBase(d: var RecoveryDoc, ed: UnitEditor) =
   ## The disk state the copy is compared with later: the files as this editor
@@ -79,14 +103,28 @@ proc refreshBase(d: var RecoveryDoc, ed: UnitEditor) =
 proc writeCopy(ide: IdeForm, ed: UnitEditor, d: var RecoveryDoc): bool =
   ## False only when the copy could not be written (said once).
   let hasCode = ed.code.modified
-  let form = if ed.isForm and ed.designModified: ed.pendingFormText else: ""
-  if not hasCode and form.len == 0: return true     # nothing a copy could hold
+  let formText = if ed.isForm and ed.designModified: ed.pendingFormText else: ""
+  let hasForm = formText.len > 0
+  if not hasCode and not hasForm: return true      # nothing a copy could hold
   d.refreshBase(ed)
-  let m = RecoveryManifest(unit: ed.unitName, nimFile: ed.nimFileOf, formFile: ed.formFileOf,
-                           time: epochTime(), hasCode: hasCode, hasForm: form.len > 0,
-                           nimDisk: d.nimBase, formDisk: d.formBase)
   try:
-    writeRecovery(ide.projectRecoveryDir, m, if hasCode: ed.code.text else: "", form)
+    ide.ensureSession()
+    let dir = ide.projectRecoveryDir
+    if d.hasCopy and d.unit != ed.unitName:        # the unit was renamed
+      removeSessionCopy(dir, ide.recovery.session, d.unit)
+      d.hasCopy = false
+    inc ide.recovery.nextGen
+    var m = RecoveryManifest(session: ide.recovery.session, unit: ed.unitName,
+                             gen: ide.recovery.nextGen, nimFile: ed.nimFileOf,
+                             formFile: ed.formFileOf, time: epochTime(),
+                             code: Payload(present: hasCode), form: Payload(present: hasForm),
+                             nimDisk: d.nimBase, formDisk: d.formBase)
+    writeRecovery(dir, m, if hasCode: ed.code.text else: "",
+                  formText)
+    d.unit = ed.unitName
+    # the restored copies are in this one now
+    for a in d.adopted: removeRecovery(dir, a)
+    d.adopted.setLen 0
     ide.recovery.lastError = ""
     true
   except CatchableError as e:
@@ -121,10 +159,7 @@ proc recoveryTick*(ide: IdeForm, now: float) =
   for ed in ide.editors:
     if ed.isExternal: continue           # read-only tabs are never recovered
     if not ed.modified:
-      if ide.recovery.docs.hasKey(ed):
-        if ide.recovery.docs[ed].hasCopy:
-          removeRecovery(ide.projectRecoveryDir, ed.unitName)
-        ide.recovery.docs.del ed
+      ide.recoveryForget ed
       continue
     let k = ed.changeKey
     var d = ide.recovery.docs.getOrDefault(ed)
@@ -184,12 +219,14 @@ proc recoveryQuit*(ide: IdeForm) =
   ide.setWake(false)
   for ed in ide.editors: ide.recoveryForget ed
   ide.recovery.docs.clear()
+  ide.endRecoverySession()
 
-proc recoveryAdopt*(ide: IdeForm, ed: UnitEditor) =
-  ## `ed` now holds the text of a leftover copy (Restore): the copy is this
-  ## editor's, so a save or discard deletes it, and the next tick writes it anew.
+proc recoveryAdopt*(ide: IdeForm, ed: UnitEditor, m: RecoveryManifest) =
+  ## `ed` now holds the text of the leftover copy `m` (Restore): the copy is
+  ## this editor's, so a save or discard deletes it, and it goes once the
+  ## editor's own copy (written on the next tick) has its text.
   var d = ide.recovery.docs.getOrDefault(ed)
-  d.hasCopy = true
+  d.adopted.add m
   d.known = false
   d.written = (-1, -1, -1, -1, -1)
   ide.recovery.docs[ed] = d
@@ -207,9 +244,18 @@ proc savedIntact*(ed: UnitEditor): string =
              $content.len & " bytes)"
 
 proc recoveryReset*(ide: IdeForm) =
-  ## The project closed (its editors are gone): forget their state.
+  ## The project closed (its editors are gone): forget their state; the
+  ## window's session on the project ends.
+  for ed, d in ide.recovery.docs: ide.dropCopies d
   ide.recovery.docs.clear()
+  ide.endRecoverySession()
   ide.setWake(false)
+
+proc recoveryAdopted*(ide: IdeForm, m: RecoveryManifest): bool =
+  ## An open editor answers for the leftover copy `m` (it was restored).
+  for ed, d in ide.recovery.docs:
+    for a in d.adopted:
+      if a.session == m.session and a.unit == m.unit: return true
 
 # ----------------------------------------------------------------- history
 

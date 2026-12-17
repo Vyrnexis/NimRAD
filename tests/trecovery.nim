@@ -1,7 +1,7 @@
 ## Recovery copies of unsaved work: written from the idle hook after a pause
 ## (and while typing goes on), only on change; deleted on save, discard, clean
 ## close and a normal quit; offered again after a crash.
-import std/[os, strutils, tempfiles, unittest, times]
+import std/[os, strutils, tempfiles, unittest, times, sequtils]
 when defined(linux): import std/posix
 import nimvcl
 import ide/[mainform, project, uniteditor, session, recovery, fileio, ideconfig]
@@ -33,12 +33,21 @@ proc tick(ide: IdeForm, advance = 0.0) =
   ide.recoveryTick(clock)
 
 proc crash(ide: IdeForm) =
-  ## What a crash leaves: the copies stay (the editors no longer answer for
-  ## them), the project is let go without saving.
+  ## What a crash leaves: the copies and the session marker stay (the editors
+  ## no longer answer for them, the session is not running any more), the
+  ## project is let go without saving.
+  forgetSession(ide.recovery.session)
+  ide.recovery.session = ""
   ide.recovery.docs.clear()
   doAssert ide.closeProject()                # askSave: Discard
 
-proc copies(ide: IdeForm): seq[RecoveryManifest] = listRecovery(ide.projectRecoveryDir)
+proc copies(ide: IdeForm): seq[RecoveryManifest] = listRecovery(ide.projectRecoveryDir, all = true)
+
+proc recovered(ide: IdeForm, unit: string, form = false): string =
+  ## The text of the newest copy of `unit` (checked).
+  for m in ide.copies:
+    if m.unit == unit:
+      doAssert readPayload(ide.projectRecoveryDir, if form: m.form else: m.code, result) == ""
 
 let ide = newIde()
 
@@ -56,7 +65,7 @@ suite "recovery copies":
     ide.tick(2.0)
     let ms = ide.copies
     check ms.len == 1 and ms[0].unit == "unit1" and ms[0].hasCode and not ms[0].hasForm
-    check readRecoveredCode(ide.projectRecoveryDir, "unit1").startsWith("# one\n")
+    check ide.recovered("unit1").startsWith("# one\n")
     check ms[0].nimFile == ide.project.dir / "unit1.nim"
     check ms[0].nimDisk.stamp.len > 0 and ms[0].nimDisk.sha1.len == 40
     check not ide.recovery.timer.enabled  # nothing due any more
@@ -67,7 +76,7 @@ suite "recovery copies":
     ed.code.insertAt((0, 0), "# two\n")
     ide.tick(2.5)
     check writes.len > n
-    check readRecoveredCode(ide.projectRecoveryDir, "unit1").startsWith("# two\n# one\n")
+    check ide.recovered("unit1").startsWith("# two\n# one\n")
     # nothing in the project folder
     for f in walkDirRec(ide.project.dir):
       check "recover" notin f.extractFilename
@@ -83,7 +92,7 @@ suite "recovery copies":
     ed.code.insertAt((0, 0), "y")
     ide.tick(1.5)
     check ide.copies.len == 1
-    check readRecoveredCode(ide.projectRecoveryDir, "unit1").startsWith("yxxx")
+    check ide.recovered("unit1").startsWith("yxxx")
     doAssert ide.closeProject()
 
   test "deleted on save":
@@ -94,8 +103,9 @@ suite "recovery copies":
     check ide.copies.len == 1
     doAssert ide.trySave(ed)
     check ide.copies.len == 0
-    check not dirExists(ide.projectRecoveryDir)
+    let dir = ide.projectRecoveryDir
     doAssert ide.closeProject()
+    check not dirExists(dir)                 # the session marker went too
 
   when defined(linux):
     test "a save cut short by a file size limit keeps the copy and the edit":
@@ -156,7 +166,7 @@ suite "recovery copies":
     ide.tick(3)
     let ms = ide.copies
     check ms.len == 1 and ms[0].hasForm and ms[0].formFile.endsWith("unit1.nif")
-    check "Form1X" in readRecoveredForm(ide.projectRecoveryDir, "unit1")
+    check "Form1X" in ide.recovered("unit1", form = true)
     check ms[0].formDisk.sha1.len == 40
     let path = ide.project.filePath
     let diskForm = readFile(ide.project.dir / "unit1.nif")
@@ -233,7 +243,7 @@ suite "after a crash":
     check e2.modified
     # the restored editor answers for the copy now: saving deletes it
     doAssert ide2.trySave(e2)
-    check listRecovery(ide2.projectRecoveryDir).len == 0
+    check listRecovery(ide2.projectRecoveryDir, all = true).len == 0
     doAssert ide2.closeProject()
 
   test "disk status: changed on disk since; Discard deletes the copy":
@@ -280,6 +290,109 @@ suite "after a crash":
     removeFile f
     check diskStatus(st, f) == dsMissing
 
+suite "sessions and whole copies":
+  proc offered(ide: IdeForm, path: string,
+               act: var proc(i: int, a: RecoverAction): ActResult): seq[RecoverRow] =
+    ## Opens the project in `ide`; the rows the Recover dialog gets.
+    var rows: seq[RecoverRow]
+    var got: proc(i: int, a: RecoverAction): ActResult
+    ide.askRecover = proc(r: seq[RecoverRow], a: proc(i: int, a: RecoverAction): ActResult) =
+      rows = r
+      got = a
+    doAssert ide.openProject(path)
+    ide.askRecover = nil
+    act = got
+    rows
+
+  test "a kept copy stays while the unit is edited and the edit discarded":
+    doAssert ide.newApplication(root / "Kept", "Kept")
+    let path = ide.project.filePath
+    var ed = ide.openUnit("unit1")
+    ed.code.insertAt((0, 0), "# kept\n")
+    ide.recoveryFlush()
+    ide.crash()
+    var act: proc(i: int, a: RecoverAction): ActResult
+    check ide.offered(path, act).len == 1    # closed without a choice: kept
+    ed = ide.openUnit("unit1")
+    ed.code.insertAt((0, 0), "# new\n")
+    ide.tick(3)
+    check ide.copies.len == 2                # the kept one and this window's
+    doAssert ide.closeEditor(ed)             # askSave: Discard
+    let left = listRecovery(ide.projectRecoveryDir)
+    check left.len == 1
+    var text: string
+    check readPayload(ide.projectRecoveryDir, left[0].code, text) == ""
+    check text.startsWith("# kept\n")
+    check act(0, raDiscard).ok
+    doAssert ide.closeProject()
+
+  test "two windows on one project keep their own copies":
+    doAssert ide.newApplication(root / "Two", "Two")
+    let path = ide.project.filePath
+    let a = ide.openUnit("unit1")
+    a.code.insertAt((0, 0), "# a\n")
+    ide.recoveryFlush()
+    let other = newIde()
+    var act: proc(i: int, a: RecoverAction): ActResult
+    check other.offered(path, act).len == 0  # the first window is running
+    let b = other.openUnit("unit1")
+    b.code.insertAt((0, 0), "# b\n")
+    other.recoveryFlush()
+    check ide.copies.len == 2
+    doAssert ide.trySave(a)                  # takes its own copy only
+    let left = listRecovery(other.projectRecoveryDir, all = true)
+    check left.len == 1 and left[0].session == other.recovery.session
+    check other.recovered("unit1").startsWith("# b\n")
+    doAssert other.closeProject()            # askSave: Discard
+    check ide.copies.len == 0
+    doAssert ide.closeProject()
+
+  test "a copy cut short leaves the one before whole":
+    doAssert ide.newApplication(root / "Short2", "Short2")
+    let ed = ide.openUnit("unit1")
+    check ed.viewFormAsText()
+    let t = ed.formText.text
+    ed.code.insertAt((0, 0), "# c1\n")
+    check replaceAllCode(ed.formText, t.replace("Form1", "FormOne"))
+    ide.recoveryFlush()
+    let files = toSeq(walkDir(ide.projectRecoveryDir)).len
+    ed.code.insertAt((0, 0), "# c2\n")
+    check replaceAllCode(ed.formText, t.replace("Form1", "FormTwo"))
+    let saved = atomicWriteHook
+    atomicWriteHook = proc(path: string) =
+      if path.endsWith(".nif"): raise newException(IOError, "disk full")
+    try: ide.recoveryFlush()
+    finally: atomicWriteHook = saved
+    check ide.recovered("unit1").startsWith("# c1\n")
+    check "FormOne" in ide.recovered("unit1", form = true)
+    check toSeq(walkDir(ide.projectRecoveryDir)).len == files   # nothing of the new copy
+    ide.recoveryFlush()                      # the next try writes it whole
+    check ide.recovered("unit1").startsWith("# c2\n# c1\n")
+    check "FormTwo" in ide.recovered("unit1", form = true)
+    check toSeq(walkDir(ide.projectRecoveryDir)).len == files   # the old payloads went
+    doAssert ide.closeProject()
+
+  test "a damaged copy is reported and the editor left alone":
+    doAssert ide.newApplication(root / "Damaged", "Damaged")
+    let path = ide.project.filePath
+    let ed = ide.openUnit("unit1")
+    ed.code.insertAt((0, 0), "# fine\n")
+    ide.recoveryFlush()
+    let m = ide.copies[0]
+    let dir = ide.projectRecoveryDir
+    ide.crash()
+    writeFile(dir / m.code.file, "# not what was written\n")
+    var act: proc(i: int, a: RecoverAction): ActResult
+    check ide.offered(path, act).len == 1
+    let r = act(0, raRestore)
+    check not r.ok and "damaged" in r.msg
+    let e = ide.editorOf("unit1")           # the session may have reopened it
+    check e == nil or not e.modified
+    let s = act(0, raSaveCopy)
+    check not s.ok and not fileExists(ide.project.dir / "unit1.recovered.nim")
+    check act(0, raDiscard).ok
+    doAssert ide.closeProject()
+
 suite "normal quit and options":
   test "a normal quit leaves no copies":
     let q = newIde()
@@ -287,13 +400,13 @@ suite "normal quit and options":
     let ed = q.openUnit("unit1")
     ed.code.insertAt((0, 0), "# quit\n")
     q.recoveryFlush()
-    check listRecovery(q.projectRecoveryDir).len == 1
+    check listRecovery(q.projectRecoveryDir, all = true).len == 1
     var can = true
     q.onCloseQuery(q, can)                   # askSave: Discard
     check can
-    check listRecovery(q.projectRecoveryDir).len == 0
+    check listRecovery(q.projectRecoveryDir, all = true).len == 0
     q.recoveryTick(clock + 100)
-    check listRecovery(q.projectRecoveryDir).len == 0
+    check listRecovery(q.projectRecoveryDir, all = true).len == 0
 
   test "recovery off: nothing is written":
     let o = newIde()

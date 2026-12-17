@@ -3,7 +3,7 @@
 ## are hooks (`askRecover`, `showHistory`, `pickSavePath`; `idedialogs` has
 ## the real ones), so tests drive the same code.
 
-import std/[os, strutils, tables]
+import std/[os, strutils]
 import nimvcl
 import ./[ideform, ideeditors, uniteditor, recovery, localhistory, recoverycmds, fileio, project]
 
@@ -39,12 +39,10 @@ proc statusText*(s: DiskStatus): string =
 proc leftoverCopies*(ide: IdeForm): seq[RecoveryManifest] =
   ## The recovery copies of the project that no open editor answers for: what
   ## an earlier run left behind.
+  ## Copies of a window still running (this one or another) are not.
   if ide.project == nil: return
   for m in listRecovery(ide.projectRecoveryDir):
-    var mine = false
-    for ed, d in ide.recovery.docs:
-      if d.hasCopy and ed.unitName == m.unit: mine = true
-    if not mine: result.add m
+    if not ide.recoveryAdopted(m): result.add m
 
 proc recoverRows*(ide: IdeForm, ms: seq[RecoveryManifest]): seq[RecoverRow] =
   for m in ms:
@@ -55,22 +53,34 @@ proc recoverRows*(ide: IdeForm, ms: seq[RecoveryManifest]): seq[RecoverRow] =
     result.add RecoverRow(unit: m.unit, file: files.join(", "), time: formatLocalTime(m.time),
                           status: statusText(st), changed: st != dsUnchanged)
 
+proc readCopy(dir: string, m: RecoveryManifest, code, form: var string): string =
+  ## Both texts of the copy, checked; "" or what is wrong.
+  if m.hasCode:
+    let err = readPayload(dir, m.code, code)
+    if err.len > 0: return "The recovered code of " & m.unit & " cannot be used: " & err
+  if m.hasForm:
+    let err = readPayload(dir, m.form, form)
+    if err.len > 0: return "The recovered form of " & m.unit & " cannot be used: " & err
+
 proc recoverAct*(ide: IdeForm, m: RecoveryManifest, a: RecoverAction): ActResult =
-  ## One button of the Recover dialog for the copy `m`.
+  ## One button of the Recover dialog for the copy `m`. The texts of the copy
+  ## are read and checked before anything else is done with them.
   let dir = ide.projectRecoveryDir
   case a
   of raRestore:
+    var code, form: string
+    let err = readCopy(dir, m, code, form)
+    if err.len > 0: return (false, err)
     let ed = ide.openUnit(m.unit)
     if ed == nil: return (false, "Cannot open " & m.unit)
+    if m.hasForm and not (ed.isForm and ed.viewFormAsText()):
+      return (false, "Cannot show the form of " & m.unit & " as text; use Save as Copy")
     var done: seq[string]
     if m.hasCode:
-      if ed.code.putText(readRecoveredCode(dir, m.unit).normEol): done.add "code"
+      if ed.code.putText(code.normEol): done.add "code"
     if m.hasForm:
-      if ed.isForm and ed.viewFormAsText():
-        if ed.formText.putText(readRecoveredForm(dir, m.unit).normEol): done.add "form"
-      else:
-        return (false, "Cannot show the form of " & m.unit & " as text; use Save as Copy")
-    ide.recoveryAdopt ed
+      if ed.formText.putText(form.normEol): done.add "form"
+    ide.recoveryAdopt(ed, m)
     ide.updateTabs()
     ide.updateStatus()
     ide.actionsDirty = true
@@ -79,17 +89,20 @@ proc recoverAct*(ide: IdeForm, m: RecoveryManifest, a: RecoverAction): ActResult
     ide.say msg
     (true, msg)
   of raSaveCopy:
+    var code, form: string
+    let err = readCopy(dir, m, code, form)
+    if err.len > 0: return (false, err)
     let first = if m.hasCode: m.nimFile else: m.formFile
     let path = ide.askPath("Save Recovered Copy", recoveredCopyPath(first))
     if path.len == 0: return (false, "")
     var written: seq[string]
     try:
       if m.hasCode:
-        writeFileAtomic(path, readRecoveredCode(dir, m.unit))
+        writeFileAtomic(path, code)
         written.add path.extractFilename
       if m.hasForm:
         let fp = if m.hasCode: path.changeFileExt(m.formFile.splitFile.ext) else: path
-        writeFileAtomic(fp, readRecoveredForm(dir, m.unit))
+        writeFileAtomic(fp, form)
         written.add fp.extractFilename
     except CatchableError as e:
       return (false, "Cannot save the copy: " & e.msg)
@@ -97,13 +110,15 @@ proc recoverAct*(ide: IdeForm, m: RecoveryManifest, a: RecoverAction): ActResult
     ide.say msg
     (true, msg)
   of raDiscard:
-    removeRecovery(dir, m.unit)
+    if not removeRecovery(dir, m):
+      return (false, "Cannot delete the recovered changes of " & m.unit)
     (true, "Discarded the recovered changes of " & m.unit)
 
 proc offerRecovery*(ide: IdeForm): int {.discardable.} =
   ## When a project opens: the copies an earlier run left behind are offered
   ## in the Recover dialog (`askRecover`). Gives how many there were.
   if not ide.settings.recoveryEnabled or ide.project == nil: return
+  discard sweepDeadSessions(ide.projectRecoveryDir)
   let ms = ide.leftoverCopies
   result = ms.len
   if ms.len == 0 or ide.askRecover == nil: return

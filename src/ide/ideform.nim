@@ -14,7 +14,7 @@ import std/[monotimes, os, tables, strutils]
 import ./[project, builder, ideconfig, actions, palette, projecttree,
           messagespanel, uniteditor, findinfiles, todopanel, codeexplorer,
           projlock, osshell, colorschemes, terminalpanel]
-from ./recovery import DiskState
+from ./recovery import DiskState, RecoveryManifest
 from ./clippanel import ClipPanel
 from ./lspproto import LspDiag
 from ./messages import Message
@@ -143,6 +143,8 @@ type
     seen*: EditKey              ## the last key noticed (a change restarts the pause)
     written*: EditKey           ## the key of the copy on disk
     hasCopy*: bool              ## a copy of this editor is on disk
+    unit*: string               ## the unit name its copy was written under
+    adopted*: seq[RecoveryManifest]  ## copies of ended sessions restored into it
     changedAt*: float           ## when `seen` was noticed (monotonic seconds)
     dirtySince*: float          ## when the first change after the last copy was noticed (0 = none)
     baseStamps*: tuple[nim, nfm: string]  ## the editor's disk stamps `nimBase`/`formBase` belong to
@@ -157,6 +159,9 @@ type
     pauseDelay*: float          ## seconds without typing before a copy (2.0)
     maxDelay*: float            ## at least this often while typing goes on (30.0)
     lastError*: string          ## the last write error said (said once)
+    session*: string            ## this window's session id ("" before its first copy)
+    sessionDir*: string         ## the folder the session marker is in
+    nextGen*: int               ## the generation of the session's next copy
 
   WatchedState* = tuple[msgs, units: int, state: BuildState, prop: string,
                         hasSel, designer: bool]
