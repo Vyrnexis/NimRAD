@@ -192,6 +192,31 @@ suite "recovery copies":
     check not ed.modified
     doAssert ide.closeProject()
 
+  test "a file of the right size but other bytes after a save stays unsaved":
+    # only the size was compared
+    doAssert ide.newApplication(root / "SameSize", "SameSize")
+    let ed = ide.openUnit("unit1")
+    check ed.viewFormAsText()
+    check replaceAllCode(ed.formText, ed.formText.text.replace("Form1", "FormSame"))
+    ed.code.insertAt((0, 0), "# code\n")
+    let nif = ide.project.dir / "unit1.nif"
+    let nimP = ide.project.dir / "unit1.nim"
+    var errors: seq[string]
+    ide.showError = proc(text: string) = errors.add text
+    let saved = atomicWriteHook
+    atomicWriteHook = proc(path: string) =
+      if path == nimP: writeFile(nif, "z".repeat(getFileSize(nif)))   # same size, other bytes
+    var ok: bool
+    try: ok = ide.trySave(ed)
+    finally:
+      atomicWriteHook = saved
+      ide.showError = proc(text: string) = raise newException(ValueError, text)
+    check not ok and errors.len == 1 and "unit1.nif" in errors[0]
+    check ed.modified and ed.designModified
+    check ide.trySave(ed)
+    check "FormSame" in readFile(nif) and not ed.modified
+    doAssert ide.closeProject()
+
   test "deleted when the tab is discarded, and when the edit is undone":
     doAssert ide.newApplication(root / "Discard", "Discard")
     var ed = ide.openUnit("unit1")
