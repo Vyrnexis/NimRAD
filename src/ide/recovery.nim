@@ -11,8 +11,10 @@
 ##   the next generation `<gen>`;
 ## * `<session>.<unit>.json`: the manifest (`RecoveryManifest`), naming the
 ##   payload files of the newest copy with their size and SHA-1. It is
-##   written (atomically) after them, and the payloads of the copy before are
-##   deleted only then, so a crash at any moment leaves a complete copy.
+##   written (atomically) after them. The payloads of the copy before stay
+##   (they go with the next copy, and only once the folder is synced), so a
+##   crash at any moment, or a folder update the system lost, leaves a
+##   complete copy.
 ##
 ## `<base>` is the folder of the settings file and the project key is the
 ## SHA-1 of the canonical path of the project's `.nimproj`.
@@ -361,11 +363,39 @@ proc removeQuietly(path: string): bool =
       return true
   except OSError: discard
 
+proc copyPrefix(name: string): string =
+  ## `<session>.<unit>` of a manifest (`.json`) or payload (`.<gen>.nim|.nif`)
+  ## name ("" for anything else).
+  if name.endsWith(".json"): return name[0 ..< name.len - 5]
+  if name.endsWith(".nim") or name.endsWith(".nif"):
+    let stem = name[0 ..< name.len - 4]
+    let dot = stem.rfind('.')
+    if dot > 0 and stem[dot + 1 .. ^1].len > 0 and allCharsInSet(stem[dot + 1 .. ^1], Digits):
+      return stem[0 ..< dot]
+
+proc payloadGen(name, prefix: string): int =
+  ## The generation of `name` when it is a payload of the copy `prefix`, else 0.
+  if name.endsWith(".json") or copyPrefix(name) != prefix: return 0
+  let digits = name[prefix.len + 1 ..< name.len - 4]
+  if digits.len > 9: return 0
+  try: parseInt(digits) except ValueError: 0
+
+proc payloadsBelow(dir, prefix: string, gen: int): seq[string] =
+  ## The payloads of the copy `prefix` in `dir` with a generation below `gen`.
+  for kind, path in walkDir(dir):
+    if kind != pcFile: continue
+    let name = path.extractFilename
+    let g = payloadGen(name, prefix)
+    if g > 0 and g < gen: result.add name
+
 proc writeRecovery*(dir: string, m: var RecoveryManifest, code, form: string) =
   ## Publishes a new copy of `m.unit` for `m.session` (generation `m.gen`):
-  ## the payloads first (new files), then the manifest (atomically), then the
-  ## payloads of the copy it replaces go. On an error nothing of the new copy
-  ## stays and the copy before is still whole. Raises on a write error.
+  ## the payloads first (new files), then the manifest (atomically). The copy
+  ## it replaces stays as the older one; the ones before that go, once the
+  ## folder is synced (`syncDir`: the new names are on disk, or the system
+  ## cannot tell, and then the older copy is what a lost update falls back
+  ## to). On an error nothing of the new copy stays and the copy before is
+  ## still whole. Raises on a write error.
   privateStore(dir, 2)
   let mp = manifestPath(dir, m.session, m.unit)
   var old: RecoveryManifest
@@ -389,14 +419,14 @@ proc writeRecovery*(dir: string, m: var RecoveryManifest, code, form: string) =
   except CatchableError:
     for f in written: discard removeQuietly(dir / f)
     raise
-  syncDir dir                 # the new copy's names are on disk before the old one goes
-  if hadOld:
-    for f in old.payloadFiles:
-      if f notin written: discard removeQuietly(dir / f)
+  if syncDir(dir) and hadOld:
+    for f in payloadsBelow(dir, copyPrefix(mp.extractFilename), old.gen):
+      discard removeQuietly(dir / f)
 
 proc removeRecovery*(dir: string, m: RecoveryManifest): bool {.discardable.} =
-  ## Deletes the copy `m` (its manifest first, then its payloads); true when
-  ## nothing of it is left. The folder goes too once it is empty.
+  ## Deletes the copy `m` (its manifest first, then its payloads, the older
+  ## copy's too); true when nothing of it is left. The folder goes too once
+  ## it is empty.
   if not isStoreDir(dir, 2): return not dirExists(dir)
   let mp = manifestPath(dir, m.session, m.unit)
   var cur: RecoveryManifest
@@ -404,6 +434,8 @@ proc removeRecovery*(dir: string, m: RecoveryManifest): bool {.discardable.} =
   if readManifest(mp, cur) and cur.session == m.session:
     for f in cur.payloadFiles:
       if f notin files: files.add f
+  for f in payloadsBelow(dir, copyPrefix(mp.extractFilename), high(int32)):
+    if f notin files: files.add f
   result = true
   discard removeQuietly(mp)
   if fileExists(mp): result = false
@@ -436,15 +468,6 @@ proc listRecovery*(dir: string, all = false): seq[RecoveryManifest] =
 
 const QuarantineDays* = 30   ## what the sweep cannot use is kept this long
 
-proc copyPrefix(name: string): string =
-  ## `<session>.<unit>` of a manifest (`.json`) or payload (`.<gen>.nim|.nif`)
-  ## name ("" for anything else).
-  if name.endsWith(".json"): return name[0 ..< name.len - 5]
-  if name.endsWith(".nim") or name.endsWith(".nif"):
-    let stem = name[0 ..< name.len - 4]
-    let dot = stem.rfind('.')
-    if dot > 0 and stem[dot + 1 .. ^1].len > 0 and allCharsInSet(stem[dot + 1 .. ^1], Digits):
-      return stem[0 ..< dot]
 
 proc sweepDeadSessions*(dir: string, now = getTime()): int =
   ## Tidies what sessions that are no longer running left besides their

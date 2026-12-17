@@ -151,18 +151,23 @@ elif defined(windows):
 else:
   {.error: "fileio needs exclusive file creation on this system".}
 
-var syncDirHook*: proc(dir: string) {.closure.}
-  ## Tests only: called with the folder by every `syncDir`.
+var syncDirHook*: proc(dir: string): bool {.closure.}
+  ## Tests only: called with the folder by every `syncDir`; false makes it
+  ## a sync that failed.
 
-proc syncDir*(dir: string) =
+proc syncDir*(dir: string): bool {.discardable.} =
   ## Makes the names in `dir` (a file renamed into it) durable: the folder is
-  ## synced to disk (POSIX; elsewhere nothing to do). Errors are ignored.
-  if syncDirHook != nil: syncDirHook(dir)
+  ## synced to disk (POSIX; elsewhere the system offers no way, and this
+  ## says true). False when the sync failed: what depends on the new names
+  ## being on disk must not be deleted then.
+  if syncDirHook != nil and not syncDirHook(dir): return false
   when defined(posix):
     let fd = posix.open(dir.cstring, O_RDONLY or O_CLOEXEC)
-    if fd >= 0:
-      discard fsync(fd)
-      discard posix.close(fd)
+    if fd < 0: return false
+    result = fsync(fd) == 0
+    discard posix.close(fd)
+  else:
+    true
 
 var tmpCounter = 0
 

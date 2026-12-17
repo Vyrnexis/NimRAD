@@ -504,7 +504,8 @@ suite "sessions and whole copies":
     ide.recoveryFlush()                      # the next try writes it whole
     check ide.recovered("unit1").startsWith("# c2\n# c1\n")
     check "FormTwo" in ide.recovered("unit1", form = true)
-    check toSeq(walkDir(ide.projectRecoveryDir)).len == files   # the old payloads went
+    # the copy before stays (its payloads go with the next copy)
+    check toSeq(walkDir(ide.projectRecoveryDir)).len == files + 2
     doAssert ide.closeProject()
 
   test "a damaged copy is reported and the editor left alone":
@@ -629,7 +630,7 @@ suite "sessions and whole copies":
     check act(0, raDiscard).ok
     doAssert ide.closeProject()
 
-  test "a new copy is synced to disk before the copy before it is deleted":
+  test "a new copy is synced to disk before older ones are deleted; the one before stays":
     doAssert ide.newApplication(root / "Durable", "Durable")
     let ed = ide.openUnit("unit1")
     ed.code.insertAt((0, 0), "# one\n")
@@ -637,16 +638,39 @@ suite "sessions and whole copies":
     let first = ide.copies[0]
     let dir = ide.projectRecoveryDir
     var oldThere: seq[bool]
-    syncDirHook = proc(d: string) =
+    syncDirHook = proc(d: string): bool =
       if d == dir: oldThere.add fileExists(dir / first.code.file)
+      true
     ed.code.insertAt((0, 0), "# two\n")
     try: ide.recoveryFlush()
     finally: syncDirHook = nil
     check oldThere == @[true]
+    check fileExists(dir / first.code.file)     # the copy before: what a lost update falls back to
+    ed.code.insertAt((0, 0), "# three\n")
+    ide.recoveryFlush()
     check not fileExists(dir / first.code.file)
     doAssert ide.closeProject()
 
-  test "Save Project As moves the kept copies and ends the old session":
+  test "a folder sync that fails deletes no earlier copy":
+    # the payloads of the copy before were deleted although the folder
+    # update naming the new ones may not be on disk
+    doAssert ide.newApplication(root / "SyncFail", "SyncFail")
+    let ed = ide.openUnit("unit1")
+    let dir = ide.projectRecoveryDir
+    var gens: seq[RecoveryManifest]
+    for i in 1 .. 2:
+      ed.code.insertAt((0, 0), "# " & $i & "\n")
+      ide.recoveryFlush()
+      gens.add ide.copies[0]
+    syncDirHook = proc(d: string): bool = d != dir
+    ed.code.insertAt((0, 0), "# 3\n")
+    try: ide.recoveryFlush()
+    finally: syncDirHook = nil
+    check fileExists(dir / gens[0].code.file) and fileExists(dir / gens[1].code.file)
+    check ide.recovered("unit1").startsWith("# 3\n")
+    doAssert ide.closeProject()
+
+  test "Save Project As: the kept copies are offered under the new name, the old session ends":
     doAssert ide.newApplication(root / "PRen", "PRen")
     let path = ide.project.filePath
     var ed = ide.openUnit("unit1")
