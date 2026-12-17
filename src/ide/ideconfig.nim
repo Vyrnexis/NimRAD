@@ -15,11 +15,13 @@
 ##  "styleCheck": false, "checkOnSave": false, "formatter": "nimpretty", "formatOnSave": false,
 ##  "window": {"x": 100, "y": 60, "w": 1360, "h": 860, "maximized": false},
 ##  "codeTemplates": [{"name": "log", "description": "echo a line", "code": "echo \"|\""}],
-##  "sessions": [{"project": "/home/me/app/app.nimproj", "units": ["app", "unit1"], "active": "unit1"}]}
+##  "sessions": [{"project": "/home/me/app/app.nimproj", "units": ["app", "unit1"], "active": "unit1",
+##                "views": {"unit1": "split"}}]}
 ## ```
 ##
 ## `sessions` remember which units were open in a project when it was closed
 ## (most recent first, at most `MaxSessions`), so reopening it brings them back;
+## `views` keeps how each open form was shown (`design`, `code` or `split`);
 ## the `.nimproj` itself stays free of editor state.
 ##
 ## `tokenOverrides` change single token kinds of the color scheme: the key is a
@@ -106,7 +108,8 @@ type
     formatter*: string             ## "nimpretty", "nph" or "none"
     formatOnSave*: bool            ## a save formats the unit first
 
-  Session* = tuple[project: string, units: seq[string], active: string]
+  ViewMode* = tuple[unit, mode: string]   ## mode: "design", "code" or "split"
+  Session* = tuple[project: string, units: seq[string], active: string, views: seq[ViewMode]]
     ## The units open in a project (tab order) and the one that was active.
 
   UserTemplate* = tuple[name, description, code: string]
@@ -182,14 +185,22 @@ proc removeRecent*(s: var Settings, projectPath: string) =
     if p != projectPath: l.add p
   s.recentProjects = l
 
-proc rememberSession*(s: var Settings, project: string, units: seq[string], active: string) =
-  ## Keeps the open units of `project` (replacing its earlier entry, which moves
-  ## to the front); no units forgets the project.
+proc rememberSession*(s: var Settings, project: string, units: seq[string], active: string,
+                      views: seq[ViewMode] = @[]) =
+  ## Keeps the open units of `project` and how its forms were shown (replacing
+  ## its earlier entry, which moves to the front); no units forgets the project.
   var l: seq[Session]
-  if units.len > 0: l.add (project, units, active)
+  if units.len > 0: l.add (project, units, active, views)
   for e in s.sessions:
     if e.project != project and l.len < MaxSessions: l.add e
   s.sessions = l
+
+proc sessionJson(e: Session): JsonNode =
+  result = %*{"project": e.project, "units": e.units, "active": e.active}
+  if e.views.len > 0:
+    let v = newJObject()
+    for (u, m) in e.views: v[u] = %m
+    result["views"] = v
 
 proc sessionOf*(s: Settings, project: string): Session =
   ## What was open in `project`; no units when nothing is remembered.
@@ -312,8 +323,13 @@ proc loadSettings*(path = settingsPath()): Settings =
         for u in e["units"]:
           if u.kind == JString and u.getStr.len > 0 and units.len < MaxSessionUnits: units.add u.getStr
       let active = if e.hasKey("active") and e["active"].kind == JString: e["active"].getStr else: ""
+      var views: seq[ViewMode]
+      if e.hasKey("views") and e["views"].kind == JObject:
+        for u, m in e["views"]:
+          if u in units and m.kind == JString and m.getStr in ["design", "code", "split"]:
+            views.add (u, m.getStr)
       if proj.len > 0 and units.len > 0 and result.sessions.allIt(it.project != proj):
-        result.sessions.add (proj, units, active)
+        result.sessions.add (proj, units, active, views)
   if j.hasKey("window") and j["window"].kind == JObject:
     let w = j["window"]
     proc num(k: string, lo, hi: int): int =
@@ -353,7 +369,7 @@ proc saveSettings*(s: Settings, path = settingsPath()): bool =
                "styleCheck": s.styleCheck, "checkOnSave": s.checkOnSave,
                "formatter": s.formatter, "formatOnSave": s.formatOnSave,
                "codeTemplates": s.codeTemplates.mapIt(%*{"name": it.name, "description": it.description, "code": it.code}),
-               "sessions": s.sessions.mapIt(%*{"project": it.project, "units": it.units, "active": it.active}),
+               "sessions": s.sessions.mapIt(sessionJson(it)),
                "window": {"x": s.window.x, "y": s.window.y, "w": s.window.w, "h": s.window.h,
                           "maximized": s.window.maximized}}
     writeFileAtomic(path, j.pretty & "\n")

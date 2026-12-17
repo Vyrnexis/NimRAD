@@ -1871,6 +1871,19 @@ suite "reopen and startup":
     ide.settings.rememberSession(projectFile, @[], "")
     check ide.openProject(projectFile)
     check ide.editors.len == 1 and ide.activeEditor.unitName == u0
+    # a form shown in split view comes back in split view
+    check ide.activeEditor.isForm
+    check ide.activeEditor.showSplitView()
+    check ide.closeProject()
+    check ide.settings.sessionOf(projectFile).views == @[(u0, "split")]
+    check ide.openProject(projectFile)
+    check ide.activeEditor.unitName == u0 and ide.activeEditor.splitView
+    # and one shown as code comes back as code
+    ide.activeEditor.showCode()
+    check ide.closeProject()
+    check ide.settings.sessionOf(projectFile).views == @[(u0, "code")]
+    check ide.openProject(projectFile)
+    check not ide.activeEditor.splitView and not ide.activeEditor.designerVisible
 
   test "an empty list says (none)":
     let keep = ide.settings.recentProjects
