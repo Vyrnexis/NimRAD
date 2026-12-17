@@ -35,6 +35,7 @@ proc currentEditorOptions*(ide: IdeForm): EditorOptions =
                 highlightCurrentLine: s.editorHighlightCurrentLine,
                 highlightBrackets: s.editorHighlightBrackets, codeFolding: s.editorCodeFolding,
                 showMinimap: s.editorShowMinimap,
+                stickyScroll: s.editorStickyScroll,
                 ensureTrailingNewline: s.editorEnsureTrailingNewline,
                 colorScheme: s.colorScheme, tokenOverrides: s.tokenOverrides,
                 autoComplete: s.autoComplete, autoCompleteDelayMs: s.autoCompleteDelayMs,
@@ -67,6 +68,7 @@ proc editorOptions*(ide: IdeForm, initialPage = 0): bool {.discardable.} =
   s.editorHighlightBrackets = o.highlightBrackets
   s.editorCodeFolding = o.codeFolding
   s.editorShowMinimap = o.showMinimap
+  s.editorStickyScroll = o.stickyScroll
   s.editorEnsureTrailingNewline = o.ensureTrailingNewline
   s.colorScheme = normalizeColorScheme(o.colorScheme)
   s.tokenOverrides = cleanTokenOverrides(o.tokenOverrides)
