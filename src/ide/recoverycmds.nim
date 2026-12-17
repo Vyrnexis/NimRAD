@@ -240,22 +240,35 @@ proc recoveryIdle*(ide: IdeForm) =
   if t - ide.recovery.lastTick < TickInterval: return
   ide.recoveryTick(t)
 
+proc recoveryPublish*(ide: IdeForm, ed: UnitEditor): bool =
+  ## Writes the copy of `ed` now, whatever the delays (false when it could
+  ## not be written). The copies restored into it are deleted only once
+  ## this one holds their text (or the editor has nothing unsaved).
+  if not ide.settings.recoveryEnabled or ide.project == nil or ed.isExternal: return false
+  var d = ide.recovery.docs.getOrDefault(ed)
+  if not ed.modified:
+    for a in d.adopted: removeRecovery(ide.projectRecoveryDir, a)
+    d.adopted.setLen 0
+    ide.recovery.docs[ed] = d
+    return true
+  let k = ed.changeKey
+  if d.hasCopy and d.known and k == d.written: return true
+  if ide.writeCopy(ed, d):
+    d.known = true
+    d.seen = k
+    d.hasCopy = true
+    d.written = k
+    d.dirtySince = 0
+    result = true
+  ide.recovery.docs[ed] = d
+
 proc recoveryFlush*(ide: IdeForm) =
   ## Writes the copy of every modified editor now (tests, and before a risky
   ## operation), whatever the delays.
   if not ide.settings.recoveryEnabled or ide.project == nil: return
   for ed in ide.editors:
     if ed.isExternal or not ed.modified: continue
-    var d = ide.recovery.docs.getOrDefault(ed)
-    let k = ed.changeKey
-    if d.hasCopy and d.known and k == d.written: continue
-    if ide.writeCopy(ed, d):
-      d.known = true
-      d.seen = k
-      d.hasCopy = true
-      d.written = k
-      d.dirtySince = 0
-    ide.recovery.docs[ed] = d
+    discard ide.recoveryPublish(ed)
 
 proc recoveryQuit*(ide: IdeForm) =
   ## A normal quit (every unit was saved or discarded): the copies of the open
@@ -269,7 +282,7 @@ proc recoveryQuit*(ide: IdeForm) =
 proc recoveryAdopt*(ide: IdeForm, ed: UnitEditor, m: RecoveryManifest) =
   ## `ed` now holds the text of the leftover copy `m` (Restore): the copy is
   ## this editor's, so a save or discard deletes it, and it goes once the
-  ## editor's own copy (written on the next tick) has its text.
+  ## editor's own copy has its text (`recoveryPublish`, right after Restore).
   var d = ide.recovery.docs.getOrDefault(ed)
   d.adopted.add m
   d.known = false

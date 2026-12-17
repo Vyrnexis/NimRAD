@@ -140,6 +140,8 @@ proc recoverAct*(ide: IdeForm, m: RecoveryManifest, a: RecoverAction): ActResult
     if err.len > 0: return (false, err)
     let ed = ide.openUnit(m.unit)
     if ed == nil: return (false, "Cannot open " & m.unit)
+    if ed.modified:                   # both stay: the editor's changes and the copy
+      return (false, m.unit & " has unsaved changes: save or discard them first, or use Save as Copy")
     if m.hasForm and not (ed.isForm and ed.viewFormAsText()):
       return (false, "Cannot show the form of " & m.unit & " as text; use Save as Copy")
     var done: seq[string]
@@ -148,11 +150,15 @@ proc recoverAct*(ide: IdeForm, m: RecoveryManifest, a: RecoverAction): ActResult
     if m.hasForm:
       if ed.formText.putText(decodeFileText(form)): done.add "form"
     ide.recoveryAdopt(ed, m)
+    # the window's own copy of the restored text first; only then does the
+    # crashed session's copy go (kept when this copy cannot be written)
+    let published = ide.recoveryPublish(ed)
     ide.updateTabs()
     ide.updateStatus()
     ide.actionsDirty = true
     let what = if done.len > 0: done.join(" and ") else: "nothing (the text is the same)"
-    let msg = "Restored the " & what & " of " & m.unit & " (unsaved; Undo goes back to the file)"
+    var msg = "Restored the " & what & " of " & m.unit & " (unsaved; Undo goes back to the file)"
+    if not published: msg.add "; the recovered copy is kept until it can be copied again"
     ide.say msg
     (true, msg)
   of raSaveCopy:

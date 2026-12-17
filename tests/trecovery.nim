@@ -459,6 +459,52 @@ suite "sessions and whole copies":
     check e.textViewVisible and e.formText.text == "" and e.modified
     doAssert ide.closeProject()
 
+  test "a restored copy is the window's own at once: another window's Discard cannot lose it":
+    doAssert ide.newApplication(root / "Adopt", "Adopt")
+    let path = ide.project.filePath
+    let ed = ide.openUnit("unit1")
+    ed.code.insertAt((0, 0), "# crashed\n")
+    ide.recoveryFlush()
+    ide.crash()
+    var actA, actB: proc(i: int, a: RecoverAction): ActResult
+    let other = newIde()
+    check other.offered(path, actB).len == 1  # the second window sees it too
+    check ide.offered(path, actA).len == 1
+    check actA(0, raRestore).ok
+    check actB(0, raDiscard).ok               # the crashed session's copy: gone
+    let mine = listRecovery(ide.projectRecoveryDir, all = true)
+    check mine.len == 1 and mine[0].session == ide.recovery.session
+    check ide.recovered("unit1").startsWith("# crashed\n")
+    doAssert other.closeProject()
+    doAssert ide.closeProject()
+
+  test "two crashed copies of one unit: the second is not restored over the first":
+    doAssert ide.newApplication(root / "TwoCopies", "TwoCopies")
+    let path = ide.project.filePath
+    var ed = ide.openUnit("unit1")
+    ed.code.insertAt((0, 0), "# first\n")
+    ide.recoveryFlush()
+    ide.crash()
+    var act: proc(i: int, a: RecoverAction): ActResult
+    check ide.offered(path, act).len == 1     # kept
+    ed = ide.openUnit("unit1")
+    ed.code.insertAt((0, 0), "# second\n")
+    ide.recoveryFlush()
+    ide.crash()
+    check ide.offered(path, act).len == 2     # oldest first
+    check act(0, raRestore).ok
+    let r = act(1, raRestore)
+    check not r.ok and "unsaved changes" in r.msg
+    ide.recoveryFlush()
+    var texts: seq[string]
+    for m in listRecovery(ide.projectRecoveryDir, all = true):
+      var t: string
+      check readPayload(ide.projectRecoveryDir, m.code, t) == ""
+      texts.add t.splitLines()[0]
+    check texts.len == 2 and "# first" in texts and "# second" in texts
+    check act(1, raDiscard).ok
+    doAssert ide.closeProject()
+
   test "a copy whose manifest is damaged is put aside, not deleted":
     doAssert ide.newApplication(root / "Aside", "Aside")
     let path = ide.project.filePath
