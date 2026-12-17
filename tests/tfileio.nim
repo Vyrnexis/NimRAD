@@ -97,6 +97,26 @@ suite "writeFileAtomic":
       check getFilePermissions(f) == {fpUserRead, fpUserWrite}
       removeDir sub
 
+  when defined(linux):
+    test "a new file gets the umask in force when it is written":
+      # the umask was read once at start
+      let sub = dir / "newmode"
+      createDir sub
+      let saved = umask(0o077)
+      try:
+        writeFileAtomic(sub / "private.txt", "x")
+        discard umask(0o002)
+        writeFileAtomic(sub / "shared.txt", "x")
+      finally:
+        discard umask(saved)
+      check getFilePermissions(sub / "private.txt") == {fpUserRead, fpUserWrite}
+      check getFilePermissions(sub / "shared.txt") ==
+        {fpUserRead, fpUserWrite, fpGroupRead, fpGroupWrite, fpOthersRead}
+      var n = 0
+      for k, p in walkDir(sub): inc n
+      check n == 2                                     # no probe left
+      removeDir sub
+
   test "a file at a temporary name is never written through nor removed":
     let f = dir / "taken.txt"
     writeFile(f, "old\n")

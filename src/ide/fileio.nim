@@ -67,12 +67,17 @@ var atomicWriteHook*: proc(path: string) {.closure.}
 when defined(posix):
   proc c_rename(a, b: cstring): cint {.importc: "rename", header: "<stdio.h>".}
 
-  let newFileMode = block:
-    ## What a new file gets: 0666 less the umask, read once at start (the
-    ## umask is never changed afterwards, which would race other threads).
-    let mask = umask(0)
-    discard umask(mask)
-    Mode(0o666 and not mask.int)
+  proc newFileMode(probe: string): Mode =
+    ## The permissions a new file made now at `probe` gets (0666 less the
+    ## umask, or what the folder's default ACL makes of it): a file is made
+    ## there to see, and removed. The umask cannot be read without setting
+    ## it, which other threads would see. 0600 when the probe fails.
+    let fd = posix.open(probe.cstring, O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC, Mode(0o666))
+    if fd < 0: return Mode(0o600)
+    var st: Stat
+    result = if fstat(fd, st) == 0: Mode(st.st_mode.int and 0o777) else: Mode(0o600)
+    discard posix.close(fd)
+    discard posix.unlink(probe.cstring)
 
   proc createExclusive(tmp: string): (bool, cint) =
     ## Creates `tmp` readable by its owner only (never an existing file or
@@ -206,7 +211,7 @@ proc writeAtomic(path, content: string, private: bool) =
           var st: Stat
           let mode = if private: Mode(0o600)
                      elif posix.stat(target.cstring, st) == 0: Mode(st.st_mode.int and 0o7777)
-                     else: newFileMode
+                     else: newFileMode(tmp & ".mode")
           writeAllChecked(tmp, fd, content, mode)
           break
       else:
