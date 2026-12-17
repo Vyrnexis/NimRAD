@@ -1100,6 +1100,19 @@ suite "the sweep of ended sessions":
     discard sweepDeadSessions(d)
     check not fileExists(m3) and readFile(d / m4.code.file) == "four"
 
+  test "an older generation is not deleted while the copy's own payload is missing":
+    # the sweep deleted it: no payload of the copy was left
+    let d = store()
+    let s = newSessionId()
+    let m1 = copyOf(d, s, "u", 1, "one")
+    let m2 = copyOf(d, s, "u", 2, "two")      # the writer keeps generation 1
+    check fileExists(d / m1.code.file)
+    removeFile d / m2.code.file
+    discard sweepDeadSessions(d)
+    let q = d / "quarantine"
+    check readFile(q / m1.code.file) == "one"
+    check fileExists(q / extractFilename(manifestPath(d, s, "u")))
+
   test "temporary files a crash left are deleted after a day, then the marker":
     let d = store()
     let s = newSessionId()

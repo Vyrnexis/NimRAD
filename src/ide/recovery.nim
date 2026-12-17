@@ -515,6 +515,16 @@ proc listRecovery*(dir: string, all = false): seq[RecoveryManifest] =
 const QuarantineDays* = 30   ## what the sweep cannot use is kept this long
 
 
+proc readPayload*(dir: string, p: Payload, text: var string): string
+
+proc copyWhole(dir: string, m: RecoveryManifest): bool =
+  ## Every text of the copy `m` is in its file, as written.
+  for p in [m.code, m.form]:
+    if p.present:
+      var text: string
+      if readPayload(dir, p, text).len > 0: return false
+  true
+
 const TmpDays* = 1          ## a temporary file a crash left is deleted after this
 
 proc sweepDeadSessions*(dir: string, now = getTime()): int =
@@ -522,7 +532,9 @@ proc sweepDeadSessions*(dir: string, now = getTime()): int =
   ## copies; a copy counts when `listRecovery` would read it (a manifest
   ## under its own name). Payloads of a generation older than the copy's,
   ## temporary files older than `TmpDays`, adopted marks of copies that are
-  ## gone and markers of sessions with nothing left are deleted. Nothing
+  ## gone and markers of sessions with nothing left are deleted; an older
+  ## generation only when the copy is whole (else the copy, with all it
+  ## has, is put aside). Nothing
   ## else that may hold the only text of something is: a manifest that
   ## cannot be read, its payloads, and payloads of no copy or of a newer
   ## generation (one written, but not published, before a crash) go to
@@ -546,7 +558,15 @@ proc sweepDeadSessions*(dir: string, now = getTime()): int =
     if not name.endsWith(".json") or not ofDeadSession(name): continue
     var m: RecoveryManifest
     if readManifest(dir / name, m) and manifestPath(dir, m.session, m.unit).extractFilename == name:
-      published[copyPrefix(name)] = m.gen
+      let prefix = copyPrefix(name)
+      # an older generation goes only when the copy is whole: else the
+      # copy, and all it has, is put aside (the older text with it)
+      var hasOlder = false
+      for n in names:
+        let g = payloadGen(n, prefix)
+        if g > 0 and g < m.gen: hasOlder = true
+      if hasOlder and not copyWhole(dir, m): continue
+      published[prefix] = m.gen
       keep.incl name
       for f in m.payloadFiles: keep.incl f
   let tmpCutoff = now - initDuration(days = TmpDays)
