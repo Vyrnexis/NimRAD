@@ -15,21 +15,22 @@ on:
     - cron: "0 6 * * 1"   # weekly: catch nimvcl main breaking the IDE early
   workflow_dispatch:      # run by hand, for example to try macOS on a branch
 
+# nimvcl ref every job builds against. During the 0.12.0 feature cycle NimRAD
+# follows nimvcl main so new nimvcl features can be used before they are
+# released. AT RELEASE: set this back to the nimvcl tag that nimrad.nimble
+# requires (for example v0.9.0).
+env:
+  NIMVCL_REF: main
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   linux:
-    name: linux (nimvcl ${{ matrix.nimvcl }})
+    name: linux
     runs-on: ubuntu-latest
     container: archlinux:latest
-    strategy:
-      fail-fast: false
-      matrix:
-        # the released version the IDE depends on, and nimvcl's main branch
-        nimvcl: [v0.8.4, main]
-    continue-on-error: ${{ matrix.nimvcl == 'main' }}
     env:
       SDL_VIDEO_DRIVER: offscreen
       SDL_RENDER_DRIVER: software
@@ -42,7 +43,7 @@ jobs:
           path: nimrad
       - name: Get nimvcl
         # A sibling checkout is picked up by config.nims.
-        run: git clone --depth 1 --branch ${{ matrix.nimvcl }} https://github.com/Vyrnexis/nimvcl.git nimvcl
+        run: git clone --depth 1 --branch ${{ env.NIMVCL_REF }} https://github.com/Vyrnexis/nimvcl.git nimvcl
       - name: Install dependencies
         working-directory: nimvcl
         run: nimble install -d -y
@@ -55,10 +56,10 @@ jobs:
 
   # Windows and macOS are experimental: nothing here has been run on those
   # systems by the author yet, so a failure must not turn the workflow red.
-  # Only the nimvcl release the IDE pins (nimrad.nimble) is tried. If SDL's
+  # Only NIMVCL_REF is tried. If SDL's
   # "offscreen" video driver turns out to be missing, use SDL_VIDEO_DRIVER=dummy.
   windows:
-    name: windows (nimvcl v0.8.4)
+    name: windows
     runs-on: windows-latest
     continue-on-error: true
     defaults:
@@ -97,7 +98,7 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value $sdl
       - name: Get nimvcl
         # A sibling checkout is picked up by config.nims.
-        run: git clone --depth 1 --branch v0.8.4 https://github.com/Vyrnexis/nimvcl.git nimvcl
+        run: git clone --depth 1 --branch ${{ env.NIMVCL_REF }} https://github.com/Vyrnexis/nimvcl.git nimvcl
       - name: Install dependencies
         working-directory: nimvcl
         run: nimble install -d -y
@@ -113,7 +114,7 @@ jobs:
         run: for f in build/tests/run-*/*.log; do echo "=== $f"; tail -n 60 "$f"; done
 
   macos:
-    name: macos (nimvcl v0.8.4)
+    name: macos
     runs-on: macos-latest
     # slow to queue: only on release tags, the weekly run and by hand, so pull
     # requests do not wait on it
@@ -131,7 +132,7 @@ jobs:
       - name: Install Nim and SDL3
         run: brew install nim sdl3 sdl3_ttf sdl3_image
       - name: Get nimvcl
-        run: git clone --depth 1 --branch v0.8.4 https://github.com/Vyrnexis/nimvcl.git nimvcl
+        run: git clone --depth 1 --branch ${{ env.NIMVCL_REF }} https://github.com/Vyrnexis/nimvcl.git nimvcl
       - name: Install dependencies
         working-directory: nimvcl
         run: nimble install -d -y
