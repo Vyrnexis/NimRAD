@@ -96,6 +96,19 @@ proc addVersion*(root, unit, ext, content: string, now = getTime()): string =
     result = dir / stampName(fromUnix(ms div 1000) + initDuration(milliseconds = ms mod 1000)) & ext
   writePrivateFile(result, content)
 
+proc readVersion*(v: HistoryVersion, text: var string): string =
+  ## The content of the kept version `v` in `text`; "" when it could be read
+  ## whole (an empty file is an empty text), else what is wrong (`text` is
+  ## then "").
+  text = ""
+  if symlinkExists(v.path) or not fileExists(v.path):
+    return "This version is no longer in the local history"
+  var data: string
+  try: data = readFile(v.path)
+  except CatchableError as e: return "Cannot read the version: " & e.msg
+  if data.len != v.size: return "The version changed since the list was made; open the window again"
+  text = data
+
 proc removeQuietly(path: string): bool =
   try:
     removeFile path

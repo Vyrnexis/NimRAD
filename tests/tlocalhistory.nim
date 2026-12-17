@@ -176,6 +176,23 @@ suite "local history in the IDE":
     ide.askOverwrite = proc(text: string): bool = true
     ide.pickSavePath = nil
 
+  test "a version gone since the window opened: said, the editor left alone":
+    let ed = ide.openUnit("unit1")
+    ed.showCode()
+    check ide.showLocalHistory(ed)
+    let before = ed.code.text
+    let vs = listVersions(ide.projectHistoryRoot, "unit1")
+    removeFile vs[2].path
+    for a in [haRestore, haOpen, haSaveCopy]:
+      let r = act(2, a)
+      check not r.ok and "no longer" in r.msg
+    check ed.code.text == before and not ed.modified
+    discard addVersion(ide.projectHistoryRoot, "unit1", ".nim", "")   # an empty file is a version
+    check ide.showLocalHistory(ed)
+    check act(0, haRestore).ok and ed.code.text == "" and ed.modified
+    discard ed.code.undo()
+    check ed.code.text == before and not ed.modified
+
   test "the count limit applies at each save; cleanup runs at project open":
     ide.settings.historyMaxVersions = 2
     let ed = ide.openUnit("unit1")

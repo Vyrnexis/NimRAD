@@ -222,16 +222,22 @@ proc historyAct*(ide: IdeForm, ed: UnitEditor, v: HistoryVersion, a: HistoryActi
   let name = original.extractFilename
   case a
   of haOpen:
+    var text: string
+    let err = readVersion(v, text)
+    if err.len > 0: return (false, err)
     let tab = ide.openExternalFile(v.path, name & " @ " & formatLocalTime(v.time) & " [RO]")
     if tab == nil: return (false, "Cannot open the version")
     (true, "Opened " & name & " of " & formatLocalTime(v.time))
   of haRestore:
+    var text: string
+    let err = readVersion(v, text)          # before the editor is touched
+    if err.len > 0: return (false, err)
+    text = text.normEol
     var cur = ed
     if ide.editors.find(cur) < 0:
       cur = ide.openUnit(ed.unitName)
       if cur == nil: return (false, "Cannot open " & ed.unitName)
     else: discard ide.openUnit(cur.unitName)
-    let text = try: readFile(v.path).normEol except CatchableError: ""
     var changed: bool
     if v.ext == ".nim":
       if cur.isForm and not cur.codeShown: cur.showCode()
@@ -249,12 +255,15 @@ proc historyAct*(ide: IdeForm, ed: UnitEditor, v: HistoryVersion, a: HistoryActi
     ide.say msg
     (changed, msg)
   of haSaveCopy:
+    var text: string
+    let err = readVersion(v, text)
+    if err.len > 0: return (false, err)
     let path = ide.absPath(ide.askPath("Save Version As", copyName(original, v.time)))
     if path.len == 0: return (false, "")
     let bad = ide.checkDestinations(@[path], files)
     if bad.len > 0: return (false, bad)
     try:
-      writeFileAtomic(path, readFile(v.path))
+      writeFileAtomic(path, text)
     except CatchableError as e:
       return (false, "Cannot save the copy: " & e.msg)
     let msg = "Saved " & path.extractFilename
