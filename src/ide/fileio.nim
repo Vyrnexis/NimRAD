@@ -111,6 +111,19 @@ when defined(posix):
   proc replaceFile(tmp, path: string) =
     ## Renames `tmp` over `path` in one step, or raises (never a copy).
     if c_rename(tmp.cstring, path.cstring) != 0: raiseOSError(osLastError(), path)
+
+  proc publishNew(tmp, path: string): bool =
+    ## Gives `tmp` the name `path` only when no file has it (a hard link,
+    ## which fails when the name is taken); false when it is taken. Where
+    ## the file system has no hard links, a rename after a look.
+    if posix.link(tmp.cstring, path.cstring) == 0:
+      discard posix.unlink(tmp.cstring)
+      return true
+    if errno == EEXIST: return false
+    if errno notin [EPERM, EOPNOTSUPP, ENOSYS, EXDEV]: raiseOSError(osLastError(), path)
+    if fileExists(path) or symlinkExists(path): return false
+    replaceFile(tmp, path)
+    true
 elif defined(windows):
   import std/winlean
   proc c_open_osfhandle(h: int, flags: cint): cint {.importc: "_open_osfhandle", header: "<io.h>".}
@@ -153,6 +166,14 @@ elif defined(windows):
     if moveFileExW(newWideCString(tmp), newWideCString(path),
                    MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH) == 0:
       raiseOSError(osLastError(), path)
+
+  proc publishNew(tmp, path: string): bool =
+    ## Gives `tmp` the name `path` only when no file has it; false when it
+    ## is taken.
+    if moveFileExW(newWideCString(tmp), newWideCString(path), MOVEFILE_WRITE_THROUGH) != 0:
+      return true
+    if getLastError() in [ERROR_FILE_EXISTS.int32, 183'i32]: return false
+    raiseOSError(osLastError(), path)
 else:
   {.error: "fileio needs exclusive file creation on this system".}
 
@@ -176,7 +197,7 @@ proc syncDir*(dir: string): bool {.discardable.} =
 
 var tmpCounter = 0
 
-proc writeAtomic(path, content: string, private: bool) =
+proc writeAtomic(path, content: string, private: bool, newOnly = false): bool {.discardable.} =
   ## Writes to a temporary file next to `path` and renames it over `path`. The
   ## file keeps its permissions, a symbolic link is written through (the link
   ## stays, its target is replaced), and the temporary name has the process id
@@ -223,7 +244,12 @@ proc writeAtomic(path, content: string, private: bool) =
     if not created: raise newException(IOError, "cannot create a temporary file next to " & target)
     if getFileSize(tmp) != content.len:
       raise newException(IOError, "cannot write " & tmp & ": the file is incomplete")
-    replaceFile(tmp, target)
+    if newOnly:
+      result = publishNew(tmp, target)
+      if not result: removeFile tmp          # the name is taken: nothing written
+    else:
+      replaceFile(tmp, target)
+      result = true
   except CatchableError:
     if created:                              # only the file this call made
       try: removeFile tmp
@@ -237,6 +263,12 @@ proc writeFileAtomic*(path, content: string) =
 proc writePrivateFile*(path, content: string) =
   ## See `writeAtomic`: the IDE's own storage (0600, links refused).
   writeAtomic(path, content, true)
+
+proc writeNewPrivateFile*(path, content: string): bool =
+  ## `writePrivateFile` of a file that must be new: false (and nothing
+  ## written) when `path` is taken, also by a file another process
+  ## published at the same moment.
+  writeAtomic(path, content, true, newOnly = true)
 
 proc fileHolds*(path, content: string): bool =
   ## The file at `path` is exactly `content` (read in chunks of 1 MB, so a

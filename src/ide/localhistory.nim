@@ -147,11 +147,15 @@ proc addVersionLocked(root, unit, ext, content: string, now: Time): string =
   # version of the unit, so its versions stay in save order
   var ms = now.toUnix * 1000 + now.nanosecond div 1_000_000
   if n.count.len > 0: ms = max(ms, n.lastMs + 1)
-  result = dir / stampName(fromUnix(ms div 1000) + initDuration(milliseconds = ms mod 1000)) & ext
-  while fileExists(result):
-    inc ms
+  # published only under a name no file has (another process may keep a
+  # version in the same millisecond): else the next millisecond
+  var tries = 0
+  while true:
     result = dir / stampName(fromUnix(ms div 1000) + initDuration(milliseconds = ms mod 1000)) & ext
-  writePrivateFile(result, content)
+    if writeNewPrivateFile(result, content): break
+    inc ms
+    inc tries
+    if tries >= 1000: raise newException(IOError, "no free name for a version in " & dir)
   syncDir dir                 # the version's name is on disk before pruning can delete others
   n.lastMs = ms
   if at >= 0: n.newest[at] = (ext, result, hash, content.len.int64)

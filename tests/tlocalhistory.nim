@@ -2,7 +2,7 @@
 ## count, age and size, and the Local History window's actions.
 import std/[os, strutils, tempfiles, unittest, times, atomics, monotimes]
 import nimvcl
-import ide/[mainform, project, uniteditor, session, localhistory, ideconfig]
+import ide/[mainform, project, uniteditor, session, localhistory, ideconfig, fileio]
 
 let root = createTempDir("nimrad-history-", "")
 
@@ -89,6 +89,22 @@ suite "history store":
     check not dirExists(s / "u0")           # empty unit folders go
     check clearHistory(s).deleted == 3
     check not dirExists(s)
+
+  test "a version another process keeps in the same millisecond is not replaced":
+    # the version was renamed over a file another process had just published
+    let r = root / "samems"
+    let t = fromUnix(1_800_000_000)
+    var theirs = ""
+    atomicWriteHook = proc(path: string) =
+      if theirs.len == 0 and path.endsWith(".nim"):
+        theirs = path
+        writeFile(path, "theirs\n")              # published just before ours
+    var ours: string
+    try: ours = addVersion(r, "u", ".nim", "ours\n", t)
+    finally: atomicWriteHook = nil
+    check theirs.len > 0 and ours != theirs
+    check readFile(theirs) == "theirs\n" and readFile(ours) == "ours\n"
+    check listVersions(r, "u").len == 2
 
   test "retention deletes temporary files a crash left, after a day":
     let r = root / "tmpleft"
