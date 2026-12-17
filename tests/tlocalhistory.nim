@@ -216,6 +216,15 @@ suite "local history in the IDE":
     check not r.ok and readFile(unitFile) == saved
     dest = ide.project.dir / "unit1.nif"           # the unit's form file
     check not act(2, haSaveCopy).ok
+    when defined(posix):
+      # a link and a `..` after it: the system goes up from where the link points
+      createDir ide.project.dir / "sub"
+      createDir root / "other"
+      createSymlink(ide.project.dir / "sub", root / "other" / "alias")
+      dest = root / "other" / "alias" & "/../unit1.nim"   # not joined: `/` drops the ..
+      check not act(2, haSaveCopy).ok and readFile(unitFile) == saved
+      removeFile root / "other" / "alias"
+      removeDir ide.project.dir / "sub"
     dest = ide.project.dir / "other.nim"
     writeFile(dest, "mine\n")
     check not act(2, haSaveCopy).ok and asked == 1 and readFile(dest) == "mine\n"

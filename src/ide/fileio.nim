@@ -2,6 +2,7 @@
 ## must not leave a truncated file behind.
 
 import std/[os, strutils, times]
+when defined(posix): import std/posix
 
 proc toPosixPath*(path: string): string =
   ## `path` with `/` separators.
@@ -31,6 +32,26 @@ proc canonicalPath*(path: string): string =
     except OSError: discard
   normalizedPath(absolutePath(path))
 
+proc osPath*(path: string): string =
+  ## The file the system opens for `path`: its folder resolved the way the
+  ## system does it (links first, then `..`, which a lexical normalisation
+  ## gets wrong after a link), and the name in it. Raises OSError when the
+  ## folder is not there.
+  var cut = -1
+  for i in countdown(path.high, 0):
+    if path[i] in {'/', DirSep, AltSep}:
+      cut = i
+      break
+  let dir = if cut < 0: "." elif cut == 0: path[0 .. 0] else: path[0 ..< cut]
+  let name = path[cut + 1 .. ^1]
+  when defined(posix):
+    var buf = newString(4096)
+    if realpath(dir.cstring, buf.cstring) == nil: raiseOSError(osLastError(), dir)
+    buf.setLen(buf.cstring.len)
+    buf / name
+  else:
+    expandFilename(dir) / name
+
 proc fileStamp*(path: string): string =
   ## Size and modification time ("" when the file is not there): what the
   ## editors compare to notice a change on disk.
@@ -44,8 +65,6 @@ var atomicWriteHook*: proc(path: string) {.closure.}
   ## from it simulates a write that fails.
 
 when defined(posix):
-  import std/posix
-
   proc createExclusive(tmp: string, mode: Mode): (bool, cint) =
     ## Creates `tmp` (never an existing file or link: `O_EXCL`); false when
     ## the name is taken.

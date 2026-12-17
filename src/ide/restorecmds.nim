@@ -73,24 +73,36 @@ proc sameFile(a, b: string): bool =
   else:
     canonicalPath(a) == canonicalPath(b)
 
-proc checkDestinations(ide: IdeForm, dests, originals: seq[string]): string =
-  ## Save as Copy: "" when the copy may be written to `dests`, else why not.
-  ## None may be one of `originals` (the files the copy is of) or a file of
-  ## an open editor, two may not be the same file, and the folder must be
-  ## there. A file that exists is replaced only when the user says so.
+proc checkDestinations(ide: IdeForm, dests: var seq[string], originals: seq[string]): string =
+  ## Save as Copy: "" when the copy may be written to `dests`, else why not;
+  ## `dests` become the files the system will write (`osPath`: a link or a
+  ## `..` cannot lead elsewhere than checked). None may be one of
+  ## `originals` (the files the copy is of) or a file of an open editor (by
+  ## path and, when it exists, by identity), two may not be the same file,
+  ## and the folder must be there. A file that exists is replaced only when
+  ## the user says so.
   var existing: seq[string]
-  for i, d in dests:
+  proc same(a, b: string): bool =
+    if a.len == 0 or b.len == 0: return false
+    if sameFile(a, b): return true
+    try: result = (fileExists(a) or symlinkExists(a)) and fileExists(b) and os.sameFile(a, b)
+    except OSError: discard
+  for i in 0 ..< dests.len:
+    let d = dests[i]
     if d.len == 0 or not d.isAbsolute: return "Choose a full path for the copy"
-    if dirExists(d): return d & " is a folder"
-    if not dirExists(d.parentDir): return "There is no folder " & d.parentDir
+    var real: string
+    try: real = osPath(d)
+    except OSError: return "There is no folder for " & d
+    if dirExists(real): return d & " is a folder"
+    dests[i] = real
     for o in originals:
-      if sameFile(d, o): return "The copy cannot replace " & o.extractFilename & " itself"
+      if same(real, o): return "The copy cannot replace " & o.extractFilename & " itself"
     for ed in ide.editors:
       for f in ed.watchedFiles:
-        if sameFile(d, f): return f.extractFilename & " is open in the editor; choose another name"
+        if same(real, f): return f.extractFilename & " is open in the editor; choose another name"
     for j in 0 ..< i:
-      if sameFile(d, dests[j]): return "The code and the form cannot go to the same file"
-    if fileExists(d) or symlinkExists(d): existing.add d.extractFilename
+      if same(real, dests[j]): return "The code and the form cannot go to the same file"
+    if fileExists(real) or symlinkExists(real): existing.add real.extractFilename
   if existing.len > 0:
     let q = existing.join(" and ") & (if existing.len > 1: " exist" else: " exists") &
             " already. Replace?"
@@ -260,10 +272,11 @@ proc historyAct*(ide: IdeForm, ed: UnitEditor, v: HistoryVersion, a: HistoryActi
     if err.len > 0: return (false, err)
     let path = ide.absPath(ide.askPath("Save Version As", copyName(original, v.time)))
     if path.len == 0: return (false, "")
-    let bad = ide.checkDestinations(@[path], files)
+    var dests = @[path]
+    let bad = ide.checkDestinations(dests, files)
     if bad.len > 0: return (false, bad)
     try:
-      writeFileAtomic(path, text)
+      writeFileAtomic(dests[0], text)
     except CatchableError as e:
       return (false, "Cannot save the copy: " & e.msg)
     let msg = "Saved " & path.extractFilename
