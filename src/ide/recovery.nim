@@ -163,9 +163,9 @@ proc sessionPath*(dir, session: string): string = dir / session & ".session"
 proc startSession*(dir, session: string) =
   ## Marks `session` as running in this process (before its first copy).
   liveSessions.incl session
-  createDir dir
+  privateStore(dir, 2)
   let pid = getCurrentProcessId()
-  writeFileAtomic(sessionPath(dir, session), $pid & " " & processToken(pid) & "\n")
+  writePrivateFile(sessionPath(dir, session), $pid & " " & processToken(pid) & "\n")
 
 proc endSession*(dir, session: string) =
   ## The session is over (its copies are gone or kept on purpose).
@@ -183,7 +183,9 @@ proc sessionAlive*(dir, session: string): bool =
   ## process, or in another one that is still there.
   if session in liveSessions: return true
   var text: string
-  try: text = readFile(sessionPath(dir, session))
+  try:
+    if symlinkExists(sessionPath(dir, session)): return false
+    text = readFile(sessionPath(dir, session))
   except CatchableError: return false
   let parts = text.splitWhitespace
   if parts.len == 0: return false
@@ -313,7 +315,7 @@ proc writeRecovery*(dir: string, m: var RecoveryManifest, code, form: string) =
   ## the payloads first (new files), then the manifest (atomically), then the
   ## payloads of the copy it replaces go. On an error nothing of the new copy
   ## stays and the copy before is still whole. Raises on a write error.
-  createDir dir
+  privateStore(dir, 2)
   let mp = manifestPath(dir, m.session, m.unit)
   var old: RecoveryManifest
   let hadOld = fileExists(mp) and readManifest(mp, old)
@@ -324,11 +326,11 @@ proc writeRecovery*(dir: string, m: var RecoveryManifest, code, form: string) =
         p[].file = payloadName(m.session, m.unit, m.gen, ext)
         p[].size = text.len
         p[].sha1 = sha1Hex(text)
-        writeFileAtomic(dir / p[].file, text)
+        writePrivateFile(dir / p[].file, text)
         written.add p[].file
       else:
         p[] = Payload()
-    writeFileAtomic(mp, $m.toJson & "\n")
+    writePrivateFile(mp, $m.toJson & "\n")
   except CatchableError:
     for f in written: discard removeQuietly(dir / f)
     raise
@@ -361,7 +363,7 @@ proc removeSessionCopy*(dir, session, unit: string): bool {.discardable.} =
 proc listRecovery*(dir: string, all = false): seq[RecoveryManifest] =
   ## The copies in `dir` of sessions that are no longer running (with `all`,
   ## of every session), oldest first; unreadable ones are skipped.
-  if not dirExists(dir): return
+  if not isStoreDir(dir): return
   for kind, path in walkDir(dir):
     if kind != pcFile or not path.endsWith(".json"): continue
     var m: RecoveryManifest
@@ -378,7 +380,7 @@ proc listRecovery*(dir: string, all = false): seq[RecoveryManifest] =
 proc sweepDeadSessions*(dir: string): int =
   ## Deletes what sessions that are no longer running left besides their
   ## copies: their markers, and payloads no manifest names (a copy cut short).
-  if not dirExists(dir): return
+  if not isStoreDir(dir): return
   var keep: HashSet[string]
   var files: seq[string]
   for kind, path in walkDir(dir):
@@ -419,6 +421,7 @@ proc readPayload*(dir: string, p: Payload, text: var string): string =
   if not p.present: return "not part of the copy"
   if p.file.len == 0 or p.file.extractFilename != p.file: return "the copy names no file"
   let path = dir / p.file
+  if symlinkExists(path) or not isStoreDir(dir): return p.file & " is not a file of the recovery store"
   var data: string
   try: data = readFile(path)
   except CatchableError as e: return "cannot read " & p.file & ": " & e.msg

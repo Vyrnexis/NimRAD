@@ -49,7 +49,7 @@ proc parseStamp(name: string, t: var float): bool =
 
 proc versionsIn(dir: string): seq[HistoryVersion] =
   ## The versions in one unit folder, newest first.
-  if not dirExists(dir): return
+  if not isStoreDir(dir): return
   let unit = dir.extractFilename
   for kind, path in walkDir(dir):
     if kind != pcFile: continue
@@ -85,7 +85,7 @@ proc addVersion*(root, unit, ext, content: string, now = getTime()): string =
     try:
       if readFile(all[newest].path) == content: return ""
     except CatchableError: discard
-  createDir dir
+  privateStore(dir, 3)
   # whole milliseconds (the precision of the names), later than every kept
   # version of the unit, so its versions stay in save order
   var ms = now.toUnix * 1000 + now.nanosecond div 1_000_000
@@ -94,7 +94,7 @@ proc addVersion*(root, unit, ext, content: string, now = getTime()): string =
   while fileExists(result):
     inc ms
     result = dir / stampName(fromUnix(ms div 1000) + initDuration(milliseconds = ms mod 1000)) & ext
-  writeFileAtomic(result, content)
+  writePrivateFile(result, content)
 
 proc removeQuietly(path: string): bool =
   try:
@@ -113,7 +113,7 @@ proc applyRetention*(root: string, lim: RetentionLimits, now = getTime(),
                      cancel: ptr Atomic[bool] = nil): int =
   ## Applies the limits to the whole project history in `root`; gives how many
   ## versions were deleted. Empty unit folders go too. Errors are ignored.
-  if not dirExists(root): return
+  if not isStoreDir(root): return
   let cutoff = now.toUnixFloat - lim.maxDays.float * 86400.0
   var kept: seq[HistoryVersion]
   var units: seq[string]
@@ -164,7 +164,7 @@ proc applyRetention*(root: string, lim: RetentionLimits, now = getTime(),
 
 proc clearHistory*(root: string): int =
   ## Deletes the whole history of the project; gives how many versions went.
-  if not dirExists(root): return
+  if not isStoreDir(root): return
   for kind, path in walkDir(root):
     if kind == pcDir: result += versionsIn(path).len
   try: removeDir root

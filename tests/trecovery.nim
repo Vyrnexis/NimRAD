@@ -2,7 +2,7 @@
 ## (and while typing goes on), only on change; deleted on save, discard, clean
 ## close and a normal quit; offered again after a crash.
 import std/[os, strutils, tempfiles, unittest, times, sequtils, json]
-when defined(linux): import std/posix
+when defined(posix): import std/posix
 import nimvcl
 import ide/[mainform, project, uniteditor, session, recovery, fileio, ideconfig]
 
@@ -536,6 +536,41 @@ suite "sessions and whole copies":
     ide.askOverwrite = proc(text: string): bool = true
     check act(0, raDiscard).ok
     doAssert ide.closeProject()
+
+  when defined(posix):
+    test "the store is readable by its owner only, and a link in it is refused":
+      discard umask(0o022)
+      doAssert ide.newApplication(root / "Private", "Private")
+      let ed = ide.openUnit("unit1")
+      ed.code.insertAt((0, 0), "# secret\n")
+      ide.recoveryFlush()
+      let dir = ide.projectRecoveryDir
+      let owner = {fpUserRead, fpUserWrite, fpUserExec}
+      check getFilePermissions(dir) == owner
+      check getFilePermissions(dir.parentDir) == owner
+      var n = 0
+      for kind, f in walkDir(dir):
+        inc n
+        check getFilePermissions(f) == {fpUserRead, fpUserWrite}
+      check n == 3                                 # marker, payload, manifest
+      doAssert ide.trySave(ed)
+      let h = ide.projectHistoryRoot
+      check getFilePermissions(h) == owner and getFilePermissions(h / "unit1") == owner
+      for f in walkFiles(h / "unit1" / "*"):
+        check getFilePermissions(f) == {fpUserRead, fpUserWrite}
+      doAssert ide.closeProject()
+      # the project's recovery folder is a link to somewhere else: not used
+      doAssert ide.newApplication(root / "Linked", "Linked")
+      let outside = root / "outside-store"
+      createDir outside
+      createSymlink(outside, ide.projectRecoveryDir)
+      let e2 = ide.openUnit("unit1")
+      e2.code.insertAt((0, 0), "# linked\n")
+      ide.recoveryFlush()
+      check toSeq(walkDir(outside)).len == 0
+      check "recovery copy" in ide.status.panels[ord spMessage].text
+      doAssert ide.closeProject()
+      removeFile ide.storageBase / "recovery" / projectKey(root / "Linked" / "Linked.nimproj")
 
 suite "normal quit and options":
   test "a normal quit leaves no copies":

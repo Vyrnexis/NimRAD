@@ -181,3 +181,18 @@ func decodeFileText*(data: string): string =
       result.add '\n'
     else: result.add data[i]
     inc i
+
+proc privateStore*(dir: string, levels: int) =
+  ## `dir` and its `levels - 1` parents made with `privateDir` (the folder
+  ## above them is an ordinary one): `privateStore(base/recovery/key, 2)`.
+  var chain: seq[string]
+  var d = dir
+  for _ in 0 ..< levels:
+    chain.add d
+    d = d.parentDir
+  createDir d
+  for i in countdown(chain.high, 0): privateDir chain[i]
+
+proc isStoreDir*(dir: string): bool =
+  ## A folder of the IDE's storage to look into: there, and not a link.
+  dirExists(dir) and not symlinkExists(dir)
