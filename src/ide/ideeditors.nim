@@ -544,6 +544,7 @@ proc pickColorSwatchAt*(ide: IdeForm, ed: UnitEditor, line: int): bool {.discard
   let digits = if sw.raw.startsWith("#"): sw.raw[1 .. ^1] else: sw.raw
   if digits.len == 8:
     # preserve existing alpha channel of `#rrggbbaa` literals
+    replacement.setLen(7)  # Drop any alpha supplied by the picker first.
     replacement.add digits[6 .. 7]
   if replacement.toLowerAscii == sw.raw.toLowerAscii:
     return false
