@@ -279,8 +279,16 @@ proc startHistoryCleanup*(ide: IdeForm): bool {.discardable.} =
   if not ide.settings.historyEnabled or ide.project == nil: return false
   startRetention(ide.projectHistoryRoot, ide.retentionLimits)
 
-proc clearProjectHistory*(ide: IdeForm): int =
-  ## Deletes the local history of the open project; gives how many versions went.
-  if ide.project == nil: return 0
-  discard waitRetention(2_000)          # a cleanup must not walk what goes now
-  clearHistory(ide.projectHistoryRoot)
+proc clearProjectHistory*(ide: IdeForm, waitMs = 2_000): tuple[deleted: int, msg: string] =
+  ## Deletes the local history of the open project. A cleanup still running
+  ## is stopped first; when it does not stop within `waitMs`, nothing is
+  ## deleted (`deleted` is -1). `msg` says what happened.
+  if ide.project == nil: return (0, "No project is open")
+  cancelRetention()
+  if not waitRetention(waitMs):
+    return (-1, "The history cleanup is still running; try again in a moment")
+  let (n, left) = clearHistory(ide.projectHistoryRoot)
+  var msg = "Deleted " & $n & (if n == 1: " saved version" else: " saved versions") &
+            " of " & ide.project.name
+  if left > 0: msg.add "; " & $left & " could not be deleted"
+  (n, msg)

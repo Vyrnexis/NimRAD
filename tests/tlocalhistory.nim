@@ -1,10 +1,23 @@
 ## Local history: a version per save (identical saves skipped), retention by
 ## count, age and size, and the Local History window's actions.
-import std/[os, strutils, tempfiles, unittest, times]
+import std/[os, strutils, tempfiles, unittest, times, atomics, monotimes]
 import nimvcl
 import ide/[mainform, project, uniteditor, session, localhistory, ideconfig, recovery]
 
 let root = createTempDir("nimrad-history-", "")
+
+var raceRoot: string                   # for the hooks (plain procs)
+var holdWorker, inHook: Atomic[bool]
+
+proc saveDuringCleanup(dir: string) {.nimcall, gcsafe.} =
+  {.cast(gcsafe).}:
+    if dir.extractFilename == "u":
+      discard addVersion(raceRoot, "u", ".nim", "saved meanwhile\n")
+
+proc blockCleanup(dir: string) {.nimcall, gcsafe.} =
+  inHook.store true
+  let deadline = getMonoTime() + initDuration(seconds = 10)
+  while holdWorker.load and getMonoTime() < deadline: sleep 5
 
 suite "history store":
   let store = root / "store"
@@ -53,8 +66,33 @@ suite "history store":
     check listVersions(s, "u0").len == 0 and listVersions(s, "u1").len == 0
     check listVersions(s, "u2").len == 1 and listVersions(s, "u4").len == 1
     check not dirExists(s / "u0")           # empty unit folders go
-    check clearHistory(s) == 3
+    check clearHistory(s).deleted == 3
     check not dirExists(s)
+
+  test "a version saved while the cleanup empties its folder stays":
+    raceRoot = root / "race"
+    let now = getTime()
+    discard addVersion(raceRoot, "u", ".nim", "ancient\n", now - 400.days)
+    retentionUnitHook = saveDuringCleanup
+    let removed = applyRetention(raceRoot, RetentionLimits(maxVersions: 50, maxDays: 30), now)
+    retentionUnitHook = nil
+    check removed == 1
+    let vs = listVersions(raceRoot, "u")
+    check vs.len == 1 and readFile(vs[0].path) == "saved meanwhile\n"
+
+  test "saves go on while the cleanup runs on its thread":
+    let r = root / "busy"
+    let now = getTime()
+    for u in 0 ..< 20:
+      for i in 0 ..< 5:
+        discard addVersion(r, "u" & $u, ".nim", "old " & $i & "\n", now - (400 + i).days)
+    check startRetention(r, RetentionLimits(maxVersions: 50, maxDays: 30))
+    var added: seq[string]
+    for u in 0 ..< 20:
+      added.add addVersion(r, "u" & $u, ".nim", "new " & $u & "\n")
+    check waitRetention(10_000)
+    for p in added: check fileExists(p)
+    for u in 0 ..< 20: check listVersions(r, "u" & $u).len == 1
 
   test "retention on a worker thread":
     let r = root / "bg"
@@ -232,9 +270,26 @@ suite "local history in the IDE":
     check listVersions(ide.projectHistoryRoot, "unit2").len == 0
     check listVersions(ide.projectHistoryRoot, "unit1", ".nim").len == 2
 
+  test "Clear does not start while a cleanup it cannot stop still runs":
+    discard addVersion(ide.projectHistoryRoot, "unit2", ".nim", "kept\n")
+    holdWorker.store true
+    inHook.store false
+    retentionUnitHook = blockCleanup
+    check ide.startHistoryCleanup()
+    let deadline = getMonoTime() + initDuration(seconds = 5)
+    while not inHook.load and getMonoTime() < deadline: sleep 5
+    check inHook.load
+    let r = ide.clearProjectHistory(waitMs = 100)
+    check r.deleted == -1 and "still running" in r.msg
+    check listVersions(ide.projectHistoryRoot, "unit2").len == 1
+    holdWorker.store false
+    check waitRetention(5_000)
+    retentionUnitHook = nil
+    removeFile listVersions(ide.projectHistoryRoot, "unit2")[0].path
+
   test "Clear history for this project":
     check listVersions(ide.projectHistoryRoot, "unit1").len > 0
-    check ide.clearProjectHistory() == 3
+    check ide.clearProjectHistory().deleted == 3
     check not dirExists(ide.projectHistoryRoot)
     let ed = ide.openUnit("unit1")
     check not ide.showLocalHistory(ed)

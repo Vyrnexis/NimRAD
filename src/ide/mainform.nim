@@ -168,10 +168,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   ide.askEditorOptions = proc(o: var EditorOptions): bool =
     var clear: proc(): string = nil
     if ide.project != nil:
-      clear = proc(): string =
-        let n = ide.clearProjectHistory()
-        "Deleted " & $n & (if n == 1: " saved version" else: " saved versions") &
-          " of " & ide.project.name
+      clear = proc(): string = ide.clearProjectHistory().msg
     askEditorOptionsDefault(o, ide.optionsInitialPage, clear)
   ide.pickFile = pickFileDefault(ide)
   Application.theme = if ide.isDark: themeDark() else: themeLight()

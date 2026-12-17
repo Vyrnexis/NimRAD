@@ -13,8 +13,18 @@
 ## first. It only uses plain values, so it can run on a worker thread
 ## (`startRetention`).
 
-import std/[os, times, algorithm, atomics, monotimes, math]
+import std/[os, times, algorithm, atomics, monotimes, math, locks, strutils]
 import ./[fileio, recovery]
+
+var historyLock: Lock
+  ## Every change to a history store (a save's version, its pruning, the
+  ## cleanup worker, Clear, a unit's rename) holds it, so none of them sees
+  ## the folders half-changed by another.
+initLock historyLock
+
+var retentionUnitHook*: proc(dir: string) {.nimcall, gcsafe.}
+  ## Tests only: called by `applyRetention` (without the lock) just before a
+  ## unit folder is removed if it is empty.
 
 const
   StampFormat = "yyyyMMdd'T'HHmmssfff'Z'"
@@ -70,10 +80,7 @@ proc listVersions*(root, unit: string, ext = ""): seq[HistoryVersion] =
   for v in versionsIn(unitDir(root, unit)):
     if ext.len == 0 or v.ext == ext: result.add v
 
-proc addVersion*(root, unit, ext, content: string, now = getTime()): string =
-  ## Keeps `content` as the newest version of `unit`'s `ext` file. Gives the
-  ## path, or "" when it equals the newest kept version (nothing written).
-  ## Raises on a write error.
+proc addVersionLocked(root, unit, ext, content: string, now: Time): string =
   let dir = unitDir(root, unit)
   let all = listVersions(root, unit)
   var newest = -1
@@ -95,6 +102,13 @@ proc addVersion*(root, unit, ext, content: string, now = getTime()): string =
     inc ms
     result = dir / stampName(fromUnix(ms div 1000) + initDuration(milliseconds = ms mod 1000)) & ext
   writePrivateFile(result, content)
+
+proc addVersion*(root, unit, ext, content: string, now = getTime()): string =
+  ## Keeps `content` as the newest version of `unit`'s `ext` file. Gives the
+  ## path, or "" when it equals the newest kept version (nothing written).
+  ## Raises on a write error.
+  withLock historyLock:
+    result = addVersionLocked(root, unit, ext, content, now)
 
 proc readVersion*(v: HistoryVersion, text: var string): string =
   ## The content of the kept version `v` in `text`; "" when it could be read
@@ -118,14 +132,17 @@ proc removeQuietly(path: string): bool =
 
 proc pruneUnit*(root, unit, ext: string, maxVersions: int): int =
   ## Keeps the newest `maxVersions` versions of one file; gives how many went.
-  let vs = listVersions(root, unit, ext)
-  for i in max(maxVersions, 0) ..< vs.len:
-    if removeQuietly(vs[i].path): inc result
+  withLock historyLock:
+    let vs = listVersions(root, unit, ext)
+    for i in max(maxVersions, 0) ..< vs.len:
+      if removeQuietly(vs[i].path): inc result
 
 proc applyRetention*(root: string, lim: RetentionLimits, now = getTime(),
                      cancel: ptr Atomic[bool] = nil): int =
   ## Applies the limits to the whole project history in `root`; gives how many
-  ## versions were deleted. Empty unit folders go too. Errors are ignored.
+  ## versions were deleted. Empty unit folders go too (only when empty: a
+  ## version saved meanwhile stays). Each unit is done under the history
+  ## lock, so saves go on between them. Errors are ignored.
   if not isStoreDir(root): return
   let cutoff = now.toUnixFloat - lim.maxDays.float * 86400.0
   var kept: seq[HistoryVersion]
@@ -134,20 +151,21 @@ proc applyRetention*(root: string, lim: RetentionLimits, now = getTime(),
     if kind == pcDir: units.add path
   for dir in units:
     if cancel != nil and cancel[].load: return
-    var perExt: seq[(string, int)]
-    for v in versionsIn(dir):             # newest first
-      var n = 0
-      for e in perExt.mitems:
-        if e[0] == v.ext:
-          inc e[1]
-          n = e[1]
-      if n == 0:
-        perExt.add (v.ext, 1)
-        n = 1
-      if n > lim.maxVersions or (lim.maxDays > 0 and v.time < cutoff):
-        if removeQuietly(v.path): inc result
-      else:
-        kept.add v
+    withLock historyLock:
+      var perExt: seq[(string, int)]
+      for v in versionsIn(dir):             # newest first
+        var n = 0
+        for e in perExt.mitems:
+          if e[0] == v.ext:
+            inc e[1]
+            n = e[1]
+        if n == 0:
+          perExt.add (v.ext, 1)
+          n = 1
+        if n > lim.maxVersions or (lim.maxDays > 0 and v.time < cutoff):
+          if removeQuietly(v.path): inc result
+        else:
+          kept.add v
   if lim.maxBytes > 0:
     var total = 0'i64
     for v in kept: total += v.size
@@ -156,32 +174,31 @@ proc applyRetention*(root: string, lim: RetentionLimits, now = getTime(),
       for v in kept:
         if total <= lim.maxBytes: break
         if cancel != nil and cancel[].load: return
-        if removeQuietly(v.path):
-          inc result
-          total -= v.size
+        withLock historyLock:
+          if removeQuietly(v.path):
+            inc result
+            total -= v.size
   for dir in units:
-    try:
-      var empty = true
-      for _ in walkDir(dir):
-        empty = false
-        break
-      if empty: removeDir dir
-    except OSError: discard
-  try:
-    var empty = true
-    for _ in walkDir(root):
-      empty = false
-      break
-    if empty: removeDir root
-  except OSError: discard
+    if retentionUnitHook != nil:
+      {.cast(gcsafe).}: retentionUnitHook(dir)
+    withLock historyLock: discard removeEmptyDir(dir)
+  withLock historyLock: discard removeEmptyDir(root)
 
-proc clearHistory*(root: string): int =
-  ## Deletes the whole history of the project; gives how many versions went.
+proc clearHistory*(root: string): tuple[deleted, left: int] =
+  ## Deletes the whole history of the project, one version at a time (never
+  ## a folder with what is in it); gives how many versions went and how many
+  ## could not be deleted.
   if not isStoreDir(root): return
-  for kind, path in walkDir(root):
-    if kind == pcDir: result += versionsIn(path).len
-  try: removeDir root
-  except OSError: discard
+  withLock historyLock:
+    for kind, dir in walkDir(root):
+      if kind != pcDir: continue
+      for v in versionsIn(dir):
+        if removeQuietly(v.path): inc result.deleted
+        else: inc result.left
+      for kind, f in walkDir(dir):        # what an interrupted write left
+        if kind == pcFile and f.endsWith(".tmp"): discard removeQuietly(f)
+      discard removeEmptyDir(dir)
+    discard removeEmptyDir(root)
 
 # ------------------------------------------------------- background cleanup
 
@@ -243,9 +260,13 @@ proc waitRetention*(timeoutMs: int): bool =
     if getMonoTime() >= deadline: return false
     sleep 5
 
+proc cancelRetention*() =
+  ## Asks the workers to stop (they do at the next unit).
+  for job in retentionJobs: job.cancel.store true
+
 proc shutdownRetention*() =
   ## Asks the workers to stop and waits a moment for them.
-  for job in retentionJobs: job.cancel.store true
+  cancelRetention()
   discard waitRetention(2_000)
 
 proc copyName*(original: string, time: float): string =
