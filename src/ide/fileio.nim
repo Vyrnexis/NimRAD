@@ -161,19 +161,33 @@ elif defined(windows):
     finally:
       if not closed: discard c_fclose(f)
 
+  proc moveRetrying(tmp, path: string, flags: int32): int32 =
+    ## `MoveFileExW`, tried again for up to about 3 s while another process
+    ## (a compiler reading the file, a virus scanner, an indexer) has `path`
+    ## open without delete sharing: access denied, sharing or lock violation.
+    ## Gives the last error, 0 when moved.
+    var wait = 10
+    var waited = 0
+    while true:
+      if moveFileExW(newWideCString(tmp), newWideCString(path), flags) != 0: return 0
+      result = getLastError()
+      if result notin [5'i32, 32'i32, 33'i32] or waited >= 3000: return
+      sleep wait
+      waited += wait
+      wait = min(wait * 2, 250)
+
   proc replaceFile(tmp, path: string) =
     ## Renames `tmp` over `path` in one step, or raises (never a copy).
-    if moveFileExW(newWideCString(tmp), newWideCString(path),
-                   MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH) == 0:
-      raiseOSError(osLastError(), path)
+    let err = moveRetrying(tmp, path, MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH)
+    if err != 0: raiseOSError(OSErrorCode(err), path)
 
   proc publishNew(tmp, path: string): bool =
     ## Gives `tmp` the name `path` only when no file has it; false when it
     ## is taken.
-    if moveFileExW(newWideCString(tmp), newWideCString(path), MOVEFILE_WRITE_THROUGH) != 0:
-      return true
-    if getLastError() in [ERROR_FILE_EXISTS.int32, 183'i32]: return false
-    raiseOSError(osLastError(), path)
+    let err = moveRetrying(tmp, path, MOVEFILE_WRITE_THROUGH)
+    if err == 0: return true
+    if err in [ERROR_FILE_EXISTS.int32, 183'i32]: return false
+    raiseOSError(OSErrorCode(err), path)
 else:
   {.error: "fileio needs exclusive file creation on this system".}
 
