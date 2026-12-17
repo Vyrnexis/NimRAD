@@ -46,11 +46,17 @@ var atomicWriteHook*: proc(path: string) {.closure.}
 when defined(posix):
   import std/posix
 
-  proc writeAllChecked(tmp, content: string, mode: Mode) =
-    ## Creates `tmp` (never an existing file or link: `O_EXCL`), writes all of
-    ## `content`, syncs it to disk and closes it, checking every step.
+  proc createExclusive(tmp: string, mode: Mode): (bool, cint) =
+    ## Creates `tmp` (never an existing file or link: `O_EXCL`); false when
+    ## the name is taken.
     let fd = posix.open(tmp.cstring, O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC, mode)
-    if fd < 0: raiseOSError(osLastError(), tmp)
+    if fd >= 0: return (true, fd)
+    if errno == EEXIST: return (false, -1.cint)
+    raiseOSError(osLastError(), tmp)
+
+  proc writeAllChecked(tmp: string, fd: cint, content: string) =
+    ## Writes all of `content` to the new file `fd`, syncs it to disk and
+    ## closes it, checking every step.
     var closed = false
     try:
       var off = 0
@@ -67,16 +73,21 @@ when defined(posix):
     finally:
       if not closed: discard posix.close(fd)
 else:
+  proc c_fopen(path, mode: cstring): File {.importc: "fopen", header: "<stdio.h>".}
   proc c_fflush(f: File): cint {.importc: "fflush", header: "<stdio.h>".}
   proc c_ferror(f: File): cint {.importc: "ferror", header: "<stdio.h>".}
   proc c_fclose(f: File): cint {.importc: "fclose", header: "<stdio.h>".}
 
-  proc writeAllChecked(tmp, content: string) =
-    ## Writes `content` to `tmp`, checking the write, the flush and the close
-    ## (Nim's `close` and `flushFile` drop their errors).
-    if fileExists(tmp): removeFile tmp
-    var f: File
-    if not open(f, tmp, fmWrite): raise newException(IOError, "cannot create " & tmp)
+  proc createExclusive(tmp: string): (bool, File) =
+    ## Creates `tmp` ("x": never an existing file); false when the name is taken.
+    let f = c_fopen(tmp.cstring, "wbx")
+    if f != nil: return (true, f)
+    if fileExists(tmp) or symlinkExists(tmp) or dirExists(tmp): return (false, nil)
+    raise newException(IOError, "cannot create " & tmp)
+
+  proc writeAllChecked(tmp: string, f: File, content: string) =
+    ## Writes `content` to the new file `f`, checking the write, the flush and
+    ## the close (Nim's `close` and `flushFile` drop their errors).
     var closed = false
     try:
       if content.len > 0 and f.writeBuffer(unsafeAddr content[0], content.len) != content.len:
@@ -87,16 +98,26 @@ else:
     finally:
       if not closed: discard c_fclose(f)
 
+proc syncDir*(dir: string) =
+  ## Makes the names in `dir` (a file renamed into it) durable: the folder is
+  ## synced to disk (POSIX; elsewhere nothing to do). Errors are ignored.
+  when defined(posix):
+    let fd = posix.open(dir.cstring, O_RDONLY or O_CLOEXEC)
+    if fd >= 0:
+      discard fsync(fd)
+      discard posix.close(fd)
+
 var tmpCounter = 0
 
 proc writeAtomic(path, content: string, private: bool) =
   ## Writes to a temporary file next to `path` and renames it over `path`. The
   ## file keeps its permissions, a symbolic link is written through (the link
-  ## stays, its target is replaced), and the temporary name has the process id,
-  ## so two instances of the IDE do not use the same one. Every step is
-  ## checked (the write, the sync to disk, the close, the size of the result)
-  ## before the rename: a full disk or a size limit raises and leaves the old
-  ## file as it was.
+  ## stays, its target is replaced), and the temporary name has the process id
+  ## and a serial, so two instances of the IDE do not use the same one. The
+  ## temporary file is created here (a name that is taken is skipped, never
+  ## written through or removed). Every step is checked (the write, the sync
+  ## to disk, the close, the size of the result) before the rename: a full
+  ## disk or a size limit raises and leaves the old file as it was.
   ##
   ## `private`: the IDE's own storage (recovery copies, local history). The
   ## file is readable by its owner only from the moment it exists (0600), and
@@ -108,11 +129,25 @@ proc writeAtomic(path, content: string, private: bool) =
   if symlinkExists(path):
     try: target = expandFilename(path)
     except OSError: discard                  # a dangling link: replaced as before
-  inc tmpCounter
-  let tmp = target & "." & $getCurrentProcessId() & "-" & $tmpCounter & ".tmp"
+  var tmp = ""
+  var created = false
   try:
-    when defined(posix): writeAllChecked(tmp, content, Mode(if private: 0o600 else: 0o666))
-    else: writeAllChecked(tmp, content)
+    for attempt in 0 ..< 100:
+      inc tmpCounter
+      tmp = target & "." & $getCurrentProcessId() & "-" & $tmpCounter & ".tmp"
+      when defined(posix):
+        let (ok, fd) = createExclusive(tmp, Mode(if private: 0o600 else: 0o666))
+        if ok:
+          created = true
+          writeAllChecked(tmp, fd, content)
+          break
+      else:
+        let (ok, f) = createExclusive(tmp)
+        if ok:
+          created = true
+          writeAllChecked(tmp, f, content)
+          break
+    if not created: raise newException(IOError, "cannot create a temporary file next to " & target)
     if getFileSize(tmp) != content.len:
       raise newException(IOError, "cannot write " & tmp & ": the file is incomplete")
     if not private and fileExists(target):
@@ -120,8 +155,9 @@ proc writeAtomic(path, content: string, private: bool) =
       except OSError: discard
     moveFile(tmp, target)
   except CatchableError:
-    try: removeFile tmp
-    except OSError: discard
+    if created:                              # only the file this call made
+      try: removeFile tmp
+      except OSError: discard
     raise
 
 proc writeFileAtomic*(path, content: string) =
