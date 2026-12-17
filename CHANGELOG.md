@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Project Health Check.** **Tools > Project Health Check...** (and Command Palette) reports the active Nim compiler, nimvcl source and version, SDL3 / SDL3_ttf / SDL3_image runtime versions, formatter, language server and IDE version, links directly to the matching Settings page, and copies or saves a Markdown report that carries only version numbers, fixed descriptions, and file names (project-relative paths for files in the project).
+- **Split view stays open.** In split view (form and code side by side), placing a component, double-clicking a component or creating a handler in the Object Inspector, and jumping to a line (errors, search results, bookmarks, Go to Definition) no longer switch to the form or the code alone. Only the Design/Code switch, F12, Ctrl+\\ and Alt+F12 leave split view.
 
 ## 0.11.1 - 2026-12-16
 

@@ -437,6 +437,20 @@ proc showDesigner*(e: UnitEditor) =
   e.hideFormText()
   e.fScroll.visible = true
 
+proc revealCode*(e: UnitEditor) =
+  ## Makes the code visible for an action that works in it (a new handler, a
+  ## jump to a line): in split view the code is already shown, so only the
+  ## focus moves to it and the split stays; otherwise as `showCode`.
+  if e.fSplit and e.fCode.visible: e.fCode.setFocus()
+  else: e.showCode()
+
+proc revealDesigner*(e: UnitEditor) =
+  ## Makes the form visible for an action that works on it (placing a
+  ## component): in split view the form is already shown and the split stays;
+  ## otherwise as `showDesigner`.
+  if e.fSplit and e.fScroll != nil and e.fScroll.visible: return
+  e.showDesigner()
+
 proc focusDesigner*(e: UnitEditor) =
   ## Gives the keyboard focus to the form's surface.
   if e.fScroll != nil: e.fScroll.setFocus()
@@ -478,8 +492,8 @@ proc toggleView*(e: UnitEditor) =
 
 proc gotoLine*(e: UnitEditor, line, col: int) =
   ## Shows the code and puts the caret at (`line`, `col`), both 1-based as the
-  ## compiler prints them (0 or less counts as 1).
-  e.showCode()
+  ## compiler prints them (0 or less counts as 1). Split view stays.
+  e.revealCode()
   e.fCode.gotoLine(max(line, 1) - 1, max(col, 1) - 1)
 
 # ---------------------------------------------------------------- handlers
@@ -526,7 +540,7 @@ proc openHandler(e: UnitEditor, target: Component, event: string) =
     e.touchDesign()
   let r = e.createHandler(target, event, h, hadName)
   e.refreshInspector()
-  e.showCode()
+  e.revealCode()
   e.fCode.gotoLine(r.line, r.col)
 
 # ------------------------------------------------------------------- geometry
@@ -1071,7 +1085,7 @@ proc bindInspector*(e: UnitEditor, insp: ObjectInspector) =
     let h = e.handlerNameFor(c, event)
     let r = e.createHandler(c, event, h)
     e.touchDesign()
-    e.showCode()
+    e.revealCode()
     e.fCode.gotoLine(r.line, r.col)
     h
   insp.onGetHandlers = proc(s: Control, t: Obj, event: string): seq[string] =
@@ -1132,10 +1146,10 @@ proc beginCreate*(e: UnitEditor, className: string) =
   let ci = classByName(className)
   if ci == nil: return
   if ci.isControlClass and ci.name != "MainMenu":
-    e.showDesigner()
+    e.revealDesigner()
     e.fDesigner.beginCreate(className)
   elif ci.isNonVisualClass or ci.name == "MainMenu":     # a main menu is a tile too
-    e.showDesigner()
+    e.revealDesigner()
     var o: Obj
     try: o = ci.createObject(Component(e.fForm), nil)
     except CatchableError as ex:

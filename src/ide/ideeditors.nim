@@ -306,7 +306,7 @@ proc codeOfActive*(ide: IdeForm): CodeEdit =
   let ed = ide.activeEditor
   if ed == nil: return nil
   if ed.textViewVisible: return ed.activeCode      # find in the form's text
-  if ed.isForm and ed.designerVisible: ed.showCode()
+  if ed.isForm and ed.designerVisible: ed.revealCode()
   ed.code
 
 proc findText*(ide: IdeForm, replace = false) =
@@ -412,7 +412,7 @@ proc gotoBookmark*(ide: IdeForm, slot: int): bool {.discardable.} =
     if l < 0: continue
     ide.recordNav()
     ide.pages.activePage = ide.sheets[i]
-    o.showCode()
+    o.revealCode()
     o.code.gotoLine(l)
     ide.activeControl = o.code
     ide.recordNav()
@@ -863,7 +863,7 @@ proc dropComponent*(ide: IdeForm, className: string): bool {.discardable.} =
     ide.say "The form of " & ed.unitName & " could not be loaded"
     return false
   dismissPopups()
-  ed.showDesigner()
+  ed.revealDesigner()
   let d = ed.designer
   if d.createControl == nil: return false
   let c = if ci.name == "MainMenu": nil else: d.createControl(className)
