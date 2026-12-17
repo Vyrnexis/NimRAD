@@ -1,5 +1,6 @@
 ## Atomic writes: content, permissions, symbolic links, no temporary file left.
 import std/[unittest, os, strutils, tempfiles]
+when defined(linux): import std/posix
 import ide/fileio
 
 suite "writeFileAtomic":
@@ -38,6 +39,29 @@ suite "writeFileAtomic":
       createSymlink("nowhere.txt", link)
       writeFileAtomic(link, "x")
       check readFile(link) == "x"
+
+  when defined(linux):
+    test "a write cut short by a file size limit raises and keeps the old file":
+      var RLIMIT_FSIZE {.importc: "RLIMIT_FSIZE", header: "<sys/resource.h>".}: cint
+      let f = dir / "limited.txt"
+      writeFile(f, "old\n")
+      discard signal(SIGXFSZ, SIG_IGN)          # EFBIG instead of the signal
+      var lim, saved: RLimit
+      doAssert getrlimit(RLIMIT_FSIZE, saved) == 0
+      lim = saved
+      lim.rlim_cur = 64
+      doAssert setrlimit(RLIMIT_FSIZE, lim) == 0
+      var failed = false
+      try:
+        writeFileAtomic(f, "x".repeat(620))
+      except CatchableError:
+        failed = true
+      finally:
+        doAssert setrlimit(RLIMIT_FSIZE, saved) == 0
+      check failed
+      check readFile(f) == "old\n"
+      for k, p in walkDir(dir):
+        check not p.endsWith(".tmp")
 
   test "relPosix uses slashes":
     check relPosix(dir / "sub" / "x.nim", dir) == "sub/x.nim"
