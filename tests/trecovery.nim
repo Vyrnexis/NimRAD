@@ -306,6 +306,18 @@ suite "after a crash":
     check listRecovery(ide4.projectRecoveryDir).len == 0
     doAssert ide4.closeProject()
 
+  test "a process counts as the marker's unless its start time is known to differ":
+    check aliveByToken("123", "123")
+    check not aliveByToken("123", "456")       # the id was reused
+    check aliveByToken("123", "")              # cannot be read now: running
+    check aliveByToken("", "456")              # a marker from a system without it
+    when defined(linux):
+      let dir = root / "tokens"
+      createDir dir
+      writeFile(sessionPath(dir, "00000000000000aa"), "1\n")    # init, no token: running
+      check sessionAlive(dir, "00000000000000aa")
+      removeDir dir
+
   test "a touched file with the same content is unchanged":
     let f = root / "touched.nim"
     writeFile(f, "echo 1\n")

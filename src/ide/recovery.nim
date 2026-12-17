@@ -156,16 +156,26 @@ proc processToken(pid: int): string =
     except CatchableError: discard
   ""
 
+func aliveByToken*(markerToken, nowToken: string): bool =
+  ## A process that is there is the marker's unless both start times are
+  ## known and differ: when either cannot be read (another system, no
+  ## /proc), it counts as running, so its copies are never taken for a
+  ## crashed session's (the cost: a copy of a crash whose process id was
+  ## reused is offered only once that process is gone).
+  markerToken.len == 0 or nowToken.len == 0 or markerToken == nowToken
+
 proc processAlive(pid: int, token: string): bool =
+  ## Whether the process of a session marker still runs. When in doubt, yes.
   if pid <= 0 or pid > high(int32): return false
   when defined(posix):
-    if posix.kill(Pid(pid), 0) != 0 and errno != EPERM: return false
-    token.len == 0 or processToken(pid) == token
+    if posix.kill(Pid(pid), 0) != 0 and errno != EPERM: return false   # no such process
+    aliveByToken(token, processToken(pid))
   elif defined(windows):
+    const ErrorInvalidParameter = 87    # what OpenProcess says for a process id no one has
     let h = openProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, DWORD(pid))
-    if h == 0: return false
+    if h == 0: return getLastError() != ErrorInvalidParameter   # access denied: it is there
     var code: int32
-    result = getExitCodeProcess(h, code) != 0 and code == STILL_ACTIVE
+    result = getExitCodeProcess(h, code) == 0 or code == STILL_ACTIVE
     discard closeHandle(h)
   else:
     true
