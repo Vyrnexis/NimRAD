@@ -13,6 +13,7 @@ proc currentText(ed: UnitEditor, form: bool): string =
 
 proc compareVersion*(ide: IdeForm, ed: UnitEditor, form: bool,
                      oldBytes, caption: string): ActResult =
+  inc ide.compareGeneration
   let files = ed.watchedFiles
   if files.len <= ord(form): return (false, "The editor has no matching file")
   let file = files[ord(form)]
@@ -47,10 +48,13 @@ proc compareHead*(ide: IdeForm, ed: UnitEditor) =
     ide.say "The editor has no file to compare"
     return
   let file = files[ord(form)]
+  inc ide.compareGeneration
+  let generation = ide.compareGeneration
   ide.say "Reading Git HEAD for " & file.extractFilename & "..."
   requestGitHead(file, proc(content, error: string) =
-    # Ignore a reply for a tab that was closed or renamed during the query.
-    if ed notin ide.editors or file notin ed.watchedFiles: return
+    if generation != ide.compareGeneration or modalForm() != nil or
+        ide.activeEditor != ed or file notin ed.watchedFiles or
+        form != (not ed.codeShown): return
     if error.len > 0:
       ide.say error
       return

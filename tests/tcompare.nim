@@ -76,6 +76,17 @@ proc run() =
     doAssert left == disk and right == ed.code.text
     doAssert ed.modified and readFile(file) == original
 
+    # A newer comparison supersedes the Git request. Queue a second
+    # file as a barrier so this check does not depend on Git's speed.
+    ide.compareHead(ed)
+    ide.compareSaved(ed)
+    doAssert opened == 4
+    var drained = false
+    requestGitHead(file.parentDir / "missing.nim", proc(content, error: string) = drained = true)
+    let until = getMonoTime() + initDuration(seconds = 10)
+    while not drained and getMonoTime() < until: Application.processMessages(20)
+    doAssert drained and opened == 4
+
   doAssert ed.viewFormAsText()
   let formFile = ide.project.dir / "unit1.nif"
   let before = readFile(formFile)

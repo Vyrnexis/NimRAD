@@ -682,6 +682,7 @@ proc buildDocking*(ide: IdeForm) =
     treeDefEvent.enabled = treeDefaultTarget() != nil
   ide.objTree.popupMenu = treePm
   ide.pages.onChange = proc(sender: Control) =
+    inc ide.compareGeneration
     if ide.bound != nil and ide.bound != ide.activeEditor:
       # record the editor we just left for Navigate Back (Alt+Left)
       let prev = ide.bound
