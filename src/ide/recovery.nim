@@ -174,10 +174,12 @@ proc sessionPath*(dir, session: string): string = dir / session & ".session"
 
 proc startSession*(dir, session: string) =
   ## Marks `session` as running in this process (before its first copy).
-  liveSessions.incl session
+  ## Raises when the marker cannot be written; the session is then not
+  ## running (and has no copies).
   privateStore(dir, 2)
   let pid = getCurrentProcessId()
   writePrivateFile(sessionPath(dir, session), $pid & " " & processToken(pid) & "\n")
+  liveSessions.incl session
 
 proc endSession*(dir, session: string) =
   ## The session is over (its copies are gone or kept on purpose).

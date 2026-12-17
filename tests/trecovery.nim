@@ -733,6 +733,23 @@ suite "scheduling":
     check ide.recovery.docs[a].failures == 0
     doAssert ide.closeProject()
 
+  test "a session marker that could not be written is written with the next copy":
+    doAssert ide.newApplication(root / "NoMarker", "NoMarker")
+    let ed = ide.openUnit("unit1")
+    ed.code.insertAt((0, 0), "# marker later\n")
+    let saved = atomicWriteHook
+    atomicWriteHook = proc(path: string) =
+      if path.endsWith(".session"): raise newException(IOError, "disk full")
+    try: ide.tick(3)
+    finally: atomicWriteHook = saved
+    check ide.copies.len == 0
+    for i in 0 ..< 20: ide.tick(0.25)
+    check ide.copies.len == 1
+    check ide.recovery.session.len == 16
+    check fileExists(sessionPath(ide.projectRecoveryDir, ide.recovery.session))
+    check sessionAlive(ide.projectRecoveryDir, ide.recovery.session)
+    doAssert ide.closeProject()
+
   test "the real idle loop writes the copy after a pause":
     let r = newIde()                         # the window the IDE's idle hook is for
     r.recovery.clock = nil                   # the monotonic clock

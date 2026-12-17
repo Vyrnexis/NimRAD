@@ -93,11 +93,15 @@ proc recoveryForget*(ide: IdeForm, ed: UnitEditor) =
 
 proc ensureSession(ide: IdeForm) =
   ## The session marker, written before the first copy of the window.
+  ## The id is the window's only once its marker is on disk: a marker that
+  ## could not be written is tried again with the next copy (whose failure
+  ## waits longer each time, see `writeCopy`).
   let dir = ide.projectRecoveryDir
   if ide.recovery.session.len > 0 and ide.recovery.sessionDir == dir: return
-  ide.recovery.session = newSessionId()
+  let session = newSessionId()
+  startSession(dir, session)              # raises: nothing is committed
+  ide.recovery.session = session
   ide.recovery.sessionDir = dir
-  startSession(dir, ide.recovery.session)
 
 proc endRecoverySession(ide: IdeForm) =
   if ide.recovery.session.len > 0:
