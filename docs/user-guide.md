@@ -818,7 +818,8 @@ by default, saved in `settings.json` as `recordTerminalHistory`,
 ## Recovery and local history
 
 NimRAD keeps two kinds of copies of your work, both outside the project folder
-(in `recovery/` and `history/` next to `settings.json`, one folder per project):
+(in `recovery/` and `history/` next to `settings.json`, one folder per project
+file, readable by you only):
 
 * **Recovery of unsaved work.** While a unit has unsaved changes, its text (and,
   for a changed form, the form file's text) is copied about 2 seconds after you
@@ -834,14 +835,20 @@ NimRAD keeps two kinds of copies of your work, both outside the project folder
   touched; a form's recovered text opens in its text view, Alt+F12).
   **Save as Copy...** writes it beside the original as
   `<unit>.recovered.nim` (and `.nif`). **Discard** deletes the copy. Closing the
-  dialog keeps the remaining copies for the next time the project opens (editing
-  such a unit replaces its old copy with a new one).
+  dialog keeps the remaining copies for the next time the project opens; they
+  stay until you restore or discard them, even if you edit the unit meanwhile.
+  Restore needs the unit to still have the file the copy was taken of
+  (otherwise use Save as Copy). Save as Copy never writes over the unit's own
+  files or a file open in an editor, and asks before replacing another file.
+  Two NimRAD windows on the same project each keep their own copies; the other
+  window's copies are not offered while it runs.
 * **Local history.** Every save also keeps the saved file as a version (a save
   identical to the newest version is not kept again). **File > Local History...**
   (or right-click a tab) lists the versions of the current unit, newest first:
   **Open** shows a version in a read-only tab, **Restore** puts it into the
   editor as one undo step (unsaved), **Save as Copy...** writes it beside the
-  original as `<unit>.<date-time>.nim`.
+  original as `<unit>.<date-time>.nim`. Renaming a unit (File > Save As) takes
+  its history along; a new unit with an old name starts with an empty history.
 * **Limits.** At most 50 versions per file, none older than 30 days and at most
   50 MB per project; the oldest go first. The cleanup runs in the background
   when a project opens.
