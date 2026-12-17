@@ -13,8 +13,8 @@
 ## first. It only uses plain values, so it can run on a worker thread
 ## (`startRetention`).
 
-import std/[os, times, algorithm, atomics, monotimes, math, locks, strutils]
-import ./[fileio, recovery]
+import std/[os, times, algorithm, atomics, monotimes, math, locks, strutils, tables]
+import ./[fileio, recovery, sha1hex]
 
 var historyLock: Lock
   ## Every change to a history store (a save's version, its pruning, the
@@ -80,28 +80,69 @@ proc listVersions*(root, unit: string, ext = ""): seq[HistoryVersion] =
   for v in versionsIn(unitDir(root, unit)):
     if ext.len == 0 or v.ext == ext: result.add v
 
+type
+  NewestOf = object
+    ## What a save needs to know of a unit's kept versions, so it reads and
+    ## lists nothing (UI thread, under the lock).
+    epoch: int                    ## `historyEpoch` when it was taken
+    lastMs: int64                 ## the time of the newest version, in milliseconds
+    count: seq[(string, int)]     ## versions per extension
+    newest: seq[tuple[ext, path, sha1: string, size: int64]]
+
+var
+  historyEpoch: int               ## changes whenever versions go other than by `addVersion`
+  newestCache: Table[string, NewestOf]
+
+proc newestOf(dir: string): var NewestOf =
+  ## The cached state of a unit folder, taken from the disk when anything but
+  ## `addVersion` changed the store since.
+  if newestCache.getOrDefault(dir).epoch != historyEpoch or dir notin newestCache:
+    var n = NewestOf(epoch: historyEpoch)
+    let all = versionsIn(dir)
+    if all.len > 0: n.lastMs = int64(round(all[0].time * 1000))
+    for v in all:
+      var found = false
+      for c in n.count.mitems:
+        if c[0] == v.ext:
+          inc c[1]
+          found = true
+      if not found:
+        n.count.add (v.ext, 1)
+        n.newest.add (v.ext, v.path, "", v.size)
+    newestCache[dir] = n
+  newestCache[dir]
+
 proc addVersionLocked(root, unit, ext, content: string, now: Time): string =
   let dir = unitDir(root, unit)
-  let all = listVersions(root, unit)
-  var newest = -1
-  for i, v in all:
-    if v.ext == ext:
-      newest = i
-      break
-  if newest >= 0 and all[newest].size == content.len:
-    try:
-      if readFile(all[newest].path) == content: return ""
-    except CatchableError: discard
+  var n = addr newestOf(dir)
+  let hash = sha1Hex(content)
+  var at = -1
+  for i, e in n.newest:
+    if e.ext == ext: at = i
+  if at >= 0 and n.newest[at].size == content.len:
+    if n.newest[at].sha1.len == 0:            # once per unit and session
+      try: n.newest[at].sha1 = sha1Hex(readFile(n.newest[at].path))
+      except CatchableError: discard
+    if n.newest[at].sha1 == hash and fileExists(n.newest[at].path): return ""
   privateStore(dir, 3)
   # whole milliseconds (the precision of the names), later than every kept
   # version of the unit, so its versions stay in save order
   var ms = now.toUnix * 1000 + now.nanosecond div 1_000_000
-  if all.len > 0: ms = max(ms, int64(round(all[0].time * 1000)) + 1)
+  if n.count.len > 0: ms = max(ms, n.lastMs + 1)
   result = dir / stampName(fromUnix(ms div 1000) + initDuration(milliseconds = ms mod 1000)) & ext
   while fileExists(result):
     inc ms
     result = dir / stampName(fromUnix(ms div 1000) + initDuration(milliseconds = ms mod 1000)) & ext
   writePrivateFile(result, content)
+  n.lastMs = ms
+  if at >= 0: n.newest[at] = (ext, result, hash, content.len.int64)
+  else: n.newest.add (ext, result, hash, content.len.int64)
+  var found = false
+  for c in n.count.mitems:
+    if c[0] == ext:
+      inc c[1]
+      found = true
+  if not found: n.count.add (ext, 1)
 
 proc addVersion*(root, unit, ext, content: string, now = getTime()): string =
   ## Keeps `content` as the newest version of `unit`'s `ext` file. Gives the
@@ -133,9 +174,13 @@ proc removeQuietly(path: string): bool =
 proc pruneUnit*(root, unit, ext: string, maxVersions: int): int =
   ## Keeps the newest `maxVersions` versions of one file; gives how many went.
   withLock historyLock:
+    let dir = unitDir(root, unit)
+    for c in newestOf(dir).count:
+      if c[0] == ext and c[1] <= max(maxVersions, 1): return   # nothing to list
     let vs = listVersions(root, unit, ext)
     for i in max(maxVersions, 0) ..< vs.len:
       if removeQuietly(vs[i].path): inc result
+    inc historyEpoch
 
 proc applyRetention*(root: string, lim: RetentionLimits, now = getTime(),
                      cancel: ptr Atomic[bool] = nil): int =
@@ -163,6 +208,7 @@ proc applyRetention*(root: string, lim: RetentionLimits, now = getTime(),
           perExt.add (v.ext, 1)
           n = 1
         if n > lim.maxVersions or (lim.maxDays > 0 and v.time < cutoff):
+          inc historyEpoch
           if removeQuietly(v.path): inc result
         else:
           kept.add v
@@ -175,6 +221,7 @@ proc applyRetention*(root: string, lim: RetentionLimits, now = getTime(),
         if total <= lim.maxBytes: break
         if cancel != nil and cancel[].load: return
         withLock historyLock:
+          inc historyEpoch
           if removeQuietly(v.path):
             inc result
             total -= v.size
@@ -190,6 +237,7 @@ proc clearHistory*(root: string): tuple[deleted, left: int] =
   ## could not be deleted.
   if not isStoreDir(root): return
   withLock historyLock:
+    inc historyEpoch
     for kind, dir in walkDir(root):
       if kind != pcDir: continue
       for v in versionsIn(dir):
@@ -217,6 +265,7 @@ proc retireUnitHistory*(root, unit: string, now = getTime()): bool =
   ## The unit left the project: its versions are no longer shown for a unit
   ## of that name made later. False when it had none.
   withLock historyLock:
+    inc historyEpoch
     result = retireLocked(root, unit, now)
 
 proc renameUnitHistory*(root, oldUnit, newUnit: string, now = getTime()): bool =
@@ -225,6 +274,7 @@ proc renameUnitHistory*(root, oldUnit, newUnit: string, now = getTime()): bool =
   ## the two are never mixed. False when there was nothing to move.
   if safeName(oldUnit) == safeName(newUnit): return false
   withLock historyLock:
+    inc historyEpoch
     let src = unitDir(root, oldUnit)
     if not isStoreDir(src): return false
     discard retireLocked(root, newUnit, now)

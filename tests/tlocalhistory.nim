@@ -2,7 +2,7 @@
 ## count, age and size, and the Local History window's actions.
 import std/[os, strutils, tempfiles, unittest, times, atomics, monotimes]
 import nimvcl
-import ide/[mainform, project, uniteditor, session, localhistory, ideconfig, recovery]
+import ide/[mainform, project, uniteditor, session, localhistory, ideconfig]
 
 let root = createTempDir("nimrad-history-", "")
 
@@ -36,6 +36,17 @@ suite "history store":
     # a clock that goes back still keeps the save order
     let p = addVersion(store, "unit1", ".nim", "c\n", t0)
     check listVersions(store, "unit1", ".nim")[0].path == p
+
+  test "a save compares with the newest version without reading it again":
+    let r = root / "cache"
+    let p1 = addVersion(r, "u", ".nim", "same\n")
+    check p1.len > 0
+    setFilePermissions(p1, {})               # could not be read now
+    check addVersion(r, "u", ".nim", "same\n") == ""
+    check listVersions(r, "u").len == 1
+    setFilePermissions(p1, {fpUserRead, fpUserWrite})
+    removeFile p1                            # gone: the same text is kept again
+    check addVersion(r, "u", ".nim", "same\n").len > 0
 
   test "retention: count per file, age, size per project":
     let r = root / "ret"
