@@ -9,7 +9,7 @@ import nimvcl/dsl/[props, props_std]
 import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
           projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker,
           lspcmds, osshell, formatter, formatjob, navhistory, colorswatch, occurrences, gitdiff,
-          recentfiles, breadcrumbs, fuzzy, formfile, filewatch]
+          recentfiles, breadcrumbs, fuzzy, formfile, filewatch, recoverycmds]
 from ./quickopen import QuickOpenItem, QuickOpenKind
 from ./lspclient import lspReady
 from ./toolchain import toolchainWarming
@@ -1157,6 +1157,7 @@ proc saveEditor*(ide: IdeForm, ed: UnitEditor) =
   # before it reconciles handler bindings and code.
   let kids = if ed.isForm and ed.mayWriteForm: ide.openDescendants(ed.unitName) else: @[]
   ed.save()
+  ide.recoveryForget ed           # the saved text is on disk now
   ide.todoDirty = true
   ide.refreshGitDiff ed
   ide.lspNotifySaved ed
@@ -1494,6 +1495,7 @@ proc closeEditor*(ide: IdeForm, ed: UnitEditor, promptSave = true): bool =
     ide.bound = nil
   let keep = if ide.activeIndex == i: nil else: ide.activeEditor  # a background tab stays active
   let sheet = ide.sheets[i]
+  ide.recoveryForget ed           # saved, discarded or unchanged: no copy is kept
   ide.lspCloseEditor ed
   if ide.occEd == ed: ide.occEd = nil
   if ide.bcEd == ed: ide.bcEd = nil

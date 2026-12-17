@@ -28,8 +28,10 @@ from ./terminalpanel import shutdown
 from ./gitdiff import GitDiffReply, GitBranchReply, setGitPosters, deliverGitDiff,
                       deliverGitBranch, shutdownGitDiff
 from ./filewatch import setWatchPoster, deliverWatchSignal
-import ./[ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, quickopen, ideui]
-export ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, quickopen, ideui
+import ./[ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, quickopen, ideui,
+          recoverycmds, restorecmds]
+export ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, quickopen, ideui,
+       recoverycmds, restorecmds
 
 proc postGitDiffReply(r: sink GitDiffReply) {.nimcall, gcsafe.} =
   runOnUi(r, deliverGitDiff)
@@ -126,6 +128,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
                     watchDebounceMs: DefaultWatchDebounceMs,
                     projectLockDir: defaultLockDir())
   ide.lsp.autoStart = defaultLspAutoStart()
+  ide.initRecovery()
   ide.initForm()
   ide.settingsFile = settingsFile
   ide.settings = loadSettings(settingsFile)
@@ -156,6 +159,9 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   ide.askQuickOpen = askQuickOpenDefault
   ide.askRename = askRenameDefault
   ide.askColor = askColorDefault
+  ide.askRecover = proc(rows: seq[RecoverRow], act: proc(i: int, a: RecoverAction): ActResult) =
+    askRecoverDefault(ide, rows, act)
+  ide.pickSavePath = pickSavePathDefault(ide)
   ide.askEditorOptions = proc(o: var EditorOptions): bool =
     askEditorOptionsDefault(o, ide.optionsInitialPage)
   ide.pickFile = pickFileDefault(ide)
@@ -274,6 +280,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
     shutdownBuilder()
     resetAutoComplete()
     ide.stopProjectLsp()
+    ide.recoveryQuit()                   # every unit was saved or discarded
     ide.rememberOpenUnits()
     ide.rememberWindow()
     if ide.focusMode: ide.toggleMaximizeEditor()   # never persist Focus Mode's hidden panels
@@ -282,7 +289,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   ide.onClose = proc(sender: Form, action: var CloseAction) =
     ide.stopFileWatch(shutdown = true)
     for name in ["ide-sync", "ide-outline", "ide-lsp", "ide-disk",
-                 "ide-autocomplete", "ide-checkonsave"]:
+                 "ide-autocomplete", "ide-checkonsave", "ide-recovery"]:
       Application.removeIdleHook(name)
     Application.onException = nil
     for ed in ide.editors: ed.dispose()
@@ -293,6 +300,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   Application.addIdleHook("ide-disk", proc() = ide.pollDiskIdle())
   Application.addIdleHook("ide-autocomplete", proc() = ide.flushAutoComplete())
   Application.addIdleHook("ide-checkonsave", proc() = discard ide.runCheckOnSave())
+  Application.addIdleHook("ide-recovery", proc() = ide.recoveryIdle())
   ide
 
 proc projectArg*(args: openArray[string]): string =

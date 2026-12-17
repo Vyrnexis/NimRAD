@@ -76,6 +76,7 @@ type
     fDesignDirty: bool
     fPendingNfm: string            ## unsaved form changes kept when a rebase could not build the form
     fDesignGen: int                ## bumped whenever the design surface is torn down or built
+    fDesignEdits: int              ## bumped by every change of the designed form (`touchDesign`)
     fLastModified: bool
     fNames: Table[Component, string]
     fExtra: Component              ## selected through the tree, outside the designer
@@ -241,6 +242,18 @@ proc designGen*(e: UnitEditor): int = e.fDesignGen
   ## Changes every time the designed form is torn down or built again: the
   ## components of an earlier generation are freed (see `refreshTree`).
 
+proc changeKey*(e: UnitEditor): tuple[code, design, gen, text, pending: int] =
+  ## Changes whenever the unsaved state of the editor may have changed: the
+  ## code's text version, the design edits and generation, the text view's
+  ## version and the kept form text. Cheap: no text is built.
+  (e.fCode.model.version, e.fDesignEdits, e.fDesignGen,
+   (if e.fFormText != nil: e.fFormText.model.version else: -1), e.fPendingNfm.len)
+
+proc diskStamps*(e: UnitEditor): tuple[nim, nfm: string] =
+  ## The size and time (`fileio.fileStamp`) of the `.nim` and the form file when
+  ## this editor last read or wrote them ("" when never).
+  (e.fNimStamp, e.fNfmStamp)
+
 proc checkModified(e: UnitEditor) =
   let m = e.modified
   if m != e.fLastModified:
@@ -249,6 +262,7 @@ proc checkModified(e: UnitEditor) =
 
 proc touchDesign(e: UnitEditor) =
   if e.fBusy: return
+  inc e.fDesignEdits
   e.fDesignDirty = true
   e.checkModified()
   if e.onDesignChanged != nil: e.onDesignChanged(e)
@@ -562,13 +576,6 @@ proc syncGeometry(e: UnitEditor) =
 proc nfmDir(e: UnitEditor): string =
   ## Image paths of the form are relative to the folder of its form file.
   e.project.nfmPathOf(e.fUnit).parentDir
-
-proc fileStamp(path: string): string =
-  ## Size and modification time ("" when the file is not there).
-  try:
-    let i = getFileInfo(path)
-    $i.size & "|" & $i.lastWriteTime.toUnixFloat
-  except OSError: ""
 
 proc readNfm(e: UnitEditor): string =
   let path = e.project.nfmPathOf(e.fUnit)

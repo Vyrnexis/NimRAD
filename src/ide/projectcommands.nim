@@ -5,7 +5,8 @@
 import nimvcl
 import std/[os, strutils, sequtils]
 import ./[buildcheck, cmdargs, terminalpanel, project, formfile, icons, ideconfig, messagespanel, uniteditor, mainfile,
-          ideform, ideeditors, lspcmds, codecmds, projlock, nimsuggest, osshell, navhistory, recentfiles]
+          ideform, ideeditors, lspcmds, codecmds, projlock, nimsuggest, osshell, navhistory, recentfiles,
+          recoverycmds, restorecmds]
 
 proc lockDir(ide: IdeForm): string =
   if ide.projectLockDir.len > 0: ide.projectLockDir else: defaultLockDir()
@@ -72,6 +73,7 @@ proc closeProject*(ide: IdeForm): bool =
   if not ide.trySaveProject(closing = true): return false
   ide.rememberOpenUnits()      # before the editors go
   if not ide.closeAllEditors(): return false
+  ide.recoveryReset()
   resetAutoComplete()
   ide.stopFileWatch()
   ide.stopProjectLsp()
@@ -122,6 +124,7 @@ proc activateProject(ide: IdeForm) =
     discard ide.openUnit(ide.project.units[0].name)
   ide.refreshGitBranch()
   discard ide.startFileWatch()
+  ide.offerRecovery()            # what an earlier run that stopped unexpectedly left
 
 proc openProject*(ide: IdeForm, path: string): bool =
   ## Opens a `.nimproj` (the current project is closed first). Refused while a

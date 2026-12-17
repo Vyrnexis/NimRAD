@@ -128,6 +128,102 @@ proc pickFileDefault*(ide: IdeForm): proc(title: string, filters: seq[(string, s
     dlg.filters = filters & @[("All files", "*")]
     if dlg.executeModal(): dlg.fileName else: ""
 
+proc pickSavePathDefault*(ide: IdeForm): proc(title, suggested: string): string =
+  ## The path to write to, as editable text starting at `suggested`.
+  result = proc(title, suggested: string): string =
+    var v = suggested
+    if inputQuery(title, "File:", v) and v.strip.len > 0: v.strip else: ""
+
+type
+  RowDialog = object
+    form: Form
+    lv: ListView
+    status: Label
+    buttons: seq[Button]
+
+proc newRowDialog(owner: Form, caption, intro: string, columns: openArray[(string, int)],
+                  buttons: openArray[string]): RowDialog =
+  ## A sizeable dialog: an intro line, a report list, a status line and a row
+  ## of buttons (plus Close).
+  let d = newForm(owner, 700, 380)
+  d.caption = caption
+  d.borderStyle = bsSizeable
+  d.position = poScreenCenter
+  d.constraints = constraints(minWidth = 520, minHeight = 260)
+  result.form = d
+  let top = newPanel(d)
+  top.align = alTop
+  top.height = 40
+  top.borderStyle = pbNone
+  top.padding = spacing(12, 10, 12, 6)
+  let intro = newLabel(top, intro, 0, 0, 660)
+  intro.align = alClient
+  let bot = newPanel(d)
+  bot.align = alBottom
+  bot.height = 76
+  bot.borderStyle = pbNone
+  bot.padding = spacing(12, 6, 12, 10)
+  result.status = newLabel(bot, "", 0, 0, 660)
+  result.status.align = alTop
+  result.status.height = 24
+  result.status.muted = true
+  let bar = newPanel(bot)
+  bar.align = alClient
+  bar.borderStyle = pbNone
+  var x = 0'f32
+  for b in buttons:
+    let w = 24'f32 + b.len.float32 * 8
+    result.buttons.add newButton(bar, b, x, 4, w, 30)
+    x += w + 8
+  let close = newButton(bar, "Close", 0, 4, 84, 30)
+  close.align = alRight
+  close.modalResult = mrCancel
+  close.isCancel = true
+  let lv = newListView(d)
+  lv.align = alClient
+  lv.viewStyle = vsReport
+  lv.rowSelect = true
+  lv.readOnly = true
+  for (c, w) in columns: discard lv.columns.add(c, w.float32)
+  result.lv = lv
+  d.onShow = proc(s: Control) = d.activeControl = lv
+
+proc askRecoverDefault*(owner: Form, rows: seq[RecoverRow],
+                        act: proc(i: int, a: RecoverAction): ActResult) =
+  ## Recover unsaved changes: Restore, Save as Copy, Discard per row; Close
+  ## keeps the copies that are left for next time.
+  let r = newRowDialog(owner, "Recover Unsaved Changes",
+    "NimRAD did not close normally. These files had unsaved changes:",
+    [("File", 260), ("Copy saved", 150), ("On disk", 230)],
+    ["&Restore", "Save as &Copy...", "&Discard"])
+  var shown: seq[int]                 # list row -> index in `rows`
+  proc fill() =
+    r.lv.beginUpdate()
+    r.lv.items.clear()
+    for i in shown:
+      let it = r.lv.items.add(rows[i].file)
+      it.subItems.add rows[i].time
+      it.subItems.add (if rows[i].changed: "! " else: "") & rows[i].status
+    r.lv.endUpdate()
+    if shown.len > 0: r.lv.itemIndex = 0
+    for b in r.buttons: b.enabled = shown.len > 0
+  for i in 0 ..< rows.len: shown.add i
+  fill()
+  proc run(a: RecoverAction) =
+    let k = r.lv.itemIndex
+    if k < 0 or k >= shown.len: return
+    let res = act(shown[k], a)
+    if res.msg.len > 0: r.status.caption = res.msg
+    if res.ok and a in {raRestore, raDiscard}:
+      shown.delete k
+      fill()
+      if shown.len > 0: r.lv.itemIndex = min(k, shown.high)
+  r.buttons[0].onClick = proc(s: Control) = run(raRestore)
+  r.buttons[1].onClick = proc(s: Control) = run(raSaveCopy)
+  r.buttons[2].onClick = proc(s: Control) = run(raDiscard)
+  withModal(r.form):
+    discard
+
 proc radioColumn(d: Form, title: string, items: openArray[string], left, top, width: float32,
                  selected: int): seq[RadioButton] =
   let box = newGroupBox(d, title, left, top, width, 24 + 28 * items.len.float32 + 8)

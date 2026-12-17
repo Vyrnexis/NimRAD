@@ -1,7 +1,7 @@
 ## Writing the user's files: a crash or a full disk in the middle of a write
 ## must not leave a truncated file behind.
 
-import std/[os, strutils]
+import std/[os, strutils, times]
 
 proc toPosixPath*(path: string): string =
   ## `path` with `/` separators.
@@ -30,6 +30,14 @@ proc canonicalPath*(path: string): string =
       return normalizedPath(res)
     except OSError: discard
   normalizedPath(absolutePath(path))
+
+proc fileStamp*(path: string): string =
+  ## Size and modification time ("" when the file is not there): what the
+  ## editors compare to notice a change on disk.
+  try:
+    let i = getFileInfo(path)
+    $i.size & "|" & $i.lastWriteTime.toUnixFloat
+  except OSError: ""
 
 var atomicWriteHook*: proc(path: string) {.closure.}
   ## Tests only: called with the path before every `writeFileAtomic`; raising
