@@ -46,19 +46,32 @@ proc findNimbleTool(name: string): string =
     let p = d / addFileExt(name, ExeExt)
     if fileExists(p): return p
 
-proc findFormatterExe*(kind: FormatterKind, cached = false): string {.gcsafe.} =
+proc findFormatterExe*(kind: FormatterKind, cached = false,
+                       cancel: ptr Atomic[bool] = nil): string {.gcsafe.} =
   ## The formatter's executable. `cached` never waits for toolchain discovery
   ## (see `toolchain.toolExeCached`): for the UI thread.
   case kind
   of fkNone: ""
-  of fkNimpretty: (if cached: toolExeCached("nimpretty") else: toolExe("nimpretty"))
+  of fkNimpretty: (if cached: toolExeCached("nimpretty") else: toolExe("nimpretty", cancel))
   of fkNph: findNimbleTool("nph")
 
-proc resolveFormatterExe(kind: FormatterKind, exeOverride: string, cached: bool): string =
-  if exeOverride.len > 0:
-    if fileExists(exeOverride): return exeOverride
-    return findExe(exeOverride)
-  findFormatterExe(kind, cached)
+proc resolveFormatterExe*(kind: FormatterKind, exeOverride: string,
+                          cached = false,
+                          cancel: ptr Atomic[bool] = nil): string {.gcsafe.} =
+  ## Resolves the formatter executable matching `formatNimSource`:
+  ## `exeOverride` (PATH first for bare names, then existing file path), else
+  ## `findFormatterExe(kind, cached)`.
+  let ov = exeOverride.strip
+  if ov.len > 0:
+    if not (ov.isAbsolute or '/' in ov or '\\' in ov):
+      let onPath = findExe(ov)
+      if onPath.len > 0: return onPath
+    if fileExists(ov): return ov
+    when defined(windows):
+      let withExt = addFileExt(ov, ExeExt)
+      if fileExists(withExt): return withExt
+    return findExe(ov)
+  findFormatterExe(kind, cached, cancel)
 
 proc runFormatter(exe: string, args: seq[string], workDir: string,
                   timeoutMs = DefaultFormatTimeoutMs, cancel: ptr Atomic[bool] = nil):

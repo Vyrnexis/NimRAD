@@ -95,13 +95,15 @@ when defined(windows):
   proc terminateProcess(process: Handle, exitCode: cuint): WINBOOL
     {.stdcall, dynlib: "kernel32", importc: "TerminateProcess".}
 
-proc resolveExe(exe: string): string =
-  ## A bare name ("nim") is looked up in PATH; findExe also tries the
-  ## executable suffixes of the platform (nim.exe, ...).
+proc findLaunchExe*(exe: string): string {.gcsafe.} =
+  ## The program `startChild` runs for `exe`, "" when there is none. A bare
+  ## name ("nim") is looked up in PATH (findExe also tries the executable
+  ## suffixes of the platform), else it names a file in the current directory.
   result = exe
   if not (exe.isAbsolute or '/' in exe or '\\' in exe):
     let found = findExe(exe)
     if found.len > 0: result = found
+  if not fileExists(result): result = ""
 
 when defined(posix):
   when defined(macosx):
@@ -124,8 +126,8 @@ when defined(posix):
 
   proc startChild*(exe: string, args: seq[string], workDir: string): Child =
     ## Raises `OSError` when the program cannot be started.
-    var cmd = resolveExe(exe)
-    if not fileExists(cmd): raise newException(OSError, "no such program")
+    var cmd = findLaunchExe(exe)
+    if cmd.len == 0: raise newException(OSError, "no such program")
     if workDir.len > 0: cmd = absolutePath(cmd)
     var fds: array[2, cint]
     # close-on-exec from the start, so a program spawned by another thread meanwhile
@@ -233,6 +235,7 @@ when defined(posix):
   type PendingKill = object
     pid: int
     at: MonoTime
+    reaped: bool ## the leader is reaped; only other group members are left
 
   var
     escalatorLock: Lock
@@ -274,8 +277,8 @@ when defined(posix):
         # Spawned children still get default signal handlers via POSIX_SPAWN_SETSIGDEF.
         discard signal(SIGPIPE, SIG_IGN)
         sigpipeIgnored = true
-    var cmd = resolveExe(exe)
-    if not fileExists(cmd): raise newException(OSError, "no such program")
+    var cmd = findLaunchExe(exe)
+    if cmd.len == 0: raise newException(OSError, "no such program")
     if workDir.len > 0: cmd = absolutePath(cmd)
 
     var inPipe: array[2, cint] = [-1'i32, -1'i32]
@@ -406,10 +409,18 @@ when defined(posix):
         if pendingKills[i].pid == pid: pendingKills.del(i)
         else: inc i
 
+  proc groupAlive(pid: int): bool =
+    ## Whether the process group `pid` has members. While it has one, neither
+    ## the group id nor the leader's pid can be given to another process.
+    kill(Pid(-pid), 0) == 0
+
   proc reapChild(pid: int): int =
     ## Waits for `pid` to end, then reaps it with `escalatorLock` held, so the
     ## escalator's "still unreaped?" check and its SIGKILL can never straddle
-    ## the reap (after which the pid may belong to another process).
+    ## the reap (after which the pid may belong to another process). When a
+    ## `killTree` escalation is pending and the group outlives its leader (a
+    ## descendant that ignored the SIGTERM), the escalation stays, aimed at the
+    ## group alone.
     if pid <= 0: return -1
     while true:
       var info: SigInfo
@@ -424,7 +435,18 @@ when defined(posix):
           r = waitpid(Pid(pid), status, WNOHANG)
           if r < 0 and errno == EINTR: continue
           break
-        if r != 0: removePendingKillLocked(pid)
+        {.cast(gcsafe).}:
+          if r > 0:
+            for k in pendingKills.mitems:
+              if k.pid == pid:
+                if groupAlive(pid) and escalatorStarted and not escalatorStopping:
+                  k.reaped = true
+                else:
+                  discard kill(Pid(-pid), SIGKILL)   # ESRCH when the group is empty
+                  removePendingKillLocked(pid)
+                break
+          elif r < 0:
+            removePendingKillLocked(pid)
       if r < 0: return -1
       if r == 0: continue          # not reapable yet after all: wait again
       return (if WIFSIGNALED(status): 128 + int(WTERMSIG(status))
@@ -440,27 +462,30 @@ when defined(posix):
     c.closePipes()
     reapChild(c.pid)
 
-  proc escalateOne(pid: int) =
-    ## After the grace period: SIGKILL for what ignored the SIGTERM. Only signal
-    ## while `pid` is still our unreaped child (`waitid` returns 0), so a reaped
-    ## child's PID/PGID can never be killed after OS reuse. Call with
-    ## `escalatorLock` held (`reapChild` reaps only under it).
+  proc escalateOne(k: PendingKill) =
+    ## After the grace period: SIGKILL for what ignored the SIGTERM. Signals the
+    ## leader only while it is still our unreaped child (`waitid` returns 0), so
+    ## a reaped child's pid can never be killed after OS reuse; once reaped, only
+    ## its surviving group is signalled. Call with `escalatorLock` held
+    ## (`reapChild` reaps only under it).
+    if k.reaped:
+      discard kill(Pid(-k.pid), SIGKILL)
+      return
     var info: SigInfo
     var rc: cint
     while true:
-      rc = waitid(cPPID, Id(pid), info, cWEXITED or WNOHANG or cWNOWAIT)
+      rc = waitid(cPPID, Id(k.pid), info, cWEXITED or WNOHANG or cWNOWAIT)
       if rc < 0 and errno == EINTR: continue
       break
     if rc == 0:
-      discard kill(Pid(-pid), SIGKILL)
-      discard kill(Pid(pid), SIGKILL)
+      discard kill(Pid(-k.pid), SIGKILL)
+      discard kill(Pid(k.pid), SIGKILL)
 
   proc escalateAllLocked() =
     ## SIGKILL for every pending kill now. Call with `escalatorLock` held.
     {.cast(gcsafe).}:
       while pendingKills.len > 0:
-        let pid = pendingKills.pop().pid
-        escalateOne(pid)
+        escalateOne(pendingKills.pop())
 
   proc escalatorLoop() {.thread.} =
     while true:
@@ -477,10 +502,12 @@ when defined(posix):
           var nextWait = KillGraceMs
           var escalated = false
           while i < pendingKills.len:
-            if now >= pendingKills[i].at:
-              let pid = pendingKills[i].pid
+            if pendingKills[i].reaped and not groupAlive(pendingKills[i].pid):
+              pendingKills.del(i)        # nothing left: never signal that id again
+            elif now >= pendingKills[i].at:
+              let k = pendingKills[i]
               pendingKills.del(i)
-              escalateOne(pid)
+              escalateOne(k)
               escalated = true
             else:
               let rem = int(inMilliseconds(pendingKills[i].at - now))
@@ -500,7 +527,8 @@ when defined(posix):
     withLock escalatorLock:
       {.cast(gcsafe).}:
         for k in pendingKills:
-          if k.pid == pid: return
+          if k.pid == pid and not k.reaped: return
+        removePendingKillLocked(pid)
         pendingKills.add PendingKill(
           pid: pid, at: getMonoTime() + initDuration(milliseconds = KillGraceMs))
       if not escalatorStarted and not escalatorStopping:
@@ -603,8 +631,8 @@ elif defined(windows):
 
   proc startChild*(exe: string, args: seq[string], workDir: string): Child =
     ## Raises `OSError` when the program cannot be started.
-    var cmd = resolveExe(exe)
-    if not fileExists(cmd): raise newException(OSError, "no such program")
+    var cmd = findLaunchExe(exe)
+    if cmd.len == 0: raise newException(OSError, "no such program")
     if workDir.len > 0: cmd = absolutePath(cmd)
     var sa: SECURITY_ATTRIBUTES
     sa.nLength = sizeof(SECURITY_ATTRIBUTES).int32
@@ -698,8 +726,8 @@ elif defined(windows):
                         stderrLog = ""): PipedChild =
     ## Starts a child with separate stdin/stdout pipes and stderr redirected to
     ## `stderrLog` (or `NUL` when empty), assigned to a kill-on-close Job Object.
-    var cmd = resolveExe(exe)
-    if not fileExists(cmd): raise newException(OSError, "no such program")
+    var cmd = findLaunchExe(exe)
+    if cmd.len == 0: raise newException(OSError, "no such program")
     if workDir.len > 0: cmd = absolutePath(cmd)
 
     var sa: SECURITY_ATTRIBUTES
@@ -787,7 +815,8 @@ elif defined(windows):
       c.job = 0
 else:
   proc startChild*(exe: string, args: seq[string], workDir: string): Child =
-    let cmd = resolveExe(exe)
+    let found = findLaunchExe(exe)
+    let cmd = if found.len > 0: found else: exe      # osproc reports the failure
     result.process = startProcess(cmd, workDir, args, nil, {poUsePath, poStdErrToStdOut})
     result.pid = result.process.processID
     # no input: close our end of the stdin pipe so a program that reads it sees
@@ -822,7 +851,8 @@ else:
   proc startChildPiped*(exe: string, args: seq[string], workDir: string,
                         stderrLog = ""): PipedChild =
     discard stderrLog
-    let cmd = resolveExe(exe)
+    let found = findLaunchExe(exe)
+    let cmd = if found.len > 0: found else: exe      # osproc reports the failure
     result.process = startProcess(cmd, workDir, args, nil, {poUsePath})
     result.pid = result.process.processID
 
@@ -865,6 +895,19 @@ else:
 proc killTree*(c: PipedChild) =
   ## Terminates `c` and any descendants in its process group / job object.
   killTree(c.pid, c.job)
+
+when defined(posix) or defined(windows):
+  const
+    FirstPollUs = 50          ## first wait for a child that closed its pipe
+    MaxPollUs = 10_000
+
+  proc pauseUs(us: int) =
+    when defined(posix):
+      var req = Timespec(tv_sec: posix.Time(0), tv_nsec: us * 1000)
+      var rem: Timespec
+      discard nanosleep(req, rem)     # an early wake-up only polls sooner
+    else:
+      sleep max(1, us div 1000)
 
 proc runChildCapture*(exe: string, args: openArray[string], workDir: string,
                       timeoutMs = 10_000, maxBytes = 1024 * 1024,
@@ -911,6 +954,24 @@ proc runChildCapture*(exe: string, args: openArray[string], workDir: string,
     killTree(child.pid, child.job)
   finally:
     child.closePipe()       # a child still writing fails instead of blocking
+    if not result.timedOut and not result.cancelled and not failed:
+      # A child may close stdout/stderr and keep running past the deadline.
+      when defined(posix) or defined(windows):
+        # Usually the child is only microseconds from its exit: back off from
+        # a very short wait so a fast program costs next to nothing.
+        var waitUs = FirstPollUs
+        while not child.hasExited():
+          if cancel != nil and cancel[].load:
+            result.cancelled = true
+            killTree(child.pid, child.job)
+            break
+          if getMonoTime() >= deadline:
+            result.timedOut = true
+            killTree(child.pid, child.job)
+            break
+          let remUs = max(1, int(inMicroseconds(deadline - getMonoTime())))
+          pauseUs(min(waitUs, remUs))
+          waitUs = min(waitUs * 2, MaxPollUs)
     child.waitExited()
     result.exitCode = child.waitChild()
   result.ok = not failed and not result.timedOut and not result.cancelled

@@ -13,7 +13,8 @@
 ## group / job object, 10 s timeout) and never under the lock.
 ##
 ## `toolExe` and `nimLibPath` block until discovery is done: for worker
-## threads. UI code uses `toolExeCached`: it answers at once from the cache
+## threads. A worker that may be abandoned passes a `cancel` flag, which stops
+## `nim dump`; a stopped discovery is not cached. UI code uses `toolExeCached`: it answers at once from the cache
 ## (else from PATH) and starts discovery in a background thread
 ## (`warmToolchain`). A discovery result is stored only when its key is still
 ## the current one, so a result computed before `nim` changed is dropped.
@@ -64,13 +65,13 @@ proc currentKey(): CacheKey =
 proc sameKey(a, b: CacheKey): bool =
   a.nim == b.nim and a.mtime == b.mtime and a.choose == b.choose
 
-proc runDump(key: CacheKey): tuple[prefix, lib: string] =
+proc runDump(key: CacheKey, cancel: ptr Atomic[bool]): tuple[prefix, lib: string] =
   ## `nim dump` of the toolchain `key` names; ("", "") when it says nothing.
   if key.nim.len == 0: return
   try:
     let r = runChildCapture(key.nim, ["dump", "--dump.format:json", "--hints:off",
                                       "--colors:off", "--skipProjCfg", "--skipParentCfg", "."],
-                            getTempDir(), timeoutMs = DumpTimeoutMs)
+                            getTempDir(), timeoutMs = DumpTimeoutMs, cancel = cancel)
     let start = r.output.find('{')
     if r.ok and r.exitCode == 0 and start >= 0:
       let j = parseJson(r.output[start .. ^1])
@@ -92,15 +93,15 @@ proc cachedFor(key: CacheKey, p, l: var string): bool =
         return true
   false
 
-proc discover(p, l: var string) =
+proc discover(p, l: var string, cancel: ptr Atomic[bool] = nil) =
   ## Blocking discovery for the current `nim`. The result is stored only when
   ## `nim` is still the one it was computed for.
   let key = currentKey()
   if cachedFor(key, p, l): return
-  let r = runDump(key)
+  let r = runDump(key, cancel)
   p = r.prefix
   l = r.lib
-  if sameKey(currentKey(), key):
+  if (cancel == nil or not cancel[].load) and sameKey(currentKey(), key):
     {.cast(gcsafe).}:
       withLock lock:
         haveEntry = true
@@ -153,13 +154,13 @@ proc inToolchain(p, name: string): string =
     let exe = p / "bin" / addFileExt(name, ExeExt)
     if fileExists(exe): return exe
 
-proc toolExe*(name: string): string {.gcsafe.} =
+proc toolExe*(name: string, cancel: ptr Atomic[bool] = nil): string {.gcsafe.} =
   ## The real executable `name` ("nim", "nimsuggest"): from the toolchain's
   ## `bin` folder, else from PATH; "" if neither has it. Blocks while `nim
   ## dump` runs (up to 10 s): call it from worker threads only.
   if name.len == 0: return ""
   var p, l: string
-  discover(p, l)
+  discover(p, l, cancel)
   result = inToolchain(p, name)
   if result.len == 0: result = findExe(name)
 
@@ -175,7 +176,7 @@ proc toolExeCached*(name: string): string {.gcsafe.} =
     warmToolchain()
   if result.len == 0: result = findExe(name)
 
-proc resolveNimExe*(exe: string): string {.gcsafe.} =
+proc resolveNimExe*(exe: string, cancel: ptr Atomic[bool] = nil): string {.gcsafe.} =
   ## Resolves bare `"nim"` (or `"nim.exe"`) via `toolExe("nim")` so proxy shims
   ## are bypassed. Explicit paths or custom/fake executables are returned
   ## unchanged. Blocks like `toolExe`: not for the UI thread.
@@ -185,7 +186,7 @@ proc resolveNimExe*(exe: string): string {.gcsafe.} =
     else:
       exe == "nim" or exe == "nim.exe"
   if isBareNim:
-    let resolved = toolExe("nim")
+    let resolved = toolExe("nim", cancel)
     if resolved.len > 0: return resolved
   exe
 
@@ -206,6 +207,24 @@ proc nimLibPath*(): string {.gcsafe.} =
   ## `toolExe`.
   var p: string
   discover(p, result)
+
+proc findNimLangServer*(configuredPath = "", fallback = true): string {.gcsafe.} =
+  ## The `nimlangserver` to run: `configuredPath` when it exists (a path or a
+  ## name in PATH), else (when `fallback`) `nimlangserver` in PATH, else the one
+  ## in nimble's `bin` directory. "" when there is none.
+  if configuredPath.len > 0:
+    if fileExists(configuredPath): return absolutePath(configuredPath)
+    result = findExe(configuredPath)
+    if result.len > 0 or not fallback: return
+  result = findExe("nimlangserver")
+  if result.len > 0: return
+  var dirs: seq[string]
+  let nimbleDir = getEnv("NIMBLE_DIR")
+  if nimbleDir.len > 0: dirs.add nimbleDir / "bin"
+  dirs.add getHomeDir() / ".nimble" / "bin"
+  for d in dirs:
+    let p = d / addFileExt("nimlangserver", ExeExt)
+    if fileExists(p): return p
 
 proc resetToolchainCache*() {.gcsafe.} =
   ## Clears the cached `nim dump` result (for unit tests).

@@ -7,7 +7,7 @@ import nimvcl/dsl/[props, props_std]
 import ./[bookmarks, project, messages, ideconfig, icons, actions, palette,
           projecttree, messagespanel, todopanel, terminalpanel, clippanel, codeexplorer, uniteditor, quickfix,
           ideform, idedialogs, ideeditors, designcmds, treereorder, projectcommands, buildcontroller,
-          quickfixes, findcmds, codecmds, outlinecmds, lspcmds, navhistory]
+          quickfixes, findcmds, codecmds, outlinecmds, lspcmds, navhistory, healthcheck]
 
 proc setDark*(ide: IdeForm, dark: bool) =
   ide.settings.theme = if dark: "dark" else: "light"
@@ -46,10 +46,12 @@ proc currentEditorOptions*(ide: IdeForm): EditorOptions =
                 recordClipboardHistory: s.recordClipboardHistory,
                 clipboardMaxBytes: s.clipboardMaxBytes)
 
-proc editorOptions*(ide: IdeForm): bool {.discardable.} =
+proc editorOptions*(ide: IdeForm, initialPage = 0): bool {.discardable.} =
   ## Tools > Options: the dialog gives the new values, which are kept in the
   ## settings and applied at once to every editor (font, display, syntax
   ## colors); a changed language server setting restarts (or stops) it.
+  ide.optionsInitialPage = initialPage
+  defer: ide.optionsInitialPage = 0
   var o = ide.currentEditorOptions()
   if ide.askEditorOptions == nil or not ide.askEditorOptions(o): return false
   let before = ide.settings
@@ -127,6 +129,30 @@ proc showProjectOptions*(ide: IdeForm) =
       ide.applyOptions ProjectOptions(outputDir: outDir.text, flags: flags.text,
                                       defines: defs.text, title: title.text, version: version.text,
                                       autoImports: autoImp.checked, importAll: impAll.checked)
+
+proc showHealthCheck*(ide: IdeForm) =
+  ## Tools > Project Health Check: resolves plain UI-thread inputs, opens the
+  ## dialog immediately with `"Checking..."` rows, gathers probes off the UI
+  ## thread, and opens the matching Settings tab if requested.
+  let projNimvcl = if ide.project != nil: ide.project.nimvclPath.strip else: ""
+  let projNimvclResolved =
+    if ide.project != nil and projNimvcl.len > 0: ide.project.resolve(projNimvcl)
+    else: ""
+  let input = HealthInput(
+    appVersion: AppVersion,
+    nimPath: ide.settings.nimPath,
+    formatter: ide.settings.formatter,
+    lspEnabled: ide.settings.lspEnabled,
+    lspPath: ide.settings.lspPath,
+    projectDir: (if ide.project != nil: ide.project.dir else: ""),
+    projectNimvclPath: projNimvcl,
+    projectNimvclResolved: projNimvclResolved,
+    envNimvclSrc: getEnv("NIMVCL_SRC"))
+  let target = showHealthCheckAsync(ide, input, ide.ideIcons)
+  case target
+  of hstNone: discard
+  of hstToolchain: discard ide.editorOptions(OptionsPageToolchain)
+  of hstLsp: discard ide.editorOptions(OptionsPageLsp)
 
 template withDesigner(ide: IdeForm, d, body: untyped) =
   ## Runs `body` with `d` the designer of the active editor, when that is a form.
@@ -270,6 +296,7 @@ proc connectActions*(ide: IdeForm) =
   for i in 0 ..< 9: ide.connectClipPaste i
   on aCommandPalette: discard ide.openQuickOpen(">")
   on aEditorOptions: ide.editorOptions()
+  on aHealthCheck: ide.showHealthCheck()
   on aClearTerminalHistory: ide.terminal.clearHistory()
   on aClearAllTerminalHistory:
     if ide.askClearAllHistory == nil or ide.askClearAllHistory():
@@ -382,6 +409,7 @@ proc buildMenu*(ide: IdeForm) =
   tools.addAct a[aCommandPalette]
   tools.addSeparator()
   tools.addAct a[aEditorOptions]
+  tools.addAct a[aHealthCheck]
   tools.addSeparator()
   for id in [aClearTerminalHistory, aClearAllTerminalHistory, aClearClipboardHistory]: tools.addAct a[id]
   let help = m.addItem("&Help")

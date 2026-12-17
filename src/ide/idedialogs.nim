@@ -1,9 +1,10 @@
 ## The real dialogs behind the hooks of `IdeForm` (`askSave`, `showError`,
 ## `askText`, `pickFile`, `pickItem`); tests replace the hooks.
 
-import std/[os, sequtils, strutils, tables]
+import std/[os, sequtils, strutils, tables, atomics, monotimes, times]
 import nimvcl
-import ./[actions, project, ideform, findinfiles, ideconfig, colorschemes, quickopen]
+import ./[actions, project, ideform, findinfiles, ideconfig, colorschemes, quickopen,
+          icons, healthcheck]
 
 proc addOkCancel(d: Form, x, y: float32, w = 84'f32, gap = 8'f32) =
   let ok = newButton(d, "OK", x, y, w, 32)
@@ -516,9 +517,18 @@ proc newOptionsDialog*(o: EditorOptions): OptionsDialog =
   d.load(o)
   d
 
-proc askEditorOptionsDefault*(o: var EditorOptions): bool =
-  ## Tools > Options: Editor, Syntax Colors, Code Insight & LSP, Toolchain & Lint.
+const
+  OptionsPageEditor* = 0
+  OptionsPageColors* = 1
+  OptionsPageLsp* = 2
+  OptionsPageToolchain* = 3
+  OptionsPagePrivacy* = 4
+
+proc askEditorOptionsDefault*(o: var EditorOptions, initialPage = 0): bool =
+  ## Tools > Options: Editor, Syntax Colors, Code Insight & LSP, Toolchain & Lint, Privacy.
   let d = newOptionsDialog(o)
+  if initialPage in 0 ..< d.pages.pageCount:
+    d.pages.activePageIndex = initialPage
   d.form.activeControl = d.family
   withModal(d.form):
     if dlgResult == mrOk:
@@ -799,3 +809,269 @@ proc showKeybindsDialog*(owner: Form) =
     d.activeControl = filterEdit
   withModal(d):
     discard
+
+proc healthStatusIcon(s: HealthStatus): int =
+  case s
+  of hsOk: icSuccess
+  of hsWarning: icWarning
+  of hsMissing: icError
+
+type
+  HealthGather* = proc(input: HealthInput,
+                       cancel: ptr Atomic[bool]): HealthReport {.nimcall, gcsafe.}
+    ## What the worker runs; tests replace `gatherHealth`.
+
+  HealthJobArgs = object
+    gen: int
+    input: HealthInput
+    gather: HealthGather
+    cancel, done: ptr Atomic[bool]   ## owned by the `HealthJob`
+
+  HealthJob = ref object
+    ## One worker. The UI thread keeps it until the worker has set `done`, so
+    ## it never waits for a running one.
+    thread: Thread[HealthJobArgs]
+    cancel, done: Atomic[bool]
+
+  HealthJobMsg = object
+    gen: int
+    report: HealthReport
+
+var
+  healthJobs: seq[HealthJob]   ## UI thread only
+  healthGen: int
+  healthDeliverCb: proc(r: HealthReport)
+
+proc reapHealthJobs() =
+  ## Joins the workers that have finished (which does not block).
+  for i in countdown(healthJobs.high, 0):
+    if healthJobs[i].done.load:
+      joinThread healthJobs[i].thread
+      healthJobs.delete(i)
+
+proc waitHealthJobs*(timeoutMs: int): bool =
+  ## Waits up to `timeoutMs` for abandoned health workers (for shutdown and
+  ## tests); false when one is still running.
+  let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
+  while true:
+    reapHealthJobs()
+    if healthJobs.len == 0: return true
+    if getMonoTime() >= deadline: return false
+    sleep 5
+
+proc shutdownHealthCheck*() =
+  ## Cancels the health workers and gives them a moment to stop their probes.
+  for job in healthJobs: job.cancel.store true
+  discard waitHealthJobs(2_000)
+
+proc deliverHealthMsg(m: HealthJobMsg) =
+  reapHealthJobs()
+  if m.gen != healthGen: return
+  let cb = healthDeliverCb
+  if cb != nil: cb(m.report)
+
+proc healthWorker(a: HealthJobArgs) {.thread.} =
+  var r: HealthReport
+  try:
+    {.cast(gcsafe).}:
+      r = a.gather(a.input, a.cancel)
+  except CatchableError as e:
+    r = pendingHealthReport(a.input)
+    failPendingRows(r, "The check failed: " & e.msg)
+  runOnUi(HealthJobMsg(gen: a.gen, report: r), deliverHealthMsg)
+  a.done[].store true            # last: the UI thread may free the job now
+
+proc runHealthCheckDialog(owner: Form, initial: HealthReport, icons: ImageList,
+                          asyncInput: ptr HealthInput, gather: HealthGather,
+                          onCopy: proc(text: string),
+                          onSave: proc(text: string): string): SettingsTarget =
+  let d = newForm(owner, 740, 440)
+  d.caption = "Project Health Check"
+  d.borderStyle = bsSizeable
+  d.position = poScreenCenter
+  d.constraints = constraints(minWidth = 560, minHeight = 320)
+
+  var current = initial
+
+  let topBar = newPanel(d)
+  topBar.align = alTop
+  topBar.height = 38
+  topBar.borderStyle = pbNone
+  topBar.padding = spacing(12, 8, 12, 6)
+
+  let summaryLbl = newLabel(topBar, "", 0, 0, 680)
+  summaryLbl.align = alClient
+
+  let botBar = newPanel(d)
+  botBar.align = alBottom
+  botBar.height = 76
+  botBar.borderStyle = pbNone
+  botBar.padding = spacing(12, 6, 12, 10)
+
+  let detailLbl = newLabel(botBar, "", 0, 0, 700)
+  detailLbl.align = alTop
+  detailLbl.height = 24
+  detailLbl.muted = true
+
+  let btnBar = newPanel(botBar)
+  btnBar.align = alClient
+  btnBar.borderStyle = pbNone
+
+  let settingsBtn = newButton(btnBar, "Open &Settings...", 0, 4, 136, 30)
+  let copyBtn = newButton(btnBar, "&Copy Report", 144, 4, 118, 30)
+  let saveBtn = newButton(btnBar, "&Save Report...", 270, 4, 124, 30)
+  let closeBtn = newButton(btnBar, "Close", 0, 4, 84, 30)
+  closeBtn.align = alRight
+  closeBtn.modalResult = mrCancel
+  closeBtn.isCancel = true
+
+  let lv = newListView(d)
+  lv.align = alClient
+  lv.viewStyle = vsReport
+  lv.rowSelect = true
+  lv.readOnly = true
+  if icons != nil:
+    lv.smallImages = icons
+  discard lv.columns.add("Item", 145)
+  discard lv.columns.add("Status", 80)
+  discard lv.columns.add("Version / Value", 215)
+  discard lv.columns.add("Detail", 270)
+
+  proc canOpenTarget(t: SettingsTarget): bool =
+    t != hstNone
+
+  proc updateSelection() =
+    let idx = lv.itemIndex
+    if idx >= 0 and idx < current.rows.len:
+      let r = current.rows[idx]
+      detailLbl.caption = if r.detail.len > 0: r.name & ": " & r.detail else: r.name & ": " & r.value
+      settingsBtn.enabled = not current.checking and canOpenTarget(r.settingsHint)
+    else:
+      detailLbl.caption = ""
+      settingsBtn.enabled = false
+
+  proc populate(report: HealthReport) =
+    current = report
+    let summary = healthSummary(current)
+    summaryLbl.caption = summary.text
+    var sf = summaryLbl.font
+    if current.checking:
+      sf.color = currentTheme().textMuted
+    elif summary.missingCount > 0:
+      sf.color = rgb(0xdc, 0x26, 0x26)
+    elif current.incomplete or summary.warnCount > 0:
+      sf.color = rgb(0xd9, 0x77, 0x06)
+    else:
+      sf.color = rgb(0x16, 0xa3, 0x4a)
+    summaryLbl.font = sf
+
+    let prevIdx = lv.itemIndex
+    lv.beginUpdate()
+    lv.items.clear()
+    for r in current.rows:
+      let it = lv.items.add(r.name)
+      it.imageIndex = if current.checking and r.value == "Checking...": icInfo
+                      else: healthStatusIcon(r.status)
+      it.subItems.add(if current.checking and r.value == "Checking...": "..." else: statusLabel(r.status))
+      it.subItems.add r.value
+      it.subItems.add r.detail
+    lv.endUpdate()
+    if current.rows.len > 0:
+      lv.itemIndex = clamp(if prevIdx >= 0: prevIdx else: 0, 0, current.rows.high)
+    let finished = not current.checking and not current.incomplete
+    copyBtn.enabled = finished
+    saveBtn.enabled = finished
+    updateSelection()
+
+  var requestedTarget = hstNone
+
+  lv.onSelectItem = proc(s: Control, item: ListItem, selected: bool) =
+    if selected: updateSelection()
+
+  settingsBtn.onClick = proc(s: Control) =
+    let idx = lv.itemIndex
+    if not current.checking and idx >= 0 and idx < current.rows.len and
+       canOpenTarget(current.rows[idx].settingsHint):
+      requestedTarget = current.rows[idx].settingsHint
+      d.modalResult = mrOk
+
+  copyBtn.onClick = proc(s: Control) =
+    let text = exportHealthReport(current)
+    if onCopy != nil:
+      onCopy(text)
+      detailLbl.caption = "Copied redacted health report to clipboard."
+    elif setClipboard(text):
+      detailLbl.caption = "Copied redacted health report to clipboard."
+    else:
+      detailLbl.caption = "Could not copy report to clipboard."
+
+  saveBtn.onClick = proc(s: Control) =
+    let text = exportHealthReport(current)
+    if onSave != nil:
+      let msg = onSave(text)
+      if msg.len > 0: detailLbl.caption = msg
+      return
+    let dlg = newSaveDialog(d)
+    dlg.title = "Save Health Report"
+    dlg.initialDir = if current.projectDir.len > 0: current.projectDir else: getHomeDir()
+    dlg.filters = @[("Markdown", "md"), ("Text files", "txt"), ("All files", "*")]
+    if dlg.executeModal() and dlg.fileName.len > 0:
+      try:
+        writeFile(dlg.fileName, text)
+        detailLbl.caption = "Saved redacted report to " & extractFilename(dlg.fileName)
+      except CatchableError as e:
+        detailLbl.caption = "Could not save report: " & e.msg
+
+  populate(initial)
+
+  var job: HealthJob
+  if asyncInput != nil:
+    reapHealthJobs()
+    inc healthGen
+    let myGen = healthGen
+    healthDeliverCb = proc(r: HealthReport) =
+      if myGen == healthGen:
+        populate(r)
+    job = HealthJob()
+    try:
+      createThread(job.thread, healthWorker,
+                   HealthJobArgs(gen: myGen, input: asyncInput[], gather: gather,
+                                 cancel: addr job.cancel, done: addr job.done))
+      healthJobs.add job
+    except CatchableError as e:
+      job = nil
+      healthDeliverCb = nil
+      var failed = current
+      failPendingRows(failed, "Could not start the check: " & e.msg)
+      populate(failed)
+
+  d.onShow = proc(s: Control) =
+    d.activeControl = lv
+  try:
+    withModal(d):
+      if dlgResult == mrOk:
+        result = requestedTarget
+  finally:
+    if asyncInput != nil:
+      inc healthGen              # a late result is dropped
+      healthDeliverCb = nil
+      if job != nil:
+        job.cancel.store true    # the worker finishes on its own
+      reapHealthJobs()
+
+proc showHealthCheckDialog*(owner: Form, report: HealthReport, icons: ImageList,
+                            onCopy: proc(text: string) = nil,
+                            onSave: proc(text: string): string = nil): SettingsTarget =
+  ## Project Health Check modal dialog with a pre-gathered `report`.
+  runHealthCheckDialog(owner, report, icons, nil, nil, onCopy, onSave)
+
+proc showHealthCheckAsync*(owner: Form, input: HealthInput, icons: ImageList,
+                           onCopy: proc(text: string) = nil,
+                           onSave: proc(text: string): string = nil,
+                           gather: HealthGather = gatherHealth): SettingsTarget =
+  ## Project Health Check modal dialog (`Tools > Project Health Check...`):
+  ## shows `"Checking..."` rows immediately and runs external probes off the UI
+  ## thread, filling in results when done.
+  var inp = input
+  runHealthCheckDialog(owner, pendingHealthReport(inp), icons, addr inp, gather,
+                       onCopy, onSave)

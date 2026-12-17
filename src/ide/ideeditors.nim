@@ -741,6 +741,7 @@ proc refreshActions*(ide: IdeForm) =
   a[aFindInFiles].enabled = hasProject
   a[aQuickOpen].enabled = hasProject
   a[aCommandPalette].enabled = true
+  a[aHealthCheck].enabled = true
   for id in [aClearTerminalHistory, aClearAllTerminalHistory, aClearClipboardHistory]: a[id].enabled = true
   for i in 0 ..< BookmarkSlots:
     a[ActId(ord(aToggleBookmark0) + i)].enabled = ed != nil and not ed.textViewVisible
