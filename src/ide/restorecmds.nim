@@ -62,12 +62,40 @@ proc readCopy(dir: string, m: RecoveryManifest, code, form: var string): string 
     let err = readPayload(dir, m.form, form)
     if err.len > 0: return "The recovered form of " & m.unit & " cannot be used: " & err
 
+proc sameFile(a, b: string): bool =
+  if a.len == 0 or b.len == 0: return a.len == b.len
+  when defined(windows) or defined(macosx):
+    canonicalPath(a).toLowerAscii == canonicalPath(b).toLowerAscii
+  else:
+    canonicalPath(a) == canonicalPath(b)
+
+proc unitFiles(ide: IdeForm, unit: string): tuple[nim, form: string] =
+  ## The files the unit `unit` of the open project has now ("" when there is
+  ## no such unit).
+  let p = ide.project
+  let i = p.findUnit(unit)
+  if i >= 0: return (p.nimPathOf(p.units[i]), p.nfmPathOf(p.units[i]))
+  if unit == p.name: return (p.resolve(p.mainFile), "")
+
+proc copyFits(ide: IdeForm, m: RecoveryManifest): string =
+  ## "" when the copy was taken of the files the unit `m.unit` has now, else
+  ## why it cannot be restored into it.
+  let (nim, form) = ide.unitFiles(m.unit)
+  if nim.len == 0:
+    return m.unit & " is no longer a unit of the project; use Save as Copy"
+  if not sameFile(nim, m.nimFile) or (m.hasForm and not sameFile(form, m.formFile)):
+    return "The copy of " & m.unit & " was taken of " &
+           (if m.hasForm and not m.hasCode: m.formFile else: m.nimFile) &
+           ", not of the unit's file now; use Save as Copy"
+
 proc recoverAct*(ide: IdeForm, m: RecoveryManifest, a: RecoverAction): ActResult =
   ## One button of the Recover dialog for the copy `m`. The texts of the copy
   ## are read and checked before anything else is done with them.
   let dir = ide.projectRecoveryDir
   case a
   of raRestore:
+    let fits = ide.copyFits(m)
+    if fits.len > 0: return (false, fits)
     var code, form: string
     let err = readCopy(dir, m, code, form)
     if err.len > 0: return (false, err)
@@ -92,7 +120,9 @@ proc recoverAct*(ide: IdeForm, m: RecoveryManifest, a: RecoverAction): ActResult
     var code, form: string
     let err = readCopy(dir, m, code, form)
     if err.len > 0: return (false, err)
-    let first = if m.hasCode: m.nimFile else: m.formFile
+    var first = if m.hasCode: m.nimFile else: m.formFile
+    if not dirExists(first.parentDir):          # the folder is gone: beside the project
+      first = ide.project.dir / first.extractFilename
     let path = ide.askPath("Save Recovered Copy", recoveredCopyPath(first))
     if path.len == 0: return (false, "")
     var written: seq[string]

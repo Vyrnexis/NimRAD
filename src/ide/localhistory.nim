@@ -31,9 +31,9 @@ type
     maxVersions*, maxDays*: int
     maxBytes*: int64
 
-proc historyRoot*(base, projectDir: string): string =
-  ## Where the history of the project in `projectDir` goes.
-  base / "history" / projectKey(projectDir)
+proc historyRoot*(base, projectFile: string): string =
+  ## Where the history of the project `projectFile` (its `.nimproj`) goes.
+  base / "history" / projectKey(projectFile)
 
 proc unitDir*(root, unit: string): string = root / safeName(unit)
 

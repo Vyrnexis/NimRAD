@@ -15,7 +15,7 @@
 ##   deleted only then, so a crash at any moment leaves a complete copy.
 ##
 ## `<base>` is the folder of the settings file and the project key is the
-## SHA-1 of the canonical project folder (as the Terminal history has it).
+## SHA-1 of the canonical path of the project's `.nimproj`.
 ## Nothing is written into the project. A save, a discard, a clean close and a
 ## normal quit delete the session's copies, so a copy of a session that is no
 ## longer running means the IDE stopped unexpectedly; `listRecovery` finds it
@@ -62,16 +62,16 @@ type
     dsChanged      ## someone changed (or made) the file since
     dsMissing      ## the file is gone
 
-proc projectKey*(projectDir: string): string =
-  ## The SHA-1 of the canonical project folder (lower case where file names
-  ## ignore case), as `terminalpanel.historyFilePath` keys the Terminal history.
-  let key = when defined(windows) or defined(macosx): canonicalPath(projectDir).toLowerAscii()
-            else: canonicalPath(projectDir)
+proc projectKey*(projectFile: string): string =
+  ## The SHA-1 of the canonical path of the project's `.nimproj` (lower case
+  ## where file names ignore case): two projects in one folder are two keys.
+  let key = when defined(windows) or defined(macosx): canonicalPath(projectFile).toLowerAscii()
+            else: canonicalPath(projectFile)
   sha1Hex(key)
 
-proc recoveryDir*(base, projectDir: string): string =
-  ## Where the recovery copies of the project in `projectDir` go.
-  base / "recovery" / projectKey(projectDir)
+proc recoveryDir*(base, projectFile: string): string =
+  ## Where the recovery copies of the project `projectFile` go.
+  base / "recovery" / projectKey(projectFile)
 
 proc safeName*(unit: string): string =
   ## `unit` usable as a file name (unit names are identifiers; anything else

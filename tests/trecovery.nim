@@ -184,7 +184,7 @@ suite "recovery copies":
     discard e.formText.undo()
     check not e.modified
     doAssert ide.closeProject()
-    check listRecovery(recoveryDir(root, root / "Form")).len == 0
+    check listRecovery(recoveryDir(root, path)).len == 0
 
   test "external read-only tabs are never recovered":
     doAssert ide.newApplication(root / "Ext", "Ext")
@@ -213,7 +213,7 @@ suite "after a crash":
     ide.recoveryFlush()
     check ide.copies.len == 1
     ide.crash()
-    check listRecovery(recoveryDir(root, root / "Crash")).len == 1
+    check listRecovery(recoveryDir(root, path)).len == 1
     let ide2 = newIde()
     var rows: seq[RecoverRow]
     var act: proc(i: int, a: RecoverAction): ActResult
@@ -457,6 +457,45 @@ suite "sessions and whole copies":
     check rows.len == 1 and rows[0].time != "?"
     check act(0, raDiscard).ok
     check formatLocalTime(1e99) == "?" and formatLocalTime(NaN) == "?"
+    doAssert ide.closeProject()
+
+  test "two projects in one folder keep their copies apart":
+    doAssert ide.newApplication(root / "Pair", "Pair")
+    let path = ide.project.filePath
+    let ed = ide.openUnit("unit1")
+    ed.code.insertAt((0, 0), "# pair\n")
+    ide.recoveryFlush()
+    ide.crash()
+    let other = path.parentDir / "Pair2.nimproj"
+    copyFile(path, other)
+    var act: proc(i: int, a: RecoverAction): ActResult
+    check ide.offered(other, act).len == 0   # not the copy of the other project
+    doAssert ide.closeProject()
+    check ide.offered(path, act).len == 1
+    check act(0, raDiscard).ok
+    doAssert ide.closeProject()
+
+  test "a copy of other files is not restored into the unit":
+    doAssert ide.newApplication(root / "Moved", "Moved")
+    let path = ide.project.filePath
+    let ed = ide.openUnit("unit1")
+    ed.code.insertAt((0, 0), "# moved\n")
+    ide.recoveryFlush()
+    let m = ide.copies[0]
+    let dir = ide.projectRecoveryDir
+    ide.crash()
+    let mp = manifestPath(dir, m.session, m.unit)
+    var j = parseJson(readFile(mp))
+    j["nimFile"] = %(root / "elsewhere" / "unit1.nim")
+    writeFile(mp, $j)
+    var act: proc(i: int, a: RecoverAction): ActResult
+    check ide.offered(path, act).len == 1
+    let r = act(0, raRestore)
+    check not r.ok and "Save as Copy" in r.msg
+    let e = ide.editorOf("unit1")
+    check e == nil or not e.modified
+    check act(0, raSaveCopy).ok              # still to be had beside the unit
+    check act(0, raDiscard).ok
     doAssert ide.closeProject()
 
 suite "normal quit and options":

@@ -28,10 +28,10 @@ proc storageBase*(ide: IdeForm): string =
   if ide.settingsFile.len > 0: ide.settingsFile.parentDir else: settingsDir()
 
 proc projectRecoveryDir*(ide: IdeForm): string =
-  if ide.project == nil: "" else: recoveryDir(ide.storageBase, ide.project.dir)
+  if ide.project == nil: "" else: recoveryDir(ide.storageBase, ide.project.filePath)
 
 proc projectHistoryRoot*(ide: IdeForm): string =
-  if ide.project == nil: "" else: historyRoot(ide.storageBase, ide.project.dir)
+  if ide.project == nil: "" else: historyRoot(ide.storageBase, ide.project.filePath)
 
 proc retentionLimits*(ide: IdeForm): RetentionLimits =
   let s = ide.settings
