@@ -269,6 +269,9 @@ suite "View > Swap Split Panes":
     ide.settle()
     assertDesignerLeft(ed2, 600'f32)
 
+    # Resize only the active tab before swapping. Tab 1 still has its old width.
+    ide.toggleMaximizeEditor()
+    ide.settle()
     # Swap while Tab 2 is active
     check ide.swapSplitPanes()
     ide.settle()
@@ -285,6 +288,17 @@ suite "View > Swap Split Panes":
     discard ide.openUnit("unit1")
     ide.settle()
     assertCodeLeft(ed1, 240'f32)
+
+    # Put the divider near the right edge, then restore the side panels.
+    ed1.splitter.resizeTo(80)
+    ide.settle()
+    let wide = ed1.view.width
+    ide.toggleMaximizeEditor()
+    ide.settle()
+    check ed1.view.width < wide
+    check ed1.code.width >= ed1.splitter.minSize
+    check ed1.designerView.width >= ed1.splitter.minSize
+    check ed1.splitter.left + ed1.splitter.width < ed1.view.width
 
     # Entering split view on Tab 3 opens directly in code-left orientation
     discard ide.openUnit("unit3")

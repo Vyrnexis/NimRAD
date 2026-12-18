@@ -77,6 +77,7 @@ type
     fTextProblem: string           ## why the last `applyText` could not build the form
     fSplit: bool                   ## form and code are shown side by side (see `showSplitView`)
     fSplitCodeLeft: bool           ## false: designer left / code right (default); true: code left / designer right
+    fDividerX: float32             ## desired left pane width, negative until dragged
     fSplitter: Splitter            ## the divider between them, made on first use
     fInsp: ObjectInspector
     fHost: PropEditorHost          ## where the "..." editors find pictures (see `propHost`)
@@ -500,6 +501,19 @@ proc focusDesigner*(e: UnitEditor) =
   ## Gives the keyboard focus to the form's surface.
   if e.fScroll != nil: e.fScroll.setFocus()
 
+proc splitSpace(e: UnitEditor): float32 =
+  max(0'f32, e.fView.width - e.fView.padding.horizontal - e.fSplitter.width)
+
+proc sizeSplit(e: UnitEditor) =
+  # Hidden tabs and restored sessions get their real width only on layout.
+  # Keep the requested divider position even while a narrow window clamps it.
+  if not e.fSplit or e.fScroll == nil: return
+  let space = e.splitSpace
+  let minimum = min(e.fSplitter.minSize, space / 2)
+  let x = if e.fDividerX < 0: round(space / 2)
+          else: clamp(e.fDividerX, minimum, space - minimum)
+  e.fScroll.width = if e.fSplitCodeLeft: space - x else: x
+
 proc showSplitView*(e: UnitEditor): bool {.discardable.} =
   ## Shows the form and the code side by side with a splitter between them
   ## (default: form on the left, code on the right; reversed when
@@ -512,12 +526,12 @@ proc showSplitView*(e: UnitEditor): bool {.discardable.} =
   let side = if e.fSplitCodeLeft: alRight else: alLeft
   if e.fSplitter == nil:
     e.fSplitter = newSplitter(e.fView, side)
+    e.fView.onResize = proc(s: Control) = e.sizeSplit()
+    e.fSplitter.onMoved = proc(s: Control) =
+      e.fDividerX = if e.fSplitCodeLeft: e.splitSpace - e.fScroll.width
+                    else: e.fScroll.width
+  e.fDividerX = -1
   e.fScroll.align = side
-  let availW = max(e.fView.width - e.fView.padding.horizontal, 0'f32)
-  let splitW = e.fSplitter.width
-  let half = max(availW - splitW, 0'f32) * 0.5'f32
-  e.fScroll.width = if availW > 320'f32 + splitW: clamp(half, 160'f32, availW - splitW - 160'f32)
-                    else: max(availW * 0.5'f32, 120'f32)
   e.fScroll.visible = true
   e.fSplitter.align = side
   e.fSplitter.visible = true
@@ -525,6 +539,7 @@ proc showSplitView*(e: UnitEditor): bool {.discardable.} =
   e.fCode.align = alClient
   e.fCode.visible = true
   e.fSplit = true
+  e.sizeSplit()
   e.fView.layout()
   e.fView.invalidate()
   true
@@ -538,15 +553,7 @@ proc setSplitCodeLeft*(e: UnitEditor, codeLeft: bool) =
   if e.fSplitCodeLeft == codeLeft: return
   e.fSplitCodeLeft = codeLeft
   if not e.fSplit or e.fScroll == nil or e.fSplitter == nil: return
-  let pad = e.fView.padding
-  let availW = max(e.fView.width - pad.horizontal, 0'f32)
-  let splitW = e.fSplitter.width
-  let minSz = e.fSplitter.minSize
-  if availW > splitW + minSz * 2'f32:
-    e.fScroll.width = clamp(round(availW - e.fScroll.width - splitW),
-                            minSz, availW - splitW - minSz)
-  elif availW > splitW:
-    e.fScroll.width = max(round(availW - e.fScroll.width - splitW), 0'f32)
+  e.sizeSplit()
   let side = if codeLeft: alRight else: alLeft
   e.fScroll.align = side
   e.fSplitter.align = side
