@@ -763,3 +763,37 @@ suite "Git Changes automatic refresh keeps warnings":
     ide.gitChanges.refreshButton.click()
     ide.waitGit()
     check not ide.gitChanges.noticeBar.visible
+
+suite "Git Changes branch label":
+  test "the branch label is cleared when the snapshot has no branch":
+    let root = createTempDir("nimrad-tgitchanges-branch-", "")
+    defer: removeDir(root)
+    Application.init()
+    let ide = newIdeForm(settingsFile = root / "settings.json", diskCheckDelay = 3600)
+    ide.showWindow(1200, 800)
+    defer: ide.close()
+    ide.gitBranch = "stale-branch"
+    ide.setPart(spGit, "git: stale-branch")
+    ide.refreshGitChanges()                       # no project: not a repository
+    ide.waitGit()
+    check ide.gitChanges.snapshot.state == grsNotARepo
+    check ide.gitBranch == ""
+    check ide.status.panels[ord spGit].text == ""
+    if gitAvailable():
+      let projDir = root / "BranchApp"
+      check ide.newApplication(projDir, "BranchApp")
+      initTestRepo(projDir)
+      runGit(projDir, ["add", "--", "."])
+      runGit(projDir, ["commit", "-m", "initial"])
+      ide.refreshGitChanges()
+      ide.waitGit()
+      check ide.gitChanges.snapshot.state == grsReady
+      check ide.gitBranch.len > 0
+      check ide.status.panels[ord spGit].text == "git: " & ide.gitBranch
+      # The repository disappears: the label must not keep the old branch.
+      removeDir(projDir / ".git")
+      ide.refreshGitChanges()
+      ide.waitGit()
+      check ide.gitChanges.snapshot.state == grsNotARepo
+      check ide.gitBranch == ""
+      check ide.status.panels[ord spGit].text == ""

@@ -65,12 +65,12 @@ proc gitChangesIdle*(ide: IdeForm): bool =
 proc applyGitStatus(ide: IdeForm, dir: string, snap: sink GitStatusSnapshot,
                     keepNotice: bool) =
   mergeUnsaved(snap, dir, ide.collectUnsavedBuffers())
-  let branchKnown = snap.state == grsReady
-  let branch = snap.branch
+  # A missing branch (no repository, error, unborn or detached without a name)
+  # clears the label instead of leaving the previous project's branch behind.
+  let branch = if snap.state == grsReady: snap.branch else: ""
   ide.gitChanges.setSnapshot(snap, keepNotice = keepNotice)
-  if branchKnown:
-    ide.gitBranch = branch
-    ide.setPart(spGit, if branch.len > 0: "git: " & branch else: "")
+  ide.gitBranch = branch
+  ide.setPart(spGit, if branch.len > 0: "git: " & branch else: "")
 
 proc refreshGitChanges*(ide: IdeForm, gitExe = "", keepNotice = false,
                         manual = false) =
