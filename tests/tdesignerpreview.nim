@@ -41,9 +41,15 @@ block keyboard:
   a.tabOrder = 1
   b.tabOrder = 1
   doAssert checkSiblings([a, b]).hits(pcTabOrder) == @["A", "B"]
+  let c = item("C")
+  a.tabOrder = 0
+  doAssert checkSiblings([a, b, c]).hits(pcTabOrder).len == 0
   a.tabOrder = -1
+  doAssert checkSiblings([a, b]).hits(pcTabOrder).len == 0
+  b.tabOrder = -1
+  doAssert checkSiblings([a, b]).hits(pcTabOrder) == @["A", "B"]
   b.tabStop = false
-  doAssert checkSiblings([a, b]).hits(pcTabOrder) == @["A"]
+  doAssert checkSiblings([a, b]).hits(pcTabOrder).len == 0
   a.disabled = true
   doAssert checkSiblings([a, b]).hits(pcKeyboard) == @["A", "B"]
   a.focusable = false

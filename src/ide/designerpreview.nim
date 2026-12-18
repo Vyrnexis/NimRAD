@@ -56,10 +56,10 @@ func checkMnemonics*(items: openArray[PreviewItem]): seq[PreviewIssue] =
 func checkSiblings*(items: openArray[PreviewItem]): seq[PreviewIssue] =
   ## Each member of a conflict gets a jump destination. Report one example
   ## per member even when many controls share a key or overlap each other.
-  var explicitOrder = false
-  for item in items:
-    if item.focusable and item.tabStop and item.tabOrder != 0:
-      explicitOrder = true
+  var orders: Table[int, seq[int]]
+  for i, item in items:
+    if not item.hidden and item.focusable and item.tabStop and item.tabOrder != 0:
+      orders.mgetOrPut(item.tabOrder, @[]).add i
   for i, item in items:
     template report(kind: PreviewCheck, reason: string) =
       result.add PreviewIssue(component: item.name, check: kind, message: reason)
@@ -74,8 +74,12 @@ func checkSiblings*(items: openArray[PreviewItem]): seq[PreviewIssue] =
         report(pcKeyboard, "Tab cannot reach this control while it or its parent is disabled")
       elif not item.tabStop:
         report(pcKeyboard, "TabStop is off")
-      if item.tabStop and item.tabOrder < 0:
-        report(pcTabOrder, "Negative TabOrder")
+      if not item.hidden and item.tabStop and item.tabOrder != 0:
+        let peers {.cursor.} = orders[item.tabOrder]
+        if peers.len > 1:
+          let other = items[if peers[0] == i: peers[1] else: peers[0]]
+          report(pcTabOrder, "TabOrder " & $item.tabOrder & " also used by " &
+                 other.name & " (child order breaks the tie)")
     if item.hidden: continue
     if item.textSize.w > item.textArea.w or item.textSize.h > item.textArea.h or
         (not item.wordWrap and ('\n' in item.caption or '\r' in item.caption)):
@@ -84,15 +88,9 @@ func checkSiblings*(items: openArray[PreviewItem]): seq[PreviewIssue] =
     let area = item.client
     if r.x < area.x or r.y < area.y or r.right > area.right or r.bottom > area.bottom:
       report(pcOutside, "Outside parent client area")
-    var overlap, tied = false
+    var overlap = false
     for j, other in items:
       if i == j or other.hidden: continue
       if not overlap and r.intersects(other.bounds):
         report(pcOverlap, "Overlaps " & other.name)
         overlap = true
-      # All-zero is nimvcl's normal default, resolved in child order.
-      if explicitOrder and not tied and item.focusable and item.tabStop and
-          other.focusable and other.tabStop and item.tabOrder >= 0 and
-          item.tabOrder == other.tabOrder:
-        report(pcTabOrder, "TabOrder " & $item.tabOrder & " also used by " & other.name)
-        tied = true

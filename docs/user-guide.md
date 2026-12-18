@@ -153,8 +153,8 @@ the text of the form file (see "Form files").
     Write `&&` for a literal ampersand. Give a label with a shortcut a usable
     `focusControl`.
   * Review hidden or disabled controls and parents, missing Tab stops,
-    negative tab orders and ties in an explicit tab order. When all values
-    are zero, Tab follows child order. Some warnings can be intentional.
+    and ties between nonzero tab orders. Negative values are valid. Child
+    order breaks ties, including the default zero values.
   * Select a row to highlight a visible control. Press **Enter**, double-click
     the row or choose **Go to Component** to select it in the designer and
     Object TreeView. Hidden controls stay hidden. **Esc** closes the preview
