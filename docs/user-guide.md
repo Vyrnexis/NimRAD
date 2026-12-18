@@ -319,11 +319,21 @@ Build Profiles...** adds, duplicates, edits and deletes profiles.
   running a program never changes the project file. A profile's ID is permanent;
   the IDs of deleted profiles are remembered (`retiredProfileIds`) and never reused.
 * **Rules.** Every output and nimcache folder of every profile must be its own
-  folder inside the project; links are followed, so a link to another profile's
-  folder counts as that folder. A Debug profile cannot carry `-d:release`. Compiler
-  flags that change the output path, the nimcache or skip linking are rejected.
-  A project that breaks a rule is reported when it opens, and its builds are
-  refused until it is fixed.
+  folder inside the project; links are followed (and on Windows junctions, with
+  drive and network-share roots kept and case ignored), so a link to another
+  profile's folder counts as that folder. A Debug profile cannot carry `-d:release`
+  or `-d:danger`, however it is spelled (`-fd:release`, `--define: release`).
+  Compiler flags that change the output path, the nimcache or skip linking are
+  rejected. A project that breaks a rule is reported when it opens, and its builds
+  are refused until it is fixed.
+* **Folders outside the project.** A project that builds outside its folder (an
+  output folder such as `../out`) works after one confirmation from you: NimRAD
+  asks when the project opens, when Compile or Run is refused for it, and when you
+  change the output folder or the profiles, and lists the resolved folders. Your
+  answer is kept in the NimRAD settings with your other profile state, not in the
+  `.nimproj`, so each user decides for themselves. NimRAD asks again when a folder
+  resolves somewhere else (the setting or a link changed). Folders still must not
+  collide.
 * **Upgrading from an earlier NimRAD.** The program moves from `build/<name>` to
   `build/debug/<name>` (Debug) and `build/release/<name>` (Release); the old file
   is left where it was and can be deleted. A `-d:release` or `-d:danger` in the
@@ -344,7 +354,8 @@ folder with more than 4000 files. Files over 4 MB are compared by size and
 time only, and after 64 MB have been read in one check the rest are too. The
 status bar and Messages say `Up to date` when the build was skipped;
 **Compile** always builds. The compiler's cache and this check's record
-(`nimrad-build.json`) live in `<output folder>/nimcache`.
+(`nimrad-build.json`) live in the active profile's nimcache folder
+(`<output folder>/<profile id>/nimcache` unless the profile names its own).
 
 While the program runs the title bar reads `NimRAD - Project1 [Running]`
 and the `Output` tab shows what the program writes to stdout and stderr, line
