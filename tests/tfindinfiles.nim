@@ -83,6 +83,21 @@ suite "find in files":
     removeFile dir / "huge.nim"
     removeFile dir / "many.nim"
 
+  test "an edited text belongs to the file it names, not to its spelling":
+    when defined(posix):
+      # `lnk/..` is the parent of the link's target to the system, not `dir`.
+      let ext = root / "elsewhere"
+      createDir ext / "inner"
+      writeFile(ext / "app.nim", "var needle = 9\n")
+      createSymlink(ext / "inner", dir / "lnk")
+      var input = searchInput(p, FindOptions(text: "needle"))
+      input.addBuffer(dir & "/lnk/../app.nim", "nothing\n", skCode)
+      var text = ""
+      check not input.editedText()(dir / "app.nim", text)
+      check input.editedText()(ext / "app.nim", text) and text == "nothing\n"
+      removeFile dir / "lnk"
+      removeDir ext
+
   test "symbolic links are followed once, unreadable folders are skipped":
     when defined(posix):
       let ext = root / "outside"

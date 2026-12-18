@@ -154,6 +154,11 @@ suite "writeFileAtomic":
       let missingViaReal = canonicalPath(realDir / "fonts" / "test.ttf")
       check missingViaLink == missingViaReal
       check relPosix(missingViaLink, canonicalPath(linkDir)) == "fonts/test.ttf"
+      # `..` after a link is the parent of the link's target, as the system has it
+      createDir(realDir / "inner")
+      writeFile(realDir / "x.txt", "")
+      createSymlink(realDir / "inner", dir / "inner_link")
+      check canonicalPath(dir & "/inner_link/../x.txt") == canonicalPath(realDir / "x.txt")
 
 suite "pathKey":
   test "folds case only where the platform ignores it":

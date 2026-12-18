@@ -133,14 +133,14 @@ proc canonical(path: string): string =
 proc bufferIndex(input: SearchInput, cancel: CancelFlag): Table[string, int] =
   for i, buf in input.buffers:
     if cancel.stopped: break
-    result[pathKey(normalizedPath(absolutePath(buf.path)))] = i
-    let real = fileKey(buf.path)
-    if real notin result: result[real] = i
+    # The file's identity, not its spelling: a name compared lexically can
+    # name another file after a link (`lnk/..`) or differ only in case.
+    let key = fileKey(buf.path)
+    if key notin result: result[key] = i
 
 proc lookup(index: Table[string, int], file: string): int =
   if index.len == 0 or file.len == 0: return -1
-  result = index.getOrDefault(pathKey(normalizedPath(absolutePath(file))), -1)
-  if result < 0: result = index.getOrDefault(fileKey(file), -1)
+  index.getOrDefault(fileKey(file), -1)
 
 proc editedText*(input: SearchInput): TextOf =
   ## Compatibility adapter for synchronous file-list callers.
@@ -164,6 +164,7 @@ proc enumerate(input: SearchInput, status: var FindResult, cancel: CancelFlag): 
   of fsFolder:
     var visited: HashSet[string]
     var visitedIds: HashSet[tuple[dev: DeviceId, file: FileId]]
+    var walked = 0
     let root = if input.dir.len == 0: "." else: input.dir
     let top = canonical(root)
     let (rootIgn, lead) = workspaceIgnores(top)
@@ -174,15 +175,16 @@ proc enumerate(input: SearchInput, status: var FindResult, cancel: CancelFlag): 
     var pending = 0
     proc walk(dir, realDir, rel: string, outer: Ignores, depth: int,
               acc: var seq[string], info: var FindResult) =
-      if depth > MaxWalkDepth or visited.len >= MaxWalkEntries:
+      if depth > MaxWalkDepth or walked >= MaxWalkEntries:
         info.walkLimit = true
         return
-      if visited.containsOrIncl(pathKey(realDir)): return
+      # A folder is known by its id; only one without an id by its name.
       try:
         let fi = getFileInfo(dir, followSymlink = true)
         if visitedIds.containsOrIncl((fi.id.device, fi.id.file)): return
       except OSError:
-        discard
+        if visited.containsOrIncl(pathKey(realDir)): return
+      inc walked
       var entries: seq[Entry]
       var hasGitignore, isRepo = false
       try:

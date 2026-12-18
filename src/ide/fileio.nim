@@ -16,9 +16,11 @@ proc relPosix*(path, base: string): string =
 proc canonicalPath*(path: string): string =
   ## Absolute path with symlinks resolved; when `path` itself does not exist yet,
   ## resolves symlinks on its deepest existing parent directory.
-  var cur = normalizedPath(absolutePath(path))
-  try: return expandFilename(cur)
+  # The system resolves `..` after a link to the link's target, which a
+  # lexical normalisation first would get wrong for a path that exists.
+  try: return expandFilename(absolutePath(path))
   except OSError: discard
+  var cur = normalizedPath(absolutePath(path))
   var tail: seq[string]
   while cur.len > 0:
     let parent = parentDir(cur)
