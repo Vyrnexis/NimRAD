@@ -256,7 +256,7 @@ export isOutputFlag
 proc conflictingOutputFlag*(flags: openArray[string]): string =
   ## First compiler flag in `flags` that conflicts with NimRAD's managed output
   ## path, or "" when none is present.
-  for f in flags:
+  for f in flags.joinedOptions:
     if isOutputFlag(f): return f
 
 proc outputFlagError*(flag: string): string =
@@ -266,6 +266,8 @@ proc outputFlagError*(flag: string): string =
     "at the path set by Project > Options > Output folder."
 
 proc compilerFlagError*(flags: openArray[string]): string =
+  let dangling = danglingOptionError(flags)
+  if dangling.len > 0: return dangling
   let cache = conflictingNimcacheFlag(flags)
   if cache.len > 0:
     return "Remove '" & cache & "' from compiler flags. Set the Nimcache folder in Build Profiles."
@@ -277,7 +279,7 @@ proc hasUnexpectedOutputFlag(p: BuildPaths, args: seq[string]): bool =
   let wantOut = "--out:" & p.exePath
   let wantCache = "--nimcache:" & p.nimcachePath
   var outDirCount, outCount, cacheCount = 0
-  for a in args:
+  for a in args.joinedOptions:
     if isNimcacheFlag(a):
       if a != wantCache: return true
       inc cacheCount

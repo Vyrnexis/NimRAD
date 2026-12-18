@@ -105,4 +105,64 @@ block explicitProfileSnapshotIsValidated:
                       BuildProfile(id: "bad", name: "Bad", buildMode: bmCustom, outputDir: "../bad-out")]
   doAssert "outside the project folder" in q.buildFlagError(defaultDebugProfile())
 
+block splitOptionArguments:
+  # `nim dump --define: release` (and `--nimcache= /x`) is accepted as one option: a
+  # long option that ends in its separator takes the next argument. A short one does
+  # not (`-d: release` is an error), nor does a long one without a separator.
+  doAssert optionGroups(["--define:", "release", "-d:", "x", "--nimcache", "y"]) ==
+    @[@["--define:", "release"], @["-d:"], @["x"], @["--nimcache"], @["y"]]
+  doAssert joinedOptions(["--define=", "release", "--opt:speed"]) == @["--define=release", "--opt:speed"]
+  doAssert danglingOption(["--define:"]) == "--define:"
+  doAssert danglingOption(["--define:", "release"]) == ""
+  doAssert danglingOption(["-d:"]) == ""
+  let p = example()
+  for pair in [@["--define:", "release"], @["--Define=", "release"], @["--define:", "danger"],
+               @["--define: ", "release"]]:
+    var prof = defaultDebugProfile()
+    prof.compilerArgs = pair
+    p.buildProfiles = @[prof, defaultReleaseProfile()]
+    doAssert "builds in release mode" in p.buildFlagError(prof), $pair
+    doAssert "builds in release mode" in p.validateProjectProfiles(@[prof, defaultReleaseProfile()]), $pair
+    doAssert not p.compileProjectSync(prof).ok
+    p.buildProfiles = @[]
+    p.nimFlags = pair
+    doAssert "build-mode flag" in p.buildFlagError(defaultReleaseProfile()), $pair
+    doAssert modeFlagError(pair).len > 0
+    p.nimFlags = @[]
+  for pair in [@["--nimcache:", "shared"], @["--nimcache=", "shared"], @["--nim_cache:", "shared"]]:
+    var prof = defaultDebugProfile()
+    prof.compilerArgs = pair
+    doAssert "Nimcache folder" in p.validateProjectProfiles(@[prof, defaultReleaseProfile()]), $pair
+    doAssert "Nimcache folder" in p.buildFlagError(prof), $pair
+    p.nimFlags = pair
+    doAssert "Nimcache folder" in p.buildFlagError(defaultReleaseProfile()), $pair
+    p.nimFlags = @[]
+    var opts = defaultBuildOptions()
+    opts.extraArgs = pair
+    doAssert "Nimcache folder" in p.buildFlagError(opts), $pair
+  for pair in [@["--out:", "x"], @["--outdir=", "x"], @["--run:", "on"]]:
+    var prof = defaultDebugProfile()
+    prof.compilerArgs = pair
+    doAssert "linked executable" in p.buildFlagError(prof), $pair
+    var opts = defaultBuildOptions()
+    opts.extraArgs = pair
+    doAssert "Remove" in p.buildFlagError(opts), $pair
+  # an option waiting for its value would take the next argument (the project file)
+  var dangling = defaultDebugProfile()
+  dangling.compilerArgs = @["--hints:off", "--define:"]
+  doAssert "has no value" in p.buildFlagError(dangling)
+  p.nimFlags = @["--define:"]
+  doAssert "has no value" in p.buildFlagError(defaultReleaseProfile())
+  p.nimFlags = @[]
+  # split options that are harmless stay as they are
+  var ok = defaultDebugProfile()
+  ok.compilerArgs = @["--define:", "foo", "--hints:off"]
+  doAssert p.buildFlagError(ok) == ""
+  # moving a split release define out of the project flags keeps it as one option
+  let q = example()
+  q.nimFlags = @["--define:", "danger", "--define:", "keep"]
+  discard q.migrateModeFlags()
+  doAssert q.nimFlags == @["--define:", "keep"]
+  doAssert "--define:danger" in q.buildProfiles[1].compilerArgs
+
 removeDir(root)

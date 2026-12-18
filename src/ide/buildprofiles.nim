@@ -158,6 +158,59 @@ proc parseNimOptions*(flag: string): seq[NimOption] =
       result.add (p.key.normalize, p.val.strip)
     of cmdArgument: discard
 
+const SplitProbe = "\0value"
+
+proc joinsNextArg(token: string): bool =
+  ## Whether the compiler reads the argument after `token` as the value of the
+  ## option `token` ends with: a long option whose separator closes it
+  ## (`--define:`, `--nimcache=`, `--out :`). Short options never take it
+  ## (`-d:` followed by `release` is an error). Asked of the parser itself.
+  let t = token.strip
+  if not t.startsWith("--"): return false
+  var p = initOptParser(@[t, SplitProbe])
+  while true:
+    p.next()
+    case p.kind
+    of cmdEnd: return false
+    of cmdShortOption, cmdLongOption:
+      if p.val == SplitProbe: return true
+    of cmdArgument: discard
+
+proc optionGroups*(flags: openArray[string]): seq[seq[string]] =
+  ## `flags` as the compiler groups them: an option that ends in its separator
+  ## and the argument it takes (`["--define:", "release"]`, which is
+  ## `--define:release`) are one group, every other argument is a group of its own.
+  var i = 0
+  while i < flags.len:
+    if i + 1 < flags.len and flags[i].joinsNextArg:
+      result.add @[flags[i], flags[i + 1]]
+      i += 2
+    else:
+      result.add @[flags[i]]
+      inc i
+
+func joined*(group: openArray[string]): string =
+  ## The option a group of `optionGroups` is, as one argument.
+  group.join("")
+
+proc joinedOptions*(flags: openArray[string]): seq[string] =
+  ## `flags` with every split option written as one argument.
+  for g in flags.optionGroups: result.add g.joined
+
+proc danglingOption*(flags: openArray[string]): string =
+  ## The last argument when it is an option that ends in its separator (so it
+  ## would take whatever argument follows the list, e.g. the project file), else "".
+  if flags.len > 0 and flags[^1].joinsNextArg: flags[^1] else: ""
+
+proc danglingOptionError*(flags: openArray[string], where = "the compiler flags"): string =
+  ## Message for a last argument that is an option waiting for its value
+  ## (`--define:`): it would take the argument after the list.
+  let d = flags.danglingOption
+  if d.len == 0: return ""
+  "The last of " & where & " ('" & d.strip & "') has no value: the compiler would take the " &
+    "argument that follows as its value. Write the option and its value as one " &
+    "argument or remove it."
+
 func defineName(val: string): string =
   ## The symbol a `-d:` value defines (`release:true` and `release=0` define
   ## `release`), normalized: Nim ignores case and underscores in it.
@@ -184,7 +237,7 @@ proc isNimcacheFlag*(flag: string): bool =
 
 proc conflictingNimcacheFlag*(flags: openArray[string]): string =
   ## First `--nimcache` flag in `flags`, or "" when none is present.
-  for f in flags:
+  for f in flags.joinedOptions:
     if isNimcacheFlag(f): return f
 
 type ModeFlagKind* = enum
@@ -217,14 +270,14 @@ proc isReleaseDefine*(flag: string): bool =
     if key in ["d", "define"] and defineName(val) == "release": return true
 
 proc definesRelease(flags: openArray[string]): bool =
-  for f in flags:
+  for f in flags.joinedOptions:
     if f.selectsReleaseBuild: return true
 
 proc modeFlagError*(flags: openArray[string]): string =
   ## Non-empty message for the first project-level flag that selects the build
   ## mode or the optimisation: it would apply to every profile, so Debug could
   ## silently build in release (or be optimised away).
-  for f in flags:
+  for f in flags.joinedOptions:
     case modeFlagKind(f)
     of mfNone: discard
     of mfOptimize:
@@ -239,9 +292,10 @@ proc modeFlagError*(flags: openArray[string]): string =
 proc splitModeFlags*(flags: openArray[string]): tuple[kept, release, debug, optimize: seq[string]] =
   ## Partitions `flags` into the ones that are not about the build mode, the
   ## release and debug defines and the optimisation-only ones (order kept).
-  for f in flags:
+  for g in flags.optionGroups:
+    let f = g.joined
     case modeFlagKind(f)
-    of mfNone: result.kept.add f
+    of mfNone: result.kept.add g       # untouched, split options included
     of mfRelease: result.release.add f
     of mfDebug: result.debug.add f
     of mfOptimize: result.optimize.add f

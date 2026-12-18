@@ -140,7 +140,7 @@ proc suggestOptions(ide: IdeForm): SuggestOptions =
   let prof = p.activeBuildProfile
   let allFlags = p.nimFlags & profileModeFlags(prof.buildMode, p.nimFlags & prof.compilerArgs) &
                  prof.compilerArgs
-  for f in allFlags:
+  for f in allFlags.joinedOptions:
     for pre in SuggestFlagPrefixes:
       if f.startsWith(pre):
         result.args.add f

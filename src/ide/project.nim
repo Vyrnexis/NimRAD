@@ -361,12 +361,14 @@ proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile],
         return "Duplicate build profile name '" & prof.name & "'."
     seenNames.add prof.name
     if prof.buildMode == bmDebug:
-      for f in prof.compilerArgs:
+      for f in prof.compilerArgs.joinedOptions:
         if selectsReleaseBuild(f):
           return "Profile '" & prof.name & "' is a Debug profile but its flag '" & f &
                  "' builds in release mode. Set the profile's build mode to Release or Custom, " &
                  "or remove the flag."
-    for f in prof.compilerArgs:
+    let dangling = danglingOptionError(prof.compilerArgs, "the compiler flags of profile '" & prof.name & "'")
+    if dangling.len > 0: return dangling
+    for f in prof.compilerArgs.joinedOptions:
       if isOutputFlag(f):
         return "Remove '" & f & "' from profile '" & prof.name &
                "' compiler flags. NimRAD must compile a linked executable and launch it separately."
