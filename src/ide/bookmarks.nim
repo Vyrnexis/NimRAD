@@ -13,7 +13,9 @@
 ## before it and after it; undoing the step puts the slots back where they
 ## were before it, redoing it where they were after it. Two edits that look the
 ## same (the same text removed at the same place) are two steps, never taken
-## for an undo or redo of each other. Records are kept as long as the model can still undo or redo their step.
+## for an undo or redo of each other. Setting or clearing a slot by hand takes
+## it out of every record: an undo or redo then moves it with its line only.
+## Records are kept as long as the model can still undo or redo their step.
 ##
 ## The slots are the truth for the bookmark markers: after every change the
 ## markers are made to match them (nimvcl's own marker stash may disagree), and
@@ -155,6 +157,10 @@ proc reconcile(b: Bookmarks) =
   for i in 0 ..< BookmarkSlots:
     if b.lines[i] >= 0 and b.lines[i] notin marks: b.lines[i] = -1
 
+proc forget(b: Bookmarks, slot: int) =
+  ## The slot was set or cleared by hand: undo and redo no longer restore it.
+  for st in b.steps.mitems: st.live.excl slot
+
 proc newBookmarks*(code: CodeEdit): Bookmarks =
   let b = Bookmarks(code: code)
   for i in 0 ..< BookmarkSlots:
@@ -198,6 +204,7 @@ proc clear*(b: Bookmarks, slot: int) =
   let l = b.lineOf(slot)
   if l < 0: return
   b.lines[slot] = -1
+  b.forget slot
   if not b.shared(l, slot): b.code.removeMarker(l, MarkerKind.mkBookmark)
 
 proc set*(b: Bookmarks, slot, line: int) =
@@ -205,6 +212,7 @@ proc set*(b: Bookmarks, slot, line: int) =
   if slot notin 0 ..< BookmarkSlots or line notin 0 ..< b.code.lineCount: return
   b.clear slot
   b.lines[slot] = line
+  b.forget slot
   b.code.addMarker(line, MarkerKind.mkBookmark)
 
 proc toggle*(b: Bookmarks, slot, line: int): bool =

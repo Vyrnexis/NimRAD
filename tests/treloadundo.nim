@@ -1091,6 +1091,33 @@ suite "bookmarks through multi-hunk reloads, undo and redo":
     check ed.code.redo()
     check ed.bookmarks.lineOf(1) == -1 and ed.bookmarks.lineOf(2) == -1 and ed.orphanFree
 
+  test "a slot cleared or set by hand is not brought back by undo":
+    let (ed, path) = addUnit("a\nb\nc\n")
+    ed.bookmarks.set(1, 1)                           # on b
+    ed.code.insertAt((1, 0), "\n")                   # b goes down
+    check ed.bookmarks.lineOf(1) == 2
+    ed.bookmarks.clear 1
+    ed.bookmarks.set(2, 2)                           # another slot on b
+    check ed.code.undo()
+    check ed.code.text == "a\nb\nc\n"
+    check ed.bookmarks.lineOf(1) == -1               # stays cleared
+    check ed.bookmarks.lineOf(2) == 1                # follows b
+    check ed.orphanFree
+    check ed.code.redo()
+    check ed.bookmarks.lineOf(1) == -1 and ed.bookmarks.lineOf(2) == 2
+    check ed.orphanFree
+    # a slot a reload dropped, set elsewhere before the undo, stays where it was set
+    check ide.trySave(ed)
+    ed.bookmarks.set(3, 3)                           # on c
+    check reload(path, "a\n\nb\n") == 1              # c goes
+    check ed.bookmarks.lineOf(3) == -1
+    ed.bookmarks.set(3, 0)
+    check ed.code.undo()
+    check ed.code.text == "a\n\nb\nc\n"
+    check ed.bookmarks.lineOf(3) == 0
+    check not ed.code.hasMarker(3, MarkerKind.mkBookmark)   # no marker left behind on c
+    check ed.orphanFree
+
   test "a dropped slot comes back however many edits came after the reload":
     let (ed, path) = addUnit("a\nb\nc\nd\n")
     ed.bookmarks.set(4, 2)                           # on c
