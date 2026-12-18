@@ -577,6 +577,43 @@ block lazyClosedFileSnapshots:
   doAssert caught
   writeFile(second, other)
 
+block unsafeLocalsRequireReviewEvenWithLsp:
+  # Parameters, inner block locals, self-referencing initializers, and top-level shadows
+  # must never bypass the review dialog even when LSP returns single-file edits.
+  for caseSrc in [
+    "proc alpha(token: int): int =\n  token + 1\n",
+    "proc alpha(ok: bool): int =\n  if ok:\n    let token = 1\n    result = token\n",
+    "proc alpha(): int =\n  let token = token + 1\n  result = token\n",
+    "const token = 0\nproc alpha(): int =\n  let token = 1\n  result = token\n",
+  ]:
+    ed.code.text = caseSrc
+    let ls = splitSourceLines(caseSrc)
+    var caretLine, caretCol = -1
+    var lspEdits: seq[LspTextEdit]
+    for ln, s in ls:
+      var pos = 0
+      while true:
+        let idx = s.find("token", pos)
+        if idx < 0: break
+        if caretLine < 0 or (ln > 0 and caretLine == 0 and caseSrc.startsWith("const")):
+          caretLine = ln
+          caretCol = idx
+        lspEdits.add tokenEdit(ln, idx)
+        pos = idx + 5
+    var seen = 0
+    ide.reviewChanges = proc(review: ChangeReview): bool =
+      inc seen
+      doAssert review.canApply
+      false
+    ed.code.caretPos = (caretLine, caretCol)
+    doAssert ide.renameSymbol(capture)
+    let cb = pending
+    pending = nil
+    cb(LspWorkspaceEdit(files: @[LspFileEdits(file: active, edits: lspEdits)]))
+    doAssert seen == 1
+    doAssert ed.code.text == caseSrc
+  ed.code.text = src
+
 shutdownGitDiff()
 ide.close()
 removeDir root

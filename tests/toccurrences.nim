@@ -152,38 +152,97 @@ suite "planRenameFallback and applyTextEdits":
 
   test "local variable rename scopes to its routine and skips dot-member accesses":
     let activeSrc =
-      "type Obj = object\n" &
-      "  count: int\n" &
-      "proc alpha(count: int, o: Obj): int =\n" &
+      "proc alpha(o: Obj): int =\n" &
+      "  let count = 1\n" &
       "  let next = count + o.count\n" &
       "  for i in 0..count:\n" &
       "    result += i\n" &
-      "proc beta(count: int): int =\n" &
+      "proc beta(): int =\n" &
+      "  let count = 2\n" &
       "  count * 2\n"
 
-    # Caret on local param 'count' on line 3 (not after '.')
-    let plan = planRenameFallback("active.nim", activeSrc, 3, 13, "limit")
+    # Caret on routine-body local 'count' on line 2 (not after '.')
+    let plan = planRenameFallback("active.nim", activeSrc, 2, 13, "limit")
     check plan.ok and plan.err == "" and plan.oldName == "count" and not plan.ambiguous
     check plan.plans.len == 1
     check plan.plans[0].file == "active.nim"
-    # Should rename param 'count' (line 2), 'count' (line 3), '0..count' (line 4),
-    # while skipping 'o.count' (line 3), 'Obj.count' (line 1), and beta's 'count' (lines 6-7).
+    # Should rename local 'count' (line 1), 'count' (line 2), '0..count' (line 3),
+    # while skipping 'o.count' (line 2) and beta's 'count' (lines 6-7).
     check plan.plans[0].edits == @[
-      TextEditSpan(line: 2, col: 11, endLine: 2, endCol: 16, newText: "limit"),
-      TextEditSpan(line: 3, col: 13, endLine: 3, endCol: 18, newText: "limit"),
-      TextEditSpan(line: 4, col: 14, endLine: 4, endCol: 19, newText: "limit"),
+      TextEditSpan(line: 1, col: 6, endLine: 1, endCol: 11, newText: "limit"),
+      TextEditSpan(line: 2, col: 13, endLine: 2, endCol: 18, newText: "limit"),
+      TextEditSpan(line: 3, col: 14, endLine: 3, endCol: 19, newText: "limit"),
     ]
 
     let updated = applyTextEdits(activeSrc, plan.plans[0].edits)
     check updated ==
-      "type Obj = object\n" &
-      "  count: int\n" &
-      "proc alpha(limit: int, o: Obj): int =\n" &
+      "proc alpha(o: Obj): int =\n" &
+      "  let limit = 1\n" &
       "  let next = limit + o.count\n" &
       "  for i in 0..limit:\n" &
       "    result += i\n" &
-      "proc beta(count: int): int =\n" &
+      "proc beta(): int =\n" &
+      "  let count = 2\n" &
       "  count * 2\n"
+
+  test "parameters, inner block locals, self-referencing initializers, and top-level shadows never bypass review":
+    # 1. Parameters may be passed as named arguments anywhere
+    let paramSrc =
+      "proc alpha(count: int): int =\n" &
+      "  count + 1\n"
+    let paramPlan = planRenameFallback("a.nim", paramSrc, 0, 11, "limit")
+    check not paramPlan.ok and paramPlan.ambiguous and paramPlan.plans.len == 0
+    check not planRenameFallback("a.nim", paramSrc, 1, 2, "limit").ok
+
+    # 2. Inner block-scoped locals (indented deeper than routine body)
+    let innerSrc =
+      "proc alpha(cond: bool): int =\n" &
+      "  if cond:\n" &
+      "    let x = 1\n" &
+      "    result = x\n" &
+      "  echo x\n"
+    let innerPlan = planRenameFallback("a.nim", innerSrc, 2, 8, "y")
+    check not innerPlan.ok and innerPlan.ambiguous and innerPlan.plans.len == 0
+
+    let innerSectionSrc =
+      "proc alpha(cond: bool): int =\n" &
+      "  if cond:\n" &
+      "    let\n" &
+      "      x = 1\n" &
+      "    result = x\n"
+    check not planRenameFallback("a.nim", innerSectionSrc, 3, 6, "y").ok
+
+    # 3. Self-referencing initializer (`let x = x + 1`)
+    let selfRefSrc =
+      "proc alpha(): int =\n" &
+      "  let x = x + 1\n" &
+      "  result = x\n"
+    let selfRefPlan = planRenameFallback("a.nim", selfRefSrc, 1, 6, "y")
+    check not selfRefPlan.ok and selfRefPlan.ambiguous and selfRefPlan.plans.len == 0
+
+    let selfRefMultiLine =
+      "proc alpha(): int =\n" &
+      "  let x =\n" &
+      "    x + 1\n" &
+      "  result = x\n"
+    check not planRenameFallback("a.nim", selfRefMultiLine, 1, 6, "y").ok
+
+    # 4. Top-level symbol of same normalized name exists in the file
+    let topShadowSrc =
+      "const myCount = 10\n" &
+      "proc alpha(): int =\n" &
+      "  let my_count = 1\n" &
+      "  result = my_count\n"
+    let topShadowPlan = planRenameFallback("a.nim", topShadowSrc, 2, 6, "limit")
+    check not topShadowPlan.ok and topShadowPlan.ambiguous and topShadowPlan.plans.len == 0
+
+    let topFieldSrc =
+      "type Obj = object\n" &
+      "  count: int\n" &
+      "proc alpha(): int =\n" &
+      "  let count = 1\n" &
+      "  result = count\n"
+    check not planRenameFallback("a.nim", topFieldSrc, 3, 6, "limit").ok
 
   test "caret after dot is ambiguous, not renamed":
     let activeSrc =
