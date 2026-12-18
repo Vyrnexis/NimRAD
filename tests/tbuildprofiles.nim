@@ -428,6 +428,26 @@ suite "loaded projects are validated":
     check raw.len == 6
     check raw[5].kind == JInt and raw[3]["name"].getStr == "Fast again"
 
+  test "a retired ID cannot come back from a preserved duplicate entry":
+    let path = rawProject("retiredback", """"buildProfiles": [
+      {"id": "fast", "name": "Fast"},
+      {"id": "fast", "name": "Fast again"}]""")
+    let p = loadProject(path)
+    check p.profileById("fast").prof.name == "Fast"
+    check p.deleteBuildProfile("fast").deleted
+    p.save()
+    let again = loadProject(path)
+    check not again.profileById("fast").found
+    check again.activeProfileId == DefaultProfileId
+    check again.retiredProfileIds == @["fast"]
+    check "deleted profile" in again.profileWarning and "entry 3" in again.profileWarning
+    again.save()                                   # still kept, not lost
+    check parseJson(readFile(path))["buildProfiles"].len == 3
+    # a set that names a retired ID is refused outright
+    var list = again.profiles
+    list.add BuildProfile(id: "fast", name: "Back", buildMode: bmCustom)
+    check "cannot be used again" in again.validateProjectProfiles(list)
+
   test "colliding or outside folders are reported on load and refuse a build":
     let shared = loadProject(rawProject("shared", """"buildProfiles": [
       {"id": "a", "name": "A", "outputDir": "out/x"},

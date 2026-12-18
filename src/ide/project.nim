@@ -318,6 +318,9 @@ proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile]): string
       return "Build profile '" & prof.name & "' has an invalid ID '" & prof.id & "'."
     if prof.id in seenIds:
       return "Duplicate build profile ID '" & prof.id & "'."
+    if prof.id in p.retiredProfileIds:
+      return "Build profile ID '" & prof.id & "' belonged to a deleted profile and cannot be " &
+             "used again. Give the profile another name."
     seenIds.add prof.id
     if prof.name.len == 0:
       return "Build profile '" & prof.id & "' must have a non-empty name."
@@ -681,6 +684,10 @@ proc loadProject*(path: string): Project =
       let f = ProjectFont(file: toPosixPath(e.str("file", "")), family: e.str("family", ""),
                           style: e.str("style", "regular"), extra: e.unknownKeys(FontKeys))
       if f.file.len > 0 and f.family.len > 0: result.fonts.add f
+  if j.hasKey("retiredProfileIds") and j["retiredProfileIds"].kind == JArray:
+    for e in j["retiredProfileIds"]:
+      if e.kind == JString and isValidProfileId(e.getStr.strip):
+        result.retireProfileIds([e.getStr.strip])
   var profileIssues: seq[string]
   if j.hasKey("buildProfiles") and j["buildProfiles"].kind == JArray:
     var loadedProfiles: seq[BuildProfile]
@@ -695,6 +702,10 @@ proc loadProject*(path: string): Project =
           (if id.len > 0: " (ID '" & id & "' is not a valid profile ID)" else: " (no usable ID or name)") &
           "; it is ignored and kept in the file as it is."
         result.unusedProfileEntries.add e
+      elif parsed.prof.id in result.retiredProfileIds:
+        profileIssues.add "Build profile entry " & $n & " uses the ID '" & parsed.prof.id &
+          "' of a deleted profile; it is ignored and kept in the file as it is."
+        result.unusedProfileEntries.add e
       elif parsed.prof.id in seenIds:
         profileIssues.add "Build profile entry " & $n & " repeats the ID '" & parsed.prof.id &
           "'; the first entry is used and this one is kept in the file as it is."
@@ -706,10 +717,6 @@ proc loadProject*(path: string): Project =
   elif j.hasKey("buildProfiles"):
     profileIssues.add "The buildProfiles field is not a list; it is ignored and kept in the file as it is."
     result.unusedProfileEntries.add j["buildProfiles"]
-  if j.hasKey("retiredProfileIds") and j["retiredProfileIds"].kind == JArray:
-    for e in j["retiredProfileIds"]:
-      if e.kind == JString and isValidProfileId(e.getStr.strip):
-        result.retireProfileIds([e.getStr.strip])
   result.savedBytes = raw
   result.savedModel = result.toJson.pretty & "\n"
   # after savedModel: the project counts as modified until the migrated flags are saved
