@@ -1,7 +1,7 @@
 ## Project replacement from worker snapshot to modal review and shared history.
 import std/[assertions, monotimes, os, sequtils, strutils, times]
 import nimvcl
-import ide/[actions, changebatch, fileio, ideform, findinfiles, findjob, mainform, messagespanel,
+import ide/[actions, changebatch, fileio, ideform, findcmds, findinfiles, findjob, mainform, messagespanel,
             project, replaceinfiles, session, uniteditor]
 
 let root = canonicalPath(getTempDir()) / ("nimrad-replace-" & $getCurrentProcessId())
@@ -353,6 +353,33 @@ block closedAnchorDoesNotBlockUndo:
   doAssert ide.closeEditor(opened, promptSave = false)
   writeFile(first, raw)
   writeFile(second, other)
+
+block unmodifiedEditorsAreNotCopied:
+  # Only unsaved text counts against the snapshot budget: 18 open 1.9 MB units
+  # would exceed it, yet none has a change to protect.
+  var opened: seq[UnitEditor]
+  let filler = ("x".repeat(78) & "\r\n").repeat(24_000)  # 1.92 MB, CRLF, no match
+  for i in 1 .. 18:
+    let path = dir / ("big" & $i & ".nim")
+    writeFile(path, filler & (if i == 18: "token\r\n" else: ""))
+    doAssert ide.addToProject(path)
+    let e = ide.editorOf("big" & $i)
+    opened.add(if e != nil: e else: ide.openUnit("big" & $i))
+  var input: SearchInput
+  try:
+    input = ide.searchInput(FindOptions(text: "token", scope: fsFolder), snapshot = ReplaceSnapshot())
+  except ValueError as e:
+    doAssert false, e.msg
+  var reviewed = 0
+  ide.reviewChanges = proc(review: ChangeReview): bool =
+    reviewed = review.files.len
+    doAssert review.files.anyIt("big18.nim" in it.path and it.changes == 1)
+    true
+  run(FindOptions(text: "token", scope: fsFolder), "item")
+  doAssert reviewed >= 1 and "item" in opened[17].code.text
+  doAssert readFile(dir / "big18.nim").endsWith("token\r\n")  # saved only on request
+  for e in opened: doAssert ide.closeEditor(e, promptSave = false)
+  for i in 1 .. 18: removeFile(dir / ("big" & $i & ".nim"))
 
 block editorlessAnchorOnlyReachableWithoutEditor:
   # No editor was active when the batch was applied: it stays reachable from an

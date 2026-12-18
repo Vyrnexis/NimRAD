@@ -38,13 +38,16 @@ proc searchInput*(ide: IdeForm, o: FindOptions, keepMatches = false,
   for ed in ide.editors:
     if ed.isExternal: continue
     let i = p.findUnit(ed.unitName)
-    if snapshot != nil or (ed.modified and (ed.code.modified or i < 0 or not ed.isForm)):
+    let dirty = ed.modified and (ed.code.modified or i < 0 or not ed.isForm)
+    if snapshot != nil or dirty:
       let path = if i >= 0: p.nimPathOf(p.units[i])
                  elif ed.unitName == p.name: p.mainPath
                  else: ""
       if snapshot != nil: snapshot.remember(path, ed)
       let model = ed.code.model
-      if model.offsetOf(model.docEnd) > MaxFileSize:
+      if not dirty:
+        result.addUnmodifiedBuffer(path, skCode)
+      elif model.offsetOf(model.docEnd) > MaxFileSize:
         result.addOversizedBuffer(path, skCode)
       else:
         result.addBuffer(path, ed.code.text, skCode)

@@ -5,7 +5,7 @@
 
 import std/[os, algorithm, strutils, sets, atomics, tables]
 import nimvcl/controls/[codemodel, search]
-import ./[project, gitignore]
+import ./[project, gitignore, fileio]
 
 const
   MaxHits* = 1000
@@ -36,6 +36,7 @@ type
     path, text: string
     kind: SourceKind
     oversized: bool
+    onDisk: bool                ## unmodified editor: the file's bytes, as the editor holds them
 
   SearchInput* = object
     options: FindOptions
@@ -112,6 +113,11 @@ proc addOversizedBuffer*(input: var SearchInput, path: string, kind: SourceKind)
   ## Mark a path as skipped without materialising the oversized editor text.
   if path.len > 0:
     input.buffers.add SearchBuffer(path: path, kind: kind, oversized: true)
+
+proc addUnmodifiedBuffer*(input: var SearchInput, path: string, kind: SourceKind) =
+  ## An editor without unsaved changes holds exactly the decoded file. Let the
+  ## worker read it instead of copying the text and charging the byte budget.
+  if path.len > 0: input.buffers.add SearchBuffer(path: path, kind: kind, onDisk: true)
 
 proc addBuffer*(input: var SearchInput, path: string, text: sink string, kind: SourceKind) =
   ## Never fall back to stale disk text for oversized edits.
@@ -268,7 +274,13 @@ proc scan(input: SearchInput, files: seq[string], textOf: TextOf,
       if input.buffers[i].oversized:
         inc result.skipped
         continue
-      text = input.buffers[i].text
+      if input.buffers[i].onDisk:
+        if not readSource(f, text):
+          inc result.skipped
+          continue
+        text = decodeFileText(text)
+      else:
+        text = input.buffers[i].text
     elif (textOf == nil or not textOf(f, text)) and not readSource(f, text):
       inc result.skipped
       continue
