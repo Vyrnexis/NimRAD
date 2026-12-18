@@ -182,4 +182,17 @@ block approvalCapNeverBlocksUsedFolders:
   p.pruneApprovedDestinations(small, need.len + 1)
   doAssert p.approvedDestinations == @["/s/3"] & need     # the newest stale one stays
 
+block failedBackupCleanupKeepsTheBuild:
+  let d = root / "cleanup"
+  createDir d
+  writeFile(d / "app.nim", "echo 1\n")
+  let p = Project(filePath: d / "app.nimproj", name: "app", mainFile: "app.nim", outputDir: "build")
+  doAssert p.compileProjectSync().ok          # an executable now exists to be set aside
+  failBackupCleanup = true
+  let r = p.compileProjectSync()
+  failBackupCleanup = false
+  doAssert r.ok and r.exitCode == 0, $r.lines
+  doAssert r.lines.anyIt("could not be removed" in it)
+  doAssert fileExists(r.exe)
+
 removeDir(root)

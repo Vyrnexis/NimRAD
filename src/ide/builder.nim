@@ -260,6 +260,9 @@ proc streamProcess(exe: string, args: seq[string], workDir: string,
     if ctl != nil: ctl.release()         # ... and no kill can reach its pid once it is reaped
     result = child.waitChild()
 
+var failBackupCleanup* = false
+  ## Test hook: makes the removal of the set-aside executable fail.
+
 proc runCompiler(nimExe: string, args: seq[string], dir, target: string,
                  emit: proc(lines: seq[string]) {.gcsafe.}, ctl: ptr JobCtl,
                  startErr: ptr string = nil): int =
@@ -283,9 +286,18 @@ proc runCompiler(nimExe: string, args: seq[string], dir, target: string,
         result = -1
   finally:
     if backup.len > 0:
-      if built: removeFile(backup)
-      else: moveFile(backup, target)
-      removeDir(backup.parentDir)
+      # Cleanup must never turn a finished build into a failure (on Windows the
+      # old program may still be running and cannot be deleted): note it instead.
+      try:
+        if built:
+          {.cast(gcsafe).}:
+            if failBackupCleanup: raise newException(OSError, "simulated: file in use")
+          removeFile(backup)
+        else: moveFile(backup, target)
+        removeDir(backup.parentDir)
+      except OSError as e:
+        emit @["Note: the previous executable could not be removed (" & backup &
+               "): " & e.msg & ". Delete that folder when the program is closed."]
 
 # --------------------------------------------------------------- sync variants
 
