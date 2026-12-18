@@ -112,10 +112,6 @@ block ordinaryAndSharedHistory:
   changed()
 
 block blockedAndFailedUndo:
-  writeFile(first, "newer")
-  ide.editUndo()
-  doAssert readFile(first) == "newer" and ed.code.text == "echo item\n"
-  writeFile(first, raw.replace("token", "item"))
   atomicWriteHook = proc(path: string) =
     if path == second: raise newException(IOError, "disk full")
   ide.editUndo()
@@ -123,10 +119,6 @@ block blockedAndFailedUndo:
   atomicWriteHook = nil
   ide.editUndo()
   unchanged()
-  writeFile(second, "newer")
-  ide.editRedo()
-  doAssert readFile(second) == "newer" and ed.code.text == src
-  writeFile(second, other)
   atomicWriteHook = proc(path: string) =
     if path == second: raise newException(IOError, "disk full during redo")
   ide.editRedo()
@@ -137,6 +129,47 @@ block blockedAndFailedUndo:
   changed()
   ide.editUndo()
   unchanged()
+
+block staleStepsFallThroughToNativeUndo:
+  # A participant changed outside the recorded history: the coordinated step can
+  # never succeed again, so it must not block ordinary undo and redo forever.
+  errors.setLen 0
+  ide.editRedo()
+  changed()
+  writeFile(first, "newer")
+  ide.editUndo()
+  doAssert readFile(first) == "newer" and ed.code.text == src
+  doAssert ide.changeHistory.len == 0 and "file changed on disk" in errors[^1]
+  ide.editRedo()
+  doAssert ed.code.text == "echo item\n"
+  writeFile(first, raw)
+  writeFile(second, other)
+  ed.code.text = src
+  # A closed participant opened as an editor: same outcome.
+  doAssert apply() == (3, 4)
+  errors.setLen 0
+  let opened = ide.openUnit("second")
+  opened.showCode()
+  discard ide.openUnit("unit1")
+  ed.code.insertAt((0, 0), "#")
+  ide.activeControl = ed.code
+  ide.pressKey('z'.key, {ssCtrl})
+  doAssert ed.code.text == "echo item\n" and ide.changeHistory.len == 1
+  doAssert "item" in opened.code.text and "token" notin opened.code.text
+  ide.pressKey('z'.key, {ssCtrl})
+  doAssert "editor opened or closed" in errors[^1]
+  doAssert ide.changeHistory.len == 0 and ed.code.text == src
+  ide.pressKey('z'.key, {ssCtrl})
+  doAssert ed.code.text == src
+  ide.editRedo()
+  doAssert ed.code.text == "echo item\n"
+  doAssert ide.closeEditor(opened, promptSave = false)
+  ed.code.text = src
+  writeFile(first, raw)
+  writeFile(second, other)
+  ide.changeHistory.setLen 0
+  errors.setLen 0
+  ide.openUnit("unit1").showCode()
 
 block consecutiveRenames:
   doAssert apply() == (3, 4)

@@ -1,7 +1,7 @@
 ## Project replacement from worker snapshot to modal review and shared history.
 import std/[assertions, monotimes, os, sequtils, strutils, times]
 import nimvcl
-import ide/[actions, fileio, findinfiles, findjob, mainform, messagespanel,
+import ide/[actions, changebatch, fileio, ideform, findinfiles, findjob, mainform, messagespanel,
             project, replaceinfiles, session, uniteditor]
 
 let root = canonicalPath(getTempDir()) / ("nimrad-replace-" & $getCurrentProcessId())
@@ -325,6 +325,41 @@ block folderAndFormText:
   doAssert readFile(extra) == "NewMarker\r\n"
   ide.editUndo()
   unchanged()
+
+block closedAnchorDoesNotBlockUndo:
+  # A selection with no open editor is anchored to the active tab. Closing that
+  # tab must not leave a step that every other editor's Ctrl+Z trips over.
+  ide.reviewChanges = proc(review: ChangeReview): bool =
+    review.files[0].setChecked(-1, false)
+    true
+  ide.changeHistory.setLen 0
+  run()
+  doAssert readFile(first) == raw.replace("token", "item") and ide.changeHistory.len == 1
+  doAssert ide.closeEditor(ed, promptSave = false)
+  doAssert ide.changeHistory.len == 0
+  let opened = ide.openUnit("first")
+  opened.showCode()
+  let replaced = opened.code.text
+  opened.code.insertAt((0, 0), "#")
+  ide.activeControl = opened.code
+  ide.pressKey('z'.key, {ssCtrl})
+  doAssert opened.code.text == replaced and errors.len == 0
+  doAssert readFile(first) == raw.replace("token", "item")
+  ide.pressKey('y'.key, {ssCtrl})
+  doAssert opened.code.text == "#" & replaced
+  doAssert ide.closeEditor(opened, promptSave = false)
+  writeFile(first, raw)
+  writeFile(second, other)
+
+block editorlessAnchorOnlyReachableWithoutEditor:
+  # No editor was active when the batch was applied: it stays reachable from an
+  # editor-less undo, never from an unrelated editor's history.
+  let batch = ChangeBatch(project: ide.project, replacement: true, diskOnly: true)
+  ide.changeHistory.add batch
+  let other = ide.openUnit("first")
+  doAssert not ide.diskStepReady(false) and not ide.diskStepReady(true)
+  doAssert ide.closeEditor(other, promptSave = false)
+  ide.changeHistory.setLen 0
 
 doAssert errors.len == 0
 ide.startReplaceInFiles(query, "item")

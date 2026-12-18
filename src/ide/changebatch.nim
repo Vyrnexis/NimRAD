@@ -255,8 +255,10 @@ proc atBoundary(t: ChangeTarget, redo: bool): bool =
 
 proc detachHistory*(ide: IdeForm, ed: UnitEditor, closing = false, formText = false)
 
-proc runBatch(ide: IdeForm, batch: ChangeBatch, action: BatchAction,
+proc runBatch(ide: IdeForm, batch: ChangeBatch, action: BatchAction, stale: var bool,
               writeClosed: ChangeWriter = nil): bool =
+  ## `stale` reports a failure that can never succeed: the files this step
+  ## covers were opened, closed or edited outside of the recorded history.
   let prevStepping = ide.steppingHistory
   ide.steppingHistory = true
   var current: ChangeTarget
@@ -307,6 +309,7 @@ proc runBatch(ide: IdeForm, batch: ChangeBatch, action: BatchAction,
       result = true
     except CatchableError as e:
       var lost: seq[string]
+      stale = e.msg in ["editor opened or closed", "file changed on disk"]
       for i in countdown(written.high, 0):
         let t = written[i]
         try:
@@ -339,7 +342,8 @@ proc participant(batch: ChangeBatch, ed: UnitEditor): ChangeTarget =
     if t.editor == ed and t.buffer == ed.activeCode: return t
 
 proc applyBatch*(ide: IdeForm, batch: ChangeBatch, writeClosed: ChangeWriter = nil): bool =
-  if not ide.runBatch(batch, baApply, writeClosed): return false
+  var stale = false
+  if not ide.runBatch(batch, baApply, stale, writeClosed): return false
   var hasEditor = false
   for t in batch.targets:
     if t.editor != nil:
@@ -369,11 +373,20 @@ proc boundary(ide: IdeForm, ed: UnitEditor, redo: bool): ChangeBatch =
   for batch in ide.changeHistory:
     if batch.undone != redo: continue
     if batch.diskOnly:
-      if batch.anchor != nil and (ed == nil or ed.activeCode.model != batch.anchor or
-                                 batch.anchor.undoTopId != batch.anchorId): continue
+      # Without an anchor (no editor was active) only an editor-less undo reaches it.
+      if batch.anchor == nil:
+        if ed != nil: continue
+      elif ed == nil or ed.activeCode.model != batch.anchor or
+           batch.anchor.undoTopId != batch.anchorId: continue
     elif batch.participant(ed) == nil: continue
     result = batch
     if redo: break
+
+proc clearBatchPayload(batch: ChangeBatch) =
+  for t in batch.targets:
+    t.before = ""
+    t.after = ""
+    t.edits.setLen 0
 
 proc diskStepReady*(ide: IdeForm, redo: bool): bool =
   let batch = ide.boundary(ide.activeEditor, redo)
@@ -386,22 +399,22 @@ proc stepHistory*(ide: IdeForm, ed: UnitEditor, redo: bool) =
   if batch != nil:
     let t = batch.participant(ed)
     if batch.diskOnly or t.atBoundary(redo):
-      if ide.runBatch(batch, if redo: baRedo else: baUndo):
+      var stale = false
+      if ide.runBatch(batch, if redo: baRedo else: baUndo, stale):
         batch.undone = not redo
         for target in batch.targets:
           if target.editor != nil:
             target.version = target.model.version
         ide.say (if redo: "Redid changes in " else: "Undid changes in ") &
                 $batch.targets.len & " files"
-      return  # never fall through to a partial undo on failure
+        return
+      if not stale: return  # never fall through to a partial undo on failure
+      # The step can never succeed again. Drop it so ordinary undo works.
+      batch.detached = true
+      clearBatchPayload(batch)
+      ide.changeHistory.delete ide.changeHistory.find(batch)
   if ed == nil: return
   if redo: discard ed.activeCode.redo() else: discard ed.activeCode.undo()
-
-proc clearBatchPayload(batch: ChangeBatch) =
-  for t in batch.targets:
-    t.before = ""
-    t.after = ""
-    t.edits.setLen 0
 
 proc detachHistory*(ide: IdeForm, ed: UnitEditor, closing = false, formText = false) =
   # Closing a tab, reloading, or branching after Undo discards its native step.
@@ -413,8 +426,7 @@ proc detachHistory*(ide: IdeForm, ed: UnitEditor, closing = false, formText = fa
     let batch = ide.changeHistory[i]
     if batch.diskOnly:
       if batch.anchor == c.model or (closing and ed.formText != nil and batch.anchor == ed.formText.model):
-        if closing: batch.anchor = nil
-        elif batch.undone: ide.changeHistory.delete i
+        if closing or batch.undone: ide.changeHistory.delete i
         elif lostUndo: batch.anchorId = 0
       continue
     if not lostUndo and not batch.undone: continue
