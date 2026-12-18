@@ -142,14 +142,28 @@ proc reviewOf*(batch: ChangeBatch, title: string): ChangeReview =
       current: decodeFileText(t.before), proposed: decodeFileText(t.after),
       changes: t.edits.len, onDisk: t.editor == nil)
 
+func shiftPos(p, a, b, stop: CodePos): CodePos =
+  if p.line < a.line or (p.line == a.line and p.col <= a.col): p
+  elif p.line < b.line or (p.line == b.line and p.col < b.col): stop
+  elif p.line == b.line: (stop.line, stop.col + p.col - b.col)
+  else: (p.line + stop.line - b.line, p.col)
+
 proc editBuffer(t: ChangeTarget) =
   let c = t.editor.code
-  c.beginUndoGroup()
+  let m = c.model
+  var s = m.selection
+  m.beginGroup()
   try:
     for e in t.edits:
-      c.replaceRange((e.line, e.col), (e.endLine, e.endCol), e.newText)
+      let a: CodePos = (e.line, e.col)
+      let b: CodePos = (e.endLine, e.endCol)
+      if m.replaceInGroup(a, b, e.newText):
+        let stop = insertionEnd(a, e.newText)
+        s = sel(shiftPos(s.anchor, a, b, stop), shiftPos(s.caret, a, b, stop))
+    m.setSelection(s)
   finally:
-    c.endUndoGroup()
+    m.endGroup()
+  c.touched(follow = false)
 
 proc source(t: ChangeTarget, action: BatchAction): string =
   if action == baUndo: t.after else: t.before

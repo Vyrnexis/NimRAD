@@ -432,6 +432,31 @@ block failedApplyRollbackDropsRedo:
   doAssert ide.closeEditor(peer, promptSave = false)
   ide.openUnit("unit1").showCode()
 
+block batchedEditSingleNotificationAndCaretPreserved:
+  var lines: seq[string]
+  var manyEdits: seq[TextEditSpan]
+  for i in 0 ..< 50:
+    lines.add "echo token"
+    manyEdits.add TextEditSpan(line: i, col: 5, endLine: i, endCol: 10, newText: "itemName")
+  let bigSrc = lines.join("\n") & "\n"
+  ed.code.text = bigSrc
+  ed.code.caretPos = (49, 7)
+  let prevOnCodeEdit = ide.onCodeEdit
+  var editEvents = 0
+  ide.onCodeEdit = proc(changedEd: UnitEditor) =
+    if changedEd == ed: inc editEvents
+  let res = ide.applyRenamePlans(@[FileRenamePlan(file: active, edits: manyEdits)],
+                                 "token", "itemName")
+  ide.onCodeEdit = prevOnCodeEdit
+  doAssert res == (1, 50)
+  doAssert editEvents == 1
+  doAssert ed.code.caretPos.line == 49
+  doAssert ed.code.caretPos == (49, 13)
+  ide.editUndo()
+  doAssert ed.code.text == bigSrc
+  doAssert ed.code.caretPos == (49, 7)
+  ed.code.text = src
+
 shutdownGitDiff()
 ide.close()
 removeDir root
