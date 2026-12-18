@@ -129,6 +129,42 @@ proc exerciseRedirectedGitDir() =
     doAssert cachedNames(realGit) == "a.txt"
     doAssert cachedNames(otherGit).len == 0
 
+proc exerciseMissingNewFile() =
+  ## A staged new file (or the new side of a staged rename) deleted from disk
+  ## exists only in the index; unstaging it with HEAD present must refuse.
+  let root = createTempDir("nimrad-missing-", "")
+  defer: removeDir(root)
+  proc git(args: varargs[string]): string {.discardable.} =
+    let r = runChildCapture("git", args, root)
+    doAssert r.ok and r.exitCode == 0, r.output
+    r.output
+  git("init", "-q")
+  git("config", "user.email", "test@example.com")
+  git("config", "user.name", "Git panel tests")
+  writeFile(root / "base", "base content that is long enough to rename")
+  git("add", "--", "base")
+  git("-c", "commit.gpgsign=false", "commit", "-qm", "base")
+
+  # AD: staged add, deleted on disk.
+  writeFile(root / "added", "only copy")
+  git("add", "--", "added")
+  removeFile(root / "added")
+  doAssert not unstagePathsSync(root, true, ["added"]).ok
+  doAssert git("show", ":added") == "only copy"
+
+  # RD: new side of a staged rename, deleted on disk.
+  git("mv", "base", "moved")
+  removeFile(root / "moved")
+  doAssert not unstagePathsSync(root, true, ["base", "moved"]).ok
+  doAssert git("show", ":moved") == "base content that is long enough to rename"
+
+  # A tracked file missing on disk is still in HEAD and may be unstaged.
+  git("reset", "-q", "--hard", "HEAD")
+  git("rm", "-q", "--cached", "base")
+  removeFile(root / "base")
+  doAssert unstagePathsSync(root, true, ["base"]).ok
+
 if findExe("git").len > 0:
   exercise()
+  exerciseMissingNewFile()
   exerciseRedirectedGitDir()

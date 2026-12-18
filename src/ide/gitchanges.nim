@@ -809,6 +809,30 @@ proc unstagePathsSync*(repoRoot: string, hasHead: bool, repoPaths: openArray[str
       if not fileExists(file) and not symlinkExists(file):
         result.message = "Cannot unstage a missing file before the first commit. Preserve its staged contents first."
         return
+  else:
+    # `git reset` also succeeds for a staged new file (or the new side of a
+    # staged rename/copy) that vanished from disk, dropping the only copy.
+    var missing: seq[string]
+    for path in paths:
+      let file = repoPathToAbs(repoRoot, path)
+      if not fileExists(file) and not symlinkExists(file): missing.add path
+    if missing.len > 0:
+      try:
+        let r = runChildCapture(gitExe,
+          @["--literal-pathspecs", "ls-tree", "-rz", "--name-only", "HEAD", "--"] & missing,
+          repoRoot, timeoutMs = timeoutMs, maxBytes = 1024 * 1024,
+          stdoutOnly = true, cancel = cancel)
+        if not r.ok or r.exitCode != 0:
+          result.message = "Cannot verify the complete Git file list. No changes made."
+          return
+        let inHead = r.output.split('\0').toHashSet
+        for path in missing:
+          if path notin inHead:
+            result.message = "Cannot unstage a missing file before the first commit. Preserve its staged contents first."
+            return
+      except CatchableError as e:
+        result.message = "Cannot verify Git paths: " & e.msg
+        return
   result.message = verifyRepoRoot(repoRoot, gitExe, timeoutMs, cancel, gitDir)
   if result.message.len > 0: return
   if stopped(cancel):
