@@ -8,7 +8,7 @@
 ##   Disk), and Unsaved (Disk vs Open Editor). A single file may appear in
 ##   multiple groups simultaneously.
 ## * Non-destructive by design: supports only read queries, `git add --`,
-##   `git reset -q HEAD --`, and `git rm --cached -f -q --` (unborn HEAD).
+##   `git reset -q HEAD --`, and `git rm --cached -q --` (unborn HEAD).
 ##   Never saves editors, and never runs checkout/restore/reset --hard/discard.
 
 import std/[os, strutils, algorithm, sets]
@@ -272,7 +272,9 @@ proc mergeUnsaved*(snap: var GitStatusSnapshot, baseDir: string,
     e.hasUnsaved = pathKey(e.absPath) in unsavedKeys
 
 proc stripLineEnd(s: string): string =
-  s.strip(leading = false, trailing = true, chars = {'\r', '\n'})
+  # Git terminates its answer with LF. A preceding newline may be part of a
+  # POSIX directory name, including when another repo has the shorter name.
+  if s.endsWith("\n"): s[0 ..< s.high] else: s
 
 proc buildGitStatusSnapshot*(dir: string, unsavedBuffers: openArray[UnsavedBuffer] = @[],
                              timeoutMs = 5000, gitExe = "git"): GitStatusSnapshot =
@@ -305,7 +307,9 @@ proc buildGitStatusSnapshot*(dir: string, unsavedBuffers: openArray[UnsavedBuffe
       return
 
     let root = normalizedPath(stripLineEnd(top.output))
-    if root.len == 0 or not dirExists(root):
+    if root.len == 0 or not dirExists(root) or
+       not canonicalPath(dir).isRelativeTo(canonicalPath(root)) or
+       not (dirExists(root / ".git") or fileExists(root / ".git")):
       result.state = grsNotARepo
       result.error = "Project is outside a Git repository"
       return
@@ -562,7 +566,8 @@ proc dedupPaths(paths: openArray[string]): seq[string] =
     seen.incl p
     result.add p
 
-proc unsafeSelection(root: string, paths: seq[string]): string =
+proc unsafeSelection(root: string, paths: seq[string], gitExe: string,
+                     timeoutMs: int, expectedHead = -1): string =
   # Even a literal Git pathspec names an entire subtree if a file has
   # become a directory since the last refresh.
   for path in paths:
@@ -573,6 +578,37 @@ proc unsafeSelection(root: string, paths: seq[string]): string =
     let absolute = repoPathToAbs(root, path)
     if dirExists(absolute) and not symlinkExists(absolute):
       return "Cannot change a directory as one file. Refresh Git Changes."
+
+  # Git resolves file/directory conflicts by removing entries in the way.
+  # Reject those transitions here, including entries absent from the disk.
+  var selected, parents: HashSet[string]
+  for path in paths:
+    selected.incl path
+    for i, ch in path:
+      if ch == '/': parents.incl path[0 ..< i]
+  try:
+    let head = runChildCapture(gitExe, ["rev-parse", "--verify", "--quiet", "HEAD"],
+                               root, timeoutMs = timeoutMs, maxBytes = 4096)
+    if not head.ok or head.exitCode notin [0, 1] or
+       (expectedHead >= 0 and ord(head.exitCode == 0) != expectedHead):
+      return "Git HEAD changed or is unavailable. Refresh Git Changes."
+    const limit = 16 * 1024 * 1024
+    for fromHead in [false, true]:
+      if fromHead and head.exitCode != 0: break
+      let args = if fromHead: @["ls-tree", "-rz", "--name-only", "HEAD"]
+                 else: @["ls-files", "-z", "--cached"]
+      let listing = runChildCapture(gitExe, args, root, timeoutMs = timeoutMs,
+                                    maxBytes = limit + 1, stdoutOnly = true)
+      if not listing.ok or listing.exitCode != 0 or listing.output.len > limit:
+        return "Cannot verify the complete Git file list. No changes made."
+      for name in listing.output.split('\0'):
+        if name in parents:
+          return "A parent path is a tracked file. Resolve the path conflict in Git."
+        for i, ch in name:
+          if ch == '/' and name[0 ..< i] in selected:
+            return "This selection includes a tracked folder. Resolve the path conflict in Git."
+  except CatchableError as e:
+    return "Cannot verify Git paths: " & e.msg
 
 proc stagePathsSync*(repoRoot: string, repoPaths: openArray[string],
                      unsavedKeys: HashSet[string] = initHashSet[string](),
@@ -591,7 +627,7 @@ proc stagePathsSync*(repoRoot: string, repoPaths: openArray[string],
     result.message = "Project is outside a Git repository"
     return
 
-  result.message = unsafeSelection(repoRoot, paths)
+  result.message = unsafeSelection(repoRoot, paths, gitExe, timeoutMs)
   if result.message.len > 0: return
   var unsavedPaths: seq[string]
   if unsavedKeys.len > 0:
@@ -630,7 +666,7 @@ proc unstagePathsSync*(repoRoot: string, hasHead: bool, repoPaths: openArray[str
                        timeoutMs = 10_000, gitExe = "git"): GitOpResult =
   ## Unstages `repoPaths` from the index only (never touches working tree files
   ## or open editors). Uses `git reset -q HEAD -- <paths>` when HEAD exists, and
-  ## `git rm --cached -f -q -- <paths>` on an unborn HEAD (initial commit).
+  ## `git rm --cached -q -- <paths>` on an unborn HEAD (initial commit).
   let paths = dedupPaths(repoPaths)
   if paths.len == 0:
     result.message = "No files selected to unstage"
@@ -642,22 +678,19 @@ proc unstagePathsSync*(repoRoot: string, hasHead: bool, repoPaths: openArray[str
     result.message = "Project is outside a Git repository"
     return
 
-  result.message = unsafeSelection(repoRoot, paths)
+  result.message = unsafeSelection(repoRoot, paths, gitExe, timeoutMs, ord(hasHead))
   if result.message.len > 0: return
-  # Never use an old unborn-branch snapshot to remove newly committed paths.
   if not hasHead:
-    try:
-      let head = runChildCapture(gitExe, ["rev-parse", "--verify", "--quiet", "HEAD"],
-                                 repoRoot, timeoutMs = timeoutMs, maxBytes = 4096)
-      if not head.ok or head.exitCode != 1:
-        result.message = "Git HEAD changed or is unavailable. Refresh Git Changes."
+    # Git allows rm --cached even if the working file has disappeared.
+    # Without HEAD the index may contain the only remaining copy.
+    for path in paths:
+      let file = repoPathToAbs(repoRoot, path)
+      if not fileExists(file) and not symlinkExists(file):
+        result.message = "Cannot unstage a missing file before the first commit. Preserve its staged contents first."
         return
-    except CatchableError as e:
-      result.message = "Cannot verify Git HEAD: " & e.msg
-      return
   var args =
     if hasHead: @["--literal-pathspecs", "reset", "-q", "HEAD", "--"]
-    else: @["--literal-pathspecs", "rm", "--cached", "-f", "-q", "--"]
+    else: @["--literal-pathspecs", "rm", "--cached", "-q", "--"]
   args.add paths
   try:
     let r = runChildCapture(gitExe, args, repoRoot, timeoutMs = timeoutMs,
