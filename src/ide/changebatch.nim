@@ -189,7 +189,12 @@ proc runBatch(ide: IdeForm, batch: ChangeBatch, action: BatchAction,
       ide.checkTarget(t, t.source(action), true)
       if writeClosed == nil:
         writeFileAtomicIfUnchanged(t.path, t.destination(action), t.source(action))
-      else: writeClosed(t.path, t.destination(action))
+      else:
+        try: writeClosed(t.path, t.destination(action))
+        except CatchableError:
+          # A supplied writer can report a failure after publishing the file.
+          if fileHolds(t.path, t.destination(action)): written.add t
+          raise
       written.add t
     # A file or buffer could have changed while another file was written.
     for t in batch.targets:

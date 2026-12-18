@@ -52,6 +52,14 @@ block changedDuringWrite:
   doAssert "restored" in errors[^1]
   writeFile(second, other)
 
+block writerFailsAfterPublishing:
+  proc lateFailure(path, text: string) =
+    writeFileAtomic(path, text)
+    if path == second: raise newException(IOError, "late failure")
+  doAssert ide.applyRenamePlans(plans, "token", "item", writeClosed = lateFailure) == (0, 0)
+  doAssert readFile(first) == raw and readFile(second) == other
+  doAssert ed.code.text == src and "restored" in errors[^1]
+
 block staleEditorAfterDiskWrite:
   atomicWriteHook = proc(path: string) =
     if path == second and ed.code.text == src: ed.code.insertAt((0, 0), "#")
