@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Swap split panes.** Use **View > Swap Split Panes** (or the editor tab menu / Command Palette) in split view to swap the Form Designer and Code Editor between left and right across all open split tabs. Each tab keeps its divider position, keyboard focus, and unsaved edits, and the chosen orientation is remembered in settings for new and restored split tabs (default: designer left, code right).
+
 - **Colour and font pickers.** In the Object Inspector, click the `...` button or press Ctrl+Enter on a colour or font row to preview changes. Inline colour editing and expandable font properties remain available. The editor’s colour swatches use the same colour picker.
 
 - **Custom form fields.** Add typed `var` declarations under `loadForm` in a form unit. Each instance gets its own fields. NimRAD inserts generated handlers after the field block and preserves it when saving or renaming a unit.
