@@ -6,12 +6,17 @@ import ide/[project, buildprofiles, configscan]
 for line in ["-d:release", "--define:release", "define:release", "d:danger", "--define: danger",
              "  -d:Release  # fast", "switch(\"define\", \"release\")", "switch(\"d\", \"danger\")",
              "switch(\"define\", \"release\") # on", "--d:release", "define = \"release\"".replace(" = ", ":"),
-             "-d:release=false"]:
+             "-d:release=false", "switch \"define\", \"release\"", "switch \"d\", \"danger\"",
+             "when defined(linux): switch(\"d\", \"release\")", "if defined(x): switch \"define\", \"release\"",
+             "when defined(x): --define:release", "when defined(x): -d:release",
+             "echo 1; switch(\"define\", \"release\")", "@if linux: -d:release"]:
   doAssert line.definesModeInLine, line
 # the lines that do not
 for line in ["", "# -d:release", "-d:debug", "--opt:speed", "switch(\"opt\", \"speed\")", "-d:releases",
              "switch(\"nimcache\", \"x\")", "--nimcache:\"build/cache\"", "-d:foo=release",
-             "switch(\"define\", \"foo\")", "echo \"-d:release\"", "--outdir:out", "@if release:"]:
+             "switch(\"define\", \"foo\")", "echo \"-d:release\"", "--outdir:out", "@if release:",
+             "switch \"define\", \"foo\"", "when defined(x): switch(\"opt\", \"speed\")", "myswitch(\"d\", \"release\")",
+             "when defined(release):"]:
   doAssert not line.definesModeInLine, line
 
 let root = createTempDir("nimrad-configscan-", "")

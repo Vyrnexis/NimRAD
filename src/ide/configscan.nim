@@ -47,12 +47,38 @@ proc definesRelease(key, val: string): bool =
   key.normalize in ["d", "define"] and
     modeFlagKind("-d:" & val.strip(chars = {' ', '"', '\''})) == mfRelease
 
+func afterCondition(s: string): string =
+  ## `s` without a leading `when x:`, `if x:`, `elif x:`, `else:` or `@if x:`
+  ## (the part up to the colon that closes the condition).
+  let first = s.splitWhitespace
+  if first.len == 0 or first[0].normalize notin ["when", "if", "elif", "else", "@if", "@elif", "@else"]:
+    return s
+  var depth = 0
+  for i, c in s:
+    case c
+    of '(', '[': inc depth
+    of ')', ']': dec depth
+    of ':':
+      if depth <= 0 and (i == s.high or s[i + 1] in {' ', '\t'}): return s[i + 1 .. ^1].strip
+    else: discard
+  s
+
 proc definesModeInLine*(raw: string): bool =
   ## Whether a line of a config file defines `release` or `danger`.
-  let s = raw.withoutComment.strip
+  let s = raw.withoutComment.strip.afterCondition
   if s.len == 0: return false
-  if s.startsWith("switch(") or s.startsWith("switch ("):
-    let q = s.quotedStrings
+  # `switch("define", "release")` and `switch "define", "release"`, also after
+  # a `when ...:` or on a line with other statements
+  var sw = -1
+  var at = s.find("switch")
+  while at >= 0:
+    let after = at + "switch".len
+    if (at == 0 or s[at - 1] notin IdentChars) and after < s.len and s[after] in {' ', '\t', '('}:
+      sw = after
+      break
+    at = s.find("switch", at + 1)
+  if sw >= 0:
+    let q = s[sw .. ^1].quotedStrings
     if q.len >= 2: return definesRelease(q[0], q[1])
     if q.len == 1:
       for (key, val) in parseNimOptions("--" & q[0]): return definesRelease(key, val)
