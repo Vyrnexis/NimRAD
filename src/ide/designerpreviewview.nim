@@ -17,7 +17,8 @@ iterator visualChildren(parent: Container): Control =
       yield Control(child)
 
 proc hasCaption(c: Control): bool =
-  if c of ToolButton: return ToolButton(c).showCaption
+  if c of ToolButton:
+    return ToolButton(c).showCaption and ToolButton(c).kind in {tbsButton, tbsCheck}
   c of ClickableControl or c of Label or c of GroupBox or c of Panel or c of TabSheet
 
 proc captionArea(c: Control): SizeF =
@@ -30,6 +31,15 @@ proc captionArea(c: Control): SizeF =
     if b.images != nil and b.images.image(b.imageIndex) != nil:
       if b.imageAlignment in {iaLeft, iaRight}: r.w -= b.images.width + 6
       else: r.h -= b.images.height + 6
+  elif c of ToolButton:
+    # ToolButton.paint centres icon + gap + text as one unit.
+    let b = ToolButton(c)
+    if b.glyph != nil or b.image != nil:
+      r.w -= 16 + 5
+    elif b.parent of ToolBar:
+      let images = ToolBar(b.parent).images
+      if images != nil and images.image(b.imageIndex) != nil:
+        r.w -= images.width + 5
   elif c of CheckBox or c of RadioButton:
     r = c.indicatorCaptionRect(c.theme)
   elif c of ToggleSwitch:
@@ -85,7 +95,8 @@ proc snapshot(c: Control): PreviewItem =
   if not c.hasCaption: return
   let parsed = parseMnemonic(c.caption)
   if not (c of Panel): result.mnemonic = parsed.ch
-  result.caption = parsed.text
+  # ToolButton paints literal text, including ampersands.
+  result.caption = if c of ToolButton: c.caption else: parsed.text
   result.button = c of Button
   result.label = c of Label
   if result.label:
@@ -96,10 +107,10 @@ proc snapshot(c: Control): PreviewItem =
     # Pages intentionally occupy the same client area. Their captions are
     # measured and scrolled by the tab strip, not the body of each page.
     result.bounds = RectF()
-  elif parsed.text.len > 0:
+  elif result.caption.len > 0:
     result.textArea = c.captionArea
     result.wordWrap = result.label and Label(c).wordWrap
-    result.textSize = c.measure(parsed.text, c.font, if result.wordWrap: result.textArea.w else: 0)
+    result.textSize = c.measure(result.caption, c.font, if result.wordWrap: result.textArea.w else: 0)
 
 proc collectChecks(root: Container, issues: var seq[PreviewIssue]) =
   var claimants: seq[PreviewItem]

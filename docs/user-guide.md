@@ -148,7 +148,9 @@ the text of the form file (see "Form files").
     Under **Captions**, try **+30%** or **+50%** to mix accented letters
     and full-width CJK characters into longer captions. Check wrapping,
     automatic sizing and nearby controls. A tab strip warning means the
-    captions need scrolling to fit.
+    captions need scrolling to fit. For custom clickable controls without
+    a known text area, the check uses the full client rectangle and may
+    miss clipping caused by internal padding or icons.
   * The list flags clipped captions, overlapping siblings, controls outside
     their parent, blank buttons, and duplicate `&` shortcuts across the form.
     The list names the first visible, enabled control to claim the shortcut

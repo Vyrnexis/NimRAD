@@ -80,6 +80,13 @@ proc run() =
     defer: Control(preview).free()
     doAssert preview.owner == nil
     doAssert preview[0] != ed.designedForm[0]
+    let toolWidth = ed.designedForm.measure("Export", preview.font).w + 2
+    for name in ["TextTool", "IconTool"]:
+      let b = newToolButton(preview, "Export")
+      b.name = name
+      b.autoSize = false
+      b.width = toolWidth
+      if name == "IconTool": b.glyph = proc(cv: Canvas, r: RectF, color: Color) = discard
     var ctx: RenderContext
     modalLoopProc = proc(f: Form) =
       ctx = preview.ctx
@@ -88,6 +95,8 @@ proc run() =
       f.ui.invalidateAll()
       doAssert f.paintIfDirty() and ctx.frameCount > frames
       let rows = f.issueRows()
+      doAssert rows.find("TextTool", "fit") == -1
+      doAssert rows.find("IconTool", "fit") >= 0
       doAssert rows.find("Far", "caption") >= 0
       doAssert rows.find("Far", "Outside") == -1
       doAssert rows.find("Negative", "Outside") >= 0
