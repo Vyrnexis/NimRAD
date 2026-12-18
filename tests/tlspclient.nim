@@ -1,7 +1,7 @@
-import std/[unittest, os, osproc, strutils, times, sugar, sequtils]
+import std/[unittest, os, osproc, strutils, times, monotimes, json, sugar, sequtils]
 when defined(posix): import std/posix
 import nimvcl
-import ide/[lspclient, lspproto, proctree]
+import ide/[lspclient, lspproto, lspsync, proctree]
 
 let root = getTempDir() / ("nimrad-lsp-" & $getCurrentProcessId())
 removeDir root
@@ -14,14 +14,20 @@ writeFile(mainNim, "echo 1\n")
 #   noconfig  never asks (the client must fall back to its grace timer)
 #   crash     exits as soon as it gets `initialize`
 const mockSrc = """
-import std/[json, os, strutils]
+import std/[json, os, strutils, tables]
 import ide/lspproto
 
 var mode = "normal"
 var project = ""
+var syncMode = "num1"
+var statePrefix = ""
+var quietDiag = false
 for a in commandLineParams():
   if a.startsWith("--mode="): mode = a[7 .. ^1]
   elif a.startsWith("--project="): project = a[10 .. ^1]
+  elif a.startsWith("--sync="): syncMode = a[7 .. ^1]
+  elif a.startsWith("--state="): statePrefix = a[8 .. ^1]
+  elif a == "--quiet": quietDiag = true
 
 proc readMsg(): string =
   var len = -1
@@ -42,22 +48,75 @@ proc reply(id, res: JsonNode) = send %*{"jsonrpc": "2.0", "id": id, "result": re
 proc notify(meth: string, params: JsonNode) =
   send %*{"jsonrpc": "2.0", "method": meth, "params": params}
 proc publish(uri, msg: string) =
+  if quietDiag: return
   notify("textDocument/publishDiagnostics", %*{"uri": uri, "diagnostics": [
     {"range": {"start": {"line": 1, "character": 2}, "end": {"line": 1, "character": 5}},
      "severity": 1, "source": "nim", "message": msg}]})
 
+proc lspPosToOffset(doc: string, targetLine, targetChar: int): int =
+  var line = 0
+  var i = 0
+  while line < targetLine and i < doc.len:
+    if doc[i] == '\r':
+      if i + 1 < doc.len and doc[i + 1] == '\n': i += 2
+      else: inc i
+      inc line
+    elif doc[i] == '\n':
+      inc i
+      inc line
+    else:
+      inc i
+  var lineEnd = i
+  while lineEnd < doc.len and doc[lineEnd] notin {'\r', '\n'}:
+    inc lineEnd
+  i + utf16ColToUtf8(doc[i ..< lineEnd], targetChar)
+
+proc applyChange(doc: string, ch: JsonNode): string =
+  if not ch.hasKey("range"):
+    return ch["text"].getStr
+  let r = ch["range"]
+  let s = r["start"]
+  let e = r["end"]
+  let a = lspPosToOffset(doc, s["line"].getInt, s["character"].getInt)
+  let b = lspPosToOffset(doc, e["line"].getInt, e["character"].getInt)
+  doc[0 ..< a] & ch["text"].getStr & doc[b .. ^1]
+
+proc initResultFor(kind: string): JsonNode =
+  if kind == "nocaps":
+    return %*{}
+  var caps = %*{"completionProvider": {}, "definitionProvider": true,
+                "hoverProvider": true, "signatureHelpProvider": {}}
+  case kind
+  of "num0": caps["textDocumentSync"] = %0
+  of "num1": caps["textDocumentSync"] = %1
+  of "num2": caps["textDocumentSync"] = %2
+  of "obj0": caps["textDocumentSync"] = %*{"openClose": true, "change": 0}
+  of "obj0closed": caps["textDocumentSync"] = %*{"openClose": false, "change": 0}
+  of "obj1": caps["textDocumentSync"] = %*{"openClose": true, "change": 1}
+  of "obj2": caps["textDocumentSync"] = %*{"openClose": true, "change": 2,
+                                           "save": {"includeText": true}}
+  of "obj2nooc": caps["textDocumentSync"] = %*{"change": 2}
+  of "objomitted": caps["textDocumentSync"] = %*{"openClose": true}
+  of "nullsync": caps["textDocumentSync"] = newJNull()
+  of "missing": discard
+  else: caps["textDocumentSync"] = %1
+  %*{"capabilities": caps}
+
 var configured = false
+var docs = initTable[string, string]()
+var openCount, changeCount, incCount, fullCount, closeCount = 0
+var changeWireBytes = 0
+
 while true:
-  let n = parseJson(readMsg())
+  let rawBody = readMsg()
+  let n = parseJson(rawBody)
   let meth = n{"method"}.getStr
   let id = n{"id"}
   let p = n{"params"}
   case meth
   of "initialize":
     if mode == "crash": quit 3
-    reply(id, %*{"capabilities": {"textDocumentSync": 1, "completionProvider": {},
-                                  "definitionProvider": true, "hoverProvider": true,
-                                  "signatureHelpProvider": {}}})
+    reply(id, initResultFor(syncMode))
   of "initialized":
     send %*{"jsonrpc": "2.0", "id": 900, "method": "window/workDoneProgress/create",
             "params": {"token": "tok"}}
@@ -78,13 +137,29 @@ while true:
              "message": (if ok: "config ok" else: "config BAD " & $r)})
   of "textDocument/didOpen":
     let td = p["textDocument"]
+    let uri = td["uri"].getStr
+    let text = td["text"].getStr
+    docs[uri] = text
+    inc openCount
     let early = mode == "normal" and not configured
-    publish(td["uri"].getStr, "open v" & $td["version"].getInt &
-            (if early: " EARLY" else: "") & " " & td["text"].getStr)
+    publish(uri, "open v" & $td["version"].getInt &
+            (if early: " EARLY" else: "") & " " & text)
   of "textDocument/didChange":
     let td = p["textDocument"]
-    publish(td["uri"].getStr, "change v" & $td["version"].getInt & " " &
-            p["contentChanges"][0]["text"].getStr)
+    let uri = td["uri"].getStr
+    inc changeCount
+    changeWireBytes += ("Content-Length: " & $rawBody.len & "\r\n\r\n").len + rawBody.len
+    var cur = docs.getOrDefault(uri)
+    for ch in p["contentChanges"]:
+      if ch.hasKey("range"): inc incCount
+      else: inc fullCount
+      cur = applyChange(cur, ch)
+    docs[uri] = cur
+    publish(uri, "change v" & $td["version"].getInt & " " & cur)
+  of "textDocument/didClose":
+    let uri = p["textDocument"]["uri"].getStr
+    inc closeCount
+    docs.del uri
   of "textDocument/didSave":
     publish(p["textDocument"]["uri"].getStr, "save " & p{"text"}.getStr)
   of "textDocument/completion":
@@ -97,6 +172,12 @@ while true:
   of "textDocument/definition":
     let pos = p["position"]
     if pos["line"].getInt == 97: quit 4                # crash while requests are in flight
+    if pos["line"].getInt == 90 and statePrefix.len > 0:
+      let uri = p["textDocument"]["uri"].getStr
+      writeFile(statePrefix & ".doc", docs.getOrDefault(uri))
+      writeFile(statePrefix & ".stats", $(%*{"opens": openCount, "changes": changeCount,
+        "inc": incCount, "full": fullCount, "closes": closeCount,
+        "changeWireBytes": changeWireBytes}))
     reply(id, %*[{"uri": p["textDocument"]["uri"],
                   "range": {"start": {"line": pos["line"].getInt + 10,
                                       "character": pos["character"].getInt + 1},
@@ -190,10 +271,19 @@ proc pumpUntil(cond: proc(): bool, seconds = 10.0): bool =
     lspTick()
   true
 
-proc mockCfg(mode: string): LspConfig =
-  LspConfig(exe: mockExe, args: @["--mode=" & mode, "--project=src/app.nim"],
+proc mockCfg(mode: string, syncMode = "num1", statePrefix = "", quiet = false): LspConfig =
+  var args = @["--mode=" & mode, "--project=src/app.nim", "--sync=" & syncMode]
+  if statePrefix.len > 0: args.add "--state=" & statePrefix
+  if quiet: args.add "--quiet"
+  LspConfig(exe: mockExe, args: args,
             rootDir: root, mainFile: mainNim, timeoutMs: 4321,
-            stderrLog: root / ("stderr-" & mode & ".log"))
+            stderrLog: root / ("stderr-" & mode & "-" & syncMode & ".log"))
+
+proc syncBarrier(file, statePrefix: string): tuple[doc: string, stats: JsonNode] =
+  var done = false
+  doAssert lspRequestDefinition(file, 90, 0, proc(ls: seq[LspLocation]) = done = true)
+  doAssert pumpUntil(() => done, 10.0)
+  (readFile(statePrefix & ".doc"), parseJson(readFile(statePrefix & ".stats")))
 
 proc hasDiag(sub: string): bool =
   for (_, ds) in diags:
@@ -476,6 +566,317 @@ suite "lspclient":
     check not lspRequestDefinition(mainNim, 0, 0, proc(ls: seq[LspLocation]) = discard)
     stopLsp()
     check lspState() == lsOff
+
+  test "sync capabilities: numeric, object, None, missing/legacy, and reset on replacement":
+    # 1. Numeric incremental (2)
+    let st1 = root / "st-num2"
+    check startLsp(mockCfg("normal", "num2", st1))
+    check pumpUntil(() => lspReady())
+    check lspSyncKind() == lskIncremental
+    check lspSyncCaps() == LspSyncCaps(openClose: true, change: lskIncremental)
+    lspDidOpen(mainNim, "hello world\n", 1)
+    lspDidChange(mainNim, "hello nim\n", 2)
+    let r1 = syncBarrier(mainNim, st1)
+    check r1.doc == "hello nim\n"
+    check r1.stats["opens"].getInt == 1
+    check r1.stats["changes"].getInt == 1
+    check r1.stats["inc"].getInt == 1
+    check r1.stats["full"].getInt == 0
+
+    # 2. Replace server with numeric None (0): capabilities reset before ready, then None
+    let st2 = root / "st-num0"
+    check startLsp(mockCfg("normal", "num0", st2))
+    check lspSyncKind() == lskFull                     # reset on server replacement
+    check pumpUntil(() => lspReady())
+    check lspSyncKind() == lskNone
+    check lspSyncCaps() == LspSyncCaps(openClose: false, change: lskNone)
+    lspDidOpen(mainNim, "a", 1)
+    lspDidChange(mainNim, "ab", 2)
+    lspDidClose(mainNim)
+    let r2 = syncBarrier(mainNim, st2)
+    check r2.stats["opens"].getInt == 0
+    check r2.stats["changes"].getInt == 0
+    check r2.stats["closes"].getInt == 0
+
+    # 3. Replace with object None + openClose=true
+    let st3 = root / "st-obj0"
+    check startLsp(mockCfg("normal", "obj0", st3))
+    check pumpUntil(() => lspReady())
+    check lspSyncCaps() == LspSyncCaps(openClose: true, change: lskNone)
+    lspDidOpen(mainNim, "initial", 1)
+    lspDidChange(mainNim, "edited", 2)
+    let r3 = syncBarrier(mainNim, st3)
+    check r3.doc == "initial"
+    check r3.stats["opens"].getInt == 1
+    check r3.stats["changes"].getInt == 0
+    lspDidClose(mainNim)
+    let r3b = syncBarrier(mainNim, st3)
+    check r3b.stats["closes"].getInt == 1
+
+    # 4. Object with omitted `change` defaults to None
+    let st4 = root / "st-objomitted"
+    check startLsp(mockCfg("normal", "objomitted", st4))
+    check pumpUntil(() => lspReady())
+    check lspSyncCaps() == LspSyncCaps(openClose: true, change: lskNone)
+    lspDidOpen(mainNim, "keep", 1)
+    lspDidChange(mainNim, "ignored", 2)
+    let r4 = syncBarrier(mainNim, st4)
+    check r4.doc == "keep"
+    check r4.stats["changes"].getInt == 0
+
+    # 5. Object with `change: 2` and omitted `openClose` uses incremental sync
+    let st5 = root / "st-obj2nooc"
+    check startLsp(mockCfg("normal", "obj2nooc", st5))
+    check pumpUntil(() => lspReady())
+    check lspSyncCaps() == LspSyncCaps(openClose: true, change: lskIncremental)
+    lspDidOpen(mainNim, "foo\n", 1)
+    lspDidChange(mainNim, "bar\n", 2)
+    let r5 = syncBarrier(mainNim, st5)
+    check r5.doc == "bar\n"
+    check r5.stats["inc"].getInt == 1
+
+    # 6. Missing / null / legacy capabilities fall back to full sync
+    for legacyMode in ["missing", "nullsync", "nocaps", "obj1"]:
+      let stL = root / ("st-" & legacyMode)
+      check startLsp(mockCfg("normal", legacyMode, stL))
+      check pumpUntil(() => lspReady())
+      check lspSyncCaps() == LspSyncCaps(openClose: true, change: lskFull)
+      lspDidOpen(mainNim, "one", 1)
+      lspDidChange(mainNim, "two", 2)
+      let rL = syncBarrier(mainNim, stL)
+      check rL.doc == "two"
+      check rL.stats["full"].getInt == 1
+      check rL.stats["inc"].getInt == 0
+
+    stopLsp()
+    check lspSyncKind() == lskFull
+
+  test "incremental reconstruction: emoji, CRLF, paste, undo/redo via CodeEdit without overwriting hooks":
+    let st = root / "st-codeedit"
+    check startLsp(mockCfg("normal", "obj2", st))
+    check pumpUntil(() => lspReady())
+    check lspSyncKind() == lskIncremental
+
+    let ed = newCodeEdit()
+    var hookCalls = 0
+    let myHook = proc(s: Control) = inc hookCalls
+    ed.onChange = myHook
+
+    # Start with a CRLF document containing emojis and accented text
+    ed.model.setText("proc hi() =\r\n  echo \"😀 café\"\r\n  let x = 1\r\n")
+    lspDidOpen(mainNim, ed.text, ed.model.version)
+    check syncBarrier(mainNim, st).doc == ed.text
+
+    # 1. Replace emoji in-place (shared leading UTF-8 bytes + UTF-16 surrogate pair)
+    let beforeHook = hookCalls
+    let line1 = ed.lineAt(1)
+    let emojiByte = line1.find("😀")
+    doAssert emojiByte >= 0
+    ed.replaceRange((1, emojiByte), (1, emojiByte + "😀".len), "😁")
+    check hookCalls > beforeHook
+    check ed.onChange == myHook
+    lspDidChange(mainNim, ed.text, ed.model.version)
+    check syncBarrier(mainNim, st).doc == ed.text
+
+    # 2. Multi-line paste with emoji and CRLF/LF lines
+    ed.replaceRange((2, 0), (2, 0), "  let pasted = \"🚀 €\"\r\n  let second = \"👨‍👩‍👧‍👦\"\r\n")
+    lspDidChange(mainNim, ed.text, ed.model.version)
+    check syncBarrier(mainNim, st).doc == ed.text
+
+    # 3. Insert at end of a CRLF line (must preserve CRLF boundaries)
+    let line0Len = ed.lineAt(0).len
+    ed.insertAt((0, line0Len), " # ok")
+    lspDidChange(mainNim, ed.text, ed.model.version)
+    check syncBarrier(mainNim, st).doc == ed.text
+
+    # 4. Undo all three edits one by one
+    for _ in 0 ..< 3:
+      check ed.undo()
+      lspDidChange(mainNim, ed.text, ed.model.version)
+      check syncBarrier(mainNim, st).doc == ed.text
+
+    # 5. Redo all three edits one by one
+    for _ in 0 ..< 3:
+      check ed.redo()
+      lspDidChange(mainNim, ed.text, ed.model.version)
+      check syncBarrier(mainNim, st).doc == ed.text
+
+    # Verify CodeEdit hook was never overwritten and all edits went incrementally
+    check ed.onChange == myHook
+    let finalRes = syncBarrier(mainNim, st)
+    check finalRes.doc == ed.text
+    check finalRes.stats["opens"].getInt == 1
+    check finalRes.stats["changes"].getInt == 9
+    check finalRes.stats["inc"].getInt == 9
+    check finalRes.stats["full"].getInt == 0
+
+    # Calling lspDidSave with arbitrary text while ready must not corrupt baseline
+    lspDidSave(mainNim, "different-save-text")
+    ed.insertAt((0, 0), "# header\r\n")
+    lspDidChange(mainNim, ed.text, ed.model.version)
+    check syncBarrier(mainNim, st).doc == ed.text
+
+    # Explicit CRLF document reconstruction through incremental didChange
+    let crlfFile = root / "src" / "crlf.nim"
+    let crlfSteps = @[
+      "proc a() =\r\n  echo \"😀\"\r\n  echo 1\r\n",
+      "proc a() =\r\n  echo \"😁\"\r\n  echo 1\r\n",
+      "proc a() = # end\r\n  echo \"😁\"\r\n  echo 1\r\n",
+      "proc a() = # end\r\n\r\n  echo \"😁\"\r\n  echo 1\r\n",
+      "proc a() = # end\n\r\n  echo \"😁\"\r\n  echo 1\r\n",
+      "proc a() = # end\r\n\r\n  echo \"😁\"\r\n  echo 1\r\n",
+      "proc a() = # end\r\n  echo \"🚀 café\"\r\n"
+    ]
+    lspDidOpen(crlfFile, crlfSteps[0], 1)
+    check syncBarrier(crlfFile, st).doc == crlfSteps[0]
+    for idx in 1 ..< crlfSteps.len:
+      lspDidChange(crlfFile, crlfSteps[idx], idx + 1)
+      let res = syncBarrier(crlfFile, st)
+      check res.doc == crlfSteps[idx]
+      check "\r\n" in res.doc
+    let crlfFinal = syncBarrier(crlfFile, st)
+    check crlfFinal.stats["full"].getInt == 0
+    check crlfFinal.stats["inc"].getInt == 10 + (crlfSteps.len - 1)
+
+    stopLsp()
+
+  test "incremental sync: edits during startup, explicit resync, and crash reconnect":
+    let st = root / "st-reconnect"
+    check startLsp(mockCfg("normal", "obj2", st))
+    check lspState() == lsStarting
+    let pid1 = lspPid()
+
+    # Open and edit while starting: held back and delivered as one full didOpen
+    lspDidOpen(mainNim, "start\r\n😀\r\n", 1)
+    lspDidChange(mainNim, "start\r\n😀 edited-during-startup\r\n", 2)
+    check pumpUntil(() => lspReady())
+    let rStart = syncBarrier(mainNim, st)
+    check rStart.doc == "start\r\n😀 edited-during-startup\r\n"
+    check rStart.stats["opens"].getInt == 1
+    check rStart.stats["changes"].getInt == 0
+
+    # Incremental edit after ready
+    lspDidChange(mainNim, "start\r\n😁 edited-during-startup\r\n", 3)
+    let rInc = syncBarrier(mainNim, st)
+    check rInc.doc == "start\r\n😁 edited-during-startup\r\n"
+    check rInc.stats["inc"].getInt == 1
+    check rInc.stats["full"].getInt == 0
+
+    # Explicit full resync via lspDidOpen
+    lspDidOpen(mainNim, "resynced\r\n🚀 line\r\n", 4)
+    lspDidChange(mainNim, "resynced\r\n🚀 line!\r\n", 5)
+    let rResync = syncBarrier(mainNim, st)
+    check rResync.doc == "resynced\r\n🚀 line!\r\n"
+    check rResync.stats["opens"].getInt == 2
+    check rResync.stats["inc"].getInt == 2
+
+    # Trigger server crash; edit while reconnecting; verify full didOpen on reconnect
+    var crashDone = false
+    check lspRequestDefinition(mainNim, 97, 0, proc(ls: seq[LspLocation]) = crashDone = true)
+    check pumpUntil(() => crashDone, 5.0)
+    check lspState() == lsStarting
+    check lspPid() != pid1
+
+    lspDidChange(mainNim, "resynced\r\n🚀 edited-during-reconnect\r\n", 6)
+    check pumpUntil(() => lspReady(), 5.0)
+    let rReconn = syncBarrier(mainNim, st)
+    check rReconn.doc == "resynced\r\n🚀 edited-during-reconnect\r\n"
+    check rReconn.stats["opens"].getInt == 1           # fresh full didOpen on restarted server
+    check rReconn.stats["changes"].getInt == 0
+
+    # Incremental edit after reconnect continues cleanly from the full baseline
+    lspDidChange(mainNim, "resynced\r\n🚀 edited-after-reconnect\r\n", 7)
+    let rAfter = syncBarrier(mainNim, st)
+    check rAfter.doc == "resynced\r\n🚀 edited-after-reconnect\r\n"
+    check rAfter.stats["inc"].getInt == 1
+    check rAfter.stats["full"].getInt == 0
+
+    stopLsp()
+
+  test "benchmark: full vs incremental didChange on 10k-line document (10 small edits)":
+    var lines = newSeqOfCap[string](10_000)
+    for i in 0 ..< 10_000:
+      if i mod 1000 == 0:
+        lines.add "proc fn" & $i & "(x: int): int = x + " & $i & " # 😀 café"
+      else:
+        lines.add "let value_" & $i & " = " & $i & " + 42  # line " & $i
+    let initialDoc = lines.join("\n") & "\n"
+
+    # Build 10 small sequential edits scattered across the 10k-line document
+    let editLines = [5, 1000, 2500, 4000, 5000, 6500, 7777, 8500, 9500, 9995]
+    var versions = @[initialDoc]
+    var curLines = lines
+    for step, ln in editLines:
+      if step == 1:
+        curLines[ln] = curLines[ln].replace("😀", "😁")
+      elif step == 4:
+        curLines[ln] = curLines[ln] & " + 1"
+      elif step == 7:
+        curLines[ln] = "let renamed_" & $ln & " = 99"
+      else:
+        curLines[ln] = curLines[ln] & " # e" & $step
+      versions.add curLines.join("\n") & "\n"
+
+    # 1. Direct production payload path (range calculation + JSON + framing)
+    var fullFramedBytes, incFramedBytes = 0
+    let tFullBuild0 = getMonoTime()
+    for i in 1 ..< versions.len:
+      let msg = makeNotification("textDocument/didChange",
+        makeDidChangeParams(mainNim, i + 1, versions[i - 1], versions[i], lskFull))
+      fullFramedBytes += msg.len
+    let fullBuildMs = (getMonoTime() - tFullBuild0).inMicroseconds.float / 1000.0
+
+    let tIncBuild0 = getMonoTime()
+    for i in 1 ..< versions.len:
+      let msg = makeNotification("textDocument/didChange",
+        makeDidChangeParams(mainNim, i + 1, versions[i - 1], versions[i], lskIncremental))
+      incFramedBytes += msg.len
+    let incBuildMs = (getMonoTime() - tIncBuild0).inMicroseconds.float / 1000.0
+
+    # 2. End-to-end client -> mock server path (Full vs Incremental)
+    let stFull = root / "st-bench-full"
+    check startLsp(mockCfg("normal", "num1", stFull, quiet = true))
+    check pumpUntil(() => lspReady())
+    lspDidOpen(mainNim, versions[0], 1)
+    discard syncBarrier(mainNim, stFull)
+    let tFullE2e0 = getMonoTime()
+    for i in 1 ..< versions.len:
+      lspDidChange(mainNim, versions[i], i + 1)
+    let fullRes = syncBarrier(mainNim, stFull)
+    let fullE2eMs = (getMonoTime() - tFullE2e0).inMicroseconds.float / 1000.0
+    stopLsp()
+
+    let stInc = root / "st-bench-inc"
+    check startLsp(mockCfg("normal", "num2", stInc, quiet = true))
+    check pumpUntil(() => lspReady())
+    lspDidOpen(mainNim, versions[0], 1)
+    discard syncBarrier(mainNim, stInc)
+    let tIncE2e0 = getMonoTime()
+    for i in 1 ..< versions.len:
+      lspDidChange(mainNim, versions[i], i + 1)
+    let incRes = syncBarrier(mainNim, stInc)
+    let incE2eMs = (getMonoTime() - tIncE2e0).inMicroseconds.float / 1000.0
+    stopLsp()
+
+    check fullRes.doc == versions[^1]
+    check incRes.doc == versions[^1]
+    check fullRes.stats["full"].getInt == 10
+    check fullRes.stats["inc"].getInt == 0
+    check incRes.stats["inc"].getInt == 10
+    check incRes.stats["full"].getInt == 0
+
+    let fullWire = fullRes.stats["changeWireBytes"].getInt
+    let incWire = incRes.stats["changeWireBytes"].getInt
+    check fullWire == fullFramedBytes
+    check incWire == incFramedBytes
+    check incWire * 50 < fullWire
+
+    echo "  [BENCH 10k-line x 10 edits] doc=", initialDoc.len, "B",
+         " | full=", fullWire, "B (build ", formatFloat(fullBuildMs, ffDecimal, 2),
+         "ms, e2e ", formatFloat(fullE2eMs, ffDecimal, 2), "ms)",
+         " | inc=", incWire, "B (build ", formatFloat(incBuildMs, ffDecimal, 2),
+         "ms, e2e ", formatFloat(incE2eMs, ffDecimal, 2), "ms)",
+         " | reduction=", formatFloat(100.0 * (1.0 - incWire.float / fullWire.float), ffDecimal, 2), "%"
 
 stopLsp()
 shutdownProctree()
