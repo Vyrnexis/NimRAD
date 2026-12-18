@@ -277,15 +277,39 @@ proc allProfileIgnoredDirs*(p: Project): seq[string] =
     addUnique(result, p.profileOutputPath(prof))
     addUnique(result, p.profileNimcachePath(prof))
 
+proc rawDestination(p: Project, rel: string): string =
+  ## A stored path made absolute without `..` being folded away (a symlink in
+  ## front of it would make that wrong); see `fileio.resolveDestination`.
+  if rel.isAbsolute: rel else: p.dir & "/" & rel      # `/` would fold `link/..` lexically
+
+proc destinationOutput(p: Project, prof: BuildProfile): string =
+  resolveDestination(
+    if prof.outputDir.len > 0: p.rawDestination(prof.outputDir)
+    else: p.rawDestination(p.outputDir) & "/" & prof.id)
+
+proc destinationNimcache(p: Project, prof: BuildProfile): string =
+  resolveDestination(
+    if prof.nimcacheDir.len > 0: p.rawDestination(prof.nimcacheDir)
+    else: p.destinationOutput(prof) / "nimcache")
+
+proc insideDir(path, dir: string): bool =
+  let rel = relativePath(path, dir)
+  not rel.isAbsolute and rel != ".." and not rel.startsWith(".." & DirSep) and
+    not rel.startsWith("../")
+
 proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile]): string =
   ## Validates a set of profiles for `p`. Returns "" when valid, or an
-  ## actionable error message explaining what needs to be fixed.
+  ## actionable error message explaining what needs to be fixed. Folders are
+  ## compared after symlinks are resolved, so two spellings (or a link) of one
+  ## folder count as the same folder; every output and nimcache folder of every
+  ## profile must be its own, and inside the project.
   if list.len == 0:
     return "At least one build profile is required."
   var seenIds: seq[string]
   var seenNames: seq[string]
-  var outDirs: seq[(string, string)]     # (normalized outputPath, profile name)
-  var cacheDirs: seq[(string, string)]   # (normalized nimcachePath, profile name)
+  type Dest = tuple[path, profile, what: string]
+  var dests: seq[Dest]
+  let projDir = resolveDestination(p.dir)
   for raw in list:
     let prof = sanitizeProfilePaths(raw)
     if not isValidProfileId(prof.id):
@@ -312,18 +336,25 @@ proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile]): string
       if isNimcacheFlag(f):
         return "Remove '" & f & "' from profile '" & prof.name &
                "' compiler flags. Set the profile's Nimcache folder instead."
-    let outPath = normalizedPath(p.profileOutputPath(prof))
-    for (prevPath, prevName) in outDirs:
-      if cmpPaths(prevPath, outPath) == 0:
-        return "Profile '" & prof.name & "' shares its output folder with '" &
-               prevName & "'. Each profile needs its own isolated output folder."
-    outDirs.add (outPath, prof.name)
-    let cachePath = normalizedPath(p.profileNimcachePath(prof))
-    for (prevPath, prevName) in cacheDirs:
-      if cmpPaths(prevPath, cachePath) == 0:
-        return "Profile '" & prof.name & "' shares its nimcache folder with '" &
-               prevName & "'. Each profile needs its own isolated nimcache folder."
-    cacheDirs.add (cachePath, prof.name)
+    for (path, what) in [(p.destinationOutput(prof), "output folder"),
+                         (p.destinationNimcache(prof), "nimcache folder")]:
+      if not insideDir(path, projDir):
+        return "The " & what & " of profile '" & prof.name & "' (" & toPosixPath(path) &
+               ") is outside the project folder. Use a folder inside the project."
+      dests.add (path, prof.name, what)
+  for i in 0 ..< dests.len:
+    for j in i + 1 ..< dests.len:
+      if cmpPaths(dests[i].path, dests[j].path) != 0: continue
+      let (a, b) = (dests[i], dests[j])
+      if a.profile == b.profile:
+        return "Profile '" & a.profile & "' uses the same folder (" & toPosixPath(a.path) &
+               ") for its output and its nimcache. They need separate folders."
+      if a.what == b.what:
+        return "Profile '" & b.profile & "' shares its " & b.what & " with '" & a.profile &
+               "' (" & toPosixPath(a.path) & "). Each profile needs its own isolated " & b.what & "."
+      return "The " & a.what & " of profile '" & a.profile & "' and the " & b.what &
+             " of profile '" & b.profile & "' are the same folder (" & toPosixPath(a.path) &
+             "). Each profile needs its own isolated output and nimcache folders."
 
 proc setActiveProfile*(p: Project, id: string): bool =
   ## Switches the active profile to `id`. Returns false if `id` does not exist.

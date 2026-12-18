@@ -32,6 +32,35 @@ proc canonicalPath*(path: string): string =
     except OSError: discard
   normalizedPath(absolutePath(path))
 
+proc resolveDestination*(path: string): string =
+  ## Absolute path of a folder that may not exist yet, the way the system would
+  ## open it: components are walked from the root, symlinks are resolved as they
+  ## are met (so `link/..` leaves the link's target, not the link's folder), and
+  ## the part that does not exist is appended as written. Two paths that reach
+  ## the same place give the same string.
+  let abs = if path.isAbsolute: path else: getCurrentDir() & "/" & path   # `absolutePath` folds `..`
+  var cur = "/"
+  var rest = abs
+  when defined(windows):
+    if abs.len >= 3 and abs[1] == ':':
+      cur = abs[0 .. 2]
+      rest = abs[3 .. ^1]
+  var missing = false
+  for comp in rest.split({'/', DirSep, AltSep}):
+    if comp.len == 0 or comp == ".": continue
+    if comp == "..":
+      cur = parentDir(cur)
+      continue
+    let cand = cur / comp
+    if not missing:
+      try:
+        cur = expandFilename(cand)
+        continue
+      except OSError:
+        missing = true
+    cur = cand
+  cur
+
 proc osPath*(path: string): string =
   ## The file the system opens for `path`: its folder resolved the way the
   ## system does it (links first, then `..`, which a lexical normalisation

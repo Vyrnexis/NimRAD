@@ -167,6 +167,44 @@ suite "profile model and backwards-compatible persistence":
       discard p.addBuildProfile("Isolated")  # duplicate name
 
 
+  test "isolation compares resolved folders: links, every output/cache pair, and folders outside the project":
+    let p = mkProbeProject("isolation")
+    # an output equal to Debug's nimcache (different spelling, same folder)
+    expect ProjectError:
+      discard p.addBuildProfile("OutIsCache", outputDir = "build/debug/../debug/nimcache")
+    # a cache equal to Debug's output
+    expect ProjectError:
+      discard p.addBuildProfile("CacheIsOut", outputDir = "out/cio", nimcacheDir = "build/debug")
+    # a profile whose output and cache are one folder
+    expect ProjectError:
+      discard p.addBuildProfile("SelfShare", outputDir = "out/self", nimcacheDir = "out/self")
+    # absolute paths and `..` leave the project
+    expect ProjectError:
+      discard p.addBuildProfile("Abs", outputDir = root / "elsewhere" / "abs")
+    expect ProjectError:
+      discard p.addBuildProfile("Up", nimcacheDir = "../upcache")
+    try:
+      discard p.addBuildProfile("Up2", outputDir = "../up2out")
+      check false
+    except ProjectError as e:
+      check "outside the project folder" in e.msg
+    # a symlink to Debug's output folder is Debug's output folder
+    when defined(posix):
+      createDir p.dir / "build" / "debug"
+      createSymlink(p.dir / "build" / "debug", p.dir / "linked")
+      expect ProjectError:
+        discard p.addBuildProfile("ViaLink", outputDir = "linked")
+      # a link out of the project is outside the project, however short the path
+      createDir root / "outside-target"
+      createSymlink(root / "outside-target", p.dir / "escape")
+      expect ProjectError:
+        discard p.addBuildProfile("Escape", outputDir = "escape/out")
+      # `link/..` leaves the link's target, not the link's folder
+      expect ProjectError:
+        discard p.addBuildProfile("DotDot", outputDir = "escape/../inside-looking")
+    # an isolated one still passes
+    check p.addBuildProfile("Fine", outputDir = "out/fine", nimcacheDir = "cache/fine").id == "fine"
+
 suite "isolated outputs, nimcaches, and structured arguments":
   test "Debug, Release, and Custom profiles build to separate executables and caches without clobbering":
     let p = mkProbeProject("isolated")
