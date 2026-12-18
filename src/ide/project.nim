@@ -61,7 +61,7 @@
 ## Files of a new project come from `templates/` (read at compile time) with
 ## `${placeholder}` substitution.
 
-import std/[json, os, strutils, sequtils, tables, times]
+import std/[algorithm, json, os, strutils, sequtils, tables, times]
 import nimvcl/graphics/[font, context]
 import nimvcl/dsl/[nfmsyntax, nifform, props]
 import ./[buildprofiles, codegen, fileio, formfile, mainfile, nimsource, nimvclpath, sdllink, unitimports]
@@ -324,6 +324,23 @@ proc outsideDestinations*(p: Project, list: openArray[BuildProfile],
       if not includeApproved and p.isApprovedDestination(path, []): continue
       if result.anyIt(sameDestination(it.path, path)): continue
       result.add (path, prof.name, what)
+
+proc pruneApprovedDestinations*(p: Project, list: openArray[BuildProfile], keepStale: int) =
+  ## Drops the oldest approved folders that `list` does not build into until at
+  ## most `keepStale` remain in all. A folder `list` uses is always kept: a cap
+  ## on those would block the build and ask for the same approval for ever.
+  let needed = p.outsideDestinations(list, includeApproved = true).mapIt(it.path)
+  var room = max(0, keepStale - needed.len)      # stale ones that may stay
+  var kept: seq[string]
+  for i in countdown(p.approvedDestinations.high, 0):      # newest first
+    let a = p.approvedDestinations[i]
+    if needed.anyIt(sameDestination(it, a)):
+      kept.add a
+    elif room > 0:
+      kept.add a
+      dec room
+  kept.reverse
+  p.approvedDestinations = kept
 
 proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile],
                               extraApproved: openArray[string] = [],

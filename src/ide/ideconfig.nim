@@ -34,8 +34,8 @@
 ## profile and the fingerprint of its configuration at that run (what Rerun Last
 ## compares). The profile definitions are shared and stay in the `.nimproj`.
 ## `approvedOutside` lists the resolved output and nimcache folders outside the
-## project that this user allowed it to build into (at most `MaxApprovedFolders`,
-## the newest kept); a folder that resolves elsewhere needs a new approval.
+## project that this user allowed it to build into (the IDE keeps every folder the project's profiles use and at most
+## `MaxApprovedFolders` others, the newest); a folder that resolves elsewhere needs a new approval.
 ##
 ## `tokenOverrides` change single token kinds of the color scheme: the key is a
 ## `colorschemes.tokenKey` and each entry only has the fields it changes
@@ -62,7 +62,8 @@ const
   MaxRecent* = 10
   MaxSessions* = 20
   MaxProfileStates* = 50
-  MaxApprovedFolders* = 16
+  MaxApprovedFolders* = 16       ## unused approved folders kept per project
+  MaxLoadedApprovedFolders* = 512  ## sanity limit when reading; the IDE prunes unused ones itself
   MaxSessionUnits = 200
   DefaultFontSize* = 13
   DefaultTabWidth* = 2
@@ -413,7 +414,7 @@ proc loadSettings*(path = settingsPath()): Settings =
       if e.hasKey("approvedOutside") and e["approvedOutside"].kind == JArray:
         for a in e["approvedOutside"]:
           if a.kind == JString and a.getStr.len > 0 and a.getStr notin approved and
-             approved.len < MaxApprovedFolders: approved.add a.getStr
+             approved.len < MaxLoadedApprovedFolders: approved.add a.getStr
       let st: ProfileState = (str("project"), str("active").strip, str("lastRun").strip,
                               str("lastRunName"), str("lastRunFingerprint"), approved)
       if st.project.len > 0 and result.profileStates.allIt(it.project != st.project):

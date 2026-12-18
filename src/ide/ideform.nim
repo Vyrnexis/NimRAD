@@ -523,8 +523,13 @@ proc offerOutsideFolders*(ide: IdeForm, list: openArray[BuildProfile]): bool =
   if not ide.askOutsideFolders(p.name, lines): return false
   let before = p.approvedDestinations
   p.approvedDestinations = (before & paths)
-  if p.approvedDestinations.len > MaxApprovedFolders:
-    p.approvedDestinations = p.approvedDestinations[^MaxApprovedFolders .. ^1]
+  p.pruneApprovedDestinations(list, MaxApprovedFolders)      # never drops a folder `list` uses
+  let stillWrong = p.validateProjectProfiles(list)
+  if stillWrong.len > 0:
+    p.approvedDestinations = before
+    ide.say "Cannot allow these folders: " & stillWrong
+    ide.showError "Cannot allow these folders: " & stillWrong
+    return false
   if not ide.persistProfileState(modal = true):
     p.approvedDestinations = before                # not kept: nothing was approved
     return false

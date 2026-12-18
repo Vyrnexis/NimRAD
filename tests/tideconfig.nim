@@ -92,10 +92,10 @@ suite "settings":
     s.rememberProfileState(("/p/a.nimproj", "", "", "", "", newSeq[string]()))
     check s.profileStates.len == 0
     var many: seq[string]
-    for i in 1 .. MaxApprovedFolders + 5: many.add "/o/" & $i
+    for i in 1 .. MaxLoadedApprovedFolders + 5: many.add "/o/" & $i
     writeFile(path, $ %*{"profileStates": [{"project": "/p", "approvedOutside": many & @["/o/1", "", "x"] & @[]}, {"project": "/q", "approvedOutside": "nope"}]})
     let ls = loadSettings(path)
-    check ls.profileStateOf("/p").approvedOutside.len == MaxApprovedFolders
+    check ls.profileStateOf("/p").approvedOutside.len == MaxLoadedApprovedFolders
     check ls.profileStateOf("/q").approvedOutside.len == 0
 
   test "a saved newFormFormat (a retired setting) is ignored and not written again":

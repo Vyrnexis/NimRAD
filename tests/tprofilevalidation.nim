@@ -165,4 +165,21 @@ block splitOptionArguments:
   doAssert q.nimFlags == @["--define:", "keep"]
   doAssert "--define:danger" in q.buildProfiles[1].compilerArgs
 
+block approvalCapNeverBlocksUsedFolders:
+  let p = Project(filePath: root / "proj" / "app.nimproj", name: "app", mainFile: "app.nim", outputDir: "../out")
+  var list = p.profiles
+  for i in 1 .. 7: list.add BuildProfile(id: "p" & $i, name: "P" & $i, buildMode: bmCustom)
+  let used = p.outsideDestinations(list).mapIt(it.path)
+  doAssert used.len == 18
+  p.approvedDestinations = @["/stale/a", "/stale/b"] & used
+  p.pruneApprovedDestinations(list, 16)
+  doAssert p.approvedDestinations == used          # stale dropped, nothing used lost
+  doAssert p.validateProjectProfiles(list) == ""
+  doAssert p.outsideDestinations(list).len == 0
+  let small = list[0 .. 1]
+  let need = p.outsideDestinations(small, includeApproved = true).mapIt(it.path)
+  p.approvedDestinations = @["/s/1", "/s/2", "/s/3"] & need
+  p.pruneApprovedDestinations(small, need.len + 1)
+  doAssert p.approvedDestinations == @["/s/3"] & need     # the newest stale one stays
+
 removeDir(root)
