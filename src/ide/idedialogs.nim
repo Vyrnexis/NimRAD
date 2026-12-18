@@ -328,19 +328,20 @@ proc reviewChangesDefault*(review: ChangeReview): bool =
   withModal(d):
     result = dlgResult == mrOk and review.canApply
 
-proc showDiffDefault*(file, caption: string, data: sink LineDiff) =
+proc showDiffPairDefault*(title, leftCaption, rightCaption, fileName: string,
+                          data: sink LineDiff) =
   # showModal chooses the active window as parent. Do not keep large
   # comparison snapshots in the main form's owned components after close.
   let d = newForm(nil, 1100, 700)
-  d.caption = "Compare " & file & " with " & caption
+  d.caption = title
   d.borderStyle = bsSizeable
   d.constraints = constraints(minWidth = 520, minHeight = 260)
   d.position = poScreenCenter
   let view = newDiffView(d)
   view.align = alClient
-  let lexer = if file.splitFile.ext in [".nim", ".nims", ".nimble"]: newNimHighlighter()
+  let lexer = if fileName.splitFile.ext in [".nim", ".nims", ".nimble"]: newNimHighlighter()
               else: nil
-  view.setComparison(data, caption & " - " & file, "Current - " & file, lexer)
+  view.setComparison(data, leftCaption, rightCaption, lexer)
   d.onShow = proc(s: Control) = d.activeControl = view
   d.keyPreview = true
   d.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
@@ -349,6 +350,10 @@ proc showDiffDefault*(file, caption: string, data: sink LineDiff) =
       key = Key(0)
   withModal(d):
     discard
+
+proc showDiffDefault*(file, caption: string, data: sink LineDiff) =
+  showDiffPairDefault("Compare " & file & " with " & caption,
+                      caption & " - " & file, "Current - " & file, file, data)
 
 proc showHistoryDefault*(owner: Form, title: string, rows: seq[HistoryRow],
                          act: proc(i: int, a: HistoryAction): ActResult) =

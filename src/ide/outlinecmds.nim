@@ -15,7 +15,7 @@
 import std/[os, monotimes]
 import nimvcl
 import ./[findinfiles, todoscan, todopanel, codeoutline, codeexplorer,
-          uniteditor, ideform, ideeditors]
+          uniteditor, ideform, ideeditors, gitchangescmds]
 
 proc collectTodos*(ide: IdeForm): seq[TodoEntry] =
   ## The marked comments of the main file and the units, in that order.
@@ -88,6 +88,8 @@ proc flushOutline*(ide: IdeForm) =
   ## The idle hook: brings the To-Do List and the Code Explorer up to date when
   ## they are shown and something changed.
   if ide.todoDirty and ide.pnlTodo.state != dpHidden: ide.refreshTodos()
+  if ide.gitChangesDirty and ide.pnlGitChanges != nil and ide.pnlGitChanges.state != dpHidden:
+    ide.refreshGitChanges()
   if ide.pnlExplorer.state == dpHidden: return
   let ed = ide.activeEditor
   if ed != ide.outlineEd:

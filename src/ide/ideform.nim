@@ -22,6 +22,7 @@ from ./quickopen import QuickOpenItem
 from ./navhistory import NavHistory
 from ./recentfiles import RecentFiles
 from ./gitdiff import GitLineKind
+from ./gitchangespanel import GitChangesPanel
 from ./occurrences import TextEditSpan
 
 proc versionOf(nimble: string): string {.compileTime.} =
@@ -242,12 +243,13 @@ type
     onCodeEdit*: proc(ed: UnitEditor)    ## hook for auto-popup code completion
     onCancelAutoComplete*: proc()        ## cancels pending auto-completion on tab switch
     site*: DockSite
-    pnlTree*, pnlInspector*, pnlProject*, pnlMessages*, pnlEditors*, pnlTodo*, pnlTerminal*, pnlClipboard*, pnlExplorer*, pnlPalette*: DockPanel
+    pnlTree*, pnlInspector*, pnlProject*, pnlMessages*, pnlEditors*, pnlTodo*, pnlGitChanges*, pnlTerminal*, pnlClipboard*, pnlExplorer*, pnlPalette*: DockPanel
     objTree*: TreeView
     inspector*: ObjectInspector
     projectTree*: ProjectTree
     messages*: MessagesPanel
     todo*: TodoPanel
+    gitChanges*: GitChangesPanel
     terminal*: TerminalPanel
     clipboard*: ClipPanel
     explorer*: CodeExplorer
@@ -272,6 +274,7 @@ type
     checkingDiskChanges*: bool  ## re-entrancy guard around `checkDiskChanges`
     diskCheckRuns*: int         ## total disk-check passes executed (for tests/diagnostics)
     todoDirty*: bool            ## the To-Do List is out of date (shown again at the next idle)
+    gitChangesDirty*: bool      ## the Git Changes panel is out of date (refreshed at next idle when visible)
     pages*: PageControl
     status*: StatusBar
     lastCaretEd: UnitEditor
@@ -372,6 +375,8 @@ type
     compareGeneration*: int  ## Invalidates late Git comparisons.
     showDiff*: proc(file, caption: string, data: sink LineDiff)
       ## Read-only comparison of a version with the current editor.
+    showDiffPair*: proc(title, leftCaption, rightCaption, fileName: string, data: sink LineDiff)
+      ## Read-only side-by-side comparison with explicit left/right captions.
     showHistory*: proc(title: string, rows: seq[HistoryRow], act: proc(i: int, a: HistoryAction): ActResult)
       ## The Local History window of one unit: its versions, newest first.
     pickSavePath*: proc(title, suggested: string): string

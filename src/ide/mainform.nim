@@ -30,11 +30,11 @@ from ./gitdiff import GitHeadReply, deliverGitHead, GitDiffReply, GitBranchReply
                       deliverGitBranch, shutdownGitDiff
 from ./filewatch import setWatchPoster, deliverWatchSignal
 import ./[ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, quickopen, ideui,
-          recoverycmds, restorecmds, comparecmds]
+          recoverycmds, restorecmds, comparecmds, gitchanges, gitchangespanel, gitchangescmds]
 from ./localhistory import shutdownRetention
 from ./quickpreview import shutdownQuickPreview
 export ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, quickopen, ideui,
-       recoverycmds, restorecmds, comparecmds
+       recoverycmds, restorecmds, comparecmds, gitchanges, gitchangespanel, gitchangescmds
 
 proc postGitHeadReply(r: sink GitHeadReply) {.nimcall, gcsafe.} =
   runOnUi(r, deliverGitHead)
@@ -213,6 +213,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   ide.askRecover = proc(rows: seq[RecoverRow], act: proc(i: int, a: RecoverAction): ActResult) =
     askRecoverDefault(ide, rows, act)
   ide.showDiff = showDiffDefault
+  ide.showDiffPair = showDiffPairDefault
   ide.showHistory = proc(title: string, rows: seq[HistoryRow], act: proc(i: int, a: HistoryAction): ActResult) =
     showHistoryDefault(ide, title, rows, act)
   ide.pickSavePath = pickSavePathDefault(ide)
@@ -302,6 +303,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   elif ide.settings.layout.len > 0:
     # a layout saved before the To-Do List, Terminal and the Code Explorer existed
     if "\"todo\"" notin ide.settings.layout: ide.pnlTodo.hide()
+    if "\"gitchanges\"" notin ide.settings.layout: ide.pnlGitChanges.hide()
     if "\"terminal\"" notin ide.settings.layout: ide.pnlTerminal.hide()
     if "\"clipboard\"" notin ide.settings.layout: ide.pnlClipboard.hide()
     if "\"explorer\"" notin ide.settings.layout: ide.pnlExplorer.hide()
