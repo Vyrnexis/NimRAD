@@ -78,6 +78,7 @@ var
   workerStop: bool
   workerBusy: bool                     ## guarded by workLock
   generation: Atomic[int]
+  cancelFlag: Atomic[bool]             ## set while shutting down: kills the running read-only Git child
 
   nextReqId: int                       ## guarded by workLock
   latestStatusReqId: int               ## guarded by workLock
@@ -156,7 +157,8 @@ proc workerLoop() {.thread.} =
           try:
             snap = buildGitStatusSnapshot(statusReq.dir, @[],
                                           timeoutMs = statusReq.timeoutMs,
-                                          gitExe = statusReq.gitExe)
+                                          gitExe = statusReq.gitExe,
+                                          cancel = addr cancelFlag)
           except CatchableError as e:
             snap = GitStatusSnapshot(state: grsError, error: "Git status error: " & e.msg)
           var posterFn: GitChangesPoster = nil
@@ -179,7 +181,8 @@ proc workerLoop() {.thread.} =
             diff = loadChangeDiffSync(diffReq.snapshot, diffReq.entry,
                                       timeoutMs = diffReq.timeoutMs,
                                       maxBytes = diffReq.maxBytes,
-                                      gitExe = diffReq.gitExe)
+                                      gitExe = diffReq.gitExe,
+                                      cancel = addr cancelFlag)
           except CatchableError as e:
             diff = GitDiffSides(ok: false, error: "Cannot load Git diff: " & e.msg)
           var posterFn: GitChangesPoster = nil
@@ -199,19 +202,26 @@ proc workerLoop() {.thread.} =
 
         of gcjStage, gcjUnstage:
           var res: GitOpResult
-          try:
-            if jobKind == gcjStage:
-              res = stageEntriesSync(opReq.snapshot, opReq.entries,
-                                     unsavedKeys = opReq.unsavedKeys,
-                                     timeoutMs = opReq.timeoutMs,
-                                     gitExe = opReq.gitExe)
-            else:
-              res = unstageEntriesSync(opReq.snapshot, opReq.entries,
+          if cancelFlag.load or reqGen != currentGen():
+            # Shutting down, or the project was closed since the request was
+            # taken: never start an index change nobody is waiting for.
+            res = GitOpResult(ok: false, message: "Cancelled")
+          else:
+            try:
+              if jobKind == gcjStage:
+                res = stageEntriesSync(opReq.snapshot, opReq.entries,
+                                       unsavedKeys = opReq.unsavedKeys,
                                        timeoutMs = opReq.timeoutMs,
-                                       gitExe = opReq.gitExe)
-          except CatchableError as e:
-            let verb = if jobKind == gcjStage: "Stage" else: "Unstage"
-            res = GitOpResult(ok: false, message: verb & " failed: " & e.msg)
+                                       gitExe = opReq.gitExe,
+                                       cancel = addr cancelFlag)
+              else:
+                res = unstageEntriesSync(opReq.snapshot, opReq.entries,
+                                         timeoutMs = opReq.timeoutMs,
+                                         gitExe = opReq.gitExe,
+                                         cancel = addr cancelFlag)
+            except CatchableError as e:
+              let verb = if jobKind == gcjStage: "Stage" else: "Unstage"
+              res = GitOpResult(ok: false, message: verb & " failed: " & e.msg)
           var posterFn: GitChangesPoster = nil
           withLock workLock:
             if not workerStop and reqGen == currentGen():
@@ -434,6 +444,7 @@ proc shutdownGitChangesWorker*() =
     pendingStatus = default(GitStatusRequest)
     if workerStarted:
       workerStop = true
+      cancelFlag.store(true)       # kills the Git child the worker is waiting on
       signal(workCond)
       needJoin = true
   if needJoin:
@@ -442,6 +453,7 @@ proc shutdownGitChangesWorker*() =
       workerStarted = false
       workerStop = false
       workerBusy = false
+      cancelFlag.store(false)
   latestStatusCbId = 0
   latestStatusCb = nil
   latestDiffCbId = 0

@@ -11,7 +11,7 @@
 ##   `git reset -q HEAD --`, and `git rm --cached -q --` (unborn HEAD).
 ##   Never saves editors, and never runs checkout/restore/reset --hard/discard.
 
-import std/[os, strutils, algorithm, sets]
+import std/[os, strutils, algorithm, sets, atomics]
 import ./[proctree, fileio, gitdiff]
 
 type
@@ -291,15 +291,21 @@ proc mergeUnsaved*(snap: var GitStatusSnapshot, baseDir: string,
   for e in snap.unstaged.mitems:
     e.hasUnsaved = pathKey(e.absPath) in unsavedKeys
 
+proc stopped(cancel: ptr Atomic[bool]): bool {.inline.} =
+  cancel != nil and cancel[].load
+
 proc stripLineEnd(s: string): string =
   # Git terminates its answer with LF. A preceding newline may be part of a
   # POSIX directory name, including when another repo has the shorter name.
   if s.endsWith("\n"): s[0 ..< s.high] else: s
 
 proc buildGitStatusSnapshot*(dir: string, unsavedBuffers: openArray[UnsavedBuffer] = @[],
-                             timeoutMs = 5000, gitExe = "git"): GitStatusSnapshot =
+                             timeoutMs = 5000, gitExe = "git",
+                             cancel: ptr Atomic[bool] = nil): GitStatusSnapshot =
   ## Queries Git repository status for `dir` and combines it with `unsavedBuffers`.
-  ## Never raises and never modifies the working tree or open editors.
+  ## Never raises and never modifies the working tree or open editors. When
+  ## `cancel` (another thread's flag) turns true the running Git child is
+  ## killed and the snapshot is an error.
   defer:
     mergeUnsaved(result, dir, unsavedBuffers)
 
@@ -316,7 +322,7 @@ proc buildGitStatusSnapshot*(dir: string, unsavedBuffers: openArray[UnsavedBuffe
   try:
     let top = runChildCapture(gitExe, ["rev-parse", "--show-toplevel"],
                               dir, timeoutMs = timeoutMs, maxBytes = 16 * 1024,
-                              stdoutOnly = true)
+                              stdoutOnly = true, cancel = cancel)
     if top.timedOut:
       result.state = grsError
       result.error = "Git repository check timed out"
@@ -335,9 +341,13 @@ proc buildGitStatusSnapshot*(dir: string, unsavedBuffers: openArray[UnsavedBuffe
       return
     result.repoRoot = root
 
+    if stopped(cancel):
+      result.state = grsError
+      result.error = "Git status cancelled"
+      return
     let headCheck = runChildCapture(gitExe, ["rev-parse", "--verify", "--quiet", "HEAD"],
                                     root, timeoutMs = timeoutMs, maxBytes = 4096,
-                                    stdoutOnly = true)
+                                    stdoutOnly = true, cancel = cancel)
     if not headCheck.ok or headCheck.exitCode notin [0, 1]:
       result.state = grsError
       result.error = "Cannot determine Git HEAD"
@@ -347,13 +357,13 @@ proc buildGitStatusSnapshot*(dir: string, unsavedBuffers: openArray[UnsavedBuffe
     if result.hasHead:
       let br = runChildCapture(gitExe, ["rev-parse", "--abbrev-ref", "HEAD"],
                                root, timeoutMs = timeoutMs, maxBytes = 4096,
-                               stdoutOnly = true)
+                               stdoutOnly = true, cancel = cancel)
       if br.ok and br.exitCode == 0:
         let b = stripLineEnd(br.output)
         if b == "HEAD":
           let sha = runChildCapture(gitExe, ["rev-parse", "--short", "HEAD"],
                                     root, timeoutMs = timeoutMs, maxBytes = 4096,
-                                    stdoutOnly = true)
+                                    stdoutOnly = true, cancel = cancel)
           if sha.ok and sha.exitCode == 0 and stripLineEnd(sha.output).len > 0:
             result.branch = "@" & stripLineEnd(sha.output)
           else:
@@ -363,16 +373,20 @@ proc buildGitStatusSnapshot*(dir: string, unsavedBuffers: openArray[UnsavedBuffe
     else:
       let sym = runChildCapture(gitExe, ["symbolic-ref", "--short", "HEAD"],
                                 root, timeoutMs = timeoutMs, maxBytes = 4096,
-                                stdoutOnly = true)
+                                stdoutOnly = true, cancel = cancel)
       if sym.ok and sym.exitCode == 0 and stripLineEnd(sym.output).len > 0:
         result.branch = stripLineEnd(sym.output)
       else:
         result.branch = "HEAD"
 
+    if stopped(cancel):
+      result.state = grsError
+      result.error = "Git status cancelled"
+      return
     const statusLimit = 4 * 1024 * 1024
     let st = runChildCapture(gitExe, ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
                              root, timeoutMs = timeoutMs, maxBytes = statusLimit + 1,
-                             stdoutOnly = true)
+                             stdoutOnly = true, cancel = cancel)
     if st.timedOut:
       result.state = grsError
       result.error = "Git status timed out"
@@ -398,7 +412,8 @@ proc buildGitStatusSnapshot*(dir: string, unsavedBuffers: openArray[UnsavedBuffe
 # --------------------------------------------------------------- diff content
 
 proc readGitBlobSync*(repoRoot, objectSpec: string, timeoutMs = 5000,
-                      maxBytes = MaxCompareBytes, gitExe = "git"):
+                      maxBytes = MaxCompareBytes, gitExe = "git",
+                      cancel: ptr Atomic[bool] = nil):
     tuple[ok, found: bool, content, error: string] =
   ## Reads a raw Git blob via `git cat-file blob <objectSpec>` without textconv
   ## or shell expansion. Never strips whitespace or returns a truncated blob.
@@ -409,7 +424,7 @@ proc readGitBlobSync*(repoRoot, objectSpec: string, timeoutMs = 5000,
   try:
     let r = runChildCapture(gitExe, ["cat-file", "blob", objectSpec],
                             repoRoot, timeoutMs = timeoutMs,
-                            maxBytes = maxBytes + 1, stdoutOnly = true)
+                            maxBytes = maxBytes + 1, stdoutOnly = true, cancel = cancel)
     if r.timedOut:
       return (false, false, "", "Reading Git object timed out")
     if not r.ok:
@@ -447,7 +462,7 @@ proc readDiskForDiff(absPath: string, maxBytes = MaxCompareBytes, gitEntry = fal
 
 proc loadChangeDiffSync*(snap: GitStatusSnapshot, entry: GitChangeEntry,
                          timeoutMs = 5000, maxBytes = MaxCompareBytes,
-                         gitExe = "git"): GitDiffSides =
+                         gitExe = "git", cancel: ptr Atomic[bool] = nil): GitDiffSides =
   ## Loads the left and right text sides for comparing `entry`:
   ## * `gcgStaged`: HEAD vs Index
   ## * `gcgUnstaged`: Index vs Disk
@@ -473,7 +488,8 @@ proc loadChangeDiffSync*(snap: GitStatusSnapshot, entry: GitChangeEntry,
       leftLabel = "Git HEAD (New File)"
     else:
       let blob = readGitBlobSync(snap.repoRoot, "HEAD:" & leftPath,
-                                 timeoutMs = timeoutMs, maxBytes = maxBytes, gitExe = gitExe)
+                                 timeoutMs = timeoutMs, maxBytes = maxBytes, gitExe = gitExe,
+                                 cancel = cancel)
       if not blob.ok:
         result.error = blob.error
         return
@@ -490,7 +506,8 @@ proc loadChangeDiffSync*(snap: GitStatusSnapshot, entry: GitChangeEntry,
       rightLabel = "Index (Deleted)"
     else:
       let blob = readGitBlobSync(snap.repoRoot, ":0:" & rightPath,
-                                 timeoutMs = timeoutMs, maxBytes = maxBytes, gitExe = gitExe)
+                                 timeoutMs = timeoutMs, maxBytes = maxBytes, gitExe = gitExe,
+                                 cancel = cancel)
       if not blob.ok:
         result.error = blob.error
         return
@@ -521,7 +538,8 @@ proc loadChangeDiffSync*(snap: GitStatusSnapshot, entry: GitChangeEntry,
       var foundStage = false
       for stage in [(2, "Ours"), (1, "Base"), (3, "Theirs")]:
         let blob = readGitBlobSync(snap.repoRoot, ":" & $stage[0] & ":" & entry.repoPath,
-                                   timeoutMs = timeoutMs, maxBytes = maxBytes, gitExe = gitExe)
+                                   timeoutMs = timeoutMs, maxBytes = maxBytes, gitExe = gitExe,
+                                 cancel = cancel)
         if not blob.ok:
           result.error = blob.error
           return
@@ -534,7 +552,8 @@ proc loadChangeDiffSync*(snap: GitStatusSnapshot, entry: GitChangeEntry,
         leftLabel = "Index (Conflict " & entry.statusCode & ")"
     else:
       let blob = readGitBlobSync(snap.repoRoot, ":0:" & entry.repoPath,
-                                 timeoutMs = timeoutMs, maxBytes = maxBytes, gitExe = gitExe)
+                                 timeoutMs = timeoutMs, maxBytes = maxBytes, gitExe = gitExe,
+                                 cancel = cancel)
       if not blob.ok:
         result.error = blob.error
         return
@@ -586,8 +605,11 @@ proc dedupPaths(paths: openArray[string]): seq[string] =
     seen.incl p
     result.add p
 
+const cancelledMessage = "Cancelled"
+
 proc unsafeSelection(root: string, paths: seq[string], gitExe: string,
-                     timeoutMs: int, expectedHead = -1): string =
+                     timeoutMs: int, expectedHead = -1,
+                     cancel: ptr Atomic[bool] = nil): string =
   # Even a literal Git pathspec names an entire subtree if a file has
   # become a directory since the last refresh.
   for path in paths:
@@ -608,7 +630,8 @@ proc unsafeSelection(root: string, paths: seq[string], gitExe: string,
       if ch == '/': parents.incl path[0 ..< i]
   try:
     let head = runChildCapture(gitExe, ["rev-parse", "--verify", "--quiet", "HEAD"],
-                               root, timeoutMs = timeoutMs, maxBytes = 4096)
+                               root, timeoutMs = timeoutMs, maxBytes = 4096,
+                               cancel = cancel)
     if not head.ok or head.exitCode notin [0, 1] or
        (expectedHead >= 0 and ord(head.exitCode == 0) != expectedHead):
       return "Git HEAD changed or is unavailable. Refresh Git Changes."
@@ -618,7 +641,7 @@ proc unsafeSelection(root: string, paths: seq[string], gitExe: string,
       let args = if fromHead: @["ls-tree", "-rz", "--name-only", "HEAD"]
                  else: @["ls-files", "-z", "--cached"]
       let listing = runChildCapture(gitExe, args, root, timeoutMs = timeoutMs,
-                                    maxBytes = limit + 1, stdoutOnly = true)
+                                    maxBytes = limit + 1, stdoutOnly = true, cancel = cancel)
       if not listing.ok or listing.exitCode != 0 or listing.output.len > limit:
         return "Cannot verify the complete Git file list. No changes made."
       for name in listing.output.split('\0'):
@@ -630,7 +653,8 @@ proc unsafeSelection(root: string, paths: seq[string], gitExe: string,
   except CatchableError as e:
     return "Cannot verify Git paths: " & e.msg
 
-proc verifyRepoRoot(root, gitExe: string, timeoutMs: int): string =
+proc verifyRepoRoot(root, gitExe: string, timeoutMs: int,
+                    cancel: ptr Atomic[bool] = nil): string =
   ## Re-checks, right before an index change, that Git still resolves `root`
   ## itself (and its own git directory) as the repository of that folder. A
   ## nested repository whose `.git` vanished after the last refresh would
@@ -642,12 +666,12 @@ proc verifyRepoRoot(root, gitExe: string, timeoutMs: int): string =
   try:
     let top = runChildCapture(gitExe, ["rev-parse", "--show-toplevel"], root,
                               timeoutMs = timeoutMs, maxBytes = 16 * 1024,
-                              stdoutOnly = true)
+                              stdoutOnly = true, cancel = cancel)
     if not top.ok or top.exitCode != 0: return stale
     if pathKey(normalizedPath(stripLineEnd(top.output))) != pathKey(root): return stale
     let gitDir = runChildCapture(gitExe, ["rev-parse", "--absolute-git-dir"], root,
                                  timeoutMs = timeoutMs, maxBytes = 16 * 1024,
-                                 stdoutOnly = true)
+                                 stdoutOnly = true, cancel = cancel)
     if not gitDir.ok or gitDir.exitCode != 0: return stale
     if pathKey(normalizedPath(stripLineEnd(gitDir.output))) != pathKey(expectedGitDir):
       return stale
@@ -656,7 +680,8 @@ proc verifyRepoRoot(root, gitExe: string, timeoutMs: int): string =
 
 proc stagePathsSync*(repoRoot: string, repoPaths: openArray[string],
                      unsavedKeys: HashSet[string] = initHashSet[string](),
-                     timeoutMs = 10_000, gitExe = "git"): GitOpResult =
+                     timeoutMs = 10_000, gitExe = "git",
+                     cancel: ptr Atomic[bool] = nil): GitOpResult =
   ## Stages the on-disk copies of `repoPaths` using `git add -- <paths>`.
   ## Never saves open editors; if any path is in `unsavedKeys`, returns an
   ## explicit warning noting that the on-disk copy was staged.
@@ -671,7 +696,10 @@ proc stagePathsSync*(repoRoot: string, repoPaths: openArray[string],
     result.message = "Project is outside a Git repository"
     return
 
-  result.message = unsafeSelection(repoRoot, paths, gitExe, timeoutMs)
+  if stopped(cancel):
+    result.message = cancelledMessage
+    return
+  result.message = unsafeSelection(repoRoot, paths, gitExe, timeoutMs, cancel = cancel)
   if result.message.len > 0: return
   var unsavedPaths: seq[string]
   if unsavedKeys.len > 0:
@@ -679,8 +707,11 @@ proc stagePathsSync*(repoRoot: string, repoPaths: openArray[string],
       if pathKey(repoPathToAbs(repoRoot, p)) in unsavedKeys:
         unsavedPaths.add p
 
-  result.message = verifyRepoRoot(repoRoot, gitExe, timeoutMs)
+  result.message = verifyRepoRoot(repoRoot, gitExe, timeoutMs, cancel)
   if result.message.len > 0: return
+  if stopped(cancel):
+    result.message = cancelledMessage
+    return
   var args = @["--literal-pathspecs", "add", "--"]
   args.add paths
   try:
@@ -709,7 +740,8 @@ proc stagePathsSync*(repoRoot: string, repoPaths: openArray[string],
     result.message = "Staged " & $paths.len & noun & " from disk"
 
 proc unstagePathsSync*(repoRoot: string, hasHead: bool, repoPaths: openArray[string],
-                       timeoutMs = 10_000, gitExe = "git"): GitOpResult =
+                       timeoutMs = 10_000, gitExe = "git",
+                       cancel: ptr Atomic[bool] = nil): GitOpResult =
   ## Unstages `repoPaths` from the index only (never touches working tree files
   ## or open editors). Uses `git reset -q HEAD -- <paths>` when HEAD exists, and
   ## `git rm --cached -q -- <paths>` on an unborn HEAD (initial commit).
@@ -724,7 +756,10 @@ proc unstagePathsSync*(repoRoot: string, hasHead: bool, repoPaths: openArray[str
     result.message = "Project is outside a Git repository"
     return
 
-  result.message = unsafeSelection(repoRoot, paths, gitExe, timeoutMs, ord(hasHead))
+  if stopped(cancel):
+    result.message = cancelledMessage
+    return
+  result.message = unsafeSelection(repoRoot, paths, gitExe, timeoutMs, ord(hasHead), cancel)
   if result.message.len > 0: return
   if not hasHead:
     # Git allows rm --cached even if the working file has disappeared.
@@ -734,8 +769,11 @@ proc unstagePathsSync*(repoRoot: string, hasHead: bool, repoPaths: openArray[str
       if not fileExists(file) and not symlinkExists(file):
         result.message = "Cannot unstage a missing file before the first commit. Preserve its staged contents first."
         return
-  result.message = verifyRepoRoot(repoRoot, gitExe, timeoutMs)
+  result.message = verifyRepoRoot(repoRoot, gitExe, timeoutMs, cancel)
   if result.message.len > 0: return
+  if stopped(cancel):
+    result.message = cancelledMessage
+    return
   var args =
     if hasHead: @["--literal-pathspecs", "reset", "-q", "HEAD", "--"]
     else: @["--literal-pathspecs", "rm", "--cached", "-q", "--"]
@@ -789,7 +827,8 @@ proc unstagePathsForEntries*(entries: openArray[GitChangeEntry]):
 
 proc stageEntriesSync*(snap: GitStatusSnapshot, entries: openArray[GitChangeEntry],
                        unsavedKeys: HashSet[string] = initHashSet[string](),
-                       timeoutMs = 10_000, gitExe = "git"): GitOpResult =
+                       timeoutMs = 10_000, gitExe = "git",
+                       cancel: ptr Atomic[bool] = nil): GitOpResult =
   ## Stages selected unstaged entries using their repo-relative paths.
   if snap.state != grsReady:
     result.message = if snap.error.len > 0: snap.error else: "Git repository is unavailable"
@@ -799,10 +838,11 @@ proc stageEntriesSync*(snap: GitStatusSnapshot, entries: openArray[GitChangeEntr
     result.message = sel.message
     return
   stagePathsSync(snap.repoRoot, sel.paths, unsavedKeys = unsavedKeys,
-                 timeoutMs = timeoutMs, gitExe = gitExe)
+                 timeoutMs = timeoutMs, gitExe = gitExe, cancel = cancel)
 
 proc unstageEntriesSync*(snap: GitStatusSnapshot, entries: openArray[GitChangeEntry],
-                         timeoutMs = 10_000, gitExe = "git"): GitOpResult =
+                         timeoutMs = 10_000, gitExe = "git",
+                         cancel: ptr Atomic[bool] = nil): GitOpResult =
   ## Unstages selected staged entries (including both original and destination
   ## paths for staged renames).
   if snap.state != grsReady:
@@ -813,4 +853,4 @@ proc unstageEntriesSync*(snap: GitStatusSnapshot, entries: openArray[GitChangeEn
     result.message = sel.message
     return
   unstagePathsSync(snap.repoRoot, snap.hasHead, sel.paths,
-                   timeoutMs = timeoutMs, gitExe = gitExe)
+                   timeoutMs = timeoutMs, gitExe = gitExe, cancel = cancel)

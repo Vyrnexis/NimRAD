@@ -92,3 +92,24 @@ suite "git changes worker":
       check waitGitChangesIdle()
       let staged = buildGitStatusSnapshot(repo)
       check staged.staged.len == 2
+
+    test "shutdown does not wait for a slow read-only Git command":
+      let stuck = root / "stuckgit"
+      writeFile(stuck, "#!/bin/sh\nsleep 30\nexec git \"$@\"\n")
+      setFilePermissions(stuck, {fpUserRead, fpUserWrite, fpUserExec})
+      var got = 0
+      let cb = proc(r: int, d: string, s: GitStatusSnapshot) = inc got
+      check requestGitChangesStatus(repo, cb, gitExe = stuck, timeoutMs = 60_000) > 0
+      discard pumpUntil(proc(): bool = false, 0.5)     # the child is running
+      check gitChangesWorkerBusy()
+      let t0 = epochTime()
+      shutdownGitChangesWorker()
+      check epochTime() - t0 < 5.0
+      check got == 0
+      # The worker restarts on demand and works normally afterwards.
+      var ok = false
+      let cb2 = proc(r: int, d: string, s: GitStatusSnapshot) =
+        ok = s.state == grsReady
+      check requestGitChangesStatus(repo, cb2) > 0
+      check pumpUntil(proc(): bool = ok)
+      check waitGitChangesIdle()

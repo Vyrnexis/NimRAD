@@ -13,7 +13,7 @@
 ##   never silently saving dirty editors with explicit warning banner, and
 ##   complete absence of destructive commands.
 
-import std/[unittest, os, strutils, sets, tempfiles, times]
+import std/[unittest, os, strutils, sets, tempfiles, times, atomics]
 import nimvcl
 import ide/[mainform, uniteditor, session, actions, gitchanges, gitchangespanel,
             gitchangescmds, gitchangesworker, gitdiff, proctree, quickopen, fileio]
@@ -956,3 +956,24 @@ suite "Git Changes index changes revalidate the repository":
       writeFile(good / "g.txt", "g\n")
       let gsnap = buildGitStatusSnapshot(good)
       check stageEntriesSync(gsnap, gsnap.unstaged).ok
+
+suite "Git Changes cancellation":
+  test "a cancelled stage or unstage never starts and changes nothing":
+    if gitAvailable():
+      let root = createTempDir("nimrad-tgitchanges-cancel-", "")
+      defer: removeDir(root)
+      let repo = root / "repo"
+      initTestRepo(repo)
+      writeFile(repo / "a.txt", "a\n")
+      let snap = buildGitStatusSnapshot(repo)
+      check snap.state == grsReady
+      var flag: Atomic[bool]
+      flag.store(true)
+      let r = stageEntriesSync(snap, snap.unstaged, cancel = addr flag)
+      check not r.ok
+      check runGit(repo, ["diff", "--cached", "--name-only"]).strip().len == 0
+      # Read-only queries stop too, with an error instead of a half result.
+      let cancelled = buildGitStatusSnapshot(repo, cancel = addr flag)
+      check cancelled.state != grsReady
+      flag.store(false)
+      check stageEntriesSync(snap, snap.unstaged, cancel = addr flag).ok
