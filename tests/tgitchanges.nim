@@ -16,7 +16,7 @@
 import std/[unittest, os, strutils, sets, tempfiles, times]
 import nimvcl
 import ide/[mainform, uniteditor, session, actions, gitchanges, gitchangespanel,
-            gitchangescmds, gitdiff, proctree, quickopen, fileio]
+            gitchangescmds, gitchangesworker, gitdiff, proctree, quickopen, fileio]
 
 proc runGit(dir: string, args: openArray[string]): string {.discardable.} =
   let r = runChildCapture("git", args, dir, timeoutMs = 10_000)
@@ -880,3 +880,36 @@ suite "Git Changes index watching in a parent repository":
       ide.waitGit()
       check ide.gitChanges.snapshot.staged.len == 0
       check ide.gitChanges.snapshot.unstaged.len > 0
+
+suite "Git Changes closing a project drops queued index changes":
+  test "a Stage queued behind a slow status never reaches the closed project's repository":
+    when defined(posix):
+      if gitAvailable():
+        let root = createTempDir("nimrad-tgitchanges-close-", "")
+        defer: removeDir(root)
+        Application.init()
+        let ide = newIdeForm(settingsFile = root / "settings.json", diskCheckDelay = 3600)
+        ide.showWindow(1200, 800)
+        defer: ide.close()
+        let projDir = root / "CloseApp"
+        check ide.newApplication(projDir, "CloseApp")
+        initTestRepo(projDir)
+        writeFile(projDir / "tracked.txt", "one\n")
+        runGit(projDir, ["add", "--", "tracked.txt"])
+        runGit(projDir, ["commit", "-m", "initial"])
+        writeFile(projDir / "tracked.txt", "two\n")
+        ide.refreshGitChanges()
+        ide.waitGit()
+        let entry = findEntry(ide.gitChanges.snapshot.unstaged, "tracked.txt")
+        check entry.found
+        # Every Git command of the slow wrapper takes 0.3 s.
+        let slow = root / "slowgit"
+        writeFile(slow, "#!/bin/sh\nsleep 0.3\nexec git \"$@\"\n")
+        setFilePermissions(slow, {fpUserRead, fpUserWrite, fpUserExec})
+        ide.gitChangesExe = slow
+        ide.refreshGitChanges(manual = true)            # keeps the worker busy
+        check ide.stageGitChanges([entry.entry]).ok     # queued behind the status
+        ide.clearGitState()                             # the project is closed
+        check waitGitChangesIdle(30_000)
+        Application.processMessages(20)
+        check runGit(projDir, ["diff", "--cached", "--name-only"]).strip().len == 0

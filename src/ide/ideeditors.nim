@@ -11,6 +11,7 @@ import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
           lspcmds, osshell, formatter, formatjob, navhistory, colorswatch, occurrences, gitdiff,
           recentfiles, breadcrumbs, fuzzy, formfile, filewatch, recoverycmds, changebatch]
 from ./gitchangespanel import resetPanel
+from ./gitchangesworker import resetGitChangesWorker
 from ./quickopen import QuickOpenItem, QuickOpenKind
 from ./lspclient import lspReady
 from ./toolchain import toolchainWarming
@@ -616,7 +617,10 @@ proc clearGitState*(ide: IdeForm) =
   ide.setPart(spGit, "")
   ide.gitDiffs.clear()
   ide.gitChangesDirty = true
-  # Outstanding Git Changes replies belong to the closed project: drop them.
+  # Outstanding Git Changes replies belong to the closed project: drop them,
+  # and discard queued stage/unstage requests so they cannot still change the
+  # old repository's index after the project was closed.
+  resetGitChangesWorker()
   inc ide.gitChangesGen
   ide.gitIndexPath = ""
   ide.gitIndexStamp = ""
