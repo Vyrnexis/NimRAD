@@ -38,7 +38,7 @@ import nimvcl
 import nimvcl/dsl/props
 import ./[ideconfig, nimsource, uniteditor, ideform, ideeditors, codeinsight, codepicker,
           lspproto, lspcmds, project, nimsuggest, fastsyms, findinfiles, actions, quickopen,
-          occurrences, refactor, fileio, messagespanel, icons, wordindex]
+          occurrences, refactor, fileio, changebatch, messagespanel, icons, wordindex]
 from ./navhistory import NavLocation, record
 
 proc postSuggestReply(r: sink SuggestReply) {.nimcall, gcsafe.} =
@@ -644,110 +644,17 @@ proc editorVersions(ide: IdeForm): Table[string, int] =
 
 proc applyRenamePlans*(ide: IdeForm, plans: seq[FileRenamePlan], oldName, newName: string,
                        versions = initTable[string, int](),
-                       writeClosed: proc(path, text: string) = writeFileAtomic): tuple[files, edits: int] =
-  ## Applies the rename edits all or nothing. First every target is checked:
-  ## an open editor must be writable and, when `versions` has it, still at
-  ## that text version; a closed file must be a unit of the project, readable
-  ## and writable; every edit must still cover `oldName` (`prepareRenameEdits`).
-  ## One failed check applies nothing. Then the closed files are written
-  ## (a failed write restores the ones already written) and last the open
-  ## editors are edited, one undo step each. Undo covers the editors only,
-  ## and the message says how many files were saved on disk.
-  type Target = object
-    file: string
-    ed: UnitEditor
-    src: string
-    edits: seq[TextEditSpan]
-  var open = initTable[string, UnitEditor]()
-  for e in ide.editors:
-    if e.isExternal: continue
-    let f = editorNimFile(e)
-    if f.len > 0 and canonicalPath(f) notin open: open[canonicalPath(f)] = e
-  # one target per file (a server may list a file twice)
-  var order: seq[string]
-  var merged = initTable[string, FileRenamePlan]()
-  for plan in plans:
-    if plan.edits.len == 0 or plan.file.len == 0: continue
-    let key = canonicalPath(plan.file)
-    if key notin merged:
-      order.add key
-      merged[key] = FileRenamePlan(file: plan.file)
-    merged[key].edits.add plan.edits
-
-  proc refuse(why: string): tuple[files, edits: int] =
-    ide.say "Rename not applied: " & why
-    (0, 0)
-
-  var targets: seq[Target]
-  for key in order:
-    let plan = merged[key]
-    let name = extractFilename(plan.file)
-    var t = Target(file: key, ed: open.getOrDefault(key, nil))
-    if versions.len > 0 and (key in versions) != (t.ed != nil):
-      return refuse(name & " was opened or closed since the rename was planned")
-    if t.ed != nil:
-      if t.ed.code.readOnly: return refuse(name & " is read-only")
-      if key in versions and versions[key] != t.ed.code.model.version:
-        return refuse(name & " changed since the rename was planned")
-      t.src = t.ed.code.text
-    elif ide.unitOfFile(plan.file).len > 0:
-      try:
-        t.src = readFile(plan.file)
-        if fpUserWrite notin getFilePermissions(plan.file):
-          return refuse(name & " is not writable")
-      except IOError, OSError:
-        return refuse(name & " cannot be read")
-    else:
-      return refuse(name & " is not a unit of the project")
-    let checked = prepareRenameEdits(t.src, plan.edits, oldName)
-    if not checked.ok: return refuse(name & ": " & checked.err)
-    t.edits = checked.edits
-    targets.add t
-
-  # the closed files first: they are the ones that can fail
-  var written: seq[Target]
-  var saved = 0
-  for t in targets:
-    if t.ed != nil: continue
-    let updated = applyTextEdits(t.src, t.edits)
-    if updated == t.src: continue
-    try:
-      if readFile(t.file) != t.src:
-        raise newException(IOError, "file changed during rename")
-      writeClosed(t.file, updated)
-      written.add t
-      inc saved
-      inc result.files
-      result.edits += t.edits.len
-    except CatchableError:
-      var lost: seq[string]
-      for i in countdown(written.high, 0):
-        try:
-          let w = written[i]
-          if readFile(w.file) == applyTextEdits(w.src, w.edits):
-            writeFileAtomic(w.file, w.src)
-          else: lost.add extractFilename(w.file)
-        except CatchableError: lost.add extractFilename(written[i].file)
-      var msg = "Rename not applied: " & extractFilename(t.file) & " could not be written (" &
-                getCurrentExceptionMsg() & ")"
-      if lost.len > 0: msg.add "; could not restore " & lost.join(", ") & " - check them on disk"
-      elif written.len > 0: msg.add "; the files already written were restored"
-      ide.fail msg
-      return (0, 0)
-
-  for t in targets:
-    if t.ed == nil: continue
-    let c = t.ed.code
-    c.beginUndoGroup()
-    try:
-      for e in t.edits:   # last first: earlier positions stay valid
-        c.replaceRange((e.line, e.col), (e.endLine, e.endCol), e.newText)
-    finally:
-      c.endUndoGroup()
-    inc result.files
-    result.edits += t.edits.len
-  ide.actionsDirty = true
-  ide.updateTabs()
+                       writeClosed: proc(path, text: string) = nil): tuple[files, edits: int] =
+  ## Direct, non-interactive API for callers that already have approved edits.
+  var batch: ChangeBatch
+  try:
+    batch = ide.prepareRename(plans, oldName, newName, versions)
+  except CatchableError as e:
+    ide.say "Rename not applied: " & e.msg
+    return
+  if not ide.applyBatch(batch, writeClosed): return
+  result = (batch.targets.len, batch.count)
+  let saved = batch.targets.countIt(it.editor == nil)
   var msg = "Renamed '" & oldName & "' to '" & newName & "' (" & $result.edits & " edits in " &
             $result.files & " files)"
   if saved > 0:

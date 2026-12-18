@@ -211,7 +211,8 @@ proc syncDir*(dir: string): bool {.discardable.} =
 
 var tmpCounter = 0
 
-proc writeAtomic(path, content: string, private: bool, newOnly = false): bool {.discardable.} =
+proc writeAtomic(path, content: string, private: bool, newOnly = false,
+                 compare = false, expected = ""): bool {.discardable.} =
   ## Writes to a temporary file next to `path` and renames it over `path`. The
   ## file keeps its permissions, a symbolic link is written through (the link
   ## stays, its target is replaced), and the temporary name has the process id
@@ -262,6 +263,9 @@ proc writeAtomic(path, content: string, private: bool, newOnly = false): bool {.
       result = publishNew(tmp, target)
       if not result: removeFile tmp          # the name is taken: nothing written
     else:
+      # Check as late as possible, after staging and syncing the new bytes.
+      if compare and (canonicalPath(path) != path or readFile(path) != expected):
+        raise newException(IOError, "file changed during write")
       replaceFile(tmp, target)
       result = true
   except CatchableError:
@@ -273,6 +277,10 @@ proc writeAtomic(path, content: string, private: bool, newOnly = false): bool {.
 proc writeFileAtomic*(path, content: string) =
   ## See `writeAtomic`: the user's files.
   writeAtomic(path, content, false)
+
+proc writeFileAtomicIfUnchanged*(path, content, expected: string) =
+  ## Replace a canonical path only if it still holds the expected bytes.
+  writeAtomic(path, content, false, compare = true, expected = expected)
 
 proc writePrivateFile*(path, content: string) =
   ## See `writeAtomic`: the IDE's own storage (0600, links refused).
