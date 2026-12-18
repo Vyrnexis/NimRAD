@@ -609,6 +609,35 @@ block closedAnchorDoesNotBlockUndo:
   writeFile(first, raw)
   writeFile(second, other)
 
+block cleanFormTextRedo:
+  # A clean form text view takes part. Undo makes it clean again (nothing is
+  # pending for the form), yet Redo must restore the change while it is hidden.
+  ide.changeHistory.setLen 0
+  let fe = ide.openUnit("unit1")
+  doAssert fe.viewFormAsText() and not fe.textPending
+  let clean = fe.formText.text
+  doAssert "Form1" in clean
+  fe.code.text = "echo Form1\n"
+  fe.code.modified = true
+  ide.reviewChanges = proc(review: ChangeReview): bool =
+    for f in review.files:
+      if f.onDisk: f.setChecked(-1, false)
+    true
+  run(FindOptions(text: "Form1", caseSensitive: true, scope: fsFolder), "FormZ")
+  doAssert fe.code.text == "echo FormZ\n" and fe.formText.text == clean.replace("Form1", "FormZ")
+  fe.showCode()
+  ide.activeControl = fe.code
+  ide.editUndo()
+  doAssert fe.code.text == "echo Form1\n" and fe.formText.text == clean and not fe.textPending
+  ide.editRedo()
+  doAssert errors.len == 0, $errors
+  doAssert fe.code.text == "echo FormZ\n" and fe.formText.text == clean.replace("Form1", "FormZ")
+  doAssert fe.textPending
+  ide.editUndo()
+  doAssert fe.code.text == "echo Form1\n" and fe.formText.text == clean
+  doAssert ide.closeEditor(fe, promptSave = false)
+  ide.changeHistory.setLen 0
+
 doAssert errors.len == 0
 ide.startReplaceInFiles(query, "item")
 doAssert ide.closeProject()

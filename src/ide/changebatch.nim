@@ -57,7 +57,14 @@ proc buffer(t: ChangeTarget): CodeEdit =
   if t.formText: t.editor.formText else: t.editor.code
 
 proc checkTarget(ide: IdeForm, t: ChangeTarget, expected: string, strict: bool) =
-  if ide.projectEditor(t.path, t.folderTarget) != t.editor:
+  ## `strict` checks that a target may be changed at all (apply). Undo, redo and
+  ## rollback check that the recorded editor is still the one that holds it: a
+  ## form text view that Undo made clean again is no longer offered, but Redo
+  ## must still be able to restore the change it reverted.
+  if t.editor == nil or strict:
+    if ide.projectEditor(t.path, t.folderTarget) != t.editor:
+      raise newException(IOError, "editor opened or closed")
+  elif t.editor notin ide.editors or t.buffer.readOnly:
     raise newException(IOError, "editor opened or closed")
   if t.editor == nil:
     let info = getFileInfo(t.path)
