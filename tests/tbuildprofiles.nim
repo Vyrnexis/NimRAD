@@ -338,13 +338,30 @@ suite "build-mode flags belong to profiles":
     check p.nimFlags.len == 0
     let rel = p.profileById(ReleaseProfileId).prof
     let dbg = p.profileById(DefaultProfileId).prof
-    check rel.compilerArgs == @["-d:danger", "--opt:speed"]
-    check dbg.compilerArgs == @["--opt:none", "-d:debug"]
+    check rel.compilerArgs == @["-d:danger", "--opt:speed", "--opt:none"]   # the optimisation follows the release build
+    check dbg.compilerArgs == @["-d:debug"]
     check p.migratedActiveProfile == ReleaseProfileId        # release took effect before
     check "both release and debug flags" in p.profileWarning
     let onlyDebug = loadProject(legacyProject("modedebug", """["--opt:none"]"""))
     check onlyDebug.migratedActiveProfile == ""
     check onlyDebug.profileById(DefaultProfileId).prof.compilerArgs == @["--opt:none"]
+
+  test "--opt alone is an optimisation setting: no Release, no release define":
+    for opt in ["--opt:speed", "--opt:size", "--OPT: Speed"]:
+      let p = loadProject(legacyProject("modeopt", "[\"" & opt & "\", \"-d:keepme\"]"))
+      check p.migratedActiveProfile == ""            # Release is not selected
+      check p.nimFlags == @["-d:keepme"]
+      let dbg = p.profileById(DefaultProfileId).prof
+      check dbg.compilerArgs == @[opt]               # kept on the profile that built before
+      check dbg.buildMode == bmDebug and p.profileById(ReleaseProfileId).prof.compilerArgs.len == 0
+      check "does not make the profile a release build" in p.profileWarning
+      check "-d:release" notin p.compileArgs(dbg) and opt in p.compileArgs(dbg)
+      check p.activeProfileId == DefaultProfileId
+    # a release define still wins, and the optimisation goes with it
+    let both = loadProject(legacyProject("modeoptrel", """["--opt:size", "-d:release"]"""))
+    check both.migratedActiveProfile == ReleaseProfileId
+    check both.profileById(ReleaseProfileId).prof.compilerArgs == @["--opt:size"]   # plain -d:release is implied
+    check both.profileById(DefaultProfileId).prof.compilerArgs.len == 0
 
   test "a release define moves to Release like a flag does":
     let path = legacyProject("modedefine", """["-d:keepme"], "defines": ["release", "level=2"]""")

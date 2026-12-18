@@ -462,12 +462,16 @@ proc addUniqueFlags(args: var seq[string], flags: seq[string], skipPlainRelease:
     if f notin args: args.add f
 
 proc migrateModeFlags*(p: Project): string =
-  ## Moves build-mode flags (`-d:release`, `-d:danger`, `--opt:*`, `-d:debug`) out
-  ## of the project-wide `nimFlags`, where they would apply to every profile (a
-  ## Debug build silently compiling in release): release-style flags go to the
-  ## Release profile, debug-style ones to the Debug profile. A legacy project
-  ## that built in release mode keeps doing so by default: Release becomes the
-  ## profile in use until the user chooses one (`migratedActiveProfile`).
+  ## Moves build-mode flags (`-d:release`, `-d:danger`, `-d:debug`) and
+  ## optimisation flags (`--opt:*`) out of the project-wide `nimFlags`, where
+  ## they would apply to every profile (a Debug build silently compiling in
+  ## release): release defines go to the Release profile, debug defines to the
+  ## Debug profile. Only a release define makes a legacy project a release
+  ## build (`--opt:speed` leaves `defined(release)` false), so it keeps doing
+  ## so by default: Release becomes the profile in use until the user chooses
+  ## one (`migratedActiveProfile`). `--opt:*` stays an optimisation setting on
+  ## the profile the legacy builds now run as (Release when it was a release
+  ## build, else Debug), without any mode change.
   ## Returns the notice for the user ("" when nothing moved).
   var parts = splitModeFlags(p.nimFlags)
   # the conditional defines are flags too: `release` there would also hit every profile
@@ -476,26 +480,31 @@ proc migrateModeFlags*(p: Project): string =
     case modeFlagKind("-d:" & d)
     of mfRelease: parts.release.add "-d:" & d
     of mfDebug: parts.debug.add "-d:" & d
-    of mfNone: keptDefines.add d
-  if parts.release.len == 0 and parts.debug.len == 0: return ""
+    of mfOptimize, mfNone: keptDefines.add d
+  if parts.release.len == 0 and parts.debug.len == 0 and parts.optimize.len == 0: return ""
   p.ensureProfiles()
   p.nimFlags = parts.kept
   p.defines = keptDefines
   let ri = p.findProfile(ReleaseProfileId)
   let di = p.findProfile(DefaultProfileId)
+  let optId = if parts.release.len > 0: ReleaseProfileId else: DefaultProfileId
   if parts.release.len > 0:
     p.buildProfiles[ri].compilerArgs.addUniqueFlags(parts.release,
       skipPlainRelease = p.buildProfiles[ri].buildMode == bmRelease)
     p.migratedActiveProfile = ReleaseProfileId
   if parts.debug.len > 0:
     p.buildProfiles[di].compilerArgs.addUniqueFlags(parts.debug, skipPlainRelease = false)
-  result = "Build-mode flags moved from the project flags to the build profiles: "
-  if parts.release.len > 0:
-    result.add "'" & parts.release.join(" ") & "' to Release"
-  if parts.debug.len > 0:
-    if parts.release.len > 0: result.add " and "
-    result.add "'" & parts.debug.join(" ") & "' to Debug"
-  result.add ". "
+  if parts.optimize.len > 0:
+    let oi = p.findProfile(optId)
+    p.buildProfiles[oi].compilerArgs.addUniqueFlags(parts.optimize, skipPlainRelease = false)
+  var moved: seq[string]
+  if parts.release.len > 0: moved.add "'" & parts.release.join(" ") & "' to Release"
+  if parts.debug.len > 0: moved.add "'" & parts.debug.join(" ") & "' to Debug"
+  if parts.optimize.len > 0:
+    moved.add "'" & parts.optimize.join(" ") & "' to " & (if optId == ReleaseProfileId: "Release" else: "Debug") &
+              " (an optimisation setting: it does not make the profile a release build)"
+  result = "Build-mode flags moved from the project flags to the build profiles: " &
+           moved.join(" and ") & ". "
   if parts.release.len > 0:
     result.add "Release is the active profile so Run keeps building as before"
     if parts.debug.len > 0:

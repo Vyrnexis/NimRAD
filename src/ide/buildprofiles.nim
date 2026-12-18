@@ -189,28 +189,27 @@ proc conflictingNimcacheFlag*(flags: openArray[string]): string =
 
 type ModeFlagKind* = enum
   mfNone       ## not a build-mode flag
-  mfRelease    ## selects a release-style build (`-d:release`, `-d:danger`, `--opt:speed|size`)
-  mfDebug      ## selects a debug-style build (`-d:debug`, `--opt:none`)
+  mfRelease    ## selects a release build (`-d:release`, `-d:danger`)
+  mfDebug      ## selects a debug build (`-d:debug`)
+  mfOptimize   ## sets the optimisation only (`--opt:speed|size|none`): `release` stays undefined
 
 proc modeFlagKind*(flag: string): ModeFlagKind =
-  ## Whether `flag` selects the build mode (so it belongs to a profile, not the
-  ## project). A release flag wins over a debug one in the same argument.
+  ## Whether `flag` selects the build mode or the optimisation (so it belongs to
+  ## a profile, not the project). A release define wins over a debug one in the
+  ## same argument; `--opt:` never selects a mode (Nim leaves `defined(release)`
+  ## false for it).
   for (key, val) in parseNimOptions(flag):
     if key in ["d", "define"]:
       case defineName(val)
       of "release", "danger": return mfRelease
       of "debug": result = mfDebug
       else: discard
-    elif key == "opt":
-      case val.normalize
-      of "speed", "size": return mfRelease
-      of "none": result = mfDebug
-      else: discard
+    elif key == "opt" and result == mfNone and val.normalize in ["speed", "size", "none"]:
+      result = mfOptimize
 
 proc selectsReleaseBuild*(flag: string): bool =
   ## `-d:release` / `-d:danger` (any spelling): the program is built in release mode.
-  for (key, val) in parseNimOptions(flag):
-    if key in ["d", "define"] and defineName(val) in ["release", "danger"]: return true
+  modeFlagKind(flag) == mfRelease
 
 proc isReleaseDefine*(flag: string): bool =
   ## `-d:release` itself (not `danger`): what a Release profile adds on its own.
@@ -223,21 +222,29 @@ proc definesRelease(flags: openArray[string]): bool =
 
 proc modeFlagError*(flags: openArray[string]): string =
   ## Non-empty message for the first project-level flag that selects the build
-  ## mode: it would apply to every profile, so Debug could silently build in release.
+  ## mode or the optimisation: it would apply to every profile, so Debug could
+  ## silently build in release (or be optimised away).
   for f in flags:
-    if modeFlagKind(f) != mfNone:
+    case modeFlagKind(f)
+    of mfNone: discard
+    of mfOptimize:
+      return "Move '" & f.strip & "' from the project flags to a build profile " &
+             "(Project > Build Profiles): a project-wide optimisation flag would apply to " &
+             "every profile, including Debug."
+    of mfRelease, mfDebug:
       return "Move '" & f.strip & "' from the project flags to a build profile " &
              "(Project > Build Profiles): a project-wide build-mode flag would apply to " &
              "every profile, including Debug."
 
-proc splitModeFlags*(flags: openArray[string]): tuple[kept, release, debug: seq[string]] =
-  ## Partitions `flags` into the ones that are not about the build mode and the
-  ## release-style and debug-style ones (order kept).
+proc splitModeFlags*(flags: openArray[string]): tuple[kept, release, debug, optimize: seq[string]] =
+  ## Partitions `flags` into the ones that are not about the build mode, the
+  ## release and debug defines and the optimisation-only ones (order kept).
   for f in flags:
     case modeFlagKind(f)
     of mfNone: result.kept.add f
     of mfRelease: result.release.add f
     of mfDebug: result.debug.add f
+    of mfOptimize: result.optimize.add f
 
 proc profileModeFlags*(mode: BuildMode, existingFlags: openArray[string] = @[]): seq[string] =
   ## Implicit compiler flags implied by `mode` (omitting `-d:release` if already present).

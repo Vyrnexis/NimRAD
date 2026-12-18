@@ -326,11 +326,13 @@ Build Profiles...** adds, duplicates, edits and deletes profiles.
   refused until it is fixed.
 * **Upgrading from an earlier NimRAD.** The program moves from `build/<name>` to
   `build/debug/<name>` (Debug) and `build/release/<name>` (Release); the old file
-  is left where it was and can be deleted. A `-d:release`, `-d:danger` or
-  `--opt:...` in the project's flags or defines moves to the Release profile (a
-  `-d:debug` or `--opt:none` to Debug). A project that used to build in release
-  mode keeps Release as its active profile, so Run builds as before, while Debug
-  now builds in debug mode. Save the project to keep the moved flags.
+  is left where it was and can be deleted. A `-d:release` or `-d:danger` in the
+  project's flags or defines moves to the Release profile (a `-d:debug` to Debug).
+  A project that used to build in release mode keeps Release as its active
+  profile, so Run builds as before, while Debug now builds in debug mode. An
+  `--opt:...` only sets the optimisation (Nim does not define `release` for it):
+  it moves to the profile the project built as before, without a mode change.
+  Save the project to keep the moved flags.
 
 **Run** does not start the compiler when nothing changed since the last
 successful build: it checks every file the compiler read (your units, nimvcl,
