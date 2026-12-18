@@ -16,7 +16,7 @@ type
 proc remember*(snapshot: ReplaceSnapshot, path: string, ed: UnitEditor, form = false) =
   let c = if form: ed.formText else: ed.code
   if form and not (ed.textViewVisible or ed.textPending):
-    snapshot.designs.incl path
+    snapshot.designs.incl canonicalPath(path)
   else:
     snapshot.buffers[path] = ChangeTarget(editor: ed, formText: form,
       model: c.model, version: c.model.version)
@@ -101,7 +101,7 @@ proc prepareReplacements*(p: Project, r: FindResult, snapshot: ReplaceSnapshot,
     if not path.isRelativeTo(root):
       inc outside
       continue
-    if src.kind == skDesign or src.file in snapshot.designs:
+    if src.kind == skDesign or path in snapshot.designs:
       inc designs
       continue
     var t = ChangeTarget()

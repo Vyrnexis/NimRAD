@@ -329,30 +329,33 @@ block folderAndFormText:
   ide.editUndo()
   unchanged()
 
-block closedAnchorDoesNotBlockUndo:
-  # A selection with no open editor is anchored to the active tab. Closing that
-  # tab must not leave a step that every other editor's Ctrl+Z trips over.
-  ide.reviewChanges = proc(review: ChangeReview): bool =
-    review.files[0].setChecked(-1, false)
-    true
-  ide.changeHistory.setLen 0
-  run()
-  doAssert readFile(first) == raw.replace("token", "item") and ide.changeHistory.len == 1
+block designViewWithoutTextIsSkipped:
+  # A form open only in the designer is reported and left out. The project may
+  # spell the form's path differently from the folder walk (here via a link).
   doAssert ide.closeEditor(ed, promptSave = false)
-  doAssert ide.changeHistory.len == 0
-  let opened = ide.openUnit("first")
-  opened.showCode()
-  let replaced = opened.code.text
-  opened.code.insertAt((0, 0), "#")
-  ide.activeControl = opened.code
-  ide.pressKey('z'.key, {ssCtrl})
-  doAssert opened.code.text == replaced and errors.len == 0
-  doAssert readFile(first) == raw.replace("token", "item")
-  ide.pressKey('y'.key, {ssCtrl})
-  doAssert opened.code.text == "#" & replaced
-  doAssert ide.closeEditor(opened, promptSave = false)
-  writeFile(first, raw)
-  writeFile(second, other)
+  let fed = ide.openUnit("unit1")
+  fed.showDesigner()
+  doAssert fed.designerVisible and not fed.textViewVisible and not fed.textPending
+  let form = dir / "unit1.nif"
+  let diskForm = readFile(form)
+  writeFile(form, diskForm & "\nMarkerX\n")
+  let alias = root / "alias"
+  createSymlink(dir, alias)
+  let idx = ide.project.findUnit("unit1")
+  let oldNfm = ide.project.units[idx].nfmPath
+  ide.project.units[idx].nfmPath = alias / "unit1.nif"
+  ide.reviewChanges = proc(review: ChangeReview): bool =
+    doAssert false, "nothing is left to review"
+  run(FindOptions(text: "MarkerX", scope: fsFolder), "Renamed")
+  var reported: seq[string]
+  for i in 0 ..< ide.messages.searchList.items.len:
+    reported.add ide.messages.searchList.items[i].caption
+  doAssert reported.anyIt("open designs" in it), $reported
+  doAssert readFile(form) == diskForm & "\nMarkerX\n" and errors.len == 0
+  writeFile(form, diskForm)
+  ide.project.units[idx].nfmPath = oldNfm
+  removeFile(alias)
+  doAssert ide.closeEditor(fed, promptSave = false)
 
 block unmodifiedEditorsAreNotCopied:
   # Only unsaved text counts against the snapshot budget: 18 open 1.9 MB units
@@ -380,6 +383,9 @@ block unmodifiedEditorsAreNotCopied:
   doAssert readFile(dir / "big18.nim").endsWith("token\r\n")  # saved only on request
   for e in opened: doAssert ide.closeEditor(e, promptSave = false)
   for i in 1 .. 18: removeFile(dir / ("big" & $i & ".nim"))
+  writeFile(first, raw)
+  writeFile(second, other)
+  ide.changeHistory.setLen 0
 
 block editorlessAnchorOnlyReachableWithoutEditor:
   # No editor was active when the batch was applied: it stays reachable from an
@@ -390,6 +396,36 @@ block editorlessAnchorOnlyReachableWithoutEditor:
   doAssert not ide.diskStepReady(false) and not ide.diskStepReady(true)
   doAssert ide.closeEditor(other, promptSave = false)
   ide.changeHistory.setLen 0
+
+block closedAnchorDoesNotBlockUndo:
+  # A selection with no open editor is anchored to the active tab. Closing that
+  # tab must not leave a step that every other editor's Ctrl+Z trips over.
+  ide.reviewChanges = proc(review: ChangeReview): bool =
+    for f in review.files:
+      if not f.onDisk: f.setChecked(-1, false)
+    true
+  ide.changeHistory.setLen 0
+  let anchor = ide.openUnit("unit1")
+  anchor.showCode()
+  anchor.code.text = src
+  anchor.code.modified = true
+  run()
+  doAssert readFile(first) == raw.replace("token", "item") and ide.changeHistory.len == 1
+  doAssert ide.closeEditor(anchor, promptSave = false)
+  doAssert ide.changeHistory.len == 0
+  let opened = ide.openUnit("first")
+  opened.showCode()
+  let replaced = opened.code.text
+  opened.code.insertAt((0, 0), "#")
+  ide.activeControl = opened.code
+  ide.pressKey('z'.key, {ssCtrl})
+  doAssert opened.code.text == replaced and errors.len == 0
+  doAssert readFile(first) == raw.replace("token", "item")
+  ide.pressKey('y'.key, {ssCtrl})
+  doAssert opened.code.text == "#" & replaced
+  doAssert ide.closeEditor(opened, promptSave = false)
+  writeFile(first, raw)
+  writeFile(second, other)
 
 doAssert errors.len == 0
 ide.startReplaceInFiles(query, "item")
