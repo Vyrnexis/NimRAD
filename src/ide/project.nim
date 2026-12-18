@@ -64,14 +64,15 @@
 import std/[json, os, strutils, sequtils, tables, times]
 import nimvcl/graphics/[font, context]
 import nimvcl/dsl/[nfmsyntax, nifform, props]
-import ./[codegen, fileio, formfile, mainfile, nimsource, nimvclpath, sdllink, unitimports]
+import ./[buildprofiles, codegen, fileio, formfile, mainfile, nimsource, nimvclpath, sdllink, unitimports]
+export buildprofiles
 
 const
   ProjectExt* = ".nimproj"
   FormatVersion* = 1          ## of the `.nimproj` file
   KnownKeys = ["formatVersion", "name", "mainFile", "units", "fonts", "outputDir", "nimFlags",
                "defines", "title", "version", "runArgs", "nimvclPath", "autoImports", "importAll",
-               "classImports"]
+               "classImports", "buildProfiles", "activeProfile", "lastRunProfile"]
   UnitKeys = ["name", "nim", "nfm", "isForm", "formType", "ancestor"]
   FontKeys = ["file", "family", "style"]
   tmplMain = staticRead("../../templates/main.nim.tmpl")
@@ -123,6 +124,10 @@ type
     autoImports*: bool   ## add a missing `import nimvcl/...` by itself when a build fails for it
     importAll*: bool     ## units and the program import `nimvcl` (slower builds), not the prelude and the control imports
     classImports*: seq[(string, string)]  ## (class, module) of classes from outside the project
+    buildProfiles*: seq[BuildProfile]     ## named build/run profiles (empty = built-in Debug & Release defaults)
+    activeProfile*: string                ## stable ID of the active profile ("" = DefaultProfileId)
+    lastRunProfile*: string               ## stable ID of the last-run profile ("" = none yet)
+    profileWarning*: string               ## set by loadProject when activeProfile fell back from a missing ID
     classScan: Table[string, ClassScan]   ## the classes each unit file provides, by path
     extra: JsonNode      ## the fields of the file this version does not know, kept for `save`
 
@@ -173,10 +178,222 @@ proc nimvclSrc*(p: Project): string =
   if p.nimvclPath.len > 0: p.resolve(p.nimvclPath) else: detectNimvclPath()
 
 proc mainPath*(p: Project): string = p.resolve(p.mainFile)
-proc outputPath*(p: Project): string = p.resolve(p.outputDir)
+
+# ------------------------------------------------------------------ profiles
+
+proc profiles*(p: Project): seq[BuildProfile] =
+  ## All build profiles of `p` (built-in Debug and Release always included).
+  if p.buildProfiles.len == 0: defaultBuildProfiles()
+  else: p.buildProfiles
+
+proc ensureProfiles*(p: Project) =
+  ## Materializes and normalizes `p.buildProfiles` so built-in Debug and
+  ## Release always exist before mutating profiles.
+  if p.buildProfiles.len == 0:
+    p.buildProfiles = defaultBuildProfiles()
+  else:
+    p.buildProfiles = normalizeBuildProfiles(p.buildProfiles)
+
+proc findProfile*(p: Project, id: string): int =
+  ## Index of profile `id` in `p.profiles`, or -1.
+  if id.len == 0: return -1
+  for i, prof in p.profiles:
+    if prof.id == id: return i
+  -1
+
+proc profileById*(p: Project, id: string): tuple[found: bool, prof: BuildProfile] =
+  let list = p.profiles
+  for prof in list:
+    if prof.id == id: return (true, prof)
+  (false, BuildProfile())
+
+proc activeProfileId*(p: Project): string =
+  ## Stable ID of the active build profile (defaults to `DefaultProfileId`).
+  let wanted = if p.activeProfile.len > 0: p.activeProfile else: DefaultProfileId
+  if p.findProfile(wanted) >= 0: wanted else: DefaultProfileId
+
+proc activeBuildProfile*(p: Project): BuildProfile =
+  ## Active `BuildProfile` of `p` (falls back to built-in Debug).
+  let id = p.activeProfileId
+  let got = p.profileById(id)
+  if got.found: got.prof else: defaultDebugProfile()
+
+proc baseOutputPath*(p: Project): string =
+  ## The project's base output directory (`p.outputDir`).
+  p.resolve(p.outputDir)
+
+proc profileOutputPath*(p: Project, prof: BuildProfile): string =
+  ## Isolated output directory for `prof`.
+  if prof.outputDir.len > 0: p.resolve(prof.outputDir)
+  else: normalizedPath(p.baseOutputPath / prof.id)
+
+proc profileNimcachePath*(p: Project, prof: BuildProfile): string =
+  ## Isolated nimcache directory for `prof`.
+  if prof.nimcacheDir.len > 0: p.resolve(prof.nimcacheDir)
+  else: normalizedPath(p.profileOutputPath(prof) / "nimcache")
+
+proc profileExePath*(p: Project, prof: BuildProfile): string =
+  ## Exact target executable path for `prof`.
+  p.profileOutputPath(prof) / (p.mainFile.splitFile.name.addFileExt(ExeExt))
+
+proc profileWorkingDir*(p: Project, prof: BuildProfile): string =
+  ## Working directory used when running `prof`.
+  if prof.workingDir.len > 0: p.resolve(prof.workingDir)
+  else: p.dir
+
+proc profileRunArgs*(p: Project, prof: BuildProfile): seq[string] =
+  ## Combined structured arguments passed to the executable for `prof`
+  ## (project-level `runArgs` followed by profile-specific `runArgs`).
+  p.runArgs & prof.runArgs
+
+proc profileDisplayExe*(p: Project, prof: BuildProfile): string =
+  ## Target executable path formatted for UI display: relative to the project
+  ## folder (with `/` separators) when inside it, else the full normalized path.
+  let exe = p.profileExePath(prof)
+  let root = normalizedPath(p.dir)
+  if root.len > 0:
+    try:
+      let rel = relPosix(exe, root)
+      if rel.len > 0 and not rel.startsWith(".."):
+        return rel
+    except ValueError, OSError:
+      discard
+  toPosixPath(exe)
+
+proc allProfileIgnoredDirs*(p: Project): seq[string] =
+  ## Base output directory plus every profile's output and nimcache directories
+  ## so building one profile never invalidates another profile's up-to-date stamp.
+  proc addUnique(acc: var seq[string], path: string) =
+    if path.len == 0: return
+    let np = normalizedPath(path)
+    for existing in acc:
+      if cmpPaths(existing, np) == 0: return
+    acc.add np
+  addUnique(result, p.baseOutputPath)
+  for prof in p.profiles:
+    addUnique(result, p.profileOutputPath(prof))
+    addUnique(result, p.profileNimcachePath(prof))
+
+proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile]): string =
+  ## Validates a set of profiles for `p`. Returns "" when valid, or an
+  ## actionable error message explaining what needs to be fixed.
+  if list.len == 0:
+    return "At least one build profile is required."
+  var seenIds: seq[string]
+  var seenNames: seq[string]
+  var outDirs: seq[(string, string)]     # (normalized outputPath, profile name)
+  var cacheDirs: seq[(string, string)]   # (normalized nimcachePath, profile name)
+  for raw in list:
+    let prof = sanitizeProfilePaths(raw)
+    if not isValidProfileId(prof.id):
+      return "Build profile '" & prof.name & "' has an invalid ID '" & prof.id & "'."
+    if prof.id in seenIds:
+      return "Duplicate build profile ID '" & prof.id & "'."
+    seenIds.add prof.id
+    if prof.name.len == 0:
+      return "Build profile '" & prof.id & "' must have a non-empty name."
+    for prev in seenNames:
+      if cmpIgnoreCase(prev, prof.name) == 0:
+        return "Duplicate build profile name '" & prof.name & "'."
+    seenNames.add prof.name
+    for f in prof.compilerArgs:
+      if isProfileOutputFlag(f):
+        return "Remove '" & f & "' from profile '" & prof.name &
+               "' compiler flags. NimRAD manages the executable path per profile."
+      if isNimcacheFlag(f):
+        return "Remove '" & f & "' from profile '" & prof.name &
+               "' compiler flags. Set the profile's Nimcache folder instead."
+    let outPath = normalizedPath(p.profileOutputPath(prof))
+    for (prevPath, prevName) in outDirs:
+      if cmpPaths(prevPath, outPath) == 0:
+        return "Profile '" & prof.name & "' shares its output folder with '" &
+               prevName & "'. Each profile needs its own isolated output folder."
+    outDirs.add (outPath, prof.name)
+    let cachePath = normalizedPath(p.profileNimcachePath(prof))
+    for (prevPath, prevName) in cacheDirs:
+      if cmpPaths(prevPath, cachePath) == 0:
+        return "Profile '" & prof.name & "' shares its nimcache folder with '" &
+               prevName & "'. Each profile needs its own isolated nimcache folder."
+    cacheDirs.add (cachePath, prof.name)
+
+proc setActiveProfile*(p: Project, id: string): bool =
+  ## Switches the active profile to `id`. Returns false if `id` does not exist.
+  if p.findProfile(id) < 0: return false
+  p.ensureProfiles()
+  p.activeProfile = id
+  true
+
+proc addBuildProfile*(p: Project, name: string, buildMode = bmCustom,
+                      outputDir = "", nimcacheDir = "",
+                      compilerArgs: seq[string] = @[],
+                      runArgs: seq[string] = @[],
+                      workingDir = "", favourite = false,
+                      id = ""): BuildProfile =
+  ## Adds a custom build profile with a stable unique ID and isolated paths.
+  ## Raises `ProjectError` when validation fails.
+  p.ensureProfiles()
+  let cleanName = name.strip
+  let profId = if id.len > 0: id.strip else: nextProfileId(p.buildProfiles, cleanName)
+  result = sanitizeProfilePaths(BuildProfile(
+    id: profId,
+    name: cleanName,
+    builtin: false,
+    buildMode: buildMode,
+    outputDir: outputDir,
+    nimcacheDir: nimcacheDir,
+    compilerArgs: compilerArgs,
+    runArgs: runArgs,
+    workingDir: workingDir,
+    favourite: favourite
+  ))
+  var next = p.buildProfiles
+  next.add result
+  let err = p.validateProjectProfiles(next)
+  if err.len > 0: raise newException(ProjectError, err)
+  p.buildProfiles = next
+
+proc updateBuildProfile*(p: Project, prof: BuildProfile): bool =
+  ## Updates an existing profile matching `prof.id` (preserving its stable ID).
+  ## Raises `ProjectError` when validation fails.
+  p.ensureProfiles()
+  let idx = p.findProfile(prof.id)
+  if idx < 0: return false
+  var updated = sanitizeProfilePaths(prof)
+  updated.builtin = isBuiltinProfileId(updated.id)
+  var next = p.buildProfiles
+  next[idx] = updated
+  let err = p.validateProjectProfiles(next)
+  if err.len > 0: raise newException(ProjectError, err)
+  p.buildProfiles = next
+  true
+
+proc deleteBuildProfile*(p: Project, id: string): tuple[deleted, wasActive: bool, removedName: string] =
+  ## Deletes custom profile `id` (built-in Debug/Release cannot be deleted).
+  ## If `id` was the active profile, falls back cleanly to `DefaultProfileId`.
+  if isBuiltinProfileId(id): return (false, false, "")
+  p.ensureProfiles()
+  let idx = p.findProfile(id)
+  if idx < 0: return (false, false, "")
+  let removedName = p.buildProfiles[idx].name
+  let wasActive = p.activeProfileId == id
+  p.buildProfiles.delete(idx)
+  if wasActive:
+    p.activeProfile = DefaultProfileId
+  (true, wasActive, removedName)
+
+proc toggleProfileFavourite*(p: Project, id: string): tuple[ok, favourite: bool] =
+  ## Toggles the favourite pin of profile `id`.
+  p.ensureProfiles()
+  let idx = p.findProfile(id)
+  if idx < 0: return (false, false)
+  p.buildProfiles[idx].favourite = not p.buildProfiles[idx].favourite
+  (true, p.buildProfiles[idx].favourite)
+
+proc outputPath*(p: Project): string = p.profileOutputPath(p.activeBuildProfile)
+proc nimcachePath*(p: Project): string = p.profileNimcachePath(p.activeBuildProfile)
 proc exePath*(p: Project): string =
-  ## Where `nim c` puts the program: `<outputDir>/<main file stem>`.
-  p.outputPath / (p.mainFile.splitFile.name.addFileExt(ExeExt))
+  ## Where `nim c` puts the program for the active build profile.
+  p.profileExePath(p.activeBuildProfile)
 proc nimPathOf*(p: Project, u: ProjectUnit): string = p.resolve(u.nimPath)
 proc nfmPathOf*(p: Project, u: ProjectUnit): string =
   if u.nfmPath.len > 0: p.resolve(u.nfmPath) else: ""
@@ -271,6 +488,19 @@ proc toJson*(p: Project): JsonNode =
     result["classImports"] = ci
   if p.autoImports: result["autoImports"] = %true
   if p.importAll: result["importAll"] = %true
+  let hasNonDefaultProfiles = not isDefaultProfileSet(p.buildProfiles)
+  let hasActive = p.activeProfile.len > 0 and p.activeProfile != DefaultProfileId
+  let hasLastRun = p.lastRunProfile.len > 0
+  if hasNonDefaultProfiles or hasActive or hasLastRun:
+    let activeToSave = if p.activeProfile.len > 0: p.activeProfile else: DefaultProfileId
+    result["activeProfile"] = %activeToSave
+    if hasLastRun:
+      result["lastRunProfile"] = %p.lastRunProfile
+    if hasNonDefaultProfiles:
+      var ps = newJArray()
+      for prof in p.profiles:
+        ps.add profileToJson(prof)
+      result["buildProfiles"] = ps
   result.addExtra p.extra
 
 proc projectModified*(p: Project): bool =
@@ -350,6 +580,21 @@ proc loadProject*(path: string): Project =
       let f = ProjectFont(file: toPosixPath(e.str("file", "")), family: e.str("family", ""),
                           style: e.str("style", "regular"), extra: e.unknownKeys(FontKeys))
       if f.file.len > 0 and f.family.len > 0: result.fonts.add f
+  if j.hasKey("buildProfiles") and j["buildProfiles"].kind == JArray:
+    var loadedProfiles: seq[BuildProfile]
+    for e in j["buildProfiles"]:
+      let parsed = profileFromJson(e)
+      if parsed.ok: loadedProfiles.add parsed.prof
+    result.buildProfiles = normalizeBuildProfiles(loadedProfiles)
+  let rawActive = j.str("activeProfile", "").strip
+  if rawActive.len > 0:
+    if result.findProfile(rawActive) >= 0:
+      result.activeProfile = rawActive
+    else:
+      result.profileWarning = "Active build profile '" & rawActive &
+                              "' was not found; fell back to Debug."
+      result.activeProfile = DefaultProfileId
+  result.lastRunProfile = j.str("lastRunProfile", "").strip
   result.savedBytes = raw
   result.savedModel = result.toJson.pretty & "\n"
 

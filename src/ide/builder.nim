@@ -58,25 +58,41 @@ proc sdlLinkArgs(): seq[string] =
     for l in SdlLibs: result.add "--dynlibOverride:" & l
     result.add "--passL:" & sdlPassL()
 
-proc buildFlagError*(p: Project, opts = defaultBuildOptions()): string =
-  ## Non-empty actionable error when `p.nimFlags` or `opts.extraArgs` contains
-  ## a compiler flag that conflicts with NimRAD's single managed output path.
-  var bad = conflictingOutputFlag(p.nimFlags)
-  if bad.len == 0:
-    bad = conflictingOutputFlag(opts.extraArgs)
-  outputFlagError(bad)
+proc buildFlagError*(p: Project, prof: BuildProfile, opts = defaultBuildOptions()): string =
+  ## Non-empty actionable error when `p.nimFlags`, `prof.compilerArgs`, or
+  ## `opts.extraArgs` contains a compiler flag that conflicts with NimRAD's
+  ## single managed output path or isolated profile nimcache.
+  let badProj = conflictingOutputFlag(p.nimFlags)
+  if badProj.len > 0: return outputFlagError(badProj)
+  let badProfOut = conflictingOutputFlag(prof.compilerArgs)
+  if badProfOut.len > 0:
+    return "Remove '" & badProfOut & "' from profile '" & prof.name &
+           "' compiler flags. NimRAD manages the executable path per profile."
+  let badProfCache = conflictingNimcacheFlag(prof.compilerArgs)
+  if badProfCache.len > 0:
+    return "Remove '" & badProfCache & "' from profile '" & prof.name &
+           "' compiler flags. Set the profile's Nimcache folder instead."
+  let badExtra = conflictingOutputFlag(opts.extraArgs)
+  if badExtra.len > 0: return outputFlagError(badExtra)
 
-proc compileArgsFor(p: Project, paths: BuildPaths, mainPath: string,
+proc buildFlagError*(p: Project, opts = defaultBuildOptions()): string =
+  buildFlagError(p, p.activeBuildProfile, opts)
+
+proc compileArgsFor(p: Project, prof: BuildProfile, paths: BuildPaths, mainPath: string,
                     opts: BuildOptions): seq[string] =
   result = @["c", "--colors:off", "--listFullPaths:on"]
   # the compiler leaves the list of the files it read next to its cache, which
   # is what `isUpToDate` works from (see buildcheck)
   result.add "-d:nimBetterRun"
-  result.add "--nimcache:" & (paths.outputPath / "nimcache")
+  let cacheDir = if paths.nimcachePath.len > 0: paths.nimcachePath
+                 else: paths.outputPath / "nimcache"
+  result.add "--nimcache:" & cacheDir
   if not opts.hints: result.add "--hints:off"
   if opts.styleCheck: result.add "--styleCheck:hint"
   result.add "--errorMax:100"             # list all the errors, as Delphi does (nimFlags may override)
   result.add p.nimFlags
+  result.add profileModeFlags(prof.buildMode, p.nimFlags & prof.compilerArgs)
+  result.add prof.compilerArgs
   for d in p.defines:
     result.add "-d:" & d
   if p.title.len > 0: result.add "-d:appTitle=" & p.title
@@ -95,14 +111,22 @@ proc compileArgsFor(p: Project, paths: BuildPaths, mainPath: string,
   result.add "--out:" & paths.exePath
   result.add mainPath
 
+proc compileArgs*(p: Project, prof: BuildProfile, opts = defaultBuildOptions()): seq[string] =
+  ## Arguments of the `nim` command for `prof` (without the executable itself).
+  compileArgsFor(p, prof, p.buildPaths(prof), p.mainPath, opts)
+
 proc compileArgs*(p: Project, opts = defaultBuildOptions()): seq[string] =
-  ## Arguments of the `nim` command (without the executable itself).
-  compileArgsFor(p, p.buildPaths, p.mainPath, opts)
+  ## Arguments of the `nim` command for the active profile.
+  compileArgs(p, p.activeBuildProfile, opts)
 
 proc applyCommandOpts(args: seq[string], opts: BuildOptions): seq[string] =
   result = args
   if opts.check: result[0] = "check"
   if opts.force: result.insert("-f", 1)
+
+proc commandArgs*(p: Project, prof: BuildProfile, opts = defaultBuildOptions()): seq[string] =
+  ## What is really run for `prof`: `compileArgs` with `check` and `force` applied.
+  applyCommandOpts(p.compileArgs(prof, opts), opts)
 
 proc commandArgs*(p: Project, opts = defaultBuildOptions()): seq[string] =
   ## What is really run: `compileArgs` with `check` and `force` applied. These
@@ -232,14 +256,17 @@ proc streamProcess(exe: string, args: seq[string], workDir: string,
 
 # --------------------------------------------------------------- sync variants
 
-proc isUpToDate*(p: Project, opts = defaultBuildOptions()): bool =
-  ## Whether the program of the last successful build is still what building
-  ## now would give (see `buildcheck`); false at any doubt.
-  if p.buildFlagError(opts).len > 0: return false
-  let paths = p.buildPaths
+proc isUpToDate*(p: Project, prof: BuildProfile, opts = defaultBuildOptions()): bool =
+  ## Whether the program of the last successful build of `prof` is still what
+  ## building now would give (see `buildcheck`); false at any doubt.
+  if p.buildFlagError(prof, opts).len > 0: return false
+  let paths = p.buildPaths(prof)
   let mainPath = p.mainPath
-  let args = compileArgsFor(p, paths, mainPath, opts)
+  let args = compileArgsFor(p, prof, paths, mainPath, opts)
   fileExists(paths.exePath) and buildcheck.isUpToDate(paths, args, resolveNimExeCached(opts.nimExe))
+
+proc isUpToDate*(p: Project, opts = defaultBuildOptions()): bool =
+  isUpToDate(p, p.activeBuildProfile, opts)
 
 proc collectLines(lines: ref seq[string], onLine: LineProc): proc(ls: seq[string]) {.gcsafe.} =
   ## The `emit` of `streamProcess` that keeps every line and passes it on.
@@ -249,19 +276,20 @@ proc collectLines(lines: ref seq[string], onLine: LineProc): proc(ls: seq[string
         lines[].add l
         if onLine != nil: onLine(l)
 
-proc compileProjectSync*(p: Project, onLine: LineProc = nil,
+proc compileProjectSync*(p: Project, prof: BuildProfile, onLine: LineProc = nil,
                          opts = defaultBuildOptions()): CompileResult =
-  ## Compiles on the calling thread; `onLine` (optional) gets each line, and
-  ## all lines are also returned in `lines`.
-  let flagErr = p.buildFlagError(opts)
+  ## Compiles `prof` on the calling thread; `onLine` (optional) gets each line,
+  ## and all lines are also returned in `lines`.
+  let flagErr = p.buildFlagError(prof, opts)
   if flagErr.len > 0:
     if onLine != nil: onLine(flagErr)
     return CompileResult(ok: false, exitCode: -1, lines: @[flagErr], exe: "")
-  let paths = p.buildPaths
+  let paths = p.buildPaths(prof)
   let mainPath = p.mainPath
-  let args = compileArgsFor(p, paths, mainPath, opts)
+  let args = compileArgsFor(p, prof, paths, mainPath, opts)
   let nimExe = resolveNimExe(opts.nimExe)
   createDir paths.outputPath
+  if paths.nimcachePath.len > 0: createDir paths.nimcachePath
   let lines = new seq[string]
   let snap = takeSnapshot(paths, args, nimExe)
   let code = streamProcess(nimExe, applyCommandOpts(args, opts), paths.dir,
@@ -279,6 +307,10 @@ proc compileProjectSync*(p: Project, onLine: LineProc = nil,
       if onLine != nil: onLine(msg)
   result = CompileResult(ok: ok, exitCode: if ok: code elif code == 0: -1 else: code,
                          lines: lines[], exe: outExe)
+
+proc compileProjectSync*(p: Project, onLine: LineProc = nil,
+                         opts = defaultBuildOptions()): CompileResult =
+  compileProjectSync(p, p.activeBuildProfile, onLine, opts)
 
 proc runCapture*(exe: string, args: seq[string] = @[], workDir = "",
                  onLine: LineProc = nil): tuple[exitCode: int, lines: seq[string]] =
@@ -433,13 +465,13 @@ proc eachLine(onLine: LineProc): LinesProc =
   result = proc(lines: seq[string]) =
     for l in lines: onLine(l)
 
-proc compileProject*(p: Project, onLines: LinesProc, onDone: DoneProc,
+proc compileProject*(p: Project, prof: BuildProfile, onLines: LinesProc, onDone: DoneProc,
                      opts = defaultBuildOptions()): bool =
-  ## Starts the compiler in a worker thread. Returns false (and does nothing)
-  ## when a build or program is already running. `onLines` and `onDone` run on
-  ## the UI thread; `onDone(ok, exe)` gets `exe = ""` when the build failed.
+  ## Starts the compiler for `prof` in a worker thread. Returns false (and does
+  ## nothing) when a build or program is already running. `onLines` and `onDone`
+  ## run on the UI thread; `onDone(ok, exe)` gets `exe = ""` when the build failed.
   if gState != bsIdle: return false
-  let flagErr = p.buildFlagError(opts)
+  let flagErr = p.buildFlagError(prof, opts)
   if flagErr.len > 0:
     if threadUsed[jkCompile]:
       joinThread threads[jkCompile]
@@ -458,10 +490,11 @@ proc compileProject*(p: Project, onLines: LinesProc, onDone: DoneProc,
   gState = bsCompiling
   gOnCompileDone = onDone
   try:
-    let paths = p.buildPaths
+    let paths = p.buildPaths(prof)
     let mainPath = p.mainPath
     createDir paths.outputPath
-    let cArgs = compileArgsFor(p, paths, mainPath, opts)
+    if paths.nimcachePath.len > 0: createDir paths.nimcachePath
+    let cArgs = compileArgsFor(p, prof, paths, mainPath, opts)
     # the worker resolves a bare `nim` (it may run `nim dump`), not the UI thread
     startJob(jkCompile, JobArgs(kind: jkCompile, exe: opts.nimExe, args: applyCommandOpts(cArgs, opts),
                                 compileArgs: if opts.check: @[] else: cArgs,
@@ -475,19 +508,24 @@ proc compileProject*(p: Project, onLines: LinesProc, onDone: DoneProc,
     gOnCompileDone = nil
     raise
 
+proc compileProject*(p: Project, onLines: LinesProc, onDone: DoneProc,
+                     opts = defaultBuildOptions()): bool =
+  compileProject(p, p.activeBuildProfile, onLines, onDone, opts)
+
 proc compileProject*(p: Project, onLine: LineProc, onDone: DoneProc,
                      opts = defaultBuildOptions()): bool =
-  compileProject(p, eachLine(onLine), onDone, opts)
+  compileProject(p, p.activeBuildProfile, eachLine(onLine), onDone, opts)
 
-proc runProject*(p: Project, exe: string, onLines: LinesProc, onExit: ExitProc): bool =
-  ## Starts `exe` with the project's `runArgs`; its output goes to `onLines`,
-  ## and `onExit(code)` is called when it ends (also after `stopProject`).
-  ## Returns false when busy or when `exe` is empty or does not exist.
+proc runProject*(p: Project, exe: string, args: seq[string], workDir: string,
+                 onLines: LinesProc, onExit: ExitProc): bool =
+  ## Starts `exe` with explicit structured `args` and `workDir` (never via a shell).
+  ## Output goes to `onLines`, and `onExit(code)` is called when it ends.
   if gState != bsIdle or exe.len == 0 or not fileExists(exe): return false
+  let dir = if workDir.len > 0: workDir else: p.dir
   gState = bsRunning
   gOnExit = onExit
   try:
-    startJob(jkRun, JobArgs(kind: jkRun, exe: exe, args: p.runArgs, dir: p.dir,
+    startJob(jkRun, JobArgs(kind: jkRun, exe: exe, args: args, dir: dir,
                             outExe: exe), onLines)
     true
   except CatchableError:
@@ -495,13 +533,20 @@ proc runProject*(p: Project, exe: string, onLines: LinesProc, onExit: ExitProc):
     gOnExit = nil
     raise
 
+proc runProject*(p: Project, prof: BuildProfile, exe: string,
+                 onLines: LinesProc, onExit: ExitProc): bool =
+  ## Starts `exe` with `prof`'s structured run arguments and working directory.
+  runProject(p, exe, p.profileRunArgs(prof), p.profileWorkingDir(prof), onLines, onExit)
+
+proc runProject*(p: Project, exe: string, onLines: LinesProc, onExit: ExitProc): bool =
+  ## Starts `exe` with the active profile's run arguments and working directory.
+  runProject(p, p.activeBuildProfile, exe, onLines, onExit)
+
 proc runProject*(p: Project, exe: string, onLine: LineProc, onExit: ExitProc): bool =
   runProject(p, exe, eachLine(onLine), onExit)
 
 proc runProject*(p: Project, onLines: LinesProc, onExit: ExitProc): bool =
-  ## Starts the built program (`exePath`) with the project's `runArgs`; its
-  ## output goes to `onLines`, and `onExit(code)` is called when it ends (also
-  ## after `stopProject`). Returns false when busy or when there is no program.
+  ## Starts the built program (`exePath`) with the active profile's run arguments.
   runProject(p, p.exePath, onLines, onExit)
 
 proc runProject*(p: Project, onLine: LineProc, onExit: ExitProc): bool =

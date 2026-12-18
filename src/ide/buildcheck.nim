@@ -44,7 +44,8 @@ const
 
 type
   BuildPaths* = object
-    dir*, outputPath*, exePath*, filePath*: string
+    dir*, outputPath*, nimcachePath*, exePath*, filePath*: string
+    ignoredDirs*: seq[string]
 
   FileStamp = object
     path: string
@@ -103,8 +104,18 @@ proc sameFile(f: FileStamp): bool =
 
 # ------------------------------------------------------------------ locations
 
-func buildPaths*(p: Project): BuildPaths =
-  BuildPaths(dir: p.dir, outputPath: p.outputPath, exePath: p.exePath, filePath: p.filePath)
+proc buildPaths*(p: Project, prof: BuildProfile): BuildPaths =
+  BuildPaths(
+    dir: p.dir,
+    outputPath: p.profileOutputPath(prof),
+    nimcachePath: p.profileNimcachePath(prof),
+    exePath: p.profileExePath(prof),
+    filePath: p.filePath,
+    ignoredDirs: p.allProfileIgnoredDirs()
+  )
+
+proc buildPaths*(p: Project): BuildPaths =
+  buildPaths(p, p.activeBuildProfile)
 
 proc nimcacheDir*(p: BuildPaths, args: seq[string]): string =
   ## The compiler's `--nimcache` of this build (the last one given wins; "" when
@@ -150,9 +161,14 @@ proc projectFiles(p: BuildPaths, args: seq[string], tooMany: var bool): seq[stri
   ## and nimcache folders, the program) and hidden folders.
   let pDir = p.dir.normalizedPath
   var skip: seq[string]
-  if p.outputPath.len > 0: skip.add p.outputPath.normalizedPath
-  let cache = nimcacheDir(p, args)
-  if cache.len > 0: skip.add cache
+  proc addSkip(d: string) =
+    if d.len == 0: return
+    let nd = d.normalizedPath
+    if not containsPath(skip, nd): skip.add nd
+  addSkip(p.outputPath)
+  addSkip(p.nimcachePath)
+  addSkip(nimcacheDir(p, args))
+  for d in p.ignoredDirs: addSkip(d)
   for d in skip:
     # the project lives inside the output (or nimcache) folder: every project
     # file would be left out, so nothing could be told about them
@@ -354,5 +370,9 @@ proc isUpToDate*(p: BuildPaths, args: seq[string], nimExe: string): bool =
 
 proc isUpToDate*(p: Project, args: seq[string], nimExe: string): bool =
   ## Whether building with `args` would produce the program that is there.
-  if conflictingOutputFlag(p.nimFlags).len > 0: return false
-  isUpToDate(p.buildPaths, args, nimExe)
+  let prof = p.activeBuildProfile
+  if conflictingOutputFlag(p.nimFlags).len > 0 or
+     conflictingOutputFlag(prof.compilerArgs).len > 0 or
+     conflictingNimcacheFlag(prof.compilerArgs).len > 0:
+    return false
+  isUpToDate(p.buildPaths(prof), args, nimExe)

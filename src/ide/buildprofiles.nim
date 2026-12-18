@@ -1,0 +1,321 @@
+## Named build and run profiles: stable IDs, isolated outputs and nimcaches,
+## structured arguments (no shell), favourite pinning, and fingerprinting to
+## detect edits between runs.
+##
+## Every project has two built-in profiles (`"debug"` and `"release"`) plus any
+## number of user-defined custom profiles. Each profile builds to its own
+## isolated output folder and nimcache directory so switching profiles never
+## clobbers another profile's executable or compiler cache.
+
+import std/[json, strutils]
+import ./[fileio]
+
+const
+  DefaultProfileId* = "debug"
+  ReleaseProfileId* = "release"
+  BuiltinProfileIds* = [DefaultProfileId, ReleaseProfileId]
+  ProfileKeys* = ["id", "name", "buildMode", "outputDir", "nimcacheDir",
+                  "compilerArgs", "runArgs", "workingDir", "favourite"]
+
+type
+  BuildMode* = enum
+    bmDebug = "debug"
+    bmRelease = "release"
+    bmCustom = "custom"
+
+  BuildProfile* = object
+    id*: string                ## stable ID: "debug", "release", or sanitized slug
+    name*: string              ## display name
+    builtin*: bool             ## true for built-in Debug / Release (cannot be deleted)
+    buildMode*: BuildMode      ## bmDebug, bmRelease (-d:release), bmCustom
+    outputDir*: string         ## "" = auto-isolated `<project.outputDir>/<id>`, else path relative to project (or abs)
+    nimcacheDir*: string       ## "" = auto-isolated `<profileOutputPath>/nimcache`, else path relative to project (or abs)
+    compilerArgs*: seq[string] ## structured compiler flags (passed directly, never via shell)
+    runArgs*: seq[string]      ## structured program arguments (passed directly, never via shell)
+    workingDir*: string        ## "" = project dir, else path relative to project (or abs)
+    favourite*: bool           ## pinned for quick switching
+    extra*: JsonNode           ## unknown JSON keys preserved on save
+
+func isBuiltinProfileId*(id: string): bool =
+  id == DefaultProfileId or id == ReleaseProfileId
+
+func defaultDebugProfile*(): BuildProfile =
+  BuildProfile(
+    id: DefaultProfileId,
+    name: "Debug",
+    builtin: true,
+    buildMode: bmDebug
+  )
+
+func defaultReleaseProfile*(): BuildProfile =
+  BuildProfile(
+    id: ReleaseProfileId,
+    name: "Release",
+    builtin: true,
+    buildMode: bmRelease
+  )
+
+func defaultBuildProfiles*(): seq[BuildProfile] =
+  @[defaultDebugProfile(), defaultReleaseProfile()]
+
+func parseBuildMode*(s: string): BuildMode =
+  case s.strip.toLowerAscii
+  of "release": bmRelease
+  of "custom": bmCustom
+  else: bmDebug
+
+func buildModeLabel*(m: BuildMode): string =
+  case m
+  of bmDebug: "Debug"
+  of bmRelease: "Release"
+  of bmCustom: "Custom"
+
+func slugifyProfileId*(name: string): string =
+  ## Deterministic, filesystem-safe, lowercase ASCII slug for a profile ID.
+  var prevDash = false
+  for c in name.strip.toLowerAscii:
+    if c in {'a' .. 'z', '0' .. '9'}:
+      result.add c
+      prevDash = false
+    elif c in {'-', '_', ' ', '.', '/', '\\'} and result.len > 0 and not prevDash:
+      result.add '-'
+      prevDash = true
+  while result.len > 0 and result[^1] == '-':
+    result.setLen(result.len - 1)
+  if result.len == 0:
+    result = "profile"
+
+func isValidProfileId*(id: string): bool =
+  ## Non-empty slug containing only safe ASCII characters (no path separators or `..`).
+  if id.len == 0 or id == "." or id == "..": return false
+  for c in id:
+    if c notin {'a' .. 'z', 'A' .. 'Z', '0' .. '9', '-', '_'}:
+      return false
+  true
+
+proc hasProfileId(existing: openArray[BuildProfile], candidate: string): bool =
+  if isBuiltinProfileId(candidate): return true
+  for p in existing:
+    if p.id == candidate: return true
+  false
+
+proc nextProfileId*(existing: openArray[BuildProfile], name: string): string =
+  ## Generates a unique stable ID from `name` that does not collide with
+  ## built-in IDs or any profile in `existing`.
+  var base = slugifyProfileId(name)
+  if isBuiltinProfileId(base):
+    base = "custom-" & base
+  if not existing.hasProfileId(base): return base
+  var n = 2
+  while existing.hasProfileId(base & "-" & $n): inc n
+  base & "-" & $n
+
+proc hasProfileName(existing: openArray[BuildProfile], candidate: string): bool =
+  for p in existing:
+    if cmpIgnoreCase(p.name, candidate) == 0: return true
+  false
+
+proc nextProfileName*(existing: openArray[BuildProfile], baseName: string): string =
+  ## Generates a unique display name starting from `baseName`.
+  let clean = if baseName.strip.len > 0: baseName.strip else: "Custom"
+  if not existing.hasProfileName(clean): return clean
+  var n = 2
+  while existing.hasProfileName(clean & " " & $n): inc n
+  clean & " " & $n
+
+func isProfileOutputFlag*(flag: string): bool =
+  ## Compiler options that redirect the binary or skip linking, conflicting with
+  ## NimRAD's managed single output executable per profile.
+  let f = flag.strip()
+  if not f.startsWith("-"): return false
+  let parts = f.strip(chars = {'-'}, trailing = false).split({':', '='}, maxsplit = 1)
+  case parts[0].normalize
+  of "o", "out", "outdir", "usenimcache": true
+  of "c", "compileonly", "nolinking", "genscript":
+    parts.len == 1 or parts[1].normalize notin ["off", "false", "0"]
+  else: false
+
+func isNimcacheFlag*(flag: string): bool =
+  ## Compiler options that override `--nimcache`, which would bypass a profile's
+  ## isolated cache folder.
+  let f = flag.strip()
+  if not f.startsWith("-"): return false
+  let parts = f.strip(chars = {'-'}, trailing = false).split({':', '='}, maxsplit = 1)
+  parts[0].normalize == "nimcache"
+
+func conflictingNimcacheFlag*(flags: openArray[string]): string =
+  ## First `--nimcache` flag in `flags`, or "" when none is present.
+  for f in flags:
+    if isNimcacheFlag(f): return f
+
+func definesRelease(flags: openArray[string]): bool =
+  for f in flags:
+    let s = f.strip
+    if s in ["-d:release", "--define:release", "-d=release", "--define=release"]:
+      return true
+    if s.startsWith("-d:release:") or s.startsWith("--define:release:"):
+      return true
+
+func profileModeFlags*(mode: BuildMode, existingFlags: openArray[string] = @[]): seq[string] =
+  ## Implicit compiler flags implied by `mode` (omitting `-d:release` if already present).
+  case mode
+  of bmRelease:
+    if not definesRelease(existingFlags): @["-d:release"] else: @[]
+  of bmDebug, bmCustom:
+    @[]
+
+func profileFingerprint*(prof: BuildProfile): string =
+  ## Deterministic signature of `prof`'s build and run configuration (excluding
+  ## `favourite` and unknown `extra` metadata). Changes whenever any build/run
+  ## setting or name is edited.
+  let j = %*{
+    "id": prof.id,
+    "name": prof.name,
+    "buildMode": $prof.buildMode,
+    "outputDir": toPosixPath(prof.outputDir.strip),
+    "nimcacheDir": toPosixPath(prof.nimcacheDir.strip),
+    "compilerArgs": prof.compilerArgs,
+    "runArgs": prof.runArgs,
+    "workingDir": toPosixPath(prof.workingDir.strip)
+  }
+  $j
+
+func sameProfileConfig*(a, b: BuildProfile): bool =
+  a.id == b.id and a.name == b.name and a.builtin == b.builtin and
+    a.buildMode == b.buildMode and a.outputDir == b.outputDir and
+    a.nimcacheDir == b.nimcacheDir and a.compilerArgs == b.compilerArgs and
+    a.runArgs == b.runArgs and a.workingDir == b.workingDir and
+    a.favourite == b.favourite and
+    (a.extra == nil and b.extra == nil or
+     (a.extra != nil and b.extra != nil and $a.extra == $b.extra))
+
+func isDefaultProfileSet*(profiles: openArray[BuildProfile]): bool =
+  ## True when `profiles` is empty or holds only the unmodified built-in Debug
+  ## and Release profiles, so untouched `.nimproj` files stay minimal.
+  if profiles.len == 0: return true
+  if profiles.len != 2: return false
+  sameProfileConfig(profiles[0], defaultDebugProfile()) and
+    sameProfileConfig(profiles[1], defaultReleaseProfile())
+
+proc orderedProfiles*(profiles: openArray[BuildProfile]): seq[BuildProfile] =
+  ## Favourites first (preserving relative order), then the remaining profiles.
+  result = newSeqOfCap[BuildProfile](profiles.len)
+  for p in profiles:
+    if p.favourite: result.add p
+  for p in profiles:
+    if not p.favourite: result.add p
+
+proc duplicateProfile*(existing: openArray[BuildProfile], source: BuildProfile): BuildProfile =
+  ## Creates a custom copy of `source` with a new unique name and stable ID.
+  ## Explicit `outputDir` / `nimcacheDir` are cleared so the duplicate auto-isolates
+  ## to its own output and cache directories rather than colliding with `source`.
+  let name = nextProfileName(existing, source.name & " Copy")
+  let id = nextProfileId(existing, name)
+  BuildProfile(
+    id: id,
+    name: name,
+    builtin: false,
+    buildMode: source.buildMode,
+    outputDir: "",
+    nimcacheDir: "",
+    compilerArgs: source.compilerArgs,
+    runArgs: source.runArgs,
+    workingDir: source.workingDir,
+    favourite: false
+  )
+
+proc sanitizeProfilePaths*(prof: BuildProfile): BuildProfile =
+  result = prof
+  result.name = prof.name.strip
+  result.outputDir = toPosixPath(prof.outputDir.strip)
+  result.nimcacheDir = toPosixPath(prof.nimcacheDir.strip)
+  result.workingDir = toPosixPath(prof.workingDir.strip)
+  result.builtin = isBuiltinProfileId(result.id)
+
+proc normalizeBuildProfiles*(raw: seq[BuildProfile]): seq[BuildProfile] =
+  ## Ensures built-in `"debug"` and `"release"` always exist with `builtin = true`,
+  ## deduplicates IDs, and normalizes path separators.
+  var dbg = defaultDebugProfile()
+  var rel = defaultReleaseProfile()
+  var hasDbg, hasRel = false
+  var customs: seq[BuildProfile]
+  var seen: seq[string]
+  for item in raw:
+    var p = sanitizeProfilePaths(item)
+    if not isValidProfileId(p.id): continue
+    if p.id in seen: continue
+    seen.add p.id
+    if p.name.len == 0:
+      p.name = if p.id == DefaultProfileId: "Debug"
+               elif p.id == ReleaseProfileId: "Release"
+               else: p.id
+    if p.id == DefaultProfileId:
+      p.builtin = true
+      dbg = p
+      hasDbg = true
+    elif p.id == ReleaseProfileId:
+      p.builtin = true
+      rel = p
+      hasRel = true
+    else:
+      p.builtin = false
+      customs.add p
+  discard hasDbg
+  discard hasRel
+  result = @[dbg, rel] & customs
+
+proc profileToJson*(prof: BuildProfile): JsonNode =
+  let p = sanitizeProfilePaths(prof)
+  result = %*{
+    "id": p.id,
+    "name": p.name,
+    "buildMode": $p.buildMode
+  }
+  if p.outputDir.len > 0: result["outputDir"] = %p.outputDir
+  if p.nimcacheDir.len > 0: result["nimcacheDir"] = %p.nimcacheDir
+  if p.compilerArgs.len > 0: result["compilerArgs"] = %p.compilerArgs
+  if p.runArgs.len > 0: result["runArgs"] = %p.runArgs
+  if p.workingDir.len > 0: result["workingDir"] = %p.workingDir
+  if p.favourite: result["favourite"] = %true
+  if p.extra != nil:
+    for k, v in p.extra:
+      if not result.hasKey(k): result[k] = v
+
+proc profileFromJson*(j: JsonNode): tuple[ok: bool, prof: BuildProfile] =
+  if j == nil or j.kind != JObject: return (false, BuildProfile())
+  proc getStrField(k: string, def = ""): string =
+    if j.hasKey(k) and j[k].kind == JString: j[k].getStr else: def
+  proc getStrSeq(k: string): seq[string] =
+    if j.hasKey(k) and j[k].kind == JArray:
+      for e in j[k]:
+        if e.kind == JString: result.add e.getStr
+  var id = getStrField("id").strip
+  let name = getStrField("name").strip
+  if id.len == 0 and name.len > 0:
+    id = slugifyProfileId(name)
+  if not isValidProfileId(id): return (false, BuildProfile())
+  let modeDefault = if id == ReleaseProfileId: bmRelease
+                    elif id == DefaultProfileId: bmDebug
+                    else: bmCustom
+  let mode = if j.hasKey("buildMode") and j["buildMode"].kind == JString:
+               parseBuildMode(j["buildMode"].getStr)
+             else: modeDefault
+  var extra: JsonNode = nil
+  for k, v in j:
+    if k notin ProfileKeys:
+      if extra == nil: extra = newJObject()
+      extra[k] = v
+  let prof = BuildProfile(
+    id: id,
+    name: if name.len > 0: name else: id,
+    builtin: isBuiltinProfileId(id),
+    buildMode: mode,
+    outputDir: toPosixPath(getStrField("outputDir").strip),
+    nimcacheDir: toPosixPath(getStrField("nimcacheDir").strip),
+    compilerArgs: getStrSeq("compilerArgs"),
+    runArgs: getStrSeq("runArgs"),
+    workingDir: toPosixPath(getStrField("workingDir").strip),
+    favourite: j.hasKey("favourite") and j["favourite"].kind == JBool and j["favourite"].getBool,
+    extra: extra
+  )
+  (true, prof)
