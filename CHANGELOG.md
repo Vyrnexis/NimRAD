@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Replace in Files.** **Search > Replace in Files...** (`Shift+Ctrl+H`) searches like Find in Files, expands the replacement natively (`$1` or `\1` for groups, `\n` for a line break that keeps each line's own ending) and opens **Review Changes**. Tick or untick single matches, a file or everything while the diff updates; Apply writes the closed files and edits the open editors in place, so unsaved text and each editor's history stay intact. Undo and Redo in an editor that took part reverse the whole replacement, closed files included, with rollback if a write fails. Forms open only in the designer and files in read-only editors are skipped with a notice.
+
 - **Swap split panes.** Use **View > Swap Split Panes** (or the editor tab menu / Command Palette) in split view to swap the Form Designer and Code Editor between left and right across all open split tabs. Each tab keeps its divider position, keyboard focus, and unsaved edits, and the chosen orientation is remembered in settings for new and restored split tabs (default: designer left, code right).
 
 - **Colour and font pickers.** In the Object Inspector, click the `...` button or press Ctrl+Enter on a colour or font row to preview changes. Inline colour editing and expandable font properties remain available. The editor’s colour swatches use the same colour picker.

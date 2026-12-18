@@ -695,6 +695,21 @@ not saved are searched as they are in the editor, and so is the text of a form t
 not saved yet (edits in the form text view, `Alt+F12`, or the unsaved design). The list stops at 1000 lines and files
 over 2 MB are skipped.
 
+**Replace in Files** (`Shift+Ctrl+H`, Search menu) takes the same options as Find in Files
+plus the replacement text. In a regular expression `$1` or `\1` insert a group, `$&` the
+whole match and `\n` a line break that uses the ending of the line it replaces. NimRAD
+then opens **Review Changes**: a tree lists every file with its matches (`line:column  old
+-> new`), and the diff of the selected file is shown on the right. Tick or untick a match,
+a whole file or everything (mouse, or `Space` and the arrow keys); `F7` and `Shift+F7` jump
+between changes. **Apply** writes the closed files to disk and edits the open ones in
+place, so unsaved text stays unsaved and each editor keeps its own undo history. Undo and
+Redo in an editor that took part reverse the whole replacement, files on disk included; if
+a write fails, everything already written is restored. Nothing changes while the review
+is open or after Cancel. A scan that hit a limit (too many matches, unreadable or oversized
+files) says so and only offers fully scanned files. Forms that are open only in the designer
+(open them as text with `Alt+F12`) and files shown in read-only editors are skipped with a
+notice. Unmodified editors are read from disk, so many large open files do not block a search.
+
 **Code completion** (`Ctrl+Space`, Edit menu, in the code view). The word before the caret is
 completed from a list under it: after `self.` (or the form's own name, e.g. `Form1.`) the
 components of the form and its own properties and events; after a component name (`Button1.`)
@@ -936,6 +951,7 @@ file, readable by you only):
 | `Shift+Ctrl+F11` | Project Options |
 | `Shift+Ctrl+0..9` / `Ctrl+0..9` | Set or remove / go to bookmark 0..9 |
 | `Shift+Ctrl+F` | Find in Files |
+| `Shift+Ctrl+H` | Replace in Files |
 | `Ctrl+Space` | Complete Code |
 | `Ctrl+J` | Insert Template |
 | `Shift+Ctrl+Space` | Parameter Hints |
