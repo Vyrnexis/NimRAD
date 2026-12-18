@@ -108,6 +108,9 @@ proc collectChecks(root: Container, issues: var seq[PreviewIssue]) =
     for c in parent.visualChildren:
       let item = snapshot(c)
       siblings.add item
+      if c of TabBase and not item.hidden and TabBase(c).showTabs and TabBase(c).overflowing:
+        issues.add PreviewIssue(component: c.name, check: pcClipped,
+                               message: "Tab captions overflow the strip and require scrolling")
       # Match activateMnemonic without invoking it. Inactive page bodies
       # still get layout checks, but only the active body gets key events.
       if c.isVisible and c.isEnabled:
@@ -189,11 +192,13 @@ proc showDesignerPreview*(preview: Form): string =
   let picture = newPaintBox(scroll, 12, 12)
   let controls = indexControls(preview)
   var captions: seq[(Control, string)]
+  var tabLists: seq[(TabControl, seq[string])]
   # Scale each font source once. Descendants inherit the scaled size.
   var fonts = @[(Control(preview), preview.font)]
   for key, c in controls:
     if c.name.len == 0: c.name = key   # the preview copy only
     if c.hasCaption: captions.add (c, c.caption)
+    if c of TabControl: tabLists.add (TabControl(c), TabControl(c).tabs)
     if not c.parentFont: fonts.add (c, c.font)
   var issues: seq[PreviewIssue]
   var selected: Control
@@ -227,8 +232,16 @@ proc showDesignerPreview*(preview: Form): string =
       c.font = spec
     displayScale = d.ctx.scale
     ctx.setScale(displayScale * zoom)
+    let extra = Expansion[expansion.itemIndex]
     for (c, original) in captions:
-      c.caption = expandedCaption(original, displayText(original), Expansion[expansion.itemIndex])
+      let text = expandedCaption(original, displayText(original), extra)
+      # The typed setter also invalidates the owning strip's cached widths.
+      if c of TabSheet: TabSheet(c).caption = text
+      else: c.caption = text
+    for (tabs, originals) in tabLists:
+      var labels: seq[string]
+      for text in originals: labels.add expandedCaption(text, displayText(text), extra)
+      tabs.tabs = labels
     preview.relayoutAll()
     preview.layout()
     picture.setBounds(12, 12, preview.width * zoom, preview.height * zoom)

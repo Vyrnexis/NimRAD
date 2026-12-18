@@ -113,6 +113,8 @@ proc run() =
   doAssert target.name == "CancelButton"
   let sample = ed.designedForm[7]
   sample.width = sample.measure("Sample text", sample.font).w + 1
+  let pages = PageControl(ed.designedForm[11])
+  pages.width = pages.tabRect(1).right + 4
   ed.designer.select(save)
   ed.designer.setProp(Obj(save), "caption", pvString("&Save"))
   ed.designer.nudge(8, 0)
@@ -163,7 +165,9 @@ proc run() =
     combos[0].itemIndex = 0
     doAssert rows.find("Sample", "fit") == -1
     textOnly.checked = false
+    doAssert rows.find("Pages", "overflow") == -1
     combos[1].itemIndex = 2
+    doAssert rows.find("Pages", "overflow") >= 0
     doAssert rows.find("Sample", "fit") >= 0
     for i in 1 .. 3:
       combos[0].itemIndex = i
@@ -171,6 +175,7 @@ proc run() =
       doAssert picture.width == [1600'f32, 2000, 2400, 3200][i]
     combos[0].itemIndex = 0
     combos[1].itemIndex = 0
+    doAssert rows.find("Pages", "overflow") == -1
     doAssert rows.find("Sample", "fit") == -1
     doAssert ed.designNfmText == before and ed.designer.primary == save
     let idx = rows.find("CancelButton", "TabStop")
@@ -207,7 +212,6 @@ proc run() =
   doAssert ed.designer.undo() and save.caption == "Old"
 
   block inactivePageJump:
-    let pages = PageControl(ed.designedForm[11])
     let initial = ed.designNfmText
     let key = ed.changeKey
     doAssert pages.activePageIndex == 0

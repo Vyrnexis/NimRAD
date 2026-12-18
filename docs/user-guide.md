@@ -147,7 +147,8 @@ the text of the form file (see "Form files").
     fixed-size controls and spot clipping. Auto-sized controls still adjust.
     Under **Captions**, try **+30%** or **+50%** to mix accented letters
     and full-width CJK characters into longer captions. Check wrapping,
-    automatic sizing and nearby controls.
+    automatic sizing and nearby controls. A tab strip warning means the
+    captions need scrolling to fit.
   * The list flags clipped captions, overlapping siblings, controls outside
     their parent, blank buttons, and duplicate `&` shortcuts across the form.
     The list names the first visible, enabled control to claim the shortcut
