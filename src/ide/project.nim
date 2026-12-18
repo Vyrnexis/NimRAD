@@ -388,6 +388,11 @@ proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile],
                  "or remove the flag."
     let dangling = danglingOptionError(prof.compilerArgs, "the compiler flags of profile '" & prof.name & "'")
     if dangling.len > 0: return dangling
+    for g in prof.compilerArgs.optionGroups:
+      if g.len == 1 and not g[0].strip.startsWith("-"):
+        return "The compiler flags of profile '" & prof.name & "' contain '" & g[0] &
+               "', which is not an option: the compiler would take it as the project file. " &
+               "Remove it."
     for f in prof.compilerArgs.joinedOptions:
       if isOutputFlag(f):
         return "Remove '" & f & "' from profile '" & prof.name &

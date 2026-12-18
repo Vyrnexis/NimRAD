@@ -195,4 +195,15 @@ block failedBackupCleanupKeepsTheBuild:
   doAssert r.lines.anyIt("could not be removed" in it)
   doAssert fileExists(r.exe)
 
+block bareArgumentIsNotAnOption:
+  let p = example()
+  var prof = BuildProfile(id: "x", name: "X", buildMode: bmCustom)
+  for bad in [@["foo.nim"], @["--hints:off", "other.nim"], @["-d:x", "--define:", "release", "extra"]]:
+    prof.compilerArgs = bad
+    let err = p.validateProjectProfiles(@[prof, defaultReleaseProfile()])
+    doAssert "not an option" in err, $bad
+  for ok in [@["--define:", "release"], @["--hints:off", "-d:x"], @["--out :", "x"]]:
+    prof.compilerArgs = ok
+    doAssert "not an option" notin p.validateProjectProfiles(@[prof, defaultReleaseProfile()]), $ok
+
 removeDir(root)
