@@ -208,6 +208,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
                           search: proc(q: string): seq[QuickOpenItem]): tuple[ok: bool, item: QuickOpenItem] =
     askQuickOpenWithPreview(initialQuery, search, ide.quickOpenPreviewOptions())
   ide.askRename = askRenameDefault
+  ide.reviewChanges = reviewChangesDefault
   ide.askColor = askColorDefault
   ide.askRecover = proc(rows: seq[RecoverRow], act: proc(i: int, a: RecoverAction): ActResult) =
     askRecoverDefault(ide, rows, act)

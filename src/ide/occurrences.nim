@@ -145,11 +145,24 @@ func numberEnd(s: string, i: int): int =
     while j < n and isIdentByte(s[j]): inc j
   j
 
-func splitSourceLines(src: string): seq[string] =
-  result = src.split('\n')
-  for i in 0 ..< result.len:
-    if result[i].len > 0 and result[i][^1] == '\r':
-      result[i].setLen(result[i].len - 1)
+func splitSourceLines*(src: string): seq[string] =
+  var start = 0
+  var i = 0
+  while i < src.len:
+    if src[i] == '\r':
+      result.add src[start ..< i]
+      if i + 1 < src.len and src[i + 1] == '\n':
+        i += 2
+      else:
+        inc i
+      start = i
+    elif src[i] == '\n':
+      result.add src[start ..< i]
+      inc i
+      start = i
+    else:
+      inc i
+  result.add src[start ..< src.len]
 
 proc lexIdentTokens(lines: openArray[string], minLine, maxLine: int): seq[IdentTok] =
   let stopLine = min(maxLine, lines.high)
@@ -358,15 +371,122 @@ proc renameAmbiguity(lines: openArray[string], toks: openArray[IdentTok], declLi
       return "it is used as a field or named argument"
   ""
 
+func lineIndent(s: string): int =
+  while result < s.len and s[result] in {' ', '\t'}: inc result
+
+func isBlankOrComment(s: string): bool =
+  let i = lineIndent(s)
+  i >= s.len or s[i] == '#'
+
+func routineHeaderEnd(lines: openArray[string], startLine, maxLine: int): int =
+  ## Line containing the routine header's top-level `=`, or -1 if none.
+  let rIndent = lineIndent(lines[startLine])
+  var depth = 0
+  for ln in startLine .. min(maxLine, lines.high):
+    let s = lines[ln]
+    if ln > startLine and not isBlankOrComment(s) and lineIndent(s) <= rIndent and depth == 0:
+      return -1
+    var i = 0
+    var inStr = false
+    while i < s.len:
+      let c = s[i]
+      if inStr:
+        if c == '\\': inc i
+        elif c == '"': inStr = false
+      elif c == '#': break
+      elif c == '"': inStr = true
+      elif c == '\'' and i + 2 < s.len and s[i + 2] == '\'': i += 2
+      elif c in {'(', '[', '{'}: inc depth
+      elif c in {')', ']', '}'}: depth = max(0, depth - 1)
+      elif c == '=' and depth == 0:
+        let prevOp = i > 0 and s[i - 1] in {'=', '<', '>', '!', ':', '+', '-', '*', '/', '~'}
+        let nextOp = i + 1 < s.len and s[i + 1] in {'=', '>'}
+        if not prevOp and not nextOp:
+          return ln
+      inc i
+  -1
+
+func isRoutineBodyLocal(lines: openArray[string], sym: FastSym): bool =
+  ## True only when `sym` is a `let`/`var`/`const` declared directly at the
+  ## enclosing routine's body indentation (not inside an `if`/`for`/`block`/...).
+  if sym.scopeFrom < 0 or sym.scopeFrom >= lines.len or
+     sym.line <= sym.scopeFrom or sym.line >= lines.len:
+    return false
+  let stopLine = min(sym.scopeTo, lines.high)
+  let rIndent = lineIndent(lines[sym.scopeFrom])
+  let hdrEnd = routineHeaderEnd(lines, sym.scopeFrom, stopLine)
+  if hdrEnd < 0 or sym.line <= hdrEnd: return false
+  var bodyIndent = -1
+  for ln in hdrEnd + 1 .. stopLine:
+    if not isBlankOrComment(lines[ln]):
+      let ind = lineIndent(lines[ln])
+      if ind > rIndent:
+        bodyIndent = ind
+        break
+  if bodyIndent < 0: return false
+  let sIndent = lineIndent(lines[sym.line])
+  let kw = case sym.kind
+           of fskLet: "let"
+           of fskVar: "var"
+           of fskConst: "const"
+           else: return false
+  let rest = lines[sym.line][sIndent .. ^1]
+  if rest.len > kw.len and rest.startsWith(kw) and rest[kw.len] in {' ', '\t'}:
+    return sIndent == bodyIndent
+  # Multi-line `let`/`var`/`const` section: find its keyword header line.
+  for ln in countdown(sym.line - 1, hdrEnd + 1):
+    if isBlankOrComment(lines[ln]): continue
+    let ind = lineIndent(lines[ln])
+    if ind < sIndent:
+      if ind != bodyIndent: return false
+      let hdr = lines[ln][ind .. ^1]
+      return hdr.startsWith(kw) and
+             (hdr.len == kw.len or hdr[kw.len] in {' ', '\t', '#'})
+  false
+
+func declInitEndLine(lines: openArray[string], sym: FastSym): int =
+  result = min(max(sym.line, sym.endLine), lines.high)
+  let sIndent = lineIndent(lines[sym.line])
+  var ln = result
+  while ln + 1 <= min(sym.scopeTo, lines.high):
+    let cur = lines[ln]
+    var stop = cur.len
+    var inStr = false
+    for k in 0 ..< cur.len:
+      if inStr:
+        if cur[k] == '\\': continue
+        elif cur[k] == '"': inStr = false
+      elif cur[k] == '"': inStr = true
+      elif cur[k] == '#':
+        stop = k
+        break
+    let trimmed = cur[0 ..< stop].strip(leading = false)
+    if trimmed.len == 0 or trimmed[^1] notin {'=', ',', '+', '-', '*', '/', '&'}:
+      break
+    var nextLn = ln + 1
+    while nextLn <= min(sym.scopeTo, lines.high) and isBlankOrComment(lines[nextLn]):
+      inc nextLn
+    if nextLn > min(sym.scopeTo, lines.high) or lineIndent(lines[nextLn]) <= sIndent:
+      break
+    result = nextLn
+    ln = nextLn
+
+func isDeclTok(line: string, sym: FastSym, tok: IdentTok): bool =
+  tok.line == sym.line and
+    (tok.col == sym.col or
+     (sym.col >= 0 and sym.col < line.len and line[sym.col] == '`' and tok.col == sym.col + 1))
+
 proc planRenameFallback*(activeFile, activeSrc: string, line, col: int, newName: string):
     tuple[ok: bool, err: string, oldName: string, plans: seq[FileRenamePlan], ambiguous: bool] =
   ## Plans a rename from the symbol at `(line, col)` in `activeSrc` to `newName`
   ## without a language server, and only when the binding is provable from the
   ## text:
-  ## * a parameter or local of a routine, declared once in it (no shadowing
-  ## by a nested routine or a second declaration), never used as a field /
-  ## named argument: its occurrences from the declaration to the end of the
-  ## routine (members after a dot are not it and stay);
+  ## * a routine-body `let`/`var`/`const` local (never a parameter, whose name
+  ##   may be passed as a named argument anywhere), declared once at the
+  ##   routine's body indent (not in an inner block, no top-level same-name
+  ##   symbol, no shadowing, not self-referencing its own initializer, never
+  ##   used as a field / named argument): its occurrences from the declaration
+  ##   to the end of the routine (members after a dot are not it and stay);
   ## Anything else gives `ambiguous` with the reason in `err` and no plans:
   ## the caller lists the usages for review instead of guessing.
   if not isValidNimIdent(newName):
@@ -389,20 +509,28 @@ proc planRenameFallback*(activeFile, activeSrc: string, line, col: int, newName:
     if sameIdent(s.name, oldName): decls.add s
 
   let (isLocal, sym) = findLocalSym(fs, oldName, line)
-  if isLocal and sym.kind in {fskParam, fskLet, fskVar, fskConst}:
+  if isLocal and sym.kind in {fskLet, fskVar, fskConst}:
+    if not isRoutineBodyLocal(activeLines, sym):
+      unsure "'" & oldName & "' is declared in an inner block"
     for s in fs.syms:
       if not sameIdent(oldName, newName) and sameIdent(s.name, newName) and
          s.scopeFrom <= sym.scopeTo and s.scopeTo >= sym.scopeFrom:
         unsure "'" & newName & "' is already declared"
     for s in decls:
       if s.line == sym.line and s.col == sym.col: continue
-      if s.scopeTo != high(int) and s.scopeFrom <= sym.scopeTo and s.scopeTo >= sym.scopeFrom:
+      if s.scopeTo == high(int):
+        unsure "'" & oldName & "' is also declared at top level"
+      if s.scopeFrom <= sym.scopeTo and s.scopeTo >= sym.scopeFrom:
         unsure "'" & oldName & "' is declared more than once in this routine (shadowing)"
     var toks: seq[IdentTok]
     for tok in lexIdentTokens(activeLines, max(0, sym.line), sym.scopeTo):
       # after a dot it is a member of some value, never this local
       if sameIdent(tok.name, oldName) and not isPrecededByDot(activeLines[tok.line], tok.col):
         toks.add tok
+    let initEnd = declInitEndLine(activeLines, sym)
+    for tok in toks:
+      if tok.line in sym.line .. initEnd and not isDeclTok(activeLines[sym.line], sym, tok):
+        unsure "'" & oldName & "' appears in its own initializer"
     let why = renameAmbiguity(activeLines, toks, sym.line, sym.col)
     if why.len > 0: unsure "'" & oldName & "' is ambiguous: " & why
     var spans: seq[IdentSpan]
@@ -412,8 +540,8 @@ proc planRenameFallback*(activeFile, activeSrc: string, line, col: int, newName:
       plans.add FileRenamePlan(file: activeFile, edits: spansToEdits(spans, newName))
     return (true, "", oldName, plans, false)
 
-  # Even a unique top-level spelling may refer to an imported overload.
-  unsure "'" & oldName & "' is not an unambiguous local or parameter"
+  # Even a unique top-level spelling or parameter may have external references.
+  unsure "'" & oldName & "' is not an unambiguous local"
 
 proc prepareRenameEdits*(src: string, edits: seq[TextEditSpan], oldName: string):
     tuple[ok: bool, err: string, edits: seq[TextEditSpan]] =
@@ -465,18 +593,26 @@ proc applyTextEdits*(src: string, edits: seq[TextEditSpan]): string =
 
   var lineStarts: seq[int]
   var lineEnds: seq[int]
-  var pos = 0
-  while true:
-    let nl = src.find('\n', pos)
-    if nl < 0:
-      lineStarts.add pos
-      let e = if src.len > pos and src[^1] == '\r': src.len - 1 else: src.len
-      lineEnds.add e
-      break
-    lineStarts.add pos
-    let e = if nl > pos and src[nl - 1] == '\r': nl - 1 else: nl
-    lineEnds.add e
-    pos = nl + 1
+  var start = 0
+  var i = 0
+  while i < src.len:
+    if src[i] == '\r':
+      lineStarts.add start
+      lineEnds.add i
+      if i + 1 < src.len and src[i + 1] == '\n':
+        i += 2
+      else:
+        inc i
+      start = i
+    elif src[i] == '\n':
+      lineStarts.add start
+      lineEnds.add i
+      inc i
+      start = i
+    else:
+      inc i
+  lineStarts.add start
+  lineEnds.add src.len
 
   var sorted = edits
   sorted.sort proc(a, b: TextEditSpan): int =

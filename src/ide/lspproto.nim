@@ -217,8 +217,11 @@ type
   LspFileEdits* = object
     file*: string
     edits*: seq[LspTextEdit]
+    versioned*: bool
+    version*: int
 
   LspWorkspaceEdit* = object
+    incomplete*: bool                    ## unsupported operations or malformed edits
     files*: seq[LspFileEdits]            ## in the order the server sent them
 
 proc intOf(n: JsonNode, key: string, default = 0): int =
@@ -306,38 +309,59 @@ proc parseTextEdit(n: JsonNode): (bool, LspTextEdit) =
   x.endLine = e.intOf("line", x.line); x.endCol = e.intOf("character", x.col)
   (true, x)
 
-proc addEdits(we: var LspWorkspaceEdit, file: string, edits: JsonNode) =
-  ## Appends the `TextEdit[]` `edits` to the entry of `file` (made when new).
-  if edits == nil or edits.kind != JArray: return
+proc addEdits(we: var LspWorkspaceEdit, uri: string, edits: JsonNode,
+              version: JsonNode = nil) =
+  ## Preserve usable edits for inspection, but never silently authorize a
+  ## partial WorkspaceEdit (e.g. text changes coupled with a file rename).
+  if edits == nil or edits.kind != JArray:
+    we.incomplete = true
+    return
+  let file = uriToPath(uri)
+  if not uri.toLowerAscii.startsWith("file:") or file.len == 0 or '\0' in file:
+    we.incomplete = true
+  let versioned = version != nil and version.kind == JInt
+  let v = if versioned: version.getInt else: 0
+  if version != nil and not versioned and version.kind != JNull: we.incomplete = true
   var parsed: seq[LspTextEdit]
   for n in edits:
     let (ok, x) = parseTextEdit(n)
     if ok: parsed.add x
+    if not ok or n{"newText"} == nil or n{"newText"}.kind != JString:
+      we.incomplete = true
+      continue
+    for side in ["start", "end"]:
+      let pos = n{"range", side}
+      if pos.intOf("line", -1) < 0 or pos.intOf("character", -1) < 0:
+        we.incomplete = true
   if parsed.len == 0: return
   for fe in we.files.mitems:
     if fe.file == file:
+      if fe.versioned != versioned or fe.version != v: we.incomplete = true
       fe.edits.add parsed
       return
-  we.files.add LspFileEdits(file: file, edits: parsed)
+  we.files.add LspFileEdits(file: file, edits: parsed, versioned: versioned, version: v)
 
 proc parseWorkspaceEdit*(res: JsonNode): LspWorkspaceEdit =
-  ## The text edits of a `WorkspaceEdit`, grouped by file in the order the
-  ## server sent them. `documentChanges` (without its `create`/`rename`/
-  ## `delete` operations) wins over `changes` when it holds any edit, as the
-  ## protocol asks. Empty for `null` or anything that is not a `WorkspaceEdit`.
-  if res == nil or res.kind != JObject: return
+  ## Group by file in server order. Prefer documentChanges; if it contains
+  ## resource operations we cannot apply, keep the text but flag the result.
+  if res == nil or res.kind == JNull: return
+  if res.kind != JObject:
+    result.incomplete = true
+    return
   let dc = res{"documentChanges"}
   if dc != nil and dc.kind == JArray:
     for n in dc:
-      if n.kind != JObject: continue
       let uri = n{"textDocument", "uri"}
-      if uri == nil or uri.kind != JString: continue   # a resource operation
-      result.addEdits(uriToPath(uri.getStr), n{"edits"})
+      if uri == nil or uri.kind != JString:
+        result.incomplete = true
+        continue
+      result.addEdits(uri.getStr, n{"edits"}, n{"textDocument", "version"})
     if result.files.len > 0: return
+  elif dc != nil: result.incomplete = true
   let ch = res{"changes"}
   if ch != nil and ch.kind == JObject:
-    for uri, edits in ch:
-      result.addEdits(uriToPath(uri), edits)
+    for uri, edits in ch: result.addEdits(uri, edits)
+  elif ch != nil: result.incomplete = true
 
 proc stripFences(s: string): string =
   ## Markdown code fences (```nim ... ```) out of `s`: the fence lines go,

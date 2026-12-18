@@ -9,7 +9,7 @@ import nimvcl/dsl/[props, props_std]
 import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
           projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker,
           lspcmds, osshell, formatter, formatjob, navhistory, colorswatch, occurrences, gitdiff,
-          recentfiles, breadcrumbs, fuzzy, formfile, filewatch, recoverycmds]
+          recentfiles, breadcrumbs, fuzzy, formfile, filewatch, recoverycmds, changebatch]
 from ./quickopen import QuickOpenItem, QuickOpenKind
 from ./lspclient import lspReady
 from ./toolchain import toolchainWarming
@@ -108,12 +108,16 @@ proc dismissPopups*() =
 proc editUndo*(ide: IdeForm) =
   let ed = ide.activeEditor
   if ed == nil: return
-  if ide.routeToDesigner: discard ed.designer.undo() else: ed.activeCode.undo()
+  if ide.routeToDesigner: discard ed.designer.undo()
+  elif ed.activeCode == ed.code: ide.stepHistory(ed, redo = false)
+  else: ed.activeCode.undo()
 
 proc editRedo*(ide: IdeForm) =
   let ed = ide.activeEditor
   if ed == nil: return
-  if ide.routeToDesigner: discard ed.designer.redo() else: ed.activeCode.redo()
+  if ide.routeToDesigner: discard ed.designer.redo()
+  elif ed.activeCode == ed.code: ide.stepHistory(ed, redo = true)
+  else: ed.activeCode.redo()
 
 proc editCut*(ide: IdeForm) =
   let ed = ide.activeEditor
@@ -934,7 +938,15 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
   ed.code.onHover = proc(e: CodeEdit, pos: CodePos, area: HoverArea, pt: PointF) =
     ide.lspHover(ed, pos, area)
   ed.code.onHoverEnd = proc(e: CodeEdit) = ide.lspHoverEnd(ed)
+  ed.code.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
+    # CodeEdit handles these before menu shortcuts.
+    if ide.changeHistory.len > 0 and not ed.code.inChord and
+       ssCtrl in shift and ssAlt notin shift and
+       ssSuper notin shift and key in ['z'.key, 'y'.key]:
+      ide.stepHistory(ed, redo = ssShift in shift or key == 'y'.key)
+      key = Key(0)
   ed.code.onChange = proc(s: Control) =
+    ide.detachHistory(ed)
     ide.pendingScans[ed] = getMonoTime()
     ed.code.clearDecorations(OccurrencesLayer)
     if ide.onCodeEdit != nil: ide.onCodeEdit(ed)
@@ -1527,6 +1539,7 @@ proc closeEditor*(ide: IdeForm, ed: UnitEditor, promptSave = true): bool =
   ide.pendingScans.del ed
   ide.colorSwatches.del ed
   ide.gitDiffs.del ed
+  ide.detachHistory(ed, closing = true)
   ide.editors.delete i
   ide.sheets.delete i
   ed.dispose()

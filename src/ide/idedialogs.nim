@@ -224,6 +224,110 @@ proc askRecoverDefault*(owner: Form, rows: seq[RecoverRow],
   withModal(r.form):
     discard
 
+proc reviewChangesDefault*(review: ChangeReview): bool =
+  ## Select a file to inspect it. Approval always covers the whole batch.
+  let d = newForm(nil, 1160, 700)
+  d.caption = "Review Changes - " & review.title
+  d.borderStyle = bsSizeable
+  d.position = poScreenCenter
+  d.constraints = constraints(minWidth = 740, minHeight = 320)
+  let header = newPanel(d)
+  header.align = alTop
+  header.borderStyle = pbNone
+  header.padding = spacing(12, 8, 12, 6)
+  header.height = if review.warning.len > 0: 86 else: 40
+  let count = review.totalChanges
+  var summary = $count & (if count == 1: " change in " else: " changes in ") &
+                $review.files.len & (if review.files.len == 1: " file" else: " files")
+  if review.canApply:
+    var saved = 0
+    for file in review.files:
+      if file.onDisk: inc saved
+    if saved > 0:
+      summary.add "    Apply saves " & $saved &
+        (if saved == 1: " closed file" else: " closed files") & " to disk."
+    if saved < review.files.len:
+      summary.add "    Open files stay unsaved."
+  let title = newLabel(header, summary, 0, 0, 600, 24)
+  title.align = alTop
+  var warning: Label
+  if review.warning.len > 0:
+    warning = newLabel(header, "Warning: " & review.warning, 0, 0, 600, 44)
+    warning.wordWrap = true
+    warning.align = alClient
+  proc syncHeaderHeight() =
+    if warning == nil: return
+    let availW = max(d.width - header.padding.horizontal, 200'f32)
+    let want =
+      if warning.canMeasure:
+        let h = warning.measure(warning.caption, warning.font, availW).h
+        max(86'f32, 44'f32 + float32(int(h) + 1))
+      else:
+        let estLines = max(2, (warning.caption.len + 79) div 80)
+        max(86'f32, float32(44 + estLines * 22))
+    if abs(header.height - want) > 0.5'f32:
+      header.height = want
+  syncHeaderHeight()
+  let footer = newPanel(d)
+  footer.align = alBottom
+  footer.height = 54
+  footer.borderStyle = pbNone
+  footer.padding = spacing(12, 10, 12, 10)
+  let cancel = newButton(footer, "Cancel", 0, 0, 96, 34)
+  cancel.modalResult = mrCancel
+  cancel.isCancel = true
+  cancel.align = alRight
+  let apply = newButton(footer, "Apply " & $count &
+                        (if count == 1: " Change" else: " Changes"), 0, 0, 190, 34)
+  apply.align = alRight
+  apply.margins = spacing(0, 0, 8, 0)
+  apply.enabled = review.canApply
+  apply.modalResult = mrOk
+  apply.isDefault = review.canApply
+  let hint = newLabel(footer, "F7   Next change      Shift+F7   Previous change", 0, 0, 390)
+  hint.align = alClient
+  hint.muted = true
+  let files = newListBox(d)
+  files.align = alLeft
+  files.width = 248
+  let split = newSplitter(d, alLeft)
+  split.minSize = 140
+  for f in review.files:
+    files.items.add $f.changes & "    " & f.path
+  let view = newDiffView(d)
+  view.align = alClient
+  let nimLexer = newNimHighlighter()
+  var diffs = newSeq[LineDiff](review.files.len)
+  var diffed = newSeq[bool](review.files.len)
+  files.onChange = proc(s: Control) =
+    let i = files.itemIndex
+    if i notin 0 ..< review.files.len: return
+    let f = review.files[i]
+    if not diffed[i]:
+      diffs[i] = lineDiff(f.current, f.proposed)
+      diffed[i] = true
+    let source = if f.onDisk: "disk" else: "editor"
+    let lexer = if f.path.splitFile.ext in [".nim", ".nims", ".nimble"]: nimLexer
+                else: nil
+    view.setComparison(diffs[i], "Current (" & source & ") - " & f.path,
+                       "Proposed - " & f.path, lexer)
+  if review.files.len > 0: files.itemIndex = 0
+  d.onShow = proc(s: Control) =
+    syncHeaderHeight()
+    d.activeControl = files
+  d.onResize = proc(s: Control) =
+    syncHeaderHeight()
+  d.keyPreview = true
+  d.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
+    if key == keyEscape:
+      d.modalResult = mrCancel
+      key = Key(0)
+    elif key == keyF7 and (shift - {ssShift}) == {}:
+      if ssShift in shift: view.previousChange() else: view.nextChange()
+      key = Key(0)
+  withModal(d):
+    result = dlgResult == mrOk and review.canApply
+
 proc showDiffDefault*(file, caption: string, data: sink LineDiff) =
   # showModal chooses the active window as parent. Do not keep large
   # comparison snapshots in the main form's owned components after close.

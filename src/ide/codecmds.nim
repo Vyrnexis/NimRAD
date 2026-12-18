@@ -38,7 +38,7 @@ import nimvcl
 import nimvcl/dsl/props
 import ./[ideconfig, nimsource, uniteditor, ideform, ideeditors, codeinsight, codepicker,
           lspproto, lspcmds, project, nimsuggest, fastsyms, findinfiles, actions, quickopen,
-          occurrences, refactor, fileio, messagespanel, icons, wordindex]
+          occurrences, refactor, fileio, changebatch, messagespanel, icons, wordindex]
 from ./navhistory import NavLocation, record
 
 proc postSuggestReply(r: sink SuggestReply) {.nimcall, gcsafe.} =
@@ -633,212 +633,152 @@ proc findUsages*(ide: IdeForm): bool {.discardable.} =
   local("local")
   true
 
-proc editorVersions(ide: IdeForm): Table[string, int] =
-  ## The text version of every project editor, by canonical file: what a
-  ## language server's rename was planned against.
-  for e in ide.editors:
-    if e.isExternal: continue
-    let f = editorNimFile(e)
-    if f.len > 0 and canonicalPath(f) notin result:
-      result[canonicalPath(f)] = e.code.model.version
-
-proc applyRenamePlans*(ide: IdeForm, plans: seq[FileRenamePlan], oldName, newName: string,
-                       versions = initTable[string, int](),
-                       writeClosed: proc(path, text: string) = writeFileAtomic): tuple[files, edits: int] =
-  ## Applies the rename edits all or nothing. First every target is checked:
-  ## an open editor must be writable and, when `versions` has it, still at
-  ## that text version; a closed file must be a unit of the project, readable
-  ## and writable; every edit must still cover `oldName` (`prepareRenameEdits`).
-  ## One failed check applies nothing. Then the closed files are written
-  ## (a failed write restores the ones already written) and last the open
-  ## editors are edited, one undo step each. Undo covers the editors only,
-  ## and the message says how many files were saved on disk.
-  type Target = object
-    file: string
-    ed: UnitEditor
-    src: string
-    edits: seq[TextEditSpan]
-  var open = initTable[string, UnitEditor]()
-  for e in ide.editors:
-    if e.isExternal: continue
-    let f = editorNimFile(e)
-    if f.len > 0 and canonicalPath(f) notin open: open[canonicalPath(f)] = e
-  # one target per file (a server may list a file twice)
-  var order: seq[string]
-  var merged = initTable[string, FileRenamePlan]()
-  for plan in plans:
-    if plan.edits.len == 0 or plan.file.len == 0: continue
-    let key = canonicalPath(plan.file)
-    if key notin merged:
-      order.add key
-      merged[key] = FileRenamePlan(file: plan.file)
-    merged[key].edits.add plan.edits
-
-  proc refuse(why: string): tuple[files, edits: int] =
-    ide.say "Rename not applied: " & why
-    (0, 0)
-
-  var targets: seq[Target]
-  for key in order:
-    let plan = merged[key]
-    let name = extractFilename(plan.file)
-    var t = Target(file: key, ed: open.getOrDefault(key, nil))
-    if versions.len > 0 and (key in versions) != (t.ed != nil):
-      return refuse(name & " was opened or closed since the rename was planned")
-    if t.ed != nil:
-      if t.ed.code.readOnly: return refuse(name & " is read-only")
-      if key in versions and versions[key] != t.ed.code.model.version:
-        return refuse(name & " changed since the rename was planned")
-      t.src = t.ed.code.text
-    elif ide.unitOfFile(plan.file).len > 0:
-      try:
-        t.src = readFile(plan.file)
-        if fpUserWrite notin getFilePermissions(plan.file):
-          return refuse(name & " is not writable")
-      except IOError, OSError:
-        return refuse(name & " cannot be read")
-    else:
-      return refuse(name & " is not a unit of the project")
-    let checked = prepareRenameEdits(t.src, plan.edits, oldName)
-    if not checked.ok: return refuse(name & ": " & checked.err)
-    t.edits = checked.edits
-    targets.add t
-
-  # the closed files first: they are the ones that can fail
-  var written: seq[Target]
-  var saved = 0
-  for t in targets:
-    if t.ed != nil: continue
-    let updated = applyTextEdits(t.src, t.edits)
-    if updated == t.src: continue
-    try:
-      if readFile(t.file) != t.src:
-        raise newException(IOError, "file changed during rename")
-      writeClosed(t.file, updated)
-      written.add t
-      inc saved
-      inc result.files
-      result.edits += t.edits.len
-    except CatchableError:
-      var lost: seq[string]
-      for i in countdown(written.high, 0):
-        try:
-          let w = written[i]
-          if readFile(w.file) == applyTextEdits(w.src, w.edits):
-            writeFileAtomic(w.file, w.src)
-          else: lost.add extractFilename(w.file)
-        except CatchableError: lost.add extractFilename(written[i].file)
-      var msg = "Rename not applied: " & extractFilename(t.file) & " could not be written (" &
-                getCurrentExceptionMsg() & ")"
-      if lost.len > 0: msg.add "; could not restore " & lost.join(", ") & " - check them on disk"
-      elif written.len > 0: msg.add "; the files already written were restored"
-      ide.fail msg
-      return (0, 0)
-
-  for t in targets:
-    if t.ed == nil: continue
-    let c = t.ed.code
-    c.beginUndoGroup()
-    try:
-      for e in t.edits:   # last first: earlier positions stay valid
-        c.replaceRange((e.line, e.col), (e.endLine, e.endCol), e.newText)
-    finally:
-      c.endUndoGroup()
-    inc result.files
-    result.edits += t.edits.len
-  ide.actionsDirty = true
-  ide.updateTabs()
+proc commitRename(ide: IdeForm, batch: ChangeBatch, oldName, newName: string,
+                  writeClosed: ChangeWriter = nil): tuple[files, edits: int] =
+  if batch.count == 0 or not ide.applyBatch(batch, writeClosed): return
+  result = (batch.targets.len, batch.count)
+  let saved = batch.targets.countIt(it.editor == nil)
   var msg = "Renamed '" & oldName & "' to '" & newName & "' (" & $result.edits & " edits in " &
             $result.files & " files)"
   if saved > 0:
     msg.add "; " & $saved & " closed " & (if saved == 1: "file was" else: "files were") &
-            " saved on disk and Undo does not revert " & (if saved == 1: "it" else: "them")
+            " saved on disk"
   ide.say msg
 
-proc renameSymbol*(ide: IdeForm): bool {.discardable.} =
-  ## Edit > Rename Symbol (F2): asks for the new name of the identifier at the
-  ## caret and renames it in the project. The language server plans the edits
-  ## (applied all or nothing, `applyRenamePlans`). Without it (or when it finds
-  ## nothing) only a rename that the text proves is made (`planRenameFallback`:
-  ## a local or parameter); otherwise nothing changes
-  ## and the usages are listed in Messages to review.
+proc applyRenamePlans*(ide: IdeForm, plans: seq[FileRenamePlan], oldName, newName: string,
+                       versions = initTable[string, int](),
+                       writeClosed: proc(path, text: string) = nil): tuple[files, edits: int] =
+  ## Direct, non-interactive API for callers that already have approved edits.
+  var batch: ChangeBatch
+  try:
+    batch = ide.prepareRename(plans, oldName, newName, versions)
+  except CatchableError as e:
+    ide.say "Rename not applied: " & e.msg
+    return
+  ide.commitRename(batch, oldName, newName, writeClosed)
+
+proc reviewUnresolved(ide: IdeForm, oldName, newName, reason: string) =
+  # These are lexical matches, never inputs to the write path.
+  var files = ide.collectProjectFiles()
+  var sources: Table[string, string]
+  for (path, text) in files.mitems:
+    text = decodeFileText(text)
+    sources[path] = text
+  let hits = findProjectReferences(files, oldName)
+  ide.showUsagesInMessages(ide.messages.requestSearch(), oldName, hits, "local; not renamed")
+  var review = ChangeReview(title: "Rename " & oldName & " to " & newName,
+                            warning: "Unresolved matches. " & reason & ". Apply is disabled.")
+  var i = 0
+  while i < hits.len:
+    let path = hits[i].file
+    var edits: seq[TextEditSpan]
+    while i < hits.len and hits[i].file == path:
+      let h = hits[i]
+      edits.add TextEditSpan(line: h.line, col: h.col, endLine: h.line,
+                             endCol: h.endCol, newText: newName)
+      inc i
+    let src = sources[path]
+    review.files.add ReviewFile(path: relPosix(path, ide.project.dir), current: src,
+      proposed: applyTextEdits(src, edits), changes: edits.len,
+      onDisk: ide.editorOf(ide.unitOfFile(path)) == nil)
+  if ide.reviewChanges != nil: discard ide.reviewChanges(review)
+  ide.say "Rename not applied: " & reason & ". Review the usages in Messages"
+
+type RenameRequest* = proc(file: string, line, col: int, name: string, cb: RenameProc): bool
+
+proc renameSymbol*(ide: IdeForm, request: RenameRequest = nil): bool {.discardable.} =
+  ## Edit > Rename Symbol (F2). Only a proven local edit can bypass review.
+  ## The optional transport lets headless sessions deliver a delayed reply.
+  inc ide.renameGeneration
+  let generation = ide.renameGeneration
   let ed = ide.activeCode
   if ed == nil or ed.isExternal or ed.code.readOnly: return false
+  let project = ide.project
   let c = ed.code
+  let model = c.model
+  let version = model.version
   let pos = c.caretPos
   let id = identAt(c.text, pos.line, pos.col)
   if not id.ok:
     ide.say "Place the caret on an identifier to rename"
     return false
+  let file = editorNimFile(ed)
+  if file.len == 0 or project == nil:
+    ide.say "Cannot rename in this file"
+    return false
+  proc current(): bool =
+    generation == ide.renameGeneration and project == ide.project and
+      ed in ide.editors and ide.activeCode == ed and ed.code.model == model and
+      model.version == version and not c.readOnly and editorNimFile(ed) == file
   let oldName = id.name
   var newName = oldName
-  if ide.askRename == nil or not ide.askRename(oldName, newName): return false
+  if ide.askRename == nil or not ide.askRename(oldName, newName) or not current(): return false
   newName = newName.strip
   if newName == oldName: return false
   if not isValidNimIdent(newName):
     ide.fail "'" & newName & "' is not a valid Nim identifier"
     return false
-  let activeFile = editorNimFile(ed)
-  if activeFile.len == 0:
-    ide.say "Cannot rename in this file"
-    return false
-  let version = c.model.version
-  let versions = ide.editorVersions()
-
-  proc runFallbackRename(): bool =
-    if ide.editors.find(ed) < 0 or c.model.version != version or ide.activeCode != ed:
-      ide.say "Rename cancelled: the text changed"
-      return false
+  let local = planRenameFallback(file, c.text, pos.line, pos.col, newName)
+  proc fallback(): bool =
     if ed.isForm:
       for (comp, _) in ed.componentTree:
         if comp.name.len > 0 and sameIdent(comp.name, oldName):
           ide.say "Rename form components in the Object Inspector"
           return false
-    let plan = planRenameFallback(activeFile, c.text, pos.line, pos.col, newName)
-    if plan.ambiguous:
-      let projectFiles = ide.collectProjectFiles()
-      ide.showUsagesInMessages(ide.messages.requestSearch(), oldName,
-                               findProjectReferences(projectFiles, oldName), "local; not renamed")
-      ide.say "Rename not applied: " & plan.err &
-              ". Review the usages in Messages, or rename with the language server"
+    if local.ambiguous:
+      ide.reviewUnresolved(oldName, newName, local.err)
       return false
-    if not plan.ok:
-      ide.say plan.err
+    if not local.ok:
+      ide.say local.err
       return false
-    ide.applyRenamePlans(plan.plans, oldName, newName, versions).edits > 0
+    ide.applyRenamePlans(local.plans, oldName, newName).edits > 0
 
-  let file = lspFileOf(ed)
-  if lspReady() and file.len > 0:
-    ide.lspSyncEditorNow(ed)
-    lspRequestRename(file, pos.line, utf8ColToUtf16(c.lineAt(pos.line), pos.col), newName,
-      proc(we: LspWorkspaceEdit) =
-        let err = lspLastRenameError()
-        if err.len > 0:
-          ide.say "Cannot rename '" & oldName & "': " & err
-          return
-        if ide.editors.find(ed) < 0 or c.model.version != version:
-          ide.say "Rename cancelled: the text changed"
-          return
-        if we.files.len == 0:
-          discard runFallbackRename()
-          return
-        var plans: seq[FileRenamePlan]
-        var cache: LineCache
-        for fe in we.files:
-          let f = normalizedPath(fe.file)
-          let lines = ide.linesOf(cache, f)
-          proc lineAt(i: int): string = (if i >= 0 and i < lines.len: lines[i] else: "")
-          var plan = FileRenamePlan(file: f)
-          for e in fe.edits:
-            plan.edits.add TextEditSpan(
-              line: e.line, col: utf16ColToUtf8(lineAt(e.line), e.col),
-              endLine: e.endLine, endCol: utf16ColToUtf8(lineAt(e.endLine), e.endCol),
-              newText: e.newText)
-          plans.add plan
-        discard ide.applyRenamePlans(plans, oldName, newName, versions))
-    ide.say "Renaming '" & oldName & "'..."
-    return true
-  runFallbackRename()
+  if request == nil and not lspReady(): return fallback()
+  if request == nil:
+    for tab in ide.editors:
+      if not tab.isExternal: ide.lspSyncEditorNow(tab)
+  let sources = ide.renameSources()
+  var answered = false
+  proc reply(we: LspWorkspaceEdit) =
+    if answered or generation != ide.renameGeneration or project != ide.project or
+       ed notin ide.editors: return
+    answered = true
+    if not current() or modalForm() != nil:
+      ide.say "Rename cancelled: the active editor changed or another dialog is open"
+      return
+    let err = if request == nil: lspLastRenameError() else: ""
+    if err.len > 0:
+      ide.say "Rename not applied: " & err
+      return
+    if we.incomplete:
+      ide.reviewUnresolved(oldName, newName, "The language server returned incomplete edits")
+      return
+    if we.files.len == 0:
+      discard fallback()
+      return
+    var batch: ChangeBatch
+    try:
+      batch = ide.serverRename(sources, we, oldName, newName, ed, id.span)
+    except CatchableError as e:
+      ide.say "Rename not applied: " & e.msg
+      return
+    let proven = local.ok and local.plans.len == 1 and batch.targets.len == 1 and
+      batch.targets[0].editor == ed and
+      prepareRenameEdits(c.text, local.plans[0].edits, oldName).edits == batch.targets[0].edits
+    if not proven:
+      let review = batch.reviewOf("Rename " & oldName & " to " & newName)
+      if ide.reviewChanges == nil or not ide.reviewChanges(review) or not review.canApply:
+        ide.say "Rename cancelled"
+        return
+    if not current():
+      ide.say "Rename cancelled: the active editor changed"
+      return
+    discard ide.commitRename(batch, oldName, newName)
+  ide.say "Renaming '" & oldName & "'..."
+  var send = request
+  if send == nil: send = lspRequestRename
+  result = send(file, pos.line, utf8ColToUtf16(c.lineAt(pos.line), pos.col), newName, reply)
+  if not result and not answered and current(): result = fallback()
 
 proc applyRefactorPlan(ide: IdeForm, ed: UnitEditor, plan: RefactorPlan): bool =
   if not plan.ok or plan.edits.len == 0:

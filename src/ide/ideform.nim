@@ -22,6 +22,7 @@ from ./quickopen import QuickOpenItem
 from ./navhistory import NavHistory
 from ./recentfiles import RecentFiles
 from ./gitdiff import GitLineKind
+from ./occurrences import TextEditSpan
 
 proc versionOf(nimble: string): string {.compileTime.} =
   ## The `version = "..."` line of nimrad.nimble.
@@ -46,6 +47,28 @@ const
 static: doAssert AppVersion.len > 0, "no version found in nimrad.nimble"
 
 type
+  ReviewFile* = object
+    path*, current*, proposed*: string
+    changes*: int
+    onDisk*: bool
+  ChangeReview* = object
+    title*, warning*: string       ## any warning prevents Apply
+    files*: seq[ReviewFile]
+
+  ChangeTarget* = ref object
+    path*: string
+    editor*: UnitEditor
+    model*: CodeModel
+    version*: int
+    stepId*: int                   # CodeModel undo/redo step id of this batch edit
+    before*, after*: string        # raw bytes on disk, LF text in editors
+    edits*: seq[TextEditSpan]
+  ChangeBatch* = ref object
+    project*: Project
+    targets*: seq[ChangeTarget]
+    count*: int
+    undone*, detached*: bool
+
   SaveChoice* = enum scSave, scDiscard, scCancel
   MissingChoice* = enum mcRecreate, mcLocate, mcClose, mcCancel
     ## What to do with a loaded unit whose files were removed outside the IDE.
@@ -254,6 +277,8 @@ type
     lastCaretEd: UnitEditor
     lastCaretLine, lastCaretCol: int
     editors*: seq[UnitEditor]
+    steppingHistory*: bool
+    changeHistory*: seq[ChangeBatch]  ## coordinated undo, in application order
     sheets*: seq[TabSheet]
     bound*: UnitEditor
     defaultLayout*: string
@@ -330,6 +355,9 @@ type
     askQuickOpen*: proc(initialQuery: string,
                         search: proc(q: string): seq[QuickOpenItem]): tuple[ok: bool, item: QuickOpenItem]
       ## Quick Open (`Ctrl+P`) / Command Palette (`Shift+Ctrl+P`) / File Symbols (`Shift+Ctrl+O`).
+    renameGeneration*: int
+    reviewChanges*: proc(review: ChangeReview): bool
+      ## Only the display data crosses the modal boundary.
     askRename*: proc(oldName: string, newName: var string): bool
       ## Rename Symbol (`F2`) modal dialog; false when cancelled.
     askColor*: proc(initial: Color, chosen: var Color): bool
@@ -358,6 +386,12 @@ type
   StatusPart* = enum spState, spBuild, spCaret, spModified, spMessage, spGit
 
 # ------------------------------------------------------------------ helpers
+
+func totalChanges*(review: ChangeReview): int =
+  for f in review.files: result += f.changes
+
+func canApply*(review: ChangeReview): bool =
+  review.warning.len == 0 and review.totalChanges > 0
 
 proc defaultProjectsDir*(): string = getHomeDir() / "nimvcl-projects"
 

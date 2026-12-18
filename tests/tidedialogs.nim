@@ -1,6 +1,6 @@
 import std/[unittest, os, strutils, sequtils]
 import nimvcl
-import ide/[actions, idedialogs]
+import ide/[actions, idedialogs, ideform]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -67,3 +67,56 @@ suite "idedialogs":
       check filteredCount > 0 and filteredCount < totalCount
     finally:
       modalLoopProc = prevLoop
+
+  test "review selects a diff, navigates changes and refuses unsafe approval":
+    let prevLoop = modalLoopProc
+    defer: modalLoopProc = prevLoop
+    var review = ChangeReview(title: "Rename token", files: @[
+      ReviewFile(path: "a.nim", current: "a\nb\nc", proposed: "d\nb\nf", changes: 2),
+      ReviewFile(path: "b.nim", current: "b", proposed: "x", changes: 1, onDisk: true)])
+    modalLoopProc = proc(f: Form) =
+      f.syncMetrics()
+      discard f.paintIfDirty()
+      var files: ListBox
+      var split: Splitter
+      var view: DiffView
+      var apply: Button
+      var header: Panel
+      var summary = ""
+      for c in f.children:
+        if c of ListBox: files = ListBox(c)
+        elif c of Splitter: split = Splitter(c)
+        elif c of DiffView: view = DiffView(c)
+        elif c of Panel:
+          if c.align == alTop: header = Panel(c)
+          for sub in Panel(c).children:
+            if sub of Label and sub.caption.startsWith("3 changes"): summary = sub.caption
+            if sub of Button and sub.caption.startsWith("Apply"): apply = Button(sub)
+      check split != nil and split.align == alLeft and split.neighbour == files
+      check apply.margins.right == 8'f32
+      check ("saves 1 closed file to disk" in summary) == review.canApply
+      check ("Open files stay unsaved" in summary) == review.canApply
+      check files.itemIndex == 0
+      check view.currentChange == 1 and view.changeCount == 2
+      var key = keyF7
+      f.onKeyDown(f, key, {})
+      check view.currentChange == 2
+      key = keyF7
+      f.onKeyDown(f, key, {ssShift})
+      check view.currentChange == 1
+      files.itemIndex = 1
+      check view.changeCount == 1 and "b.nim" in view.leftCaption
+      check view.comparison.right == @["x"]
+      files.itemIndex = 0
+      check view.changeCount == 2 and "a.nim" in view.leftCaption
+      check apply.caption == "Apply 3 Changes"
+      check apply.enabled == review.canApply
+      if review.warning.len > 200:
+        check header != nil and header.height > 86'f32
+      key = keyEscape
+      f.onKeyDown(f, key, {})
+      check f.modalResult == mrCancel
+      f.modalResult = mrOk
+    check reviewChangesDefault(review)
+    review.warning = "Unresolved references. " & repeat("The language server is not ready to prove every reference in this file. ", 8)
+    check not reviewChangesDefault(review)

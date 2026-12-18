@@ -28,6 +28,7 @@ ide.showWindow(1360, 860)
 var errors: seq[string]
 ide.showError = proc(text: string) = errors.add text
 ide.askSave = proc(unitName: string): SaveChoice = scDiscard
+ide.reviewChanges = proc(review: ChangeReview): bool = false
 
 let projDir = root / "DemoProj"
 doAssert ide.newApplication(projDir, "DemoProj")
@@ -303,12 +304,11 @@ suite "4. Rename Symbol":
     check "proc welcomeUser*(name: string): string =" in readFile(helperPath)
     check "welcomeUser(\"x\")" in readFile(helper2Path)
     check "welcomeUser(\"world\")" in e1.code.text
-    check "Undo does not revert" in ide.status.panels[ord spMessage].text
-    e1.code.undo()
-    check e1.code.text == unitBefore
-    # put the project back for the suites below
-    writeFile(helperPath, helperBefore)
-    writeFile(helper2Path, helper2Src)
+    check "2 closed files were saved" in ide.status.panels[ord spMessage].text
+    ide.openUnit("unit1").showCode()
+    ide.editUndo()
+    check unchanged()
+    check readFile(helper2Path) == helper2Src
 
 suite "5. Inline hex\"#rrggbb\" Color Swatches":
   test "marks only code color literals with mkUser1 and coexists with bookmarks":
