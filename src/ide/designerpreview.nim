@@ -33,7 +33,7 @@ func expandedCaption*(caption, displayed: string, extraPercent: int): string =
   result = caption[0 ..< last]
   let count = (displayed.runeLen * extraPercent + 99) div 100
   for i in 0 ..< count:
-    result.add ["á", "ë", "õ", "ñ"][i mod 4]
+    result.add ["á", "界", "ë", "語"][i mod 4]
   result.add caption[last ..< caption.len]
 
 func checkMnemonics*(items: openArray[PreviewItem]): seq[PreviewIssue] =

@@ -145,9 +145,9 @@ the text of the form file (see "Form files").
   * Choose **100%**, **125%**, **150%** or **200%** to scale the whole form
     and check pixel rounding. Select **Text only** to enlarge fonts inside
     fixed-size controls and spot clipping. Auto-sized controls still adjust.
-    Under **Captions**, try
-    **+30%** or **+50%** to add accented characters and see how longer text
-    affects wrapping, automatic sizing and nearby controls.
+    Under **Captions**, try **+30%** or **+50%** to mix accented letters
+    and full-width CJK characters into longer captions. Check wrapping,
+    automatic sizing and nearby controls.
   * The list flags clipped captions, overlapping siblings, controls outside
     their parent, blank buttons, and duplicate `&` shortcuts across the form.
     The list names the first visible, enabled control to claim the shortcut

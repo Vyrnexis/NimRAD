@@ -13,7 +13,8 @@ func hits(issues: seq[PreviewIssue], kind: PreviewCheck): seq[string] =
 block expansion:
   doAssert expandedCaption("&Ö&&K", "Ö&K", 0) == "&Ö&&K"
   doAssert expandedCaption("&Ö&&K", "Ö&K", 30) == "&Ö&&Ká"
-  doAssert expandedCaption("Åbc&", "Åbc", 50) == "Åbcáë&"
+  doAssert expandedCaption("Åbc&", "Åbc", 50) == "Åbcá界&"
+  doAssert expandedCaption("保存&&終了", "保存&終了", 50) == "保存&&終了á界ë"
   doAssert expandedCaption(" ", " ", 50) == " "
 
 block geometry:
