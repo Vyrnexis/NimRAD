@@ -102,7 +102,7 @@ proc prepareReplacements*(p: Project, r: FindResult, snapshot: ReplaceSnapshot,
   result.review = ChangeReview(title: "Replace in Files", notice: r.scanNotice)
   if r.cancelled or r.error.len > 0: return
   var seen: HashSet[string]
-  var designs, outside, readOnly = 0
+  var designs, outside, readOnly, linked = 0
   let root = canonicalPath(p.dir)
   for src in r.sources:
     let path = if src.kind == skDisk: src.sourcePath else: canonicalPath(src.sourcePath)
@@ -117,6 +117,13 @@ proc prepareReplacements*(p: Project, r: FindResult, snapshot: ReplaceSnapshot,
     if key in snapshot.readOnly:
       inc readOnly
       continue
+    if src.kind == skDisk:
+      # Replacing writes a new file and renames it over the old name: other
+      # names of a hard-linked file would keep the old text.
+      let links = try: getFileInfo(path).linkCount except OSError: 1
+      if links > 1:
+        inc linked
+        continue
     var t = ChangeTarget()
     if src.kind != skDisk:
       let saved = snapshot.buffers.getOrDefault(src.sourcePath)
@@ -133,6 +140,9 @@ proc prepareReplacements*(p: Project, r: FindResult, snapshot: ReplaceSnapshot,
     result.review.notice.add " Skipped " & $designs & " open designs. Open them as text to replace."
   if readOnly > 0:
     result.review.notice.add " Skipped " & $readOnly & " files open in read-only editors."
+  if linked > 0:
+    result.review.notice.add " Skipped " & $linked &
+      " files with several hard links. Replacing would separate their names."
   if outside > 0:
     result.review.notice.add " Skipped " & $outside & " files outside the project folder."
 

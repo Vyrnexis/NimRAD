@@ -171,6 +171,13 @@ block limits:
   doAssert "too long for a regular expression" in plan(long).review.notice
   doAssert scan("aaa\n" & "b".repeat(700_000) & "\naaa\n", "aaa", "x", regex = false).sources.len == 1
   doAssert regexLineLimit("a{1000}") < regexLineLimit("a") and regexLineLimit("a\\{1000}") > 1000
+  when defined(posix):
+    # A file with several names would lose the others on an atomic replace.
+    createHardlink(scratch, root / "twin.nim")
+    let linked = plan(scan("token\n", "token", "x", regex = false))
+    removeFile(root / "twin.nim")
+    doAssert linked.review.files.len == 0 and "several hard links" in linked.review.notice
+    doAssert plan(scan("token\n", "token", "x", regex = false)).review.files.len == 1
   let short = scan("aaa\nb\naaa\n", "^(a)+$", "x")
   doAssert short.sources.len == 1 and short.sources[0].spans.len == 2 and not short.incomplete
 
