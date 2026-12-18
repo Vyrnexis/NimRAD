@@ -70,7 +70,8 @@ func checkSiblings*(items: openArray[PreviewItem]): seq[PreviewIssue] =
         result.add PreviewIssue(component: item.name, check: pcOverlapLimit,
           message: "Overlap check limited to the first " & $overlapLimit &
                    " visible, non-decorative siblings")
-    if not item.hidden and item.focusable and item.tabStop and item.tabOrder != 0:
+    if not item.hidden and not item.disabled and item.focusable and item.tabStop and
+        item.tabOrder != 0:
       orders.mgetOrPut(item.tabOrder, @[]).add i
   for i, item in items:
     template report(kind: PreviewCheck, reason: string) =
@@ -86,7 +87,8 @@ func checkSiblings*(items: openArray[PreviewItem]): seq[PreviewIssue] =
         report(pcKeyboard, "Tab cannot reach this control while it or its parent is disabled")
       elif not item.tabStop:
         report(pcKeyboard, "TabStop is off")
-      if not item.hidden and item.tabStop and item.tabOrder != 0:
+      if not item.hidden and not item.disabled and item.tabStop and
+          item.tabOrder != 0:
         let peers {.cursor.} = orders[item.tabOrder]
         if peers.len > 1:
           let other = items[if peers[0] == i: peers[1] else: peers[0]]

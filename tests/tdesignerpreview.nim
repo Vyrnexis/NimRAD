@@ -59,6 +59,9 @@ block keyboard:
   a.tabOrder = 1
   b.tabOrder = 1
   doAssert checkSiblings([a, b]).hits(pcTabOrder) == @["A", "B"]
+  a.disabled = true                     # nimvcl's tab order skips it: no tie
+  doAssert checkSiblings([a, b]).hits(pcTabOrder).len == 0
+  a.disabled = false
   let c = item("C")
   a.tabOrder = 0
   doAssert checkSiblings([a, b, c]).hits(pcTabOrder).len == 0
