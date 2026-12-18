@@ -194,6 +194,11 @@ proc enumerate(input: SearchInput, status: var FindResult, cancel: CancelFlag): 
           if name == ".git": isRepo = true
           if kind in {pcDir, pcLinkToDir}:
             if name.startsWith(".") or name == "nimcache": continue
+            # Replace in Files never goes through a folder link (a symlink or,
+            # on Windows, any reparse point such as a junction): a path below
+            # one cannot be proven to stay inside the project folder, as
+            # Windows does not resolve junctions in a path's folders.
+            if kind == pcLinkToDir and input.replacing: continue
           elif not isSourceExt(name): continue
           if pending >= MaxWalkEntries:
             info.walkLimit = true

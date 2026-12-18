@@ -112,6 +112,12 @@ suite "find in files":
       let files = p.projectFiles(fsFolder).map(rel)
       setFilePermissions(dir / "locked", {fpUserRead, fpUserWrite, fpUserExec})
       check "alias.nim" in files and "lnk/linked.nim" in files
+      # Replacing never walks through a folder link (a junction on Windows).
+      var input = searchInput(p, FindOptions(text: "needle", scope: fsFolder))
+      input.replaceWith("pin")
+      let r = searchProject(input)
+      check r.hits.len > 0 and not r.hits.anyIt(it.file.rel.startsWith("lnk/"))
+      check not r.sources.anyIt(it.file.rel.startsWith("lnk/"))
       check not files.anyIt(it.startsWith("other/loop"))
       check files.len == files.deduplicate.len
       removeFile dir / "lnk"
