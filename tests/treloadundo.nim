@@ -660,6 +660,48 @@ suite "fallbacks load the file as a whole":
     fallbackTest("1\n2\n3\n4\n5\n6\n7\n", "a\nb\nc\nd\ne\nf\ng\nh\n", frTooManyChanges,
                  "a\nb\nc\nd\ne\nf\ng\nh\n")
 
+  test "hunks that would shift too many lines fall back instead of freezing the editor":
+    # 1,200 separate inserted lines at the start of a 150,000-line file: each edit
+    # would move all the lines below it
+    var old, disk: seq[string]
+    for i in 0 ..< 150_000: old.add "line " & $i
+    for i in 0 ..< 150_000:
+      disk.add old[i]
+      if i < 1_200: disk.add "inserted " & $i
+    let p = planReload(old, disk.join("\n"), lf)
+    check p.kind == rkFallback and p.reason == frTooCostly
+    check p.hunks.len == 0 and p.newLines.len == 0
+    # the work counts the lines below each hunk that adds or removes lines
+    check applyWork([hunk(10, 0, 10, 1), hunk(20, 2, 21, 1), hunk(30, 1, 30, 1)], 100) ==
+          90 + 80 + 1
+    var l = defaultReloadLimits()
+    l.maxApplyWork = 1_000
+    check plan("a\nb\nc\nd\n", "x\na\nb\nc\nd\n", lf, l).kind == rkDiff
+    l.maxApplyWork = 4
+    check plan("a\nb\nc\nd\n", "x\na\nb\nc\nd\n", lf, l).reason == frTooCostly
+    # in the editor: the file is loaded as a whole, quickly, with the history gone
+    var text = old.join("\n") & "\n"
+    var newText = disk.join("\n") & "\n"
+    let (ed, path) = withHistory(text)
+    ed.bookmarks.set(3, 70_000)
+    let t0 = cpuTime()
+    check reload(path, newText) == 1
+    let took = cpuTime() - t0
+    check ed.lastReload == (rkFallback, frTooCostly)
+    check ed.code.text == newText and not ed.modified
+    check not ed.code.model.canUndo
+    check ed.orphanFree
+    check took < 3.0                                      # 1,200 edits took ~3 s (release)
+    # a few hunks in a long file are still a diff
+    var few = old
+    for i in 0 ..< 20: few.insert("inserted " & $i, 1_000 * i + i)
+    let (ed2, path2) = withHistory(text)
+    let t1 = cpuTime()
+    check reload(path2, few.join("\n") & "\n") == 1
+    check ed2.lastReload == (rkDiff, frNone)
+    check cpuTime() - t1 < 3.0
+    check ed2.code.undo() and ed2.code.model.toText == "#" & text
+
   test "a file with too many lines or bytes":
     reloadLimits.maxLines = 5
     defer: reloadLimits = defaultReloadLimits()

@@ -12,8 +12,9 @@
 ## * `rkFallback` - the text must be replaced as a whole (and the history
 ##   dropped), with the `FallbackReason`: a changed BOM or line ending style,
 ##   mixed endings or lone CR (undo steps carry no BOM / line ending), invalid
-##   UTF-8, a file or line count over the limits, too many differences, or a
-##   diff that ran out of budget or time.
+##   UTF-8, a file or line count over the limits, too many differences, a diff
+##   that ran out of budget or time, or hunks that would take too long to apply
+##   one by one (each edit that adds or removes lines moves the lines below).
 ##
 ## The raw bytes are read the way `CodeModel.loadText` reads them (UTF-8 BOM,
 ## CRLF versus LF, lone CR, invalid UTF-8) so the lines compared are the lines
@@ -46,6 +47,7 @@ type
     frTooManyChanges     ## edit distance or changed lines over the limit
     frBudget             ## the diff ran out of steps
     frTimeout            ## the diff ran out of time (or was asked to stop)
+    frTooCostly          ## applying the hunks one by one would shift too many lines
 
   TextFormat* = object
     ## What `CodeModel` remembers of a file besides its lines.
@@ -64,6 +66,7 @@ type
     maxEditDistance*: int   ## Myers' D (changed lines, deletes + inserts)
     maxBudget*: int         ## total diagonal steps and line comparisons
     maxChangedLines*: int   ## old + new lines inside the hunks
+    maxApplyWork*: int      ## lines the edits shift in all (see `applyWork`)
     timeoutMs*: int         ## 0: no time limit
     clock*: proc(): int64 {.closure.}
       ## monotonic milliseconds; nil: the system's monotonic clock
@@ -88,12 +91,14 @@ const
   DefaultMaxEditDistance* = 2_000
   DefaultMaxBudget* = 10_000_000
   DefaultMaxChangedLines* = 20_000
+  DefaultMaxApplyWork* = 5_000_000
   DefaultTimeoutMs* = 250
 
 func defaultReloadLimits*(): ReloadDiffLimits =
   ReloadDiffLimits(maxLines: DefaultMaxLines, maxBytes: DefaultMaxBytes,
                    maxEditDistance: DefaultMaxEditDistance, maxBudget: DefaultMaxBudget,
-                   maxChangedLines: DefaultMaxChangedLines, timeoutMs: DefaultTimeoutMs)
+                   maxChangedLines: DefaultMaxChangedLines,
+                   maxApplyWork: DefaultMaxApplyWork, timeoutMs: DefaultTimeoutMs)
 
 var reloadLimits*: ReloadDiffLimits = defaultReloadLimits()
   ## The limits the editor uses; tests lower them to reach a fallback quickly.
@@ -263,6 +268,15 @@ proc diffLines*(old, new: openArray[string],
 
 # --------------------------------------------------------------------- plan
 
+func applyWork*(hunks: openArray[LineHunk], oldLineCount: int): int =
+  ## The cost of applying the hunks as separate edits, bottom to top: an edit
+  ## that adds or removes lines moves every line below it, so each such hunk
+  ## costs the lines from its start to the end of the text.
+  for h in hunks:
+    if h.newCount != h.oldCount: result += max(oldLineCount - h.oldStart, 1)
+    else: inc result
+
+
 proc planReload*(oldLines: openArray[string], data: string, cur: TextFormat,
                  limits = reloadLimits): ReloadPlan =
   ## Decides how to bring an editor holding `oldLines` (with format `cur`) to
@@ -288,6 +302,7 @@ proc planReload*(oldLines: openArray[string], data: string, cur: TextFormat,
   if disk.lines.len == 0: fallback(frTooManyLines)
   let d = diffLines(oldLines, disk.lines, limits)
   if d.reason != frNone: fallback(d.reason)
+  if applyWork(d.hunks, oldLines.len) > limits.maxApplyWork: fallback(frTooCostly)
   if d.hunks.len == 0:
     result.kind = rkNoChange
     return
