@@ -162,6 +162,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   ide.askFindInFiles = askFindInFilesDefault
   ide.askQuickOpen = askQuickOpenDefault
   ide.askRename = askRenameDefault
+  ide.reviewChanges = reviewChangesDefault
   ide.askColor = askColorDefault
   ide.askRecover = proc(rows: seq[RecoverRow], act: proc(i: int, a: RecoverAction): ActResult) =
     askRecoverDefault(ide, rows, act)

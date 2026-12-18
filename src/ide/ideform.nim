@@ -47,6 +47,14 @@ const
 static: doAssert AppVersion.len > 0, "no version found in nimrad.nimble"
 
 type
+  ReviewFile* = object
+    path*, current*, proposed*: string
+    changes*: int
+    onDisk*: bool
+  ChangeReview* = object
+    title*, warning*: string       ## any warning prevents Apply
+    files*: seq[ReviewFile]
+
   ChangeTarget* = ref object
     path*: string
     editor*: UnitEditor
@@ -346,6 +354,9 @@ type
     askQuickOpen*: proc(initialQuery: string,
                         search: proc(q: string): seq[QuickOpenItem]): tuple[ok: bool, item: QuickOpenItem]
       ## Quick Open (`Ctrl+P`) / Command Palette (`Shift+Ctrl+P`) / File Symbols (`Shift+Ctrl+O`).
+    renameGeneration*: int
+    reviewChanges*: proc(review: ChangeReview): bool
+      ## Only the display data crosses the modal boundary.
     askRename*: proc(oldName: string, newName: var string): bool
       ## Rename Symbol (`F2`) modal dialog; false when cancelled.
     askColor*: proc(initial: Color, chosen: var Color): bool
@@ -374,6 +385,12 @@ type
   StatusPart* = enum spState, spBuild, spCaret, spModified, spMessage, spGit
 
 # ------------------------------------------------------------------ helpers
+
+func totalChanges*(review: ChangeReview): int =
+  for f in review.files: result += f.changes
+
+func canApply*(review: ChangeReview): bool =
+  review.warning.len == 0 and review.totalChanges > 0
 
 proc defaultProjectsDir*(): string = getHomeDir() / "nimvcl-projects"
 
