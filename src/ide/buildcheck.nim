@@ -251,16 +251,7 @@ proc takeSnapshot*(p: Project, args: seq[string], nimExe: string): Snapshot =
 
 # ------------------------------------------------------------------- the stamp
 
-func isOutputFlag*(flag: string): bool =
-  ## Options that redirect the binary or let Nim succeed without linking.
-  let f = flag.strip()
-  if not f.startsWith("-"): return false
-  let parts = f.strip(chars = {'-'}, trailing = false).split({':', '='}, maxsplit = 1)
-  case parts[0].normalize
-  of "o", "out", "outdir", "usenimcache": true
-  of "c", "compileonly", "nolinking", "genscript":
-    parts.len == 1 or parts[1].normalize notin ["off", "false", "0"]
-  else: false
+export isOutputFlag
 
 func conflictingOutputFlag*(flags: openArray[string]): string =
   ## First compiler flag in `flags` that conflicts with NimRAD's managed output

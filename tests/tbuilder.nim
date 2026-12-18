@@ -182,6 +182,16 @@ suite "sync":
     check r1.ok and r1.exe == p.exePath
     check runCapture(r1.exe).lines == @["NEW"]
 
+  test "early exit and run options are rejected for profiles and builds":
+    let p = mkProject("earlyexit", okSrc)
+    for flag in ["--version", "-v", "--HELP", "-h", "--fullhelp", "--advanced",
+                 "--dump.format:json", "--eval:echo 1", "--hints:list", "--run", "-r", "--r_un:on"]:
+      var prof = p.activeBuildProfile
+      prof.compilerArgs = @[flag]
+      check flag in p.validateProjectProfiles(@[prof])
+      check flag in p.buildFlagError(prof)
+      check not p.compileProjectSync(prof).ok
+
   test "R5: nim.cfg output flags cannot hijack the compiled executable":
     let p = mkProject("r5nimcfg", "echo \"OLD\"\n")
     let r0 = p.compileProjectSync()
@@ -226,6 +236,18 @@ suite "sync":
       let r = p.compileProjectSync(opts = o)
       check not r.ok and r.exe == ""
       check r.lines.anyIt("expected executable" in it)
+      let old = p.compileProjectSync()
+      check old.ok
+      writeFile(p.mainPath, "echo 42\n")
+      check not p.compileProjectSync(opts = o).ok
+      check runCapture(old.exe).lines == @["hello from ok"]
+      reset()
+      check compileProject(p, addLine, onDone, o)
+      check pumpUntil(proc(): bool = doneCalls > 0)
+      check not doneOk and doneExe == ""
+      check lines.anyIt("expected executable" in it)
+      check not p.isUpToDate()
+      check runCapture(old.exe).lines == @["hello from ok"]
 
 suite "async":
   test "compile ok streams lines and reports the exe":

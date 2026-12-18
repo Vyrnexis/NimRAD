@@ -297,9 +297,9 @@ proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile]): string
         return "Duplicate build profile name '" & prof.name & "'."
     seenNames.add prof.name
     for f in prof.compilerArgs:
-      if isProfileOutputFlag(f):
+      if isOutputFlag(f):
         return "Remove '" & f & "' from profile '" & prof.name &
-               "' compiler flags. NimRAD manages the executable path per profile."
+               "' compiler flags. NimRAD must compile a linked executable and launch it separately."
       if isNimcacheFlag(f):
         return "Remove '" & f & "' from profile '" & prof.name &
                "' compiler flags. Set the profile's Nimcache folder instead."

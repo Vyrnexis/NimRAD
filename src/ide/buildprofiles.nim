@@ -123,15 +123,18 @@ proc nextProfileName*(existing: openArray[BuildProfile], baseName: string): stri
   while existing.hasProfileName(clean & " " & $n): inc n
   clean & " " & $n
 
-func isProfileOutputFlag*(flag: string): bool =
-  ## Compiler options that redirect the binary or skip linking, conflicting with
-  ## NimRAD's managed single output executable per profile.
+func isOutputFlag*(flag: string): bool =
+  ## Options that redirect the output, bypass linking or launch outside the IDE.
   let f = flag.strip()
   if not f.startsWith("-"): return false
   let parts = f.strip(chars = {'-'}, trailing = false).split({':', '='}, maxsplit = 1)
-  case parts[0].normalize
+  let key = parts[0].normalize
+  if key.startsWith("dump"): return true
+  case key
+  of "version", "v", "help", "h", "advanced", "fullhelp", "eval": true
+  of "warnings", "w", "hints": parts.len > 1 and parts[1].normalize == "list"
   of "o", "out", "outdir", "usenimcache": true
-  of "c", "compileonly", "nolinking", "genscript":
+  of "r", "run", "c", "compileonly", "nolinking", "genscript":
     parts.len == 1 or parts[1].normalize notin ["off", "false", "0"]
   else: false
 

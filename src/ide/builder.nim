@@ -19,7 +19,7 @@
 ## flood the event queue nor use up memory. Stopping kills the whole process
 ## tree (see `proctree`).
 
-import std/[os, strutils, atomics, locks, monotimes, times]
+import std/[os, strutils, atomics, locks, monotimes, times, tempfiles]
 import nimvcl
 import ./[project, proctree, buildcheck, toolchain]
 when defined(macosx): import ./sdllink
@@ -67,7 +67,7 @@ proc buildFlagError*(p: Project, prof: BuildProfile, opts = defaultBuildOptions(
   let badProfOut = conflictingOutputFlag(prof.compilerArgs)
   if badProfOut.len > 0:
     return "Remove '" & badProfOut & "' from profile '" & prof.name &
-           "' compiler flags. NimRAD manages the executable path per profile."
+           "' compiler flags. NimRAD must compile a linked executable and launch it separately."
   let badProfCache = conflictingNimcacheFlag(prof.compilerArgs)
   if badProfCache.len > 0:
     return "Remove '" & badProfCache & "' from profile '" & prof.name &
@@ -106,7 +106,7 @@ proc compileArgsFor(p: Project, prof: BuildProfile, paths: BuildPaths, mainPath:
   # Nim 2.4.0-2.4.2 generates code in a second `nim --compileOnly` that gets the
   # same arguments; our `--compileOnly:off` would turn that off again and each
   # child would start another, until the process limit stops them (macOS).
-  result.add ["--genScript:off", "--compileOnly:off", "--noLinking:off", "--spawnCodegen:off"]
+  result.add ["--run:off", "--genScript:off", "--compileOnly:off", "--noLinking:off", "--spawnCodegen:off"]
   result.add "--outdir:" & paths.outputPath
   result.add "--out:" & paths.exePath
   result.add mainPath
@@ -254,6 +254,33 @@ proc streamProcess(exe: string, args: seq[string], workDir: string,
     if ctl != nil: ctl.release()         # ... and no kill can reach its pid once it is reaped
     result = child.waitChild()
 
+proc runCompiler(nimExe: string, args: seq[string], dir, target: string,
+                 emit: proc(lines: seq[string]) {.gcsafe.}, ctl: ptr JobCtl,
+                 startErr: ptr string = nil): int =
+  # Nim can legitimately skip relinking an existing executable. Set it aside
+  # so a successful no-op cannot pass for a build, even on coarse filesystems.
+  var backup = ""
+  if target.len > 0 and fileExists(target):
+    let tmp = createTempDir(".nimrad-", "", target.parentDir)
+    backup = tmp / target.extractFilename
+    try: moveFile(target, backup)
+    except OSError:
+      removeDir(tmp)
+      raise
+  var built = false
+  try:
+    result = streamProcess(nimExe, args, dir, emit, ctl, startErr)
+    if result == 0 and target.len > 0 and (ctl == nil or not ctl.stop.load):
+      built = fileExists(target)
+      if not built:
+        emit @["Build completed without producing expected executable: " & target]
+        result = -1
+  finally:
+    if backup.len > 0:
+      if built: removeFile(backup)
+      else: moveFile(backup, target)
+      removeDir(backup.parentDir)
+
 # --------------------------------------------------------------- sync variants
 
 proc isUpToDate*(p: Project, prof: BuildProfile, opts = defaultBuildOptions()): bool =
@@ -292,21 +319,12 @@ proc compileProjectSync*(p: Project, prof: BuildProfile, onLine: LineProc = nil,
   if paths.nimcachePath.len > 0: createDir paths.nimcachePath
   let lines = new seq[string]
   let snap = takeSnapshot(paths, args, nimExe)
-  let code = streamProcess(nimExe, applyCommandOpts(args, opts), paths.dir,
-                           collectLines(lines, onLine), nil)
-  var ok = code == 0
-  var outExe = ""
-  if ok and not opts.check:
-    if fileExists(paths.exePath):
-      outExe = paths.exePath
-      recordBuild(paths, snap)
-    else:
-      ok = false
-      let msg = "Build completed without producing expected executable: " & paths.exePath
-      lines[].add msg
-      if onLine != nil: onLine(msg)
-  result = CompileResult(ok: ok, exitCode: if ok: code elif code == 0: -1 else: code,
-                         lines: lines[], exe: outExe)
+  let target = if opts.check: "" else: paths.exePath
+  let code = runCompiler(nimExe, applyCommandOpts(args, opts), paths.dir, target,
+                         collectLines(lines, onLine), nil)
+  if code == 0 and not opts.check: recordBuild(paths, snap)
+  result = CompileResult(ok: code == 0, exitCode: code, lines: lines[],
+                         exe: if code == 0: target else: "")
 
 proc compileProjectSync*(p: Project, onLine: LineProc = nil,
                          opts = defaultBuildOptions()): CompileResult =
@@ -421,15 +439,12 @@ proc worker(a: JobArgs) {.thread.} =
       if ctls[kind].stop.load:
         addr(ctls[kind]).release()
       else:
-        code = streamProcess(exe, a.args, a.dir, emit, addr ctls[kind],
-                             if kind == jkCompile: addr startErr else: nil)
-        if kind == jkCompile and a.recordStamp and code == 0 and not ctls[kind].stop.load:
-          if fileExists(a.outExe):
+        if kind == jkCompile:
+          code = runCompiler(exe, a.args, a.dir, a.outExe, emit, addr ctls[kind], addr startErr)
+          if a.recordStamp and code == 0 and not ctls[kind].stop.load:
             recordBuild(a.paths, snap)
-          else:
-            code = -1
-            outExe = ""
-            emit @["Build completed without producing expected executable: " & a.outExe]
+        else:
+          code = streamProcess(exe, a.args, a.dir, emit, addr ctls[kind])
   except CatchableError as e:
     code = -1
     outExe = ""
