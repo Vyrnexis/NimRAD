@@ -837,3 +837,46 @@ suite "Git Changes code and form dirtiness":
     ide.waitGit()
     check ide.gitChanges.snapshot.unsaved.len == 1
     check ide.gitChanges.snapshot.unsaved[0].isForm
+
+suite "Git Changes index watching in a parent repository":
+  test "an index change of the discovered repository root refreshes the panel":
+    if gitAvailable():
+      let root = createTempDir("nimrad-tgitchanges-parent-", "")
+      defer: removeDir(root)
+      Application.init()
+      let ide = newIdeForm(settingsFile = root / "settings.json", diskCheckDelay = 3600)
+      ide.showWindow(1200, 800)
+      defer: ide.close()
+      # The project lives in a sub folder of a larger repository, so the
+      # project folder watcher never sees `<repo>/.git/index`.
+      let outer = root / "outer"
+      initTestRepo(outer)
+      writeFile(outer / "README.md", "outer\n")
+      runGit(outer, ["add", "--", "README.md"])
+      runGit(outer, ["commit", "-m", "initial"])
+      check ide.newApplication(outer / "App", "App")
+      ide.pnlGitChanges.show()
+      ide.refreshGitChanges()
+      ide.waitGit()
+      check ide.gitChanges.snapshot.state == grsReady
+      check ide.gitIndexPath == outer / ".git" / "index"
+      # Settle: nothing else is out of date.
+      ide.gitChangesDirty = false
+      check not ide.pollGitIndex(force = true)
+      check ide.gitChanges.snapshot.staged.len == 0
+      # Another tool changes the index of the parent repository.
+      runGit(outer, ["add", "--", "App"])
+      check ide.pollGitIndex(force = true)
+      check ide.gitChangesDirty
+      check not ide.pollGitIndex(force = true)       # reported once
+      ide.flushOutline()                              # the idle hook refreshes
+      ide.waitGit()
+      check not ide.gitChangesDirty
+      check ide.gitChanges.snapshot.staged.len > 0
+      # ... and again, driven only by the idle hook.
+      runGit(outer, ["reset", "-q"])
+      ide.gitIndexPolledAt = 0
+      ide.flushOutline()
+      ide.waitGit()
+      check ide.gitChanges.snapshot.staged.len == 0
+      check ide.gitChanges.snapshot.unstaged.len > 0

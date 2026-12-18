@@ -238,6 +238,26 @@ proc parsePorcelainV1Z*(output: string, repoRoot = ""):
 
 # ----------------------------------------------------------- status snapshot
 
+proc gitIndexPath*(repoRoot: string): string =
+  ## The index file Git actually uses for the working tree at `repoRoot`:
+  ## `.git/index`, or `<gitdir>/index` when `.git` is a worktree/submodule file.
+  ## "" when it cannot be determined. Pure file-system lookups, no Git process.
+  if repoRoot.len == 0: return ""
+  let dotGit = repoRoot / ".git"
+  if dirExists(dotGit): return dotGit / "index"
+  if fileExists(dotGit):
+    try:
+      let f = open(dotGit)
+      defer: f.close()
+      var line = ""
+      if f.readLine(line) and line.startsWith("gitdir:"):
+        var d = line[len("gitdir:") .. ^1].strip()
+        if d.len > 0:
+          if not d.isAbsolute: d = repoRoot / d
+          return normalizedPath(d) / "index"
+    except IOError, OSError: discard
+  ""
+
 proc mergeUnsaved*(snap: var GitStatusSnapshot, baseDir: string,
                    unsavedBuffers: openArray[UnsavedBuffer]) =
   ## Populates `snap.unsaved` from open dirty editor buffers and cross-marks

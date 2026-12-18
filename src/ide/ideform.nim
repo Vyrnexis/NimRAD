@@ -283,6 +283,9 @@ type
     diskCheckRuns*: int         ## total disk-check passes executed (for tests/diagnostics)
     todoDirty*: bool            ## the To-Do List is out of date (shown again at the next idle)
     gitChangesDirty*: bool      ## the Git Changes panel is out of date (refreshed at next idle when visible)
+    gitIndexPath*: string       ## the index file of the repository the panel last showed
+    gitIndexStamp*: string      ## its size/time when that status was requested
+    gitIndexPolledAt*: float    ## monotonic seconds of the last index look (0 = never)
     gitChangesGen*: int         ## monotonic generation invalidating stale Git Changes worker replies
     gitChangesClosed*: bool     ## true once the IDE window is closing/closed; suppresses late updates
     gitChangesStatusInFlight*: bool   ## true while an async Git Changes status refresh is in flight

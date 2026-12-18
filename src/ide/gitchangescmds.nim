@@ -14,10 +14,10 @@
 ## to an older request, an earlier project (`gitChangesGen`) or a closed IDE
 ## are discarded.
 
-import std/[os, sets]
+import std/[os, sets, monotimes, times]
 import nimvcl
 import ./[gitchanges, gitchangespanel, gitchangesworker, project, uniteditor,
-          ideform, ideeditors]
+          ideform, ideeditors, fileio]
 
 proc collectUnsavedBuffers*(ide: IdeForm): seq[UnsavedBuffer] =
   ## Snapshots all open dirty editor buffers (both `.nim` code and `.nif`/`.nfm`
@@ -63,7 +63,7 @@ proc gitChangesIdle*(ide: IdeForm): bool =
                      ide.gitChangesOpsInFlight > 0)
 
 proc applyGitStatus(ide: IdeForm, dir: string, snap: sink GitStatusSnapshot,
-                    keepNotice: bool) =
+                    keepNotice: bool, prevIndexPath = "", stampBefore = "") =
   mergeUnsaved(snap, dir, ide.collectUnsavedBuffers())
   # A missing branch (no repository, error, unborn or detached without a name)
   # clears the label instead of leaving the previous project's branch behind.
@@ -71,6 +71,30 @@ proc applyGitStatus(ide: IdeForm, dir: string, snap: sink GitStatusSnapshot,
   ide.gitChanges.setSnapshot(snap, keepNotice = keepNotice)
   ide.gitBranch = branch
   ide.setPart(spGit, if branch.len > 0: "git: " & branch else: "")
+  # Remember the index of the repository Git actually found (it may be a parent
+  # of the project folder, outside the folder watcher). Keeping the stamp taken
+  # before the request means a change made meanwhile is still noticed.
+  ide.gitIndexPath = if snap.state == grsReady: gitIndexPath(snap.repoRoot) else: ""
+  ide.gitIndexStamp =
+    if ide.gitIndexPath.len == 0: ""
+    elif ide.gitIndexPath == prevIndexPath: stampBefore
+    else: fileStamp(ide.gitIndexPath)
+
+proc pollGitIndex*(ide: IdeForm, force = false): bool {.discardable.} =
+  ## Idle hook while the panel is shown: notices a changed `.git/index` of the
+  ## discovered repository root (for example `git add` in a terminal when the
+  ## project lies inside a larger repository, where the project folder watcher
+  ## never sees it) and marks the panel out of date. Throttled to about 1 s.
+  if ide == nil or ide.gitIndexPath.len == 0: return false
+  let now = float(getMonoTime().ticks) / 1e9
+  if not force and ide.gitIndexPolledAt > 0 and now - ide.gitIndexPolledAt < 1.0:
+    return false
+  ide.gitIndexPolledAt = now
+  let stamp = fileStamp(ide.gitIndexPath)
+  if stamp == ide.gitIndexStamp: return false
+  ide.gitIndexStamp = stamp
+  ide.gitChangesDirty = true
+  true
 
 proc refreshGitChanges*(ide: IdeForm, gitExe = "", keepNotice = false,
                         manual = false) =
@@ -86,11 +110,13 @@ proc refreshGitChanges*(ide: IdeForm, gitExe = "", keepNotice = false,
   let dir = ide.gitChangesDir()
   let exe = ide.gitExeFor(gitExe)
   let gen = ide.gitChangesGen
+  let prevIndexPath = ide.gitIndexPath
+  let stampBefore = if prevIndexPath.len > 0: fileStamp(prevIndexPath) else: ""
   let id = requestGitChangesStatus(dir, proc(reqId: int, d: string, snap: GitStatusSnapshot) =
       if ide.gitChangesClosed or gen != ide.gitChangesGen or
           reqId != ide.gitChangesStatusReqId: return
       ide.gitChangesStatusInFlight = false
-      ide.applyGitStatus(dir, snap, keepNotice)
+      ide.applyGitStatus(dir, snap, keepNotice, prevIndexPath, stampBefore)
       ide.syncGitBusy(),
     timeoutMs = ide.gitChangesTimeoutMs, gitExe = exe)
   if id == 0:

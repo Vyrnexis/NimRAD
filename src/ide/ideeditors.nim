@@ -618,6 +618,8 @@ proc clearGitState*(ide: IdeForm) =
   ide.gitChangesDirty = true
   # Outstanding Git Changes replies belong to the closed project: drop them.
   inc ide.gitChangesGen
+  ide.gitIndexPath = ""
+  ide.gitIndexStamp = ""
   ide.gitChangesStatusInFlight = false
   ide.gitChangesDiffInFlight = false
   ide.gitChangesOpsInFlight = 0

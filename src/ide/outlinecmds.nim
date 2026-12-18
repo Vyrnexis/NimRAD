@@ -88,8 +88,9 @@ proc flushOutline*(ide: IdeForm) =
   ## The idle hook: brings the To-Do List and the Code Explorer up to date when
   ## they are shown and something changed.
   if ide.todoDirty and ide.pnlTodo.state != dpHidden: ide.refreshTodos()
-  if ide.gitChangesDirty and ide.pnlGitChanges != nil and ide.pnlGitChanges.state != dpHidden:
-    ide.refreshGitChanges()
+  if ide.pnlGitChanges != nil and ide.pnlGitChanges.state != dpHidden:
+    ide.pollGitIndex()
+    if ide.gitChangesDirty: ide.refreshGitChanges()
   if ide.pnlExplorer.state == dpHidden: return
   let ed = ide.activeEditor
   if ed != ide.outlineEd:
