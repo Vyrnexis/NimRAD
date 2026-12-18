@@ -937,6 +937,7 @@ proc refreshActions*(ide: IdeForm) =
       if item.action == nil and item.caption != "(no project)" and item.caption != "-":
         item.enabled = hasProject and not busy
   a[aPointer].enabled = designer
+  a[aDesignerPreview].enabled = designer
   for id in [aBringToFront, aSendToBack, aAlignLefts, aAlignTops, aCenterH, aCenterV]:
     a[id].enabled = hasCompSel
   a[aViewProjectMgr].checked = ide.pnlProject.state != dpHidden

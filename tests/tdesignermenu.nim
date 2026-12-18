@@ -43,7 +43,7 @@ suite "form designer context menu":
       (true, aCut),
       (false, aBringToFront), (false, aSendToBack),
       (true, aCut),
-      (false, aAlignDlg), (false, aSizeDlg), (false, aTabOrder),
+      (false, aAlignDlg), (false, aSizeDlg), (false, aTabOrder), (false, aDesignerPreview),
       (true, aCut),
       (false, aRevertComponent),
       (true, aCut),
@@ -97,14 +97,14 @@ suite "form designer context menu":
     for id in [aCut, aCopy, aDelete, aBringToFront, aSendToBack, aAlignDlg, aSizeDlg, aRevertComponent]:
       check not ide.acts[id].enabled
       check not menuItemFor(ide.designerMenu, ide.acts[id]).enabled
-    for id in [aPaste, aTabOrder, aToggleView]:
+    for id in [aPaste, aTabOrder, aDesignerPreview, aToggleView]:
       check ide.acts[id].enabled
       check menuItemFor(ide.designerMenu, ide.acts[id]).enabled
 
     # 2. Single-component selection
     ed.designer.select(b1)
     ide.designerMenu.onPopup(ide.designerMenu)
-    for id in [aCut, aCopy, aPaste, aDelete, aBringToFront, aSendToBack, aAlignDlg, aSizeDlg, aTabOrder, aToggleView]:
+    for id in [aCut, aCopy, aPaste, aDelete, aBringToFront, aSendToBack, aAlignDlg, aSizeDlg, aTabOrder, aDesignerPreview, aToggleView]:
       check ide.acts[id].enabled
       check menuItemFor(ide.designerMenu, ide.acts[id]).enabled
     check not ide.acts[aRevertComponent].enabled
@@ -112,7 +112,7 @@ suite "form designer context menu":
     # 3. Multi-selection
     ed.designer.select(@[b1, b2])
     ide.designerMenu.onPopup(ide.designerMenu)
-    for id in [aCut, aCopy, aPaste, aDelete, aBringToFront, aSendToBack, aAlignDlg, aSizeDlg, aTabOrder, aToggleView]:
+    for id in [aCut, aCopy, aPaste, aDelete, aBringToFront, aSendToBack, aAlignDlg, aSizeDlg, aTabOrder, aDesignerPreview, aToggleView]:
       check ide.acts[id].enabled
       check menuItemFor(ide.designerMenu, ide.acts[id]).enabled
     check not ide.acts[aRevertComponent].enabled

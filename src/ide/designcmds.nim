@@ -5,9 +5,9 @@
 ## Size and Tab Order use the designer's `sizeSelection` and `setTabOrder`:
 ## each is one undo step.
 
-import std/sequtils
+import std/[sequtils, tables]
 import nimvcl
-import ./[ideform, uniteditor]
+import ./[ideform, uniteditor, designerpreviewview]
 
 proc freeControls(d: FormDesigner): seq[Control] =
   ## The selected controls that can be resized: not tiles, not aligned ones.
@@ -92,3 +92,30 @@ proc tabOrderDialog*(ide: IdeForm): bool {.discardable.} =
   if order.len != comps.len: return false
   ed.designer.setTabOrder(order.mapIt(comps[it]).filterIt(it of Control).mapIt(Control(it)))
   true
+
+proc designerPreviewDialog*(ide: IdeForm) =
+  let ed = ide.activeEditor
+  if ed == nil or not ed.designerVisible: return
+  let before = ed.changeKey
+  var name: string
+  try:
+    let preview = ed.newPreviewForm()
+    defer: Control(preview).free()
+    name = showDesignerPreview(preview)
+  except CatchableError as ex:
+    ide.fail("Cannot preview this form. " & ex.msg)
+    return
+  if name.len == 0 or ide.activeEditor != ed or ed.changeKey != before: return
+  let target = indexControls(ed.designedForm).getOrDefault(name)
+  if target == nil: return
+  ed.selectComponent(target)
+  ed.revealPreviewPages(target)
+  var parent = target.parent
+  while parent != nil and parent != ed.designerView:
+    parent.revealControl(target)
+    parent = parent.parent
+  # ScrollBox.revealControl ignores hidden descendants. Reveal their design
+  # position too, without changing their Visible property.
+  let view = ed.designerView
+  let pos = view.scrollPos
+  view.scrollIntoView(view.rectInAncestor(target).offset(pos.x, pos.y))
