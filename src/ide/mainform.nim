@@ -23,6 +23,7 @@ from sdl3 import Rect, getDisplayContentScale, getDisplayForRect,
 import ./[project, ideconfig, icons, actions, palette, uniteditor, projlock, osshell]
 from ./builder import shutdownBuilder
 from ./formatjob import shutdownFormatJob
+from ./findjob import shutdownFindJob
 from ./nimsuggest import stopSuggest
 from ./terminalpanel import shutdown
 from ./gitdiff import GitHeadReply, deliverGitHead, GitDiffReply, GitBranchReply, setGitPosters, deliverGitDiff,
@@ -284,6 +285,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
     ide.programReset()
     ide.stopFileWatch(shutdown = true)
     if ide.terminal != nil: ide.terminal.shutdown()
+    shutdownFindJob()
     shutdownHealthCheck()                # stops health probes before proctree's escalator
     shutdownFormatJob()                  # kills a running formatter before proctree's escalator stops
     shutdownGitDiff()                    # stop git worker before proctree's escalator
@@ -299,6 +301,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
     ide.saveLayout()
     ide.projectLock.release()
   ide.onClose = proc(sender: Form, action: var CloseAction) =
+    shutdownFindJob()
     ide.stopFileWatch(shutdown = true)
     for name in ["ide-sync", "ide-outline", "ide-lsp", "ide-disk",
                  "ide-autocomplete", "ide-checkonsave", "ide-recovery"]:

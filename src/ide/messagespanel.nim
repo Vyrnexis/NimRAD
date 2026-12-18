@@ -77,6 +77,8 @@ type
     liveDiags*: seq[Message]   ## the live (language server) diagnostics, listed first
     searchList*: ListView
     searchFilterEdit*: Edit
+    cancelSearchButton*: Button
+    onCancelSearch: proc(userInitiated: bool)
     searchHits*: seq[Message]  ## the lines found by the last search (item.tag = index)
     searchCursor*: int         ## index into `searchHits` of the hit last jumped to, -1 none
     searchGen*: int            ## number of the last search started (`beginSearch`)
@@ -280,6 +282,7 @@ proc jump*(p: MessagesPanel, msgIndex: int)
 proc clear*(p: MessagesPanel)
 proc setSearchFilterText*(p: MessagesPanel, text: string)
 proc jumpSearch*(p: MessagesPanel, hitIndex: int)
+proc cancelSearch*(p: MessagesPanel, userInitiated = true)
 
 proc selectedText(p: MessagesPanel): string =
   ## The full text of the selected row ("" when none).
@@ -383,6 +386,10 @@ proc newMessagesPanel*(parent: Container, images: ImageList): MessagesPanel =
   sbar.height = 30
   sbar.borderStyle = pbNone
   sbar.padding = spacing(4, 2, 4, 2)
+  p.cancelSearchButton = newButton(sbar, "Cancel", 0, 0, 84, 26)
+  p.cancelSearchButton.align = alRight
+  p.cancelSearchButton.visible = false
+  p.cancelSearchButton.onClick = proc(s: Control) = p.cancelSearch()
   p.searchFilterEdit = newEdit(sbar, "")
   p.searchFilterEdit.align = alClient
   p.searchFilterEdit.placeholder = "Filter search results..."
@@ -538,19 +545,32 @@ proc setSearchFilterText*(p: MessagesPanel, text: string) =
 
 func searchFilterText*(p: MessagesPanel): string = p.fSearchNeedle
 
+proc setSearchCancel*(p: MessagesPanel, cancel: proc(userInitiated: bool)) =
+  p.onCancelSearch = cancel
+  p.cancelSearchButton.visible = cancel != nil
+
+proc cancelSearch*(p: MessagesPanel, userInitiated = true) =
+  if p.onCancelSearch == nil: return
+  let cancel = p.onCancelSearch
+  p.setSearchCancel(nil)
+  cancel(userInitiated)
+
 proc requestSearch*(p: MessagesPanel): int =
   ## A search is asked for and answers later (Find Usages): returns its number
-  ## and makes every older search stale. Nothing is listed or changed yet.
+  ## and supersedes any running search.
+  p.cancelSearch(userInitiated = false)
   inc p.searchGen
   p.searchGen
 
-proc showSearchResults*(p: MessagesPanel) =
-  ## Empties the search results (the build messages stay) and shows the Search
-  ## page, for the answer of a search.
+proc clearSearchRows*(p: MessagesPanel) =
+  ## Keep the current tab, e.g. if the user returned to the build output.
   p.searchHits.setLen 0
   p.searchRows.setLen 0
   p.searchCursor = -1
   p.rebuildSearchList()
+
+proc showSearchResults*(p: MessagesPanel) =
+  p.clearSearchRows()
   p.root.activePageIndex = SearchPage
 
 proc beginSearch*(p: MessagesPanel): int =
