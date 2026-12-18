@@ -19,7 +19,8 @@ import std/[os, strutils, tables, sets, times, algorithm, math]
 import nimvcl
 import nimvcl/dsl/[props, props_std, nfm, nifform]
 import nimvcl/controls/[inspector, propeditors]
-import ./[project, codegen, fileio, formfile, nimsource, unitimports, bookmarks, sha1hex]
+import ./[project, codegen, fileio, formfile, nimsource, unitimports, bookmarks, sha1hex, reloaddiff]
+export reloaddiff.ReloadKind, reloaddiff.FallbackReason
 from ./ideconfig import DefaultTabWidth
 from ./fastsyms import FileSyms, extractNimSyms
 from ./wordindex import FileWordIndex, buildFileWordIndex
@@ -43,6 +44,11 @@ type
       ## the ancestor's handler.
     bookmarks*: Bookmarks
       ## the numbered bookmarks of the code view
+    lastReload*: tuple[kind: ReloadKind, reason: FallbackReason]
+      ## How the last reload of the code from disk went: `rkDiff` and
+      ## `rkNoChange` kept the undo history, `rkFallback` replaced the text
+      ## (the `reason` says why). Untouched when the reload was asked to
+      ## discard the history (`reloadFromDisk` without `preserveUndo`).
     loadError*: string
       ## Why the form could not be loaded ("" when fine); the unit then only
       ## has its code view and `save` leaves the form file alone.
@@ -1748,11 +1754,80 @@ proc rebuildDesign(e: UnitEditor, text: string, fromFile, tolerant: bool,
     e.fCode.visible = false
     e.fFormText.visible = true
 
-proc reloadCode(e: UnitEditor, path: string): bool =
+proc codeLines(m: CodeModel): seq[string] =
+  result = newSeqOfCap[string](m.lineCount)
+  for i in 0 ..< m.lineCount: result.add m.line(i)
+
+proc applyReloadPlan(e: UnitEditor, plan: ReloadPlan): bool =
+  ## Turns the code into the file's lines with the plan's hunks as ONE undo
+  ## step (an earlier history stays; undo leaves the old text unsaved) and
+  ## marks the result saved. The caret and the selections move to the lines
+  ## that survive, the markers and numbered bookmarks follow their lines with
+  ## the edit. False (nothing left changed) if the text did not come out as
+  ## planned.
+  let m = e.fCode.model
+  let total = m.lineCount
+  let hunks = plan.hunks
+  var sels = m.selections
+  for s in sels.mitems:
+    s = sel(plan.mapPos(s.anchor), plan.mapPos(s.caret))
+  var edited = 0
+  var failed = false
+  proc newText(h: LineHunk, first, count: int): string =
+    for j in 0 ..< count:
+      if j > 0: result.add '\n'
+      result.add plan.newLines[h.newStart + first + j]
+  proc put(a, b: CodePos, repl: string) =
+    # an edit that changes nothing is fine; whatever went wrong shows in the final comparison
+    if m.replaceInGroup(a, b, repl): inc edited
+  m.withGroup:
+    for i in countdown(hunks.high, 0):       # bottom to top: the lines above keep their numbers
+      let h = hunks[i]
+      let s = h.oldStart
+      let common = min(h.oldCount, h.newCount)
+      # Each hunk is made of edits whose undo moves the markers (bookmarks) back
+      # to where they were: first the lines that are replaced one for one (the
+      # markers stay on their lines), then the lines that are added or removed
+      # at the end of the block (added after, removed whole).
+      if common > 0:
+        put((s, 0), (s + common - 1, m.lineLen(s + common - 1)), h.newText(0, common))
+      if h.newCount > common:                 # lines added before old line `s + oldCount`
+        let rest = h.newText(common, h.newCount - common)
+        let p = s + h.oldCount
+        if p < total: put((p, 0), (p, 0), rest & "\n")
+        else:                                 # after the last line
+          let a: CodePos = (total - 1, m.lineLen(total - 1))
+          put(a, a, "\n" & rest)
+      elif h.oldCount > common:               # lines removed, `newCount` of the block stay
+        let first = s + common                # the first line to go
+        if s + h.oldCount < total: put((first, 0), (s + h.oldCount, 0), "")
+        elif first > 0:                       # the last lines, and the break before them
+          put((first - 1, m.lineLen(first - 1)), m.docEnd, "")
+        else:
+          failed = true                       # the whole text: not a hunk
+      if failed: break
+    if not failed: m.setSelections(sels)
+  var ok = not failed and m.lineCount == plan.newLines.len
+  if ok:
+    for i in 0 ..< m.lineCount:
+      if m.line(i) != plan.newLines[i]:
+        ok = false
+        break
+  if not ok:
+    if edited > 0: discard m.undo()           # the step the group made
+    return false
+  m.markSaved()
+  true
+
+proc reloadCode(e: UnitEditor, path: string, preserveUndo = false): bool =
   ## Re-reads the code view from `path`; the caret, scroll position and
   ## numbered bookmarks stay where they were, as far as the new text has them.
-  ## Undo history is cleared by the reload. False (nothing changed) when the
-  ## file cannot be read.
+  ## Undo history is cleared by the reload, except with `preserveUndo` for
+  ## clean, writable code: then a bounded line diff (`reloaddiff`) is applied
+  ## as one undo step, so Undo brings the previous (now unsaved) text back and
+  ## earlier steps stay. A changed encoding or line ending style, a file too
+  ## large or too different, or a diff that takes too long still loads the file
+  ## as a whole. False (nothing changed) when the file cannot be read.
   let pos = e.fCode.caretPos
   let sx = e.fCode.scrollPosX
   let sy = e.fCode.scrollPosY
@@ -1763,6 +1838,24 @@ proc reloadCode(e: UnitEditor, path: string): bool =
   var data: string
   try: data = readFile(path)              # once: the digest is of the bytes the editor holds
   except IOError, OSError: return false
+  if preserveUndo and not e.isExternal and not e.fCode.readOnly and not e.fCode.modified:
+    let m = e.fCode.model
+    let plan = planReload(m.codeLines, data,
+                          TextFormat(bom: m.hasBom, crlf: m.lineEnding == leCRLF,
+                                     mixed: m.mixedEndings))
+    e.lastReload = (plan.kind, plan.reason)
+    var kept = plan.kind == rkNoChange
+    if plan.kind == rkDiff:
+      kept = e.applyReloadPlan(plan)
+      if not kept: e.lastReload = (rkFallback, frNone)
+    if kept:
+      e.generatedStubs.clear()
+      e.fNimStamp = stamp
+      e.fNimDigest = boundedDigest(data)
+      if plan.kind == rkDiff:
+        e.fCode.touched(follow = false)
+        e.fCode.scrollTo(sx, sy)
+      return true
   e.fCode.text = data
   e.generatedStubs.clear()
   e.fNimStamp = stamp
@@ -1780,7 +1873,8 @@ proc reloadCode(e: UnitEditor, path: string): bool =
   e.fCode.scrollTo(sx, sy)
   true
 
-proc reloadFromDisk*(e: UnitEditor, nim = true, nfm = true, safe = false): bool {.discardable.} =
+proc reloadFromDisk*(e: UnitEditor, nim = true, nfm = true, safe = false,
+                     preserveUndo = false): bool {.discardable.} =
   ## Re-reads the `.nim` (when `nim`) and the form file (when `nfm`), dropping the
   ## unsaved changes of what is read (an external editor re-reads its file, if it
   ## is still there). The caret and the scroll position of the code stay. True
@@ -1792,6 +1886,10 @@ proc reloadFromDisk*(e: UnitEditor, nim = true, nfm = true, safe = false): bool 
   ## tried first: one that cannot be loaded (half written by another program)
   ## leaves the form as it is, with a message, instead of dropping to the code
   ## view with a `loadError`.
+  ##
+  ## The undo history of the code goes with the reload, unless `preserveUndo`
+  ## asks for the reload to be one more undo step (`reloadCode`; only clean,
+  ## writable code of a project unit keeps it, never an external file).
   if e.isExternal:
     if nim and fileExists(e.externalPath) and e.reloadCode(e.externalPath):
       e.fDiskNotified = ""
@@ -1801,7 +1899,7 @@ proc reloadFromDisk*(e: UnitEditor, nim = true, nfm = true, safe = false): bool 
   if nim:
     let path = e.project.nimPathOf(e.fUnit)
     if fileExists(path):
-      if e.reloadCode(path): result = true
+      if e.reloadCode(path, preserveUndo): result = true
   if nfm and e.fUnit.isForm and fileExists(e.project.nfmPathOf(e.fUnit)):
     var ok = true
     if safe:
@@ -1843,11 +1941,11 @@ proc reloadCleanFromDisk*(e: UnitEditor): tuple[nim, nfm: bool] =
   let nfmOk = ch.nfm and not e.designModified
   if not (nimOk or nfmOk): return
   if nimOk and not nfmOk:
-    result.nim = e.reloadFromDisk(nim = true, nfm = false)
+    result.nim = e.reloadFromDisk(nim = true, nfm = false, preserveUndo = true)
   elif nfmOk and not nimOk:
     result.nfm = e.reloadFromDisk(nim = false, nfm = true, safe = true)
   else:
-    result.nim = e.reloadFromDisk(nim = true, nfm = false)
+    result.nim = e.reloadFromDisk(nim = true, nfm = false, preserveUndo = true)
     result.nfm = e.reloadFromDisk(nim = false, nfm = true, safe = true)
 
 proc pendingDesign*(e: UnitEditor): string =

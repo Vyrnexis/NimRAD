@@ -246,7 +246,7 @@ suite "idle disk-change polling":
     check ide.editorOf(kidName) == kid
     check errors.len == 0
 
-  test "auto-reload preserves numbered bookmarks clamped to the new line count":
+  test "auto-reload keeps numbered bookmarks on the lines that stay; undo brings the others back":
     let ed = ide.openUnit("unit1")
     check ed != nil
     let u = ide.project.units[ide.project.findUnit("unit1")]
@@ -257,12 +257,33 @@ suite "idle disk-change polling":
     ed.bookmarks.set(7, 4)
     check ed.bookmarks.lineOf(3) == 2
     check ed.bookmarks.lineOf(7) == 4
-    # reload with fewer lines (3 lines: 0..2): slot 3 stays on line 2, slot 7 clamps to last line (2)
+    # reload with fewer lines (3 lines: 0..2): the reload is one undo step, slot 3 stays on
+    # line 2, slot 7's line is gone with it and comes back with the undo
     rewrite(nimFile, "# zero\n# one\n# two")
+    check ide.checkDiskChanges(force = true) == 1
+    check ed.bookmarks.lineOf(3) == 2
+    check ed.bookmarks.lineOf(7) == -1
+    check ed.code.hasMarker(2, MarkerKind.mkBookmark)
+    check ed.code.undo()
+    check ed.bookmarks.lineOf(3) == 2
+    check ed.bookmarks.lineOf(7) == 4
+
+  test "a reload that must load the file as a whole clamps numbered bookmarks":
+    let ed = ide.openUnit("unit1")
+    let u = ide.project.units[ide.project.findUnit("unit1")]
+    let nimFile = ide.project.nimPathOf(u)
+    check ed.reloadFromDisk()                  # the undo above left the text unsaved
+    check not ed.modified
+    rewrite(nimFile, "# line 0\n# line 1\n# line 2\n# line 3\n# line 4\n")
+    check ide.checkDiskChanges(force = true) == 1
+    ed.bookmarks.set(3, 2)
+    ed.bookmarks.set(7, 4)
+    rewrite(nimFile, "# zero\r\n# one\r\n# two")      # CRLF: the history is dropped
     check ide.checkDiskChanges(force = true) == 1
     check ed.bookmarks.lineOf(3) == 2
     check ed.bookmarks.lineOf(7) == 2
     check ed.code.hasMarker(2, MarkerKind.mkBookmark)
+    check not ed.code.model.canUndo
 
 suite "files removed outside the IDE":
   var kidName = ""
