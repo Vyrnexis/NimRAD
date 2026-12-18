@@ -110,18 +110,18 @@ The proposals below follow the reliability work. Each milestone describes the fi
 |---|---|---|---|
 | Done | Custom form fields | Declare typed `var` fields in a `loadForm` block, with optional `*` exports. Merged in nimvcl #11 and NimRAD #20. | Small |
 | Done | Recovery and local history | After R1, R2 and R19, compare interrupted edits with disk and recover code and form text to a copy. Allow retention limits and cleanup. Design reference: Kosmo's `kosmo/recovery.nim` restore/discard list (BSD-3). Done in #18 (File > Local History, Options > Recovery & History); design in `docs/dev/design-recovery-history.md`. | Medium |
-| Next | Review changes before applying | Build on R3. Preview Rename by file with diffs and unresolved matches. Cancel leaves everything untouched. Add multi-file undo after rollback tests pass. | Medium–large |
-| Next | Native background search | Scan in the background with cancellation, unsaved editor snapshots, complete match spans and clear limits. | Medium |
+| Done | Review changes before applying | Build on R3. Preview Rename by file with diffs and unresolved matches. Cancel leaves everything untouched. Multi-file undo with rollback and exact step IDs. Merged in nimvcl #13 and NimRAD #26. | Medium–large |
+| Done | Native background search | Scan in the background with cancellation, unsaved editor snapshots, complete match spans and clear limits. Merged in NimRAD #24. | Medium |
 | Next | Replace in Files | Add a replace field to the project search with a per-match preview. Apply it as one multi-file undo step, sharing the preview with "Review changes before applying". Design reference: Kosmo's `kosmo/filesearchpanel.nim` (BSD-3). | Medium |
 | Done | Hover tooltips | After the pointer rests on an identifier for about 500 ms, show the language server's hover text (signature and doc comment) as a tooltip. Cancel the request when the pointer moves. Design reference: Kosmo's `application_editor.nim` hover handling (BSD-3). | Small–medium |
 | Done | Project health check | Identify the active Nim compiler, nimvcl source and version, SDL, formatter and language server. Link to settings and export a report with local paths redacted. Done in #15 (Tools > Project Health Check). | Small–medium |
-| Then | Quick Open preview | Highlight file and symbol destinations without changing tabs or navigation history. | Medium |
+| Done | Quick Open preview | Highlight file and symbol destinations without changing tabs or navigation history. Merged in NimRAD #25. | Medium |
 | Then | External reload with undo | Map bookmarks through a bounded diff and preserve earlier undo steps for clean code files. | Medium |
 | Then | Branching undo | Preview and restore alternate edit branches while protecting coordinated project edits. | Large |
-| Then | Git Changes | Review staged, unstaged and unsaved changes and stage or unstage selected paths. | Medium–large |
-| Then | Incremental language server sync | Benchmark traffic, negotiate sync mode and verify reconstructed text across edits and reconnects. | Medium |
+| Next | Git Changes | Review staged, unstaged and unsaved changes and stage or unstage selected paths. | Medium–large |
+| Done | Incremental language server sync | Benchmark traffic, negotiate sync mode and verify reconstructed text across edits and reconnects. Merged in NimRAD #23. | Medium |
 | Then | Designer preview and accessibility checks | Preview different scales and longer captions. Flag clipping, missing keyboard paths and duplicate mnemonics. Jump to each affected component. | Medium–large |
-| Then | Named build and run profiles | After R5, switch among Debug, Release and custom profiles with separate outputs, caches, flags and arguments. Show the exact executable beside Run. Pin favourites and rerun the last profile. | Medium |
+| Next | Named build and run profiles | After R5, switch among Debug, Release and custom profiles with separate outputs, caches, flags and arguments. Show the exact executable beside Run. Pin favourites and rerun the last profile. | Medium |
 | Then | Test explorer | Reuse R16's separate results model. Discover tests, run a file, rerun failures and jump to assertions while retaining build output and stable result rows. | Medium |
 | Done | Commands in Quick Open | Typing `>` lists IDE commands with their shortcuts and runs the one chosen. Already in place (`quickopen`, also Shift+Ctrl+P). | Small |
 | Done | Colour and font pickers | Open the colour or font dialog from the Object Inspector with `...` or Ctrl+Enter. Editor swatches use the same colour picker. Merged in nimvcl #12 and NimRAD #21. | Small–medium |
