@@ -126,10 +126,10 @@ type
     importAll*: bool     ## units and the program import `nimvcl` (slower builds), not the prelude and the control imports
     classImports*: seq[(string, string)]  ## (class, module) of classes from outside the project
     buildProfiles*: seq[BuildProfile]     ## named build/run profiles (empty = built-in Debug & Release defaults)
-    activeProfile*: string                ## stable ID of the active profile ("" = DefaultProfileId)
-    lastRunProfile*: string               ## stable ID of the last-run profile ("" = none yet)
+    activeProfile*: string                ## stable ID of the active profile ("" = DefaultProfileId); personal, kept in the user settings (not the `.nimproj`)
+    lastRunProfile*: string               ## stable ID of the last-run profile ("" = none yet); personal, kept in the user settings
     retiredProfileIds*: seq[string]       ## IDs of deleted custom profiles: never handed out again
-    profileWarning*: string               ## set by loadProject when activeProfile fell back from a missing ID
+    profileWarning*: string               ## problems found with the profiles when the project was opened (reported by the IDE)
     classScan: Table[string, ClassScan]   ## the classes each unit file provides, by path
     extra: JsonNode      ## the fields of the file this version does not know, kept for `save`
 
@@ -501,21 +501,13 @@ proc toJson*(p: Project): JsonNode =
     result["classImports"] = ci
   if p.autoImports: result["autoImports"] = %true
   if p.importAll: result["importAll"] = %true
-  let hasNonDefaultProfiles = not isDefaultProfileSet(p.buildProfiles)
-  let hasActive = p.activeProfile.len > 0 and p.activeProfile != DefaultProfileId
-  let hasLastRun = p.lastRunProfile.len > 0
   if p.retiredProfileIds.len > 0:
     result["retiredProfileIds"] = %p.retiredProfileIds
-  if hasNonDefaultProfiles or hasActive or hasLastRun:
-    let activeToSave = if p.activeProfile.len > 0: p.activeProfile else: DefaultProfileId
-    result["activeProfile"] = %activeToSave
-    if hasLastRun:
-      result["lastRunProfile"] = %p.lastRunProfile
-    if hasNonDefaultProfiles:
-      var ps = newJArray()
-      for prof in p.profiles:
-        ps.add profileToJson(prof)
-      result["buildProfiles"] = ps
+  if not isDefaultProfileSet(p.buildProfiles):
+    var ps = newJArray()
+    for prof in p.profiles:
+      ps.add profileToJson(prof)
+    result["buildProfiles"] = ps
   result.addExtra p.extra
 
 proc projectModified*(p: Project): bool =
@@ -601,15 +593,6 @@ proc loadProject*(path: string): Project =
       let parsed = profileFromJson(e)
       if parsed.ok: loadedProfiles.add parsed.prof
     result.buildProfiles = normalizeBuildProfiles(loadedProfiles)
-  let rawActive = j.str("activeProfile", "").strip
-  if rawActive.len > 0:
-    if result.findProfile(rawActive) >= 0:
-      result.activeProfile = rawActive
-    else:
-      result.profileWarning = "Active build profile '" & rawActive &
-                              "' was not found; fell back to Debug."
-      result.activeProfile = DefaultProfileId
-  result.lastRunProfile = j.str("lastRunProfile", "").strip
   if j.hasKey("retiredProfileIds") and j["retiredProfileIds"].kind == JArray:
     for e in j["retiredProfileIds"]:
       if e.kind == JString and isValidProfileId(e.getStr.strip):

@@ -477,6 +477,25 @@ proc saveSettings*(ide: IdeForm) =
     ide.say text
     stderr.writeLine "nimrad: " & text
 
+proc persistProfileState*(ide: IdeForm, modal = true): bool =
+  ## Writes the user's own build-profile state (active profile, last-run profile
+  ## and its fingerprint) of the open project to the settings file, not the
+  ## shared `.nimproj`. A failure is reported (in a dialog when `modal`) and
+  ## gives false: the caller must not pretend the state was kept.
+  let p = ide.project
+  if p == nil: return true
+  let snap = ide.lastRunProfileSnapshot
+  let mine = snap.id.len > 0 and snap.id == p.lastRunProfile
+  ide.settings.rememberProfileState(
+    (p.filePath, p.activeProfile, p.lastRunProfile,
+     if mine: snap.name else: "", if mine: snap.fingerprint else: ""))
+  if ideconfig.saveSettings(ide.settings, ide.settingsFile): return true
+  let text = "Cannot save the build profile state to " & ide.settingsFile
+  ide.say text
+  stderr.writeLine "nimrad: " & text
+  if modal: ide.showError text
+  false
+
 proc isDark*(ide: IdeForm): bool = ide.settings.theme == "dark"
 
 proc editorFont*(ide: IdeForm): FontSpec =

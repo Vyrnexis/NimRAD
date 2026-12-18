@@ -65,6 +65,22 @@ suite "settings":
     writeFile(path, """{"sessions": "nope"}""")
     check loadSettings(path).sessions.len == 0
 
+  test "profile states: round trip per project, default state forgotten, bad entries dropped":
+    var s = defaultSettings()
+    s.rememberProfileState(("/p/a.nimproj", "release", "fast", "Fast", "fp1"))
+    s.rememberProfileState(("/p/b.nimproj", "", "", "", ""))          # all default: nothing kept
+    check s.profileStates.len == 1
+    check s.profileStateOf("/p/a.nimproj") == ("/p/a.nimproj", "release", "fast", "Fast", "fp1")
+    check s.profileStateOf("/p/none.nimproj").lastRun == ""
+    check saveSettings(s, path)
+    check loadSettings(path).profileStates == s.profileStates
+    s.rememberProfileState(("/p/a.nimproj", "debug", "", "", ""))     # back to defaults: forgotten
+    check s.profileStates.len == 0
+    for i in 1 .. 60: s.rememberProfileState(("/p/x" & $i & ".nimproj", "release", "", "", ""))
+    check s.profileStates.len == MaxProfileStates and s.profileStates[0].project == "/p/x60.nimproj"
+    writeFile(path, """{"profileStates": [{"project": "/p", "active": 3, "lastRun": "r"}, {"active": "x"}, 7]}""")
+    check loadSettings(path).profileStates == @[("/p", "", "r", "", "")]
+
   test "a saved newFormFormat (a retired setting) is ignored and not written again":
     writeFile(path, """{"newFormFormat": "nfm", "styleCheck": true}""")
     let s = loadSettings(path)

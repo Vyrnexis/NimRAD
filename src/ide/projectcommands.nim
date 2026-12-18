@@ -86,6 +86,7 @@ proc closeProject*(ide: IdeForm): bool =
   if ide.project != nil:
     ide.project.unregisterFonts()
   ide.projectLock.release()
+  discard ide.persistProfileState(modal = false)   # the fingerprint of the last run must survive the close
   ide.project = nil
   ide.lastRunProfileSnapshot = BuildProfileSnapshot()
   ide.buildProfileId = ""
@@ -135,6 +136,25 @@ proc activateProject(ide: IdeForm) =
   ide.startHistoryCleanup()      # retention, off the UI thread
   ide.offerRecovery()            # what an earlier run that stopped unexpectedly left
 
+proc restoreProfileState(ide: IdeForm) =
+  ## Applies the user's own build-profile state (active profile, last-run
+  ## profile and its fingerprint) from the settings to the project just opened.
+  let p = ide.project
+  let st = ide.settings.profileStateOf(p.filePath)
+  ide.lastRunProfileSnapshot = BuildProfileSnapshot()
+  p.lastRunProfile = st.lastRun
+  if st.lastRun.len > 0 and st.lastRunFingerprint.len > 0:
+    ide.lastRunProfileSnapshot = BuildProfileSnapshot(
+      id: st.lastRun, name: st.lastRunName, fingerprint: st.lastRunFingerprint)
+  if st.active.len > 0 and st.active != DefaultProfileId:
+    if p.findProfile(st.active) >= 0:
+      p.activeProfile = st.active
+    else:
+      let warn = "Active build profile '" & st.active & "' was not found; fell back to Debug."
+      p.profileWarning = (if p.profileWarning.len > 0: p.profileWarning & "\n" else: "") & warn
+      p.activeProfile = DefaultProfileId
+      discard ide.persistProfileState(modal = false)
+
 proc openProject*(ide: IdeForm, path: string): bool =
   ## Opens a `.nimproj` (the current project is closed first). Refused while a
   ## build or program is running.
@@ -172,6 +192,7 @@ proc openProject*(ide: IdeForm, path: string): bool =
     ide.acquireLock(p.filePath, newLock)
   ide.projectLock = newLock
   ide.project = p
+  ide.restoreProfileState()
   try:
     if p.syncNimCfg(): ide.say "Updated nim.cfg nimvcl path"
   except CatchableError as e:
@@ -638,14 +659,12 @@ proc toggleBuildProfileFavourite*(ide: IdeForm, id: string): bool {.discardable.
   if ide.project == nil: return false
   let p = ide.project
   let prevProfiles = p.buildProfiles
-  let prevActive = p.activeProfile
   let res = p.toggleProfileFavourite(id)
   if not res.ok:
     ide.fail "Build profile '" & id & "' no longer exists."
     return false
   if not ide.trySaveProject():
     p.buildProfiles = prevProfiles
-    p.activeProfile = prevActive
     ide.refreshBuildProfiles()
     return false
   let prof = p.profileById(id).prof
@@ -693,8 +712,11 @@ proc applyBuildProfiles*(ide: IdeForm, newProfiles: seq[BuildProfile],
     p.retiredProfileIds = prevRetired
     ide.refreshBuildProfiles()
     return false
+  # the shared definitions are saved; the personal active choice goes to the user settings
+  let stateSaved = ide.persistProfileState()
   ide.refreshBuildProfiles()
   ide.refreshActions()
+  if not stateSaved: return false
   if fallbackNotice.len > 0:
     let active = p.activeBuildProfile
     let msg = fallbackNotice & " (" & p.profileDisplayExe(active) & ")"

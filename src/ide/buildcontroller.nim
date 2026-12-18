@@ -58,12 +58,12 @@ proc recordLastRunProfile(ide: IdeForm, prof: BuildProfile, exe: string) =
     exePath: exe,
     fingerprint: prof.profileFingerprint
   )
-  if p.lastRunProfile != prof.id:
-    p.lastRunProfile = prof.id
-    try:
-      p.save()
-    except CatchableError:
-      discard
+  p.lastRunProfile = prof.id
+  # personal state: the user settings, never the shared .nimproj; a failure is
+  # reported in the messages instead of being swallowed
+  if not ide.persistProfileState(modal = false):
+    ide.messages.addNote("Cannot remember the last-run profile: the settings file could not be written",
+                         icWarning)
   ide.refreshBuildProfiles()
 
 proc startProgram(ide: IdeForm, exe: string, profName: string,

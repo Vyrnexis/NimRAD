@@ -3,7 +3,7 @@ import std/[unittest, os, strutils, json, sequtils]
 import nimvcl
 import ide/[project, builder, buildprofiles, mainform, ideform,
             idedialogs, ideeditors, projectcommands, buildcontroller, actions,
-            quickopen, messagespanel, session]
+            quickopen, messagespanel, session, ideconfig]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -91,7 +91,7 @@ suite "profile model and backwards-compatible persistence":
     check not custom.builtin
     check p.toggleProfileFavourite(ReleaseProfileId) == (true, true)
     check p.setActiveProfile(custom.id)
-    p.lastRunProfile = ReleaseProfileId
+    p.lastRunProfile = ReleaseProfileId      # personal state: kept in the user settings, not the .nimproj
     # Attach an unknown future key to verify preservation
     var idx = p.findProfile(custom.id)
     p.buildProfiles[idx].extra = %*{"futureEnv": {"FOO": "1"}}
@@ -99,8 +99,10 @@ suite "profile model and backwards-compatible persistence":
 
     let q = loadProject(p.filePath)
     check q.profileWarning == ""
-    check q.activeProfileId == "sanitizer-asan"
-    check q.lastRunProfile == "release"
+    check q.activeProfileId == DefaultProfileId
+    check q.lastRunProfile == ""
+    let onDisk = parseJson(readFile(p.filePath))
+    check not onDisk.hasKey("activeProfile") and not onDisk.hasKey("lastRunProfile")
     check q.profiles.len == 3
     let got = q.profileById("sanitizer-asan")
     check got.found
@@ -164,22 +166,6 @@ suite "profile model and backwards-compatible persistence":
     expect ProjectError:
       discard p.addBuildProfile("Isolated")  # duplicate name
 
-  test "missing activeProfile in .nimproj falls back cleanly with explicit warning":
-    let d = root / "missingactive"
-    createDir d
-    writeFile(d / "ma.nim", probeSrc)
-    writeFile(d / "ma.nimproj", """{
-  "formatVersion": 1,
-  "name": "ma",
-  "mainFile": "ma.nim",
-  "outputDir": "build",
-  "activeProfile": "ghost-profile",
-  "lastRunProfile": "removed-last"
-}""")
-    let p = loadProject(d / "ma.nimproj")
-    check p.activeProfileId == DefaultProfileId
-    check "ghost-profile" in p.profileWarning
-    check p.lastRunProfile == "removed-last"
 
 suite "isolated outputs, nimcaches, and structured arguments":
   test "Debug, Release, and Custom profiles build to separate executables and caches without clobbering":
@@ -412,7 +398,7 @@ suite "IDE build profiles UI, favourites, Quick Open, and Rerun Last":
     check "tag=FAST_V1" in ide.messages.output.text
     check ide.project.activeProfileId == DefaultProfileId  # active profile stayed Debug
 
-    # Reopen project: lastRunProfile persisted in .nimproj still works with Rerun Last
+    # Reopen project: lastRunProfile persisted in the user settings still works with Rerun Last
     let projPath = ide.project.filePath
     check ide.closeProject()
     check ide.openProject(projPath)
@@ -475,13 +461,23 @@ suite "IDE build profiles UI, favourites, Quick Open, and Rerun Last":
 
     check ide.closeProject()
 
-  test "opening a project with a removed activeProfile reports warning and falls back to Debug":
-    let pPath = root / "missingactive" / "ma.nimproj"
-    check ide.openProject(pPath)
+  test "opening a project whose remembered active profile is gone reports a warning and falls back to Debug":
+    let d = root / "missingactive"
+    createDir d
+    writeFile(d / "ma.nim", probeSrc)
+    writeFile(d / "ma.nimproj", """{
+  "formatVersion": 1,
+  "name": "ma",
+  "mainFile": "ma.nim",
+  "outputDir": "build"
+}""")
+    ide.settings.rememberProfileState((d / "ma.nimproj", "ghost-profile", "removed-last", "", ""))
+    check ide.openProject(d / "ma.nimproj")
     ide.sync()
     check ide.project.activeProfileId == DefaultProfileId
     check "ghost-profile" in ide.status.panels[ord spMessage].text
     check ide.noteCaptions().anyIt("ghost-profile" in it)
+    check ide.project.lastRunProfile == "removed-last"
     check ide.closeProject()
 
   test "mid-build profile removal or edit skips launch explicitly":
@@ -549,6 +545,53 @@ suite "IDE build profiles UI, favourites, Quick Open, and Rerun Last":
     let reloaded = loadProject(ide.project.filePath)
     check firstId in reloaded.retiredProfileIds
     check nextProfileId(reloaded.profiles, "Reuse Me", reloaded.retiredProfileIds) != firstId
+    check ide.closeProject()
+
+  test "personal run state lives in the user settings; the shared .nimproj is untouched":
+    let p = mkProbeProject("personal")
+    let custom = p.addBuildProfile("Mine", compilerArgs = @["-d:tag=MINE"])
+    p.save()
+    let before = readFile(p.filePath)
+    check ide.openProject(p.filePath)
+    check not ide.project.projectModified
+    check ide.selectBuildProfile(custom.id)
+    check not ide.project.projectModified
+    check ide.run()
+    check ide.waitIdle(120)
+    check ide.lastBuildOk
+    check not ide.project.projectModified
+    check readFile(p.filePath) == before
+    let st = ide.settings.profileStateOf(p.filePath)
+    check st.active == custom.id and st.lastRun == custom.id
+    check st.lastRunFingerprint.len > 0
+    # the fingerprint of the last run survives a close and reopen: an edit made
+    # meanwhile (e.g. pulled from version control) is reported by Rerun Last
+    check ide.closeProject()
+    var edited = loadProject(p.filePath)
+    var prof = edited.profileById(custom.id).prof
+    prof.runArgs = @["pulled"]
+    check edited.updateBuildProfile(prof)
+    edited.save()
+    check ide.openProject(p.filePath)
+    check ide.project.activeProfileId == custom.id
+    check ide.rerunLast()
+    check ide.waitIdle(120)
+    check ide.noteCaptions().anyIt("changed since last run" in it)
+    check "arg1=pulled" in ide.messages.output.text
+    check ide.closeProject()
+
+  test "a failed write of the personal state is reported and not pretended":
+    let p = mkProbeProject("statefail")
+    check ide.openProject(p.filePath)
+    let goodFile = ide.settingsFile
+    writeFile(root / "not-a-dir", "x")
+    ide.settingsFile = root / "not-a-dir" / "settings.json"
+    ideErrors.setLen 0
+    check not ide.selectBuildProfile(ReleaseProfileId)
+    check ide.project.activeProfileId == DefaultProfileId
+    check ideErrors.anyIt("Cannot save the build profile state" in it)
+    ide.settingsFile = goodFile
+    check ide.selectBuildProfile(ReleaseProfileId)
     check ide.closeProject()
 
   ide.close()

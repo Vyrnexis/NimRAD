@@ -806,7 +806,7 @@ proc refreshBuildProfiles*(ide: IdeForm) =
 
 proc selectBuildProfile*(ide: IdeForm, id: string): bool {.discardable.} =
   ## Switches the active build profile to `id`, updates the displayed target
-  ## executable immediately, and saves the project.
+  ## executable immediately, and remembers the choice in the user settings.
   if ide.project == nil: return false
   if ide.busy:
     ide.fail "Cannot switch build profiles while a build or program is running; use Program Reset first."
@@ -818,13 +818,12 @@ proc selectBuildProfile*(ide: IdeForm, id: string): bool {.discardable.} =
     ide.refreshBuildProfiles()
     return false
   let prevActive = ide.project.activeProfile
-  let prevProfiles = ide.project.buildProfiles
   if not ide.project.setActiveProfile(id):
     ide.refreshBuildProfiles()
     return false
-  if not ide.trySaveProject():
+  # the choice is personal: it goes to the user settings, never into the shared .nimproj
+  if not ide.persistProfileState():
     ide.project.activeProfile = prevActive
-    ide.project.buildProfiles = prevProfiles
     ide.refreshBuildProfiles()
     return false
   ide.refreshBuildProfiles()
