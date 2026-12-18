@@ -671,3 +671,36 @@ suite "Git Changes panel & IDE UI integration":
       check gotLeft == origForm.replace("\r\n", "\n")
       check gotRight.startsWith("# unsaved-form\n")
       check readFile(formPath) == origForm
+
+# ------------------------------------------------------------ panel state tests
+
+proc fileEntry(group: GitChangeGroup, kind: GitChangeKind, repoPath: string,
+               origPath = "", displayPath = ""): GitChangeEntry =
+  GitChangeEntry(group: group, kind: kind, statusCode: "M", repoPath: repoPath,
+                 origPath: origPath, absPath: "/repo" / repoPath,
+                 displayPath: if displayPath.len > 0: displayPath else: repoPath)
+
+proc readySnapshot(staged, unstaged: seq[GitChangeEntry] = @[],
+                   unsaved: seq[GitChangeEntry] = @[]): GitStatusSnapshot =
+  GitStatusSnapshot(state: grsReady, repoRoot: "/repo", hasHead: true, branch: "main",
+                    staged: staged, unstaged: unstaged, unsaved: unsaved)
+
+suite "Git Changes panel selection and state":
+  Application.init()
+  let panel = newGitChangesPanel(nil, nil)
+  panel.onRefresh = proc() = discard
+  panel.onStage = proc(entries: seq[GitChangeEntry]) = discard
+  panel.onUnstage = proc(entries: seq[GitChangeEntry]) = discard
+
+  test "a focused but deselected row is not part of the selection":
+    panel.setSnapshot(readySnapshot(
+      unstaged = @[fileEntry(gcgUnstaged, gckModified, "a.nim")]))
+    check panel.selectEntry(gcgUnstaged, "a.nim")
+    check panel.selectedEntries().len == 1
+    check panel.stageButton.enabled
+    panel.tree.clearSelection()           # Ctrl+click deselect keeps the focus
+    check panel.tree.selected != nil
+    check panel.selectedEntries().len == 0
+    panel.syncButtons()
+    check not panel.stageButton.enabled
+    check not panel.unstageButton.enabled

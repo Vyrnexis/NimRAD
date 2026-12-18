@@ -85,15 +85,12 @@ proc entryIndexOf*(p: GitChangesPanel, n: TreeNode): int =
 
 proc selectedEntries*(p: GitChangesPanel): seq[GitChangeEntry] =
   ## All currently selected file entries (excluding group headers), in tree order.
+  ## A focused row that is not selected (Ctrl+click deselected it) does not count.
   var seen = initHashSet[int]()
   for n in p.tree.selectedNodes:
     let idx = p.entryIndexOf(n)
     if idx >= 0 and idx notin seen:
       seen.incl idx
-      result.add p.entries[idx]
-  if result.len == 0:
-    let idx = p.entryIndexOf(p.tree.selected)
-    if idx >= 0:
       result.add p.entries[idx]
 
 proc primaryEntry*(p: GitChangesPanel): tuple[ok: bool, entry: GitChangeEntry] =
