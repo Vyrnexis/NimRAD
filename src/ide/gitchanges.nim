@@ -830,7 +830,7 @@ proc unstagePathsSync*(repoRoot: string, hasHead: bool, repoPaths: openArray[str
       if not fileExists(file) and not symlinkExists(file): missing.add path
     if missing.len > 0:
       try:
-        let r = runChildCapture(gitExe,
+        let r = runChildCapture(gitExe, pinnedRepoArgs(repoRoot, gitDir) &
           @["--literal-pathspecs", "ls-tree", "-rz", "--name-only", "HEAD", "--"] & missing,
           repoRoot, timeoutMs = timeoutMs, maxBytes = 1024 * 1024,
           stdoutOnly = true, cancel = cancel)
@@ -840,7 +840,7 @@ proc unstagePathsSync*(repoRoot: string, hasHead: bool, repoPaths: openArray[str
         let inHead = r.output.split('\0').toHashSet
         for path in missing:
           if path notin inHead:
-            result.message = "Cannot unstage a missing file before the first commit. Preserve its staged contents first."
+            result.message = "Cannot unstage a new file that is missing on disk: the index holds its only copy. Preserve its staged contents first."
             return
       except CatchableError as e:
         result.message = "Cannot verify Git paths: " & e.msg
