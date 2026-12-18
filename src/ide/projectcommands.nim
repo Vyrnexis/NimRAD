@@ -708,13 +708,15 @@ proc applyBuildProfiles*(ide: IdeForm, newProfiles: seq[BuildProfile],
   let prevActive = p.activeProfile
   let prevActiveInfo = p.profileById(prevActiveId)
   var targetActive = if newActiveId.len > 0: newActiveId else: prevActiveId
-  var fallbackNotice = ""
   if not normalized.anyIt(it.id == targetActive):
-    let oldLabel =
-      if targetActive == prevActiveId and prevActiveInfo.found: prevActiveInfo.prof.name
-      else: targetActive
     targetActive = DefaultProfileId
-    fallbackNotice = "Active profile '" & oldLabel & "' was removed; switched to Debug."
+  # the previous active profile vanished, whether the dialog or this call picked the
+  # new one: say so (the dialog already falls back to Debug on its own)
+  var fallbackNotice = ""
+  if not normalized.anyIt(it.id == prevActiveId):
+    let oldLabel = if prevActiveInfo.found: prevActiveInfo.prof.name else: prevActiveId
+    let newName = normalized.filterIt(it.id == targetActive)[0].name
+    fallbackNotice = "Active profile '" & oldLabel & "' was removed; switched to " & newName & "."
   let prevRetired = p.retiredProfileIds
   p.retireProfileIds(removedProfileIds(prevProfiles, normalized))
   p.buildProfiles = normalized

@@ -791,6 +791,37 @@ suite "IDE build profiles UI, favourites, Quick Open, and Rerun Last":
     check ide.selectBuildProfile(ReleaseProfileId)
     check ide.closeProject()
 
+  test "removing the active profile in the dialog says so and names the new active profile":
+    let p = mkProbeProject("dlgfallback")
+    let keep = p.addBuildProfile("Keeper")
+    let gone = p.addBuildProfile("Going")
+    p.save()
+    check ide.openProject(p.filePath)
+    check ide.selectBuildProfile(gone.id)
+    let d = newBuildProfilesDialog(ide.project, ide.project.profiles, ide.project.activeProfileId)
+    check d.profiles[d.selectedIdx].id == gone.id
+    check d.deleteSelected()
+    check d.activeProfileId == DefaultProfileId       # the dialog itself fell back
+    let res = d.collect()
+    ide.messages.clear()
+    check ide.applyBuildProfiles(res.profiles, res.activeProfileId)
+    check ide.project.activeProfileId == DefaultProfileId
+    check ide.noteCaptions().anyIt("'Going' was removed" in it and "switched to Debug" in it)
+    check "was removed" in ide.status.panels[ord spMessage].text
+    # another profile chosen in the same dialog is the one named
+    check ide.selectBuildProfile(keep.id)
+    let d2 = newBuildProfilesDialog(ide.project, ide.project.profiles, ide.project.activeProfileId)
+    d2.selectedIdx = d2.profiles.high
+    d2.loadSelected()
+    check d2.deleteSelected()
+    d2.selectedIdx = 1                                # Release
+    d2.setSelectedActive()
+    let res2 = d2.collect()
+    ide.messages.clear()
+    check ide.applyBuildProfiles(res2.profiles, res2.activeProfileId)
+    check ide.noteCaptions().anyIt("'Keeper' was removed" in it and "switched to Release" in it)
+    check ide.closeProject()
+
   ide.close()
 
 shutdownBuilder()
