@@ -226,14 +226,15 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
     ide.setPart(spState, "Ready")
     ide.refreshActions()
     return false
-  if phase.forRun and not retrying:      # a retry is the same run: its snapshot stays the first one
-    ide.recordLastRunProfile(prof, ide.project.profileExePath(prof))
   ide.checkOnSavePending = false       # this build reports on the saved files already
   if not retrying:
     ide.messages.clear()
     ide.clearErrorMarkers()
     ide.messages.showMessages()
     for n in notes: ide.messages.addNote(n)
+  # after the messages were cleared: a warning about the settings file has to stay
+  if phase.forRun and not retrying:      # a retry is the same run: its snapshot stays the first one
+    ide.recordLastRunProfile(prof, ide.project.profileExePath(prof))
   let checking = phase == bpChecking
   ide.setPart(spState, if checking: "Checking..." else: "Compiling...")
   ide.say (if checking: "Checking " else: "Compiling ") & ide.project.name & " [" & prof.name & "]"

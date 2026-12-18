@@ -492,10 +492,15 @@ proc persistProfileState*(ide: IdeForm, modal = true): bool =
   if p == nil: return true
   let snap = ide.lastRunProfileSnapshot
   let mine = snap.id.len > 0 and snap.id == p.lastRunProfile
-  ide.settings.rememberProfileState(
+  # staged: the cached settings change only once the file has them, so a
+  # rejected choice cannot leak into a later, unrelated save
+  var staged = ide.settings
+  staged.rememberProfileState(
     (p.filePath, p.activeProfile, p.lastRunProfile,
      if mine: snap.name else: "", if mine: snap.fingerprint else: "", p.approvedDestinations))
-  if ideconfig.saveSettings(ide.settings, ide.settingsFile): return true
+  if ideconfig.saveSettings(staged, ide.settingsFile):
+    ide.settings = staged
+    return true
   let text = "Cannot save the build profile state to " & ide.settingsFile
   ide.say text
   stderr.writeLine "nimrad: " & text

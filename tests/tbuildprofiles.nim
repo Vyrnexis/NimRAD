@@ -1030,6 +1030,18 @@ suite "IDE build profiles UI, favourites, Quick Open, and Rerun Last":
     check not ide.selectBuildProfile(ReleaseProfileId)
     check ide.project.activeProfileId == DefaultProfileId
     check ideErrors.anyIt("Cannot save the build profile state" in it)
+    # the rejected choice is not left in the cached settings: a later save cannot write it
+    ide.settingsFile = goodFile
+    check ide.settings.profileStateOf(ide.project.filePath).active != ReleaseProfileId
+    ide.saveSettings()
+    check loadSettings(goodFile).profileStateOf(ide.project.filePath).active != ReleaseProfileId
+    # a Run whose last-run state cannot be written keeps that warning (the compile clears the messages first)
+    ide.settingsFile = root / "not-a-dir" / "settings.json"
+    ide.messages.clear()
+    check ide.run()
+    check ide.noteCaptions().anyIt("Cannot remember the last-run profile" in it)
+    check ide.waitIdle(240)
+    check ide.noteCaptions().anyIt("Cannot remember the last-run profile" in it)
     ide.settingsFile = goodFile
     check ide.selectBuildProfile(ReleaseProfileId)
     check ide.closeProject()
