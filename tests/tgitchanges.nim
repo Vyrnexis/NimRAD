@@ -704,3 +704,37 @@ suite "Git Changes panel selection and state":
     panel.syncButtons()
     check not panel.stageButton.enabled
     check not panel.unstageButton.enabled
+
+  test "selection survives a refresh by exact paths, not display text":
+    let rename = fileEntry(gcgStaged, gckRenamed, "b", origPath = "a",
+                           displayPath = "a -> b")
+    let literal = fileEntry(gcgStaged, gckAdded, "a -> b")
+    let snap = readySnapshot(staged = @[rename, literal])
+    panel.setSnapshot(snap)
+    # Select only the real rename a -> b.
+    panel.tree.clearSelection()
+    var renameNode, literalNode: TreeNode
+    for n in panel.stagedNode.children:
+      let e = panel.entries[panel.entryIndexOf(n)]
+      if e.kind == gckRenamed: renameNode = n else: literalNode = n
+    panel.tree.selected = renameNode
+    check panel.selectedEntries().len == 1
+    check panel.selectedEntries()[0].origPath == "a"
+    # Refresh: the rename disappears, the literal file stays. The literal row
+    # must not inherit the selection just because its display text matches.
+    panel.setSnapshot(readySnapshot(staged = @[literal]))
+    check panel.selectedEntries().len == 0
+    # Reverse: select the literal file, refresh with both present again.
+    panel.setSnapshot(snap)
+    for n in panel.stagedNode.children:
+      if panel.entries[panel.entryIndexOf(n)].kind == gckAdded: literalNode = n
+    panel.tree.selected = literalNode
+    panel.setSnapshot(snap)
+    let sel = panel.selectedEntries()
+    check sel.len == 1
+    check sel[0].kind == gckAdded and sel[0].repoPath == "a -> b" and sel[0].origPath == ""
+    # A different repository never inherits the selection.
+    var other = snap
+    other.repoRoot = "/other"
+    panel.setSnapshot(other)
+    check panel.selectedEntries().len == 0

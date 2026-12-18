@@ -13,6 +13,11 @@ const
   GroupTagBase = -10  ## group header tags: GroupTagBase - ord(group)
 
 type
+  EntryKey* = tuple[repo: string, group: GitChangeGroup, orig, path, abs: string]
+    ## Identity of a row across refreshes: exact original and destination
+    ## paths, never the display text (a rename `a -> b` differs from a file
+    ## literally named "a -> b"). `abs` only disambiguates rows outside a repo.
+
   GitChangesPanel* = ref object
     root*: Panel
     toolbar*: Panel
@@ -30,6 +35,7 @@ type
     menu*: PopupMenu
     stagedNode*, unstagedNode*, unsavedNode*: TreeNode
     snapshot*: GitStatusSnapshot
+    entriesRepoRoot*: string          ## repository root `entries` were built from
     hasSnapshot*: bool
     refreshing*: bool
     opsInFlight*: int
@@ -245,6 +251,9 @@ proc selectEntries*(p: GitChangesPanel, targets: openArray[(GitChangeGroup, stri
       inc result
   p.syncButtons()
 
+func entryKey*(repoRoot: string, e: GitChangeEntry): EntryKey =
+  (repoRoot, e.group, e.origPath, e.repoPath, if e.repoPath.len == 0: e.absPath else: "")
+
 proc rebuildTree(p: GitChangesPanel) =
   ## Rebuilds tree nodes from `p.snapshot` while preserving group collapse state
   ## and matching selected rows.
@@ -254,10 +263,14 @@ proc rebuildTree(p: GitChangesPanel) =
       if n.expanded: p.collapsed.excl g.group
       else: p.collapsed.incl g.group
 
-  var keepSel: seq[(GitChangeGroup, string)]
+  var keepSel = initHashSet[EntryKey]()
   for e in p.selectedEntries():
-    keepSel.add (e.group, e.displayPath)
+    keepSel.incl entryKey(p.entriesRepoRoot, e)
+  var focusKey: EntryKey
+  let hadFocus = p.primaryEntry().ok
+  if hadFocus: focusKey = entryKey(p.entriesRepoRoot, p.primaryEntry().entry)
 
+  p.entriesRepoRoot = p.snapshot.repoRoot
   p.entries.setLen(0)
   p.stagedNode = nil
   p.unstagedNode = nil
@@ -290,7 +303,23 @@ proc rebuildTree(p: GitChangesPanel) =
     p.tree.endUpdate()
 
   if keepSel.len > 0:
-    discard p.selectEntries(keepSel)
+    var matched: seq[TreeNode]
+    var focus: TreeNode = nil
+    for root in [p.stagedNode, p.unstagedNode, p.unsavedNode]:
+      if root == nil: continue
+      for n in root.children:
+        let idx = p.entryIndexOf(n)
+        if idx < 0: continue
+        let k = entryKey(p.entriesRepoRoot, p.entries[idx])
+        if k in keepSel:
+          matched.add n
+          if hadFocus and k == focusKey: focus = n
+    if matched.len > 0:
+      p.tree.clearSelection()
+      p.tree.selected = (if focus != nil: focus else: matched[0])
+      for n in matched:
+        p.tree.setSelected(n, true)
+    p.syncButtons()
 
 proc setSnapshot*(p: GitChangesPanel, snap: GitStatusSnapshot, keepNotice = false) =
   ## Replaces the displayed snapshot while preserving group expand/collapse state
