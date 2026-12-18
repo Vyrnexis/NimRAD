@@ -351,6 +351,9 @@ suite "workspace edit":
     when not defined(windows):
       check we.files[0].file == "/p/a b.nim"
       check we.files[1].file == "/p/z.nim"
+    check we.incomplete
+    check we.files[0].versioned and we.files[0].version == 3
+    check not we.files[1].versioned
     check we.files[0].edits == @[te(2, 1, 2, 4, "bar"), te(3, 0, 3, 0, "baz")]
     check we.files[1].edits == @[te(0, 0, 0, 2, "q")]
 
@@ -389,6 +392,13 @@ suite "workspace edit":
                                 {"range": {}, "newText": "x"}]}}).files.len == 0
     check parseWorkspaceEdit(%*{"documentChanges": {}}).files.len == 0
     check parseWorkspaceEdit(%*{"documentChanges": [{"textDocument": {}, "edits": []}]}).files.len == 0
+
+  test "a malformed sibling prevents applying only the usable edits":
+    let valid = %*{"range": {"start": {"line": 0, "character": 0},
+                            "end": {"line": 0, "character": 2}}, "newText": "x"}
+    check not parseWorkspaceEdit(%*{"changes": {"file:///a.nim": [valid]}}).incomplete
+    let we = parseWorkspaceEdit(%*{"changes": {"file:///a.nim": [valid, {}]}})
+    check we.incomplete and we.files.len == 1 and we.files[0].edits.len == 1
 
   test "edit without end keeps a zero-width range":
     let we = parseWorkspaceEdit(%*{"changes": {"file:///a.nim": [
