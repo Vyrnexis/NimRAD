@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Reload with undo.** An unmodified code file changed by another program or a branch switch is reloaded as one undo step: Undo brings the previous text back unsaved, earlier undo steps stay, and the caret and numbered bookmarks follow the surviving lines (a bookmark on a removed line returns with Undo). A changed BOM or line ending style, invalid UTF-8, a file that is too large or too different, or a comparison that takes too long loads the file as a whole, as before. Files with unsaved edits keep them.
+- **Reload with undo.** An unmodified code file changed by another program or a branch switch is reloaded as one undo step: Undo brings the previous text back unsaved, earlier undo steps stay, and the caret, secondary carets and numbered bookmarks follow the surviving lines (a bookmark on a removed line returns, on its own number, with Undo); when a form file changed too, the import lines it needs join the same undo step. A changed BOM or line ending style, invalid UTF-8, a file that is too large or too different, hunks that would shift too many lines, or a comparison that takes too long loads the file as a whole, as before. Files with unsaved edits keep them.
 - **Review project renames.** Inspect proposed edits by file before applying a rename with F2. Coordinated Undo and Redo include closed files while the participating editors and their history remain available.
 - **Quick Open previews.** Preview a file or symbol before jumping to it, including unsaved code.
 - **Background Find in Files.** Search the project while continuing to edit. Cancel a running search from Messages. No external search program is required.
