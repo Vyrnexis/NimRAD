@@ -2,12 +2,24 @@
 import std/[assertions, os, tempfiles, strutils]
 import nimvcl
 import nimvcl/dsl/props
-import ide/[mainform, project, uniteditor, session, actions]
+import ide/[mainform, project, uniteditor, session, actions, designerpreviewview]
 
 proc find(rows: ListBox, name, detail: string): int =
   for i in 0 ..< rows.count:
     if rows.items[i].startsWith(name & " ") and detail in rows.items[i]: return i
   -1
+
+proc issueRows(f: Form): ListBox =
+  for c in f.children:
+    if c of ListBox: return ListBox(c)
+
+proc jumpTo(name, detail: string) =
+  modalLoopProc = proc(f: Form) =
+    let rows = f.issueRows()
+    let idx = rows.find(name, detail)
+    doAssert idx >= 0, name
+    rows.itemIndex = idx
+    f.modalResult = mrOk
 
 proc run() =
   let root = createTempDir("nimrad-preview-", "")
@@ -50,7 +62,11 @@ proc run() =
   (object :Outside Button (caption "&next"))
   (object :Border Bevel (width 200) (height 100))
   (object :Background Image (width 200) (height 100))
-  (object :Drawing PaintBox (width 200) (height 100)))
+  (object :Drawing PaintBox (width 200) (height 100))
+  (object :Composite Frame (left 450) (top 380) (width 300) (height 180)
+    (object :Scroller ScrollBox (width 120) (height 100)
+      (object :Far Button (left 380) (top 360) (caption ""))
+      (object :Negative Button (left -15) (top 40) (caption "Reset")))))
 """
   writeFile(path, disk)
   doAssert ed.reloadFromDisk(nim = false, nfm = true)
@@ -64,6 +80,20 @@ proc run() =
     defer: Control(preview).free()
     doAssert preview.owner == nil
     doAssert preview[0] != ed.designedForm[0]
+    var ctx: RenderContext
+    modalLoopProc = proc(f: Form) =
+      ctx = preview.ctx
+      doAssert ctx != nil and ctx != f.ctx and not ctx.isClosed
+      let frames = ctx.frameCount
+      f.ui.invalidateAll()
+      doAssert f.paintIfDirty() and ctx.frameCount > frames
+      let rows = f.issueRows()
+      doAssert rows.find("Far", "caption") >= 0
+      doAssert rows.find("Far", "Outside") == -1
+      doAssert rows.find("Negative", "Outside") >= 0
+      f.modalResult = mrCancel
+    doAssert showDesignerPreview(preview) == ""
+    doAssert preview.ctx == nil and ctx.isClosed
   block pristine:
     let key = ed.changeKey
     let nif = ed.designNfmText
@@ -165,5 +195,23 @@ proc run() =
   doAssert ed.designer.redo() and save.left == 28
   doAssert ed.designer.undo() and save.left == 20
   doAssert ed.designer.undo() and save.caption == "Old"
+
+  block unnamedJump:
+    let unnamed = ed.designedForm[9]
+    doAssert unnamed.name.len == 0
+    jumpTo("Control #13", "caption")
+    doAssert ide.acts[aDesignerPreview].execute()
+    doAssert ed.designer.primary == unnamed and unnamed.name.len == 0
+
+  block inheritedForm:
+    let unit = ide.project.newInheritedFormUnit("unit1")
+    let child = ide.openUnit(unit.name)
+    doAssert child.hasDesigner, child.loadError
+    child.showDesigner()
+    ide.refreshActions()
+    jumpTo("Blank", "caption")
+    doAssert ide.acts[aDesignerPreview].execute()
+    doAssert child.designer.primary.name == "Blank" and child.designer.primary.inherited
+    doAssert not child.designModified and not child.designer.canUndo
 
 run()
