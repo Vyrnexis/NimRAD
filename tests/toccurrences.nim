@@ -283,3 +283,15 @@ suite "planRenameFallback and applyTextEdits":
     ]
     check applyTextEdits(srcCrlf, edits) == "let alpha = 1\r\nlet b = alpha + alpha\r\n"
     check applyTextEdits(srcCrlf, @[]) == srcCrlf
+
+  test "prepareRenameEdits and applyTextEdits handle lone CR line breaks consistently":
+    let srcCr = "let a = 1\rlet b = a + a\r"
+    check splitSourceLines(srcCr) == @["let a = 1", "let b = a + a", ""]
+    let edits = @[
+      TextEditSpan(line: 0, col: 4, endLine: 0, endCol: 5, newText: "alpha"),
+      TextEditSpan(line: 1, col: 8, endLine: 1, endCol: 9, newText: "alpha"),
+      TextEditSpan(line: 1, col: 12, endLine: 1, endCol: 13, newText: "alpha"),
+    ]
+    let checked = prepareRenameEdits(srcCr, edits, "a")
+    check checked.ok and checked.edits.len == 3
+    check applyTextEdits(srcCr, checked.edits) == "let alpha = 1\rlet b = alpha + alpha\r"

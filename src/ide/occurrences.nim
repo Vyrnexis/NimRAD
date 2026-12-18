@@ -145,11 +145,24 @@ func numberEnd(s: string, i: int): int =
     while j < n and isIdentByte(s[j]): inc j
   j
 
-func splitSourceLines(src: string): seq[string] =
-  result = src.split('\n')
-  for i in 0 ..< result.len:
-    if result[i].len > 0 and result[i][^1] == '\r':
-      result[i].setLen(result[i].len - 1)
+func splitSourceLines*(src: string): seq[string] =
+  var start = 0
+  var i = 0
+  while i < src.len:
+    if src[i] == '\r':
+      result.add src[start ..< i]
+      if i + 1 < src.len and src[i + 1] == '\n':
+        i += 2
+      else:
+        inc i
+      start = i
+    elif src[i] == '\n':
+      result.add src[start ..< i]
+      inc i
+      start = i
+    else:
+      inc i
+  result.add src[start ..< src.len]
 
 proc lexIdentTokens(lines: openArray[string], minLine, maxLine: int): seq[IdentTok] =
   let stopLine = min(maxLine, lines.high)
@@ -465,18 +478,26 @@ proc applyTextEdits*(src: string, edits: seq[TextEditSpan]): string =
 
   var lineStarts: seq[int]
   var lineEnds: seq[int]
-  var pos = 0
-  while true:
-    let nl = src.find('\n', pos)
-    if nl < 0:
-      lineStarts.add pos
-      let e = if src.len > pos and src[^1] == '\r': src.len - 1 else: src.len
-      lineEnds.add e
-      break
-    lineStarts.add pos
-    let e = if nl > pos and src[nl - 1] == '\r': nl - 1 else: nl
-    lineEnds.add e
-    pos = nl + 1
+  var start = 0
+  var i = 0
+  while i < src.len:
+    if src[i] == '\r':
+      lineStarts.add start
+      lineEnds.add i
+      if i + 1 < src.len and src[i + 1] == '\n':
+        i += 2
+      else:
+        inc i
+      start = i
+    elif src[i] == '\n':
+      lineStarts.add start
+      lineEnds.add i
+      inc i
+      start = i
+    else:
+      inc i
+  lineStarts.add start
+  lineEnds.add src.len
 
   var sorted = edits
   sorted.sort proc(a, b: TextEditSpan): int =

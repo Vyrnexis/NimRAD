@@ -512,6 +512,43 @@ block chordSkipsCoordinatedHistory:
   ide.editUndo()
   unchanged()
 
+block loneCrAndOpenEditorBom:
+  # Closed file with lone \r line endings + open editor starting with literal U+FEFF on line 0
+  let crContent = "let token = 1\recho token\r"
+  writeFile(first, crContent)
+  let bomOpenSrc = "\xEF\xBB\xBFlet token = 1\n"
+  ed.code.text = "let token = 1\n"
+  ed.code.insertAt((0, 0), "\xEF\xBB\xBF")
+  doAssert ed.code.text == bomOpenSrc
+  let bomColUtf8 = bomOpenSrc.find("token")
+  let bomColUtf16 = utf8ColToUtf16(bomOpenSrc.splitLines[0], bomColUtf8)
+  ide.askRename = proc(old: string, name: var string): bool =
+    doAssert old == "token"
+    name = "item"
+    true
+  var reviewSeen = 0
+  ide.reviewChanges = proc(review: ChangeReview): bool =
+    inc reviewSeen
+    doAssert review.canApply and review.files.len == 2
+    doAssert review.files[0].current == bomOpenSrc
+    true
+  ed.code.caretPos = (0, bomColUtf8)
+  doAssert ide.renameSymbol(capture)
+  let cb = pending
+  pending = nil
+  let crEdits = LspWorkspaceEdit(files: @[
+    LspFileEdits(file: active, edits: @[tokenEdit(0, bomColUtf16)]),
+    LspFileEdits(file: first, edits: @[tokenEdit(0, 4), tokenEdit(1, 5)])])
+  cb(crEdits)
+  doAssert reviewSeen == 1
+  doAssert ed.code.text == bomOpenSrc.replace("token", "item")
+  doAssert readFile(first) == crContent.replace("token", "item")
+  ide.editUndo()
+  doAssert ed.code.text == bomOpenSrc
+  doAssert readFile(first) == crContent
+  writeFile(first, raw)
+  ed.code.text = src
+
 shutdownGitDiff()
 ide.close()
 removeDir root

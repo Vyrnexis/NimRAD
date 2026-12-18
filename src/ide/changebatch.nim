@@ -117,7 +117,11 @@ proc serverRename*(ide: IdeForm, sources: RenameSources, we: LspWorkspaceEdit,
     if src == nil: raise newException(IOError, "unavailable project file: " & path)
     if fe.versioned and (src.editor == nil or fe.version != src.version):
       raise newException(IOError, "stale document version for " & path)
-    let lines = decodeFileText(src.before).splitLines()
+    let text = if src.editor == nil and src.before.startsWith("\xEF\xBB\xBF"):
+                 src.before[3 .. ^1]
+               else:
+                 src.before
+    let lines = splitSourceLines(text)
     proc byteCol(line, col: int): int =
       if line notin 0 ..< lines.len: raise newException(IOError, "invalid line in " & path)
       result = utf16ColToUtf8(lines[line], col)
@@ -138,8 +142,10 @@ proc serverRename*(ide: IdeForm, sources: RenameSources, we: LspWorkspaceEdit,
 proc reviewOf*(batch: ChangeBatch, title: string): ChangeReview =
   result.title = title
   for t in batch.targets:
+    let cur = if t.editor == nil: decodeFileText(t.before) else: t.before
+    let prop = if t.editor == nil: decodeFileText(t.after) else: t.after
     result.files.add ReviewFile(path: relPosix(t.path, batch.project.dir),
-      current: decodeFileText(t.before), proposed: decodeFileText(t.after),
+      current: cur, proposed: prop,
       changes: t.edits.len, onDisk: t.editor == nil)
 
 func shiftPos(p, a, b, stop: CodePos): CodePos =
