@@ -568,7 +568,7 @@ proc applyOptions*(ide: IdeForm, o: ProjectOptions) =
   let p = ide.project
   let flags = splitArgs(o.flags)
   var conflict = compilerFlagError(flags)
-  if conflict.len == 0: conflict = modeFlagError(flags)
+  if conflict.len == 0: conflict = modeFlagError(flags & splitDefines(o.defines).mapIt("-d:" & it))
   if conflict.len > 0:
     ide.fail conflict
     return

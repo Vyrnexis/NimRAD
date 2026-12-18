@@ -19,7 +19,7 @@
 ## flood the event queue nor use up memory. Stopping kills the whole process
 ## tree (see `proctree`).
 
-import std/[os, strutils, atomics, locks, monotimes, times, tempfiles]
+import std/[os, strutils, sequtils, atomics, locks, monotimes, times, tempfiles]
 import nimvcl
 import ./[project, proctree, buildcheck, toolchain]
 when defined(macosx): import ./sdllink
@@ -66,7 +66,7 @@ proc buildFlagError*(p: Project, prof: BuildProfile, opts = defaultBuildOptions(
   if badProfiles.len > 0: return badProfiles
   let badProj = compilerFlagError(p.nimFlags)
   if badProj.len > 0: return badProj
-  let badMode = modeFlagError(p.nimFlags)
+  let badMode = modeFlagError(p.nimFlags & p.defines.mapIt("-d:" & it))
   if badMode.len > 0: return badMode
   let badProfOut = conflictingOutputFlag(prof.compilerArgs)
   if badProfOut.len > 0:

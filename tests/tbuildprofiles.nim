@@ -324,6 +324,17 @@ suite "build-mode flags belong to profiles":
     check onlyDebug.migratedActiveProfile == ""
     check onlyDebug.profileById(DefaultProfileId).prof.compilerArgs == @["--opt:none"]
 
+  test "a release define moves to Release like a flag does":
+    let path = legacyProject("modedefine", """["-d:keepme"], "defines": ["release", "level=2"]""")
+    let p = loadProject(path)
+    check p.defines == @["level=2"]
+    check p.nimFlags == @["-d:keepme"]
+    check p.migratedActiveProfile == ReleaseProfileId
+    check "-d:release" notin p.compileArgs(p.profileById(DefaultProfileId).prof)
+    check "-d:level=2" in p.compileArgs(p.profileById(DefaultProfileId).prof)
+    p.defines = @["danger"]
+    check "build profile" in p.buildFlagError()
+
   test "a Debug profile cannot carry release flags, a project cannot carry mode flags":
     let p = mkProbeProject("modevalid")
     var dbg = p.profileById(DefaultProfileId).prof

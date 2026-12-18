@@ -459,10 +459,18 @@ proc migrateModeFlags*(p: Project): string =
   ## that built in release mode keeps doing so by default: Release becomes the
   ## profile in use until the user chooses one (`migratedActiveProfile`).
   ## Returns the notice for the user ("" when nothing moved).
-  let parts = splitModeFlags(p.nimFlags)
+  var parts = splitModeFlags(p.nimFlags)
+  # the conditional defines are flags too: `release` there would also hit every profile
+  var keptDefines: seq[string]
+  for d in p.defines:
+    case modeFlagKind("-d:" & d)
+    of mfRelease: parts.release.add "-d:" & d
+    of mfDebug: parts.debug.add "-d:" & d
+    of mfNone: keptDefines.add d
   if parts.release.len == 0 and parts.debug.len == 0: return ""
   p.ensureProfiles()
   p.nimFlags = parts.kept
+  p.defines = keptDefines
   let ri = p.findProfile(ReleaseProfileId)
   let di = p.findProfile(DefaultProfileId)
   if parts.release.len > 0:
