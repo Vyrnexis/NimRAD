@@ -93,6 +93,28 @@ suite "git changes worker":
       let staged = buildGitStatusSnapshot(repo)
       check staged.staged.len == 2
 
+    test "a diff reply carries the finished alignment computed on the worker":
+      let repo2 = root / "repo2"
+      initRepo(repo2)
+      writeFile(repo2 / "d.txt", "d\n")
+      runGit(repo2, ["add", "--", "d.txt"])
+      runGit(repo2, ["commit", "-q", "-m", "initial"])
+      writeFile(repo2 / "d.txt", "d\nchanged\n")
+      let snap = buildGitStatusSnapshot(repo2)
+      let e = entryFor(snap, "d.txt")
+      var got = false
+      var sides: GitDiffSides
+      let cb = proc(r: int, d: string, en: GitChangeEntry, s: GitDiffSides) =
+        sides = s
+        got = true
+      check requestGitChangesDiff(repo2, snap, e, cb) > 0
+      check pumpUntil(proc(): bool = got)
+      check sides.ok
+      check sides.aligned
+      check sides.diff.changes.len > 0
+      check sides.diff.right.len > sides.diff.left.len
+      check waitGitChangesIdle()
+
     test "shutdown does not wait for a slow read-only Git command":
       let stuck = root / "stuckgit"
       writeFile(stuck, "#!/bin/sh\nsleep 30\nexec git \"$@\"\n")

@@ -164,7 +164,9 @@ proc showGitSides(ide: IdeForm, entry: GitChangeEntry, sides: GitDiffSides) =
     ide.gitChanges.setNotice(msg, isWarning = false)
     ide.say msg
     return
-  var diff = lineDiff(sides.leftText, sides.rightText)
+  # The worker aligned large comparisons already; only the synchronous
+  # fallback still computes the alignment here.
+  var diff = if sides.aligned: sides.diff else: lineDiff(sides.leftText, sides.rightText)
   if diff.changes.len == 0:
     ide.gitChanges.setNotice("No changes", isWarning = false)
     ide.say "No changes"

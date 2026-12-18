@@ -12,6 +12,7 @@
 ##   Never saves editors, and never runs checkout/restore/reset --hard/discard.
 
 import std/[os, strutils, algorithm, sets, atomics]
+import nimvcl/controls/linediff   # pure alignment: no SDL / UI state
 import ./[proctree, fileio, gitdiff]
 
 type
@@ -76,6 +77,8 @@ type
     leftText*: string
     rightText*: string
     fileName*: string
+    aligned*: bool         ## `diff` holds the finished alignment (texts then dropped)
+    diff*: LineDiff        ## computed by `alignDiffSides`, normally on the worker
 
   GitOpResult* = object
     ok*: bool
@@ -606,6 +609,16 @@ proc loadChangeDiffSync*(snap: GitStatusSnapshot, entry: GitChangeEntry,
     result.leftText = decodeFileText(leftBytes)
     result.rightText = decodeFileText(entry.editorText)
     result.noChanges = result.leftText == result.rightText
+
+proc alignDiffSides*(sides: var GitDiffSides) =
+  ## Computes the side-by-side alignment of a loaded comparison so the UI thread
+  ## only has to show it, and drops the then redundant raw texts. A no-op for
+  ## failed or identical comparisons.
+  if not sides.ok or sides.noChanges or sides.aligned: return
+  sides.diff = lineDiff(sides.leftText, sides.rightText)
+  sides.aligned = true
+  sides.leftText = ""
+  sides.rightText = ""
 
 # ------------------------------------------------------- stage & unstage (safe)
 

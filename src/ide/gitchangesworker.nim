@@ -185,6 +185,7 @@ proc workerLoop() {.thread.} =
                                       maxBytes = diffReq.maxBytes,
                                       gitExe = diffReq.gitExe,
                                       cancel = addr cancelFlag)
+            alignDiffSides(diff)         # the expensive part stays off the UI thread
           except CatchableError as e:
             diff = GitDiffSides(ok: false, error: "Cannot load Git diff: " & e.msg)
           var posterFn: GitChangesPoster = nil
