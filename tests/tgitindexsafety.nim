@@ -164,7 +164,38 @@ proc exerciseMissingNewFile() =
   removeFile(root / "base")
   doAssert unstagePathsSync(root, true, ["base"]).ok
 
+proc exerciseSubmodule() =
+  ## A submodule pointer change is a directory on disk: refused, and says why.
+  let base = createTempDir("nimrad-submodule-", "")
+  defer: removeDir(base)
+  proc git(dir: string, args: varargs[string]): string {.discardable.} =
+    let r = runChildCapture("git", @["-c", "protocol.file.allow=always",
+                                     "-c", "commit.gpgsign=false"] & @args, dir)
+    doAssert r.ok and r.exitCode == 0, r.output
+    r.output
+  let inner = base / "inner"
+  let outer = base / "outer"
+  createDir(inner)
+  createDir(outer)
+  for d in [inner, outer]:
+    git(d, "init", "-q")
+    git(d, "config", "user.email", "test@example.com")
+    git(d, "config", "user.name", "Git panel tests")
+  writeFile(inner / "f", "1")
+  git(inner, "add", "--", "f")
+  git(inner, "commit", "-qm", "one")
+  git(outer, "submodule", "add", "-q", inner, "sub")
+  git(outer, "commit", "-qm", "add sub")
+  writeFile(inner / "f", "2")
+  git(inner, "commit", "-qam", "two")
+  git(outer / "sub", "pull", "-q", "origin", "HEAD")
+  let snap = buildGitStatusSnapshot(outer)
+  doAssert snap.state == grsReady and snap.unstaged.len == 1
+  let op = stageEntriesSync(snap, snap.unstaged)
+  doAssert not op.ok and "Submodules are not supported" in op.message, op.message
+
 if findExe("git").len > 0:
   exercise()
   exerciseMissingNewFile()
+  exerciseSubmodule()
   exerciseRedirectedGitDir()

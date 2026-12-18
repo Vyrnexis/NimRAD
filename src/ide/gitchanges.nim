@@ -650,6 +650,8 @@ proc unsafeSelection(root: string, paths: seq[string], gitExe: string,
       if part in ["", ".", ".."]: return "Invalid Git path"
     let absolute = repoPathToAbs(root, path)
     if dirExists(absolute) and not symlinkExists(absolute):
+      if fileExists(absolute / ".git") or dirExists(absolute / ".git"):
+        return "Submodules are not supported; use Git directly for a submodule change."
       return "Cannot change a directory as one file. Refresh Git Changes."
 
   # Git resolves file/directory conflicts by removing entries in the way.
