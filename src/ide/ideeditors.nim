@@ -256,6 +256,21 @@ proc toggleSplitView*(ide: IdeForm): bool {.discardable.} =
   ide.actionsDirty = true
   ide.updateBreadcrumbs()
 
+proc swapSplitPanes*(ide: IdeForm): bool {.discardable.} =
+  ## View > Swap Split Panes: swaps the left and right panes across all split
+  ## tabs, preserving each divider's physical position, and remembers the
+  ## orientation globally for new and restored split tabs.
+  let ed = ide.activeEditor
+  if ed == nil or not ed.splitView: return false
+  dismissPopups()
+  let next = not ide.settings.splitCodeLeft
+  ide.settings.splitCodeLeft = next
+  for e in ide.editors:
+    e.setSplitCodeLeft(next)
+  ide.saveSettings()
+  ide.actionsDirty = true
+  true
+
 # inherited forms -------------------------------------------------------
 
 proc singleSelected(ide: IdeForm): Component =
@@ -754,6 +769,7 @@ proc refreshActions*(ide: IdeForm) =
                          ide.messages.firstWithFix() >= 0
   a[aToggleView].enabled = ed != nil and ed.isForm
   a[aSplitView].enabled = ed != nil and ed.isForm and ed.hasDesigner
+  a[aSwapSplitPanes].enabled = ed != nil and ed.splitView
   a[aViewFormAsText].enabled = ed != nil and ed.isForm and not ed.isExternal
   a[aViewFormAsText].checked = ed != nil and ed.textViewVisible
   a[aSplitView].checked = ed != nil and ed.splitView

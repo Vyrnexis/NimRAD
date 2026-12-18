@@ -14,7 +14,7 @@
 ##  "colorScheme": "one-dark", "tokenOverrides": {"keyword": {"color": "#ff8800", "bold": true}},
 ##  "styleCheck": false, "checkOnSave": false, "formatter": "nimpretty", "formatOnSave": false,
 ##  "recoveryEnabled": true, "historyEnabled": true, "historyMaxVersions": 50,
-##  "historyMaxDays": 30, "historyMaxMB": 50,
+##  "historyMaxDays": 30, "historyMaxMB": 50, "splitCodeLeft": false,
 ##  "window": {"x": 100, "y": 60, "w": 1360, "h": 860, "maximized": false},
 ##  "codeTemplates": [{"name": "log", "description": "echo a line", "code": "echo \"|\""}],
 ##  "sessions": [{"project": "/home/me/app/app.nimproj", "units": ["app", "unit1"], "active": "unit1",
@@ -123,6 +123,7 @@ type
     historyMaxVersions*: int       ## per file (`MinHistoryMaxVersions .. MaxHistoryMaxVersions`)
     historyMaxDays*: int           ## older versions go (`MinHistoryMaxDays .. MaxHistoryMaxDays`)
     historyMaxMB*: int             ## per project (`MinHistoryMaxMB .. MaxHistoryMaxMB`)
+    splitCodeLeft*: bool           ## split view puts code on the left and designer on the right (default: designer left)
 
   ViewMode* = tuple[unit, mode: string]   ## mode: "design", "code" or "split"
   Session* = tuple[project: string, units: seq[string], active: string, views: seq[ViewMode]]
@@ -148,7 +149,7 @@ proc defaultSettings*(): Settings =
            formatter: DefaultFormatter, formatOnSave: false,
            recoveryEnabled: true, historyEnabled: true,
            historyMaxVersions: DefaultHistoryMaxVersions, historyMaxDays: DefaultHistoryMaxDays,
-           historyMaxMB: DefaultHistoryMaxMB)
+           historyMaxMB: DefaultHistoryMaxMB, splitCodeLeft: false)
 
 proc normalizeFormatter*(s: string): string =
   ## "nimpretty", "nph" or "none" (anything else).
@@ -314,7 +315,8 @@ proc loadSettings*(path = settingsPath()): Settings =
                        ("checkOnSave", addr result.checkOnSave),
                        ("formatOnSave", addr result.formatOnSave),
                        ("recoveryEnabled", addr result.recoveryEnabled),
-                       ("historyEnabled", addr result.historyEnabled)]:
+                       ("historyEnabled", addr result.historyEnabled),
+                       ("splitCodeLeft", addr result.splitCodeLeft)]:
     if j.hasKey(key) and j[key].kind == JBool: field[] = j[key].getBool
   if j.hasKey("colorScheme") and j["colorScheme"].kind == JString:
     result.colorScheme = normalizeColorScheme(j["colorScheme"].getStr)
@@ -399,7 +401,7 @@ proc saveSettings*(s: Settings, path = settingsPath()): bool =
                "formatter": s.formatter, "formatOnSave": s.formatOnSave,
                "recoveryEnabled": s.recoveryEnabled, "historyEnabled": s.historyEnabled,
                "historyMaxVersions": s.historyMaxVersions, "historyMaxDays": s.historyMaxDays,
-               "historyMaxMB": s.historyMaxMB,
+               "historyMaxMB": s.historyMaxMB, "splitCodeLeft": s.splitCodeLeft,
                "codeTemplates": s.codeTemplates.mapIt(%*{"name": it.name, "description": it.description, "code": it.code}),
                "sessions": s.sessions.mapIt(sessionJson(it)),
                "window": {"x": s.window.x, "y": s.window.y, "w": s.window.w, "h": s.window.h,
