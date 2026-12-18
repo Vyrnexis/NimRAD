@@ -1,0 +1,640 @@
+## Unit and headless UI integration tests for the Git Changes panel and staging.
+##
+## Covers:
+## * Pure `parsePorcelainV1Z` parsing (staged, unstaged, simultaneous MM/AM/RM,
+##   renames, copies, deletions, merge conflicts, spaces/quotes/Unicode/dashes).
+## * Real temporary `git init` repos: unborn HEAD (initial commit), normal
+##   commits, staged+unstaged+unsaved same file, renames, deletions, merge
+##   conflicts, unusual filenames without shell injection, subdirectory repos,
+##   missing `git` binary, and non-git directories.
+## * Headless `IdeForm` + `GitChangesPanel` + real `DiffView` modal integration:
+##   View menu, Command Palette / Quick Open, group counts, HEAD vs Index /
+##   Index vs Disk / Disk vs Editor diffs, multi-select staging & unstaging,
+##   never silently saving dirty editors with explicit warning banner, and
+##   complete absence of destructive commands.
+
+import std/[unittest, os, strutils, sets, tempfiles]
+import nimvcl
+import ide/[mainform, uniteditor, session, actions, gitchanges, gitchangespanel,
+            gitchangescmds, gitdiff, proctree, quickopen, fileio]
+
+proc runGit(dir: string, args: openArray[string]): string {.discardable.} =
+  let r = runChildCapture("git", args, dir, timeoutMs = 10_000)
+  doAssert r.ok and r.exitCode == 0,
+    "git failed (" & $r.exitCode & "): " & args.join(" ") & "\n" & r.output
+  r.output
+
+proc initTestRepo(dir: string) =
+  createDir(dir)
+  runGit(dir, ["init"])
+  runGit(dir, ["config", "user.name", "NimRAD Test"])
+  runGit(dir, ["config", "user.email", "test@example.com"])
+  # Ensure consistent behavior regardless of user's global git config
+  runGit(dir, ["config", "commit.gpgsign", "false"])
+
+proc findEntry(entries: seq[GitChangeEntry], path: string): tuple[found: bool, entry: GitChangeEntry] =
+  for e in entries:
+    if e.repoPath == path or e.displayPath == path:
+      return (true, e)
+  (false, GitChangeEntry())
+
+proc menuHasCaption(menu: MenuItem, needle: string): bool =
+  let lowNeedle = needle.toLowerAscii
+  for i in 0 ..< menu.count:
+    if lowNeedle in menu[i].caption.replace("&", "").toLowerAscii:
+      return true
+  false
+
+# ------------------------------------------------------------------ pure tests
+
+suite "gitchanges porcelain-z parser":
+  test "parses staged, unstaged, simultaneous, renames, conflicts, and unusual names":
+    let raw =
+      "MM both.nim\0" &
+      "A  added.nim\0" &
+      " D deleted_wt.nim\0" &
+      "D  deleted_idx.nim\0" &
+      "R  new name/café \"q\".nim\0old name/orig.nim\0" &
+      "RM renamed_and_edited.nim\0was_old.nim\0" &
+      "C  copied.nim\0src.nim\0" &
+      "?? untracked dir/with spaces.nim\0" &
+      "UU conflict_uu.nim\0" &
+      "AA conflict_aa.nim\0" &
+      "DD conflict_dd.nim\0" &
+      "!! ignored.log\0" &
+      " M -leading-dash.nim\0"
+
+    let parsed = parsePorcelainV1Z(raw, "/tmp/fake-repo")
+
+    # Staged: both.nim, added.nim, deleted_idx.nim, new name/café "q".nim, renamed_and_edited.nim, copied.nim
+    check parsed.staged.len == 6
+    check findEntry(parsed.staged, "both.nim").found
+    check findEntry(parsed.staged, "both.nim").entry.kind == gckModified
+    check findEntry(parsed.staged, "added.nim").entry.kind == gckAdded
+    check findEntry(parsed.staged, "deleted_idx.nim").entry.kind == gckDeleted
+
+    let ren = findEntry(parsed.staged, "new name/café \"q\".nim")
+    check ren.found
+    check ren.entry.kind == gckRenamed
+    check ren.entry.origPath == "old name/orig.nim"
+    check ren.entry.displayPath == "old name/orig.nim -> new name/café \"q\".nim"
+
+    let rmStaged = findEntry(parsed.staged, "renamed_and_edited.nim")
+    check rmStaged.found
+    check rmStaged.entry.kind == gckRenamed
+    check rmStaged.entry.origPath == "was_old.nim"
+
+    let cp = findEntry(parsed.staged, "copied.nim")
+    check cp.found
+    check cp.entry.kind == gckCopied
+    check cp.entry.origPath == "src.nim"
+
+    # Unstaged: both.nim, deleted_wt.nim, renamed_and_edited.nim, untracked, 3 conflicts, -leading-dash.nim
+    check parsed.unstaged.len == 8
+    check findEntry(parsed.unstaged, "both.nim").found
+    check findEntry(parsed.unstaged, "deleted_wt.nim").entry.kind == gckDeleted
+    check findEntry(parsed.unstaged, "renamed_and_edited.nim").entry.kind == gckModified
+    check findEntry(parsed.unstaged, "untracked dir/with spaces.nim").entry.kind == gckUntracked
+    check findEntry(parsed.unstaged, "conflict_uu.nim").entry.kind == gckConflict
+    check findEntry(parsed.unstaged, "conflict_uu.nim").entry.statusCode == "UU"
+    check findEntry(parsed.unstaged, "conflict_aa.nim").entry.statusCode == "AA"
+    check findEntry(parsed.unstaged, "conflict_dd.nim").entry.statusCode == "DD"
+    check findEntry(parsed.unstaged, "-leading-dash.nim").found
+    check not findEntry(parsed.unstaged, "ignored.log").found
+    check not findEntry(parsed.staged, "ignored.log").found
+
+# -------------------------------------------------------------- real git tests
+
+suite "gitchanges real git repository model":
+  let root = createTempDir("nimrad-tgitchanges-", "")
+  defer: removeDir(root)
+
+  test "missing git binary and non-git directory preserve unsaved buffers":
+    let plainDir = root / "plain"
+    createDir(plainDir)
+    let f = plainDir / "notes.nim"
+    writeFile(f, "disk line\n")
+    let unsaved = @[UnsavedBuffer(absPath: f, text: "editor line\n")]
+
+    let snapNoGit = buildGitStatusSnapshot(plainDir, unsaved, gitExe = "nimrad-no-such-git-exe")
+    check snapNoGit.state == grsNoGit
+    check "Git was not found" in snapNoGit.error
+    check snapNoGit.staged.len == 0
+    check snapNoGit.unstaged.len == 0
+    check snapNoGit.unsaved.len == 1
+    check snapNoGit.unsaved[0].group == gcgUnsaved
+    let diffNoGit = loadChangeDiffSync(snapNoGit, snapNoGit.unsaved[0],
+                                       gitExe = "nimrad-no-such-git-exe")
+    check diffNoGit.ok
+    check diffNoGit.leftText == "disk line\n"
+    check diffNoGit.rightText == "editor line\n"
+    check not stageEntriesSync(snapNoGit, snapNoGit.unsaved,
+                               gitExe = "nimrad-no-such-git-exe").ok
+    check not unstageEntriesSync(snapNoGit, snapNoGit.staged,
+                                 gitExe = "nimrad-no-such-git-exe").ok
+
+    if gitAvailable():
+      let snapNotRepo = buildGitStatusSnapshot(plainDir, unsaved)
+      check snapNotRepo.state == grsNotARepo
+      check "outside a Git repository" in snapNotRepo.error
+      check snapNotRepo.unsaved.len == 1
+      let diffNotRepo = loadChangeDiffSync(snapNotRepo, snapNotRepo.unsaved[0])
+      check diffNotRepo.ok
+      check diffNotRepo.leftText == "disk line\n"
+      check diffNotRepo.rightText == "editor line\n"
+      check not stageEntriesSync(snapNotRepo, snapNotRepo.unsaved).ok
+
+  if gitAvailable():
+    test "unborn HEAD (initial commit): stage, AM dual-group, diff, and unstage via rm --cached":
+      let repo = root / "unborn"
+      initTestRepo(repo)
+      let f = repo / "hello.nim"
+      writeFile(f, "v1-initial\n")
+
+      # Untracked on unborn HEAD
+      var snap = buildGitStatusSnapshot(repo)
+      check snap.state == grsReady
+      check not snap.hasHead
+      check snap.staged.len == 0
+      check snap.unstaged.len == 1
+      check snap.unstaged[0].kind == gckUntracked
+      let dUntracked = loadChangeDiffSync(snap, snap.unstaged[0])
+      check dUntracked.ok
+      check dUntracked.leftText == ""
+      check dUntracked.rightText == "v1-initial\n"
+
+      # Stage on unborn HEAD
+      let stRes = stageEntriesSync(snap, snap.unstaged)
+      check stRes.ok
+      snap = buildGitStatusSnapshot(repo)
+      check not snap.hasHead
+      check snap.staged.len == 1
+      check snap.staged[0].kind == gckAdded
+      check snap.unstaged.len == 0
+      let dStaged = loadChangeDiffSync(snap, snap.staged[0])
+      check dStaged.ok
+      check "Initial Commit" in dStaged.leftCaption
+      check dStaged.leftText == ""
+      check dStaged.rightText == "v1-initial\n"
+
+      # Modify on disk after staging -> AM (in both Staged and Unstaged)
+      writeFile(f, "v2-disk\n")
+      snap = buildGitStatusSnapshot(repo)
+      check snap.staged.len == 1
+      check snap.unstaged.len == 1
+      let dStagedAM = loadChangeDiffSync(snap, snap.staged[0])
+      check dStagedAM.ok and dStagedAM.leftText == "" and dStagedAM.rightText == "v1-initial\n"
+      let dUnstagedAM = loadChangeDiffSync(snap, snap.unstaged[0])
+      check dUnstagedAM.ok and dUnstagedAM.leftText == "v1-initial\n" and dUnstagedAM.rightText == "v2-disk\n"
+
+      # Unstage on unborn HEAD (must use git rm --cached -f and keep disk v2 intact!)
+      let unRes = unstageEntriesSync(snap, snap.staged)
+      check unRes.ok
+      check fileExists(f)
+      check readFile(f) == "v2-disk\n"
+      snap = buildGitStatusSnapshot(repo)
+      check snap.staged.len == 0
+      check snap.unstaged.len == 1
+      check snap.unstaged[0].kind == gckUntracked
+
+    test "same file simultaneously in Staged, Unstaged, and Unsaved with 3 distinct diffs":
+      let repo = root / "three-way"
+      initTestRepo(repo)
+      let f = repo / "app.nim"
+      writeFile(f, "v1-head\n")
+      runGit(repo, ["add", "--", "app.nim"])
+      runGit(repo, ["commit", "-m", "initial"])
+
+      # Stage v2
+      writeFile(f, "v2-index\n")
+      runGit(repo, ["add", "--", "app.nim"])
+      # Write v3 to disk
+      writeFile(f, "v3-disk\n")
+      # Open editor holds v4 unsaved
+      let unsaved = @[UnsavedBuffer(absPath: f, text: "v4-editor\n")]
+
+      let snap = buildGitStatusSnapshot(repo, unsaved)
+      check snap.state == grsReady
+      check snap.hasHead
+      check snap.staged.len == 1
+      check snap.unstaged.len == 1
+      check snap.unsaved.len == 1
+      check snap.staged[0].hasUnsaved
+      check snap.unstaged[0].hasUnsaved
+      check snap.unsaved[0].hasUnsaved
+
+      let dStaged = loadChangeDiffSync(snap, snap.staged[0])
+      check dStaged.ok
+      check dStaged.leftText == "v1-head\n"
+      check dStaged.rightText == "v2-index\n"
+
+      let dUnstaged = loadChangeDiffSync(snap, snap.unstaged[0])
+      check dUnstaged.ok
+      check dUnstaged.leftText == "v2-index\n"
+      check dUnstaged.rightText == "v3-disk\n"
+
+      let dUnsaved = loadChangeDiffSync(snap, snap.unsaved[0])
+      check dUnsaved.ok
+      check dUnsaved.leftText == "v3-disk\n"
+      check dUnsaved.rightText == "v4-editor\n"
+
+      # Staging unstaged copy warns explicitly about unsaved editor edits and stages disk v3
+      let uKeys = [pathKey(f)].toHashSet
+      let stRes = stageEntriesSync(snap, snap.unstaged, unsavedKeys = uKeys)
+      check stRes.ok
+      check stRes.warning.len > 0
+      check "on-disk copy" in stRes.warning
+      check "NOT saved" in stRes.warning
+      check stRes.unsavedPaths == @["app.nim"]
+      check readFile(f) == "v3-disk\n"
+      let afterSnap = buildGitStatusSnapshot(repo, unsaved)
+      check afterSnap.staged.len == 1
+      check afterSnap.unstaged.len == 0
+      check afterSnap.unsaved.len == 1
+      let dStagedAfter = loadChangeDiffSync(afterSnap, afterSnap.staged[0])
+      check dStagedAfter.ok
+      check dStagedAfter.leftText == "v1-head\n"
+      check dStagedAfter.rightText == "v3-disk\n"
+
+    test "renames and deletions: diff, stage, and unstage cleanly":
+      let repo = root / "rename-del"
+      initTestRepo(repo)
+      let oldFile = repo / "old_mod.nim"
+      let delFile = repo / "obsolete.nim"
+      writeFile(oldFile, "line1\nline2\nline3\nline4\n")
+      writeFile(delFile, "goodbye\n")
+      runGit(repo, ["add", "--", "old_mod.nim", "obsolete.nim"])
+      runGit(repo, ["commit", "-m", "initial"])
+
+      # Rename old_mod.nim -> new_mod.nim with small edit, and stage
+      let newFile = repo / "new_mod.nim"
+      moveFile(oldFile, newFile)
+      writeFile(newFile, "line1\nline2-staged\nline3\nline4\n")
+      runGit(repo, ["add", "--", "old_mod.nim", "new_mod.nim"])
+      # Also edit new_mod.nim further on disk (RM)
+      writeFile(newFile, "line1\nline2-staged\nline3-disk\nline4\n")
+      # Delete obsolete.nim on disk (unstaged D)
+      removeFile(delFile)
+
+      var snap = buildGitStatusSnapshot(repo)
+      let renStaged = findEntry(snap.staged, "new_mod.nim")
+      check renStaged.found
+      check renStaged.entry.kind == gckRenamed
+      check renStaged.entry.origPath == "old_mod.nim"
+      let dRen = loadChangeDiffSync(snap, renStaged.entry)
+      check dRen.ok
+      check dRen.leftText == "line1\nline2\nline3\nline4\n"
+      check dRen.rightText == "line1\nline2-staged\nline3\nline4\n"
+
+      let renUnstaged = findEntry(snap.unstaged, "new_mod.nim")
+      check renUnstaged.found
+      check renUnstaged.entry.kind == gckModified
+      let dRenU = loadChangeDiffSync(snap, renUnstaged.entry)
+      check dRenU.ok
+      check dRenU.leftText == "line1\nline2-staged\nline3\nline4\n"
+      check dRenU.rightText == "line1\nline2-staged\nline3-disk\nline4\n"
+
+      let delUnstaged = findEntry(snap.unstaged, "obsolete.nim")
+      check delUnstaged.found
+      check delUnstaged.entry.kind == gckDeleted
+      let dDelU = loadChangeDiffSync(snap, delUnstaged.entry)
+      check dDelU.ok
+      check dDelU.leftText == "goodbye\n"
+      check dDelU.rightText == ""
+
+      # Stage the deletion
+      check stageEntriesSync(snap, [delUnstaged.entry]).ok
+      snap = buildGitStatusSnapshot(repo)
+      let delStaged = findEntry(snap.staged, "obsolete.nim")
+      check delStaged.found
+      check delStaged.entry.kind == gckDeleted
+      let dDelS = loadChangeDiffSync(snap, delStaged.entry)
+      check dDelS.ok
+      check dDelS.leftText == "goodbye\n"
+      check dDelS.rightText == ""
+
+      # Unstage the rename AND the deletion (must not touch disk!)
+      check unstageEntriesSync(snap, snap.staged).ok
+      check fileExists(newFile)
+      check readFile(newFile) == "line1\nline2-staged\nline3-disk\nline4\n"
+      check not fileExists(delFile)
+      snap = buildGitStatusSnapshot(repo)
+      check snap.staged.len == 0
+      check findEntry(snap.unstaged, "old_mod.nim").entry.kind == gckDeleted
+      check findEntry(snap.unstaged, "new_mod.nim").entry.kind == gckUntracked
+      check findEntry(snap.unstaged, "obsolete.nim").entry.kind == gckDeleted
+
+    test "merge conflict (UU): detected, diffed against conflict markers, and resolved on stage":
+      let repo = root / "conflict"
+      initTestRepo(repo)
+      let f = repo / "shared.nim"
+      writeFile(f, "base\n")
+      runGit(repo, ["add", "--", "shared.nim"])
+      runGit(repo, ["commit", "-m", "base"])
+
+      runGit(repo, ["checkout", "-b", "other"])
+      writeFile(f, "theirs\n")
+      runGit(repo, ["add", "--", "shared.nim"])
+      runGit(repo, ["commit", "-m", "theirs"])
+
+      runGit(repo, ["checkout", "-"])
+      writeFile(f, "ours\n")
+      runGit(repo, ["add", "--", "shared.nim"])
+      runGit(repo, ["commit", "-m", "ours"])
+
+      # Trigger merge conflict (expected non-zero exit)
+      let m = runChildCapture("git", ["merge", "other"], repo, timeoutMs = 10_000)
+      check m.ok and m.exitCode != 0
+
+      var snap = buildGitStatusSnapshot(repo)
+      check snap.state == grsReady
+      let c = findEntry(snap.unstaged, "shared.nim")
+      check c.found
+      check c.entry.kind == gckConflict
+      check c.entry.statusCode == "UU"
+
+      let dConf = loadChangeDiffSync(snap, c.entry)
+      check dConf.ok
+      check "Conflict UU" in dConf.leftCaption
+      check dConf.leftText == "ours\n"
+      check "<<<<<<<" in dConf.rightText
+      check "theirs" in dConf.rightText
+
+      # Resolve on disk and stage
+      writeFile(f, "resolved\n")
+      check stageEntriesSync(snap, [c.entry]).ok
+      snap = buildGitStatusSnapshot(repo)
+      check snap.unstaged.len == 0
+      check findEntry(snap.staged, "shared.nim").found
+
+    test "unusual filenames (spaces, quotes, Unicode, leading dash, shell metachars) & subdir repo":
+      let repo = root / "weird-names"
+      initTestRepo(repo)
+      let sub = repo / "sub dir"
+      createDir(sub)
+      let sentinel = repo / "shell_injection_sentinel"
+
+      let f1Rel = "sub dir/café \"quoted\" 'single' 日本語.nim"
+      let f2Rel = "-leading-dash.nim"
+      let f3Rel = "sub dir/a; $(touch shell_injection_sentinel).nim"
+      let f4Rel = ":glob[1].nim"
+      let f1 = repoPathToAbs(repo, f1Rel)
+      let f2 = repoPathToAbs(repo, f2Rel)
+      let f3 = repoPathToAbs(repo, f3Rel)
+      let f4 = repoPathToAbs(repo, f4Rel)
+
+      writeFile(f1, "u1\n")
+      writeFile(f2, "d1\n")
+      writeFile(f3, "s1\n")
+      when not defined(windows):
+        writeFile(f4, "g1\n")
+
+      # Query from nested subdirectory `sub` (repo root is parent!)
+      var snap = buildGitStatusSnapshot(sub)
+      check snap.state == grsReady
+      check cmpPaths(canonicalPath(snap.repoRoot), canonicalPath(repo)) == 0
+      check findEntry(snap.unstaged, f1Rel).found
+      check findEntry(snap.unstaged, f2Rel).found
+      check findEntry(snap.unstaged, f3Rel).found
+      when not defined(windows):
+        check findEntry(snap.unstaged, f4Rel).found
+
+      # Stage all via safe arg array
+      check stageEntriesSync(snap, snap.unstaged).ok
+      check not fileExists(sentinel)
+      runGit(repo, ["commit", "-m", "weird names"])
+
+      # Edit all, stage, then modify again and diff
+      writeFile(f1, "u2-idx\n")
+      writeFile(f2, "d2-idx\n")
+      writeFile(f3, "s2-idx\n")
+      when not defined(windows):
+        writeFile(f4, "g2-idx\n")
+      snap = buildGitStatusSnapshot(sub)
+      check stageEntriesSync(snap, snap.unstaged).ok
+      check not fileExists(sentinel)
+
+      writeFile(f1, "u3-disk\n")
+      snap = buildGitStatusSnapshot(sub)
+      let st1 = findEntry(snap.staged, f1Rel)
+      let un1 = findEntry(snap.unstaged, f1Rel)
+      check st1.found and un1.found
+      let d1s = loadChangeDiffSync(snap, st1.entry)
+      let d1u = loadChangeDiffSync(snap, un1.entry)
+      check d1s.ok and d1s.leftText == "u1\n" and d1s.rightText == "u2-idx\n"
+      check d1u.ok and d1u.leftText == "u2-idx\n" and d1u.rightText == "u3-disk\n"
+
+      # Unstage all cleanly
+      let expectedCount = snap.staged.len
+      check unstageEntriesSync(snap, snap.staged).ok
+      check not fileExists(sentinel)
+      snap = buildGitStatusSnapshot(sub)
+      check snap.staged.len == 0
+      check snap.unstaged.len == expectedCount
+
+# ------------------------------------------------------- UI integration tests
+
+suite "Git Changes panel & IDE UI integration":
+  test "View menu, Command Palette, 3-group diffs, non-saving stage warning, multi-select, and no destructive commands":
+    let root = createTempDir("nimrad-tgitchanges-ui-", "")
+    defer: removeDir(root)
+
+    Application.init()
+    let ide = newIdeForm(settingsFile = root / "settings.json", diskCheckDelay = 3600)
+    ide.showWindow(1200, 800)
+    ide.askSave = proc(name: string): SaveChoice = scDiscard
+    defer: ide.close()
+
+    # Default layout keeps Git Changes hidden until opened
+    check ide.pnlGitChanges != nil
+    check ide.pnlGitChanges.state == dpHidden
+    ide.refreshActions()
+    check not ide.acts[aViewGitChanges].checked
+
+    # Accessible via View menu
+    let viewMenu = ide.menu.items[3]
+    check menuHasCaption(viewMenu, "Git Changes")
+
+    # Accessible via Command Palette (`>git changes`)
+    var palettePicked = false
+    ide.askQuickOpen = proc(initialQuery: string,
+                            search: proc(q: string): seq[QuickOpenItem]): tuple[ok: bool, item: QuickOpenItem] =
+      let items = search(">git changes")
+      for it in items:
+        if it.kind == qkAction and it.actId == ord(aViewGitChanges):
+          palettePicked = true
+          return (true, it)
+      (false, QuickOpenItem())
+    check ide.openQuickOpen(">")
+    check palettePicked
+    check ide.pnlGitChanges.state != dpHidden
+    ide.refreshActions()
+    check ide.acts[aViewGitChanges].checked
+
+    # Verify NO destructive buttons or popup menu entries exist
+    let forbidden = ["discard", "checkout", "restore", "hard", "delete", "revert"]
+    for b in [ide.gitChanges.refreshButton, ide.gitChanges.stageButton,
+              ide.gitChanges.unstageButton, ide.gitChanges.diffButton]:
+      let cap = b.caption.toLowerAscii
+      for bad in forbidden:
+        check bad notin cap
+    for i in 0 ..< ide.gitChanges.menu.items.count:
+      let cap = ide.gitChanges.menu.items[i].caption.replace("&", "").toLowerAscii
+      for bad in forbidden:
+        check bad notin cap
+
+    # Create a new project (initially outside Git)
+    let projDir = root / "GitApp"
+    check ide.newApplication(projDir, "GitApp")
+    let ed = ide.openUnit("unit1")
+    ed.showCode()
+    let u1Path = projDir / "unit1.nim"
+    let origCode = ed.code.text
+
+    # Outside Git: Unsaved edits still appear and are diffable, Stage/Unstage disabled
+    ed.code.insertAt((0, 0), "# unsaved-outside-git\n")
+    ide.refreshGitChanges()
+    check ide.gitChanges.snapshot.state == grsNotARepo
+    check "Outside a Git repository" in ide.gitChanges.summaryLabel.caption
+    check ide.gitChanges.snapshot.unsaved.len == 1
+    check not ide.gitChanges.stageButton.enabled
+    check not ide.gitChanges.unstageButton.enabled
+
+    # Restore clean code and initialize real Git repository
+    ed.code.text = origCode
+    ed.code.modified = false
+    if gitAvailable():
+      initTestRepo(projDir)
+      runGit(projDir, ["add", "--", "."])
+      runGit(projDir, ["commit", "-m", "initial project"])
+
+      # Create simultaneous Staged + Unstaged + Unsaved on unit1.nim
+      let stagedCode = "# v2-staged\n" & origCode
+      writeFile(u1Path, stagedCode)
+      runGit(projDir, ["add", "--", "unit1.nim"])
+      let diskCode = "# v3-disk\n" & origCode
+      writeFile(u1Path, diskCode)
+      ed.code.text = "# v4-editor\n" & origCode
+      ed.code.modified = true
+
+      # Also add an extra untracked file for multi-select staging
+      let extraPath = projDir / "extra helper.nim"
+      writeFile(extraPath, "let x = 1\n")
+
+      ide.refreshGitChanges()
+      check ide.gitChanges.snapshot.state == grsReady
+      check ide.gitChanges.stagedNode.text.startsWith("Staged (1)")
+      check ide.gitChanges.unstagedNode.text.startsWith("Unstaged (2)")
+      check ide.gitChanges.unsavedNode.text.startsWith("Unsaved (1)")
+      let u1UnstagedNode = ide.gitChanges.nodeFor(gcgUnstaged, "unit1.nim")
+      check u1UnstagedNode != nil
+      check "unsaved edits in editor" in u1UnstagedNode.text
+
+      # Intercept real DiffView modal for all 3 groups
+      let oldLoop = modalLoopProc
+      defer: modalLoopProc = oldLoop
+      var opened = 0
+      var gotLeftCap, gotRightCap, gotLeft, gotRight: string
+      modalLoopProc = proc(f: Form) =
+        f.syncMetrics()
+        discard f.paintIfDirty()
+        doAssert f.activeControl of DiffView
+        let view = DiffView(f.activeControl)
+        inc opened
+        gotLeftCap = view.leftCaption
+        gotRightCap = view.rightCaption
+        gotLeft = view.comparison.left.join("\n")
+        gotRight = view.comparison.right.join("\n")
+        doAssert view.changeCount > 0
+        Application.dispatch(PlatformEvent(kind: ekKeyDown, windowId: f.win.id, key: keyEscape))
+        doAssert f.modalResult == mrCancel
+
+      # 1) Staged diff -> HEAD vs Index
+      check ide.gitChanges.selectEntry(gcgStaged, "unit1.nim")
+      check ide.gitChanges.diffButton.enabled
+      check ide.gitChanges.unstageButton.enabled
+      check not ide.gitChanges.stageButton.enabled
+      ide.gitChanges.diffButton.click()
+      check opened == 1
+      check "Git HEAD" in gotLeftCap and "Index (Staged)" in gotRightCap
+      check gotLeft == origCode and gotRight == stagedCode
+
+      # 2) Unstaged diff -> Index vs Disk
+      check ide.gitChanges.selectEntry(gcgUnstaged, "unit1.nim")
+      check ide.gitChanges.stageButton.enabled
+      check not ide.gitChanges.unstageButton.enabled
+      ide.gitChanges.diffButton.click()
+      check opened == 2
+      check "Index" in gotLeftCap and "Working Tree (Disk)" in gotRightCap
+      check gotLeft == stagedCode and gotRight == diskCode
+
+      # 3) Unsaved diff -> Disk vs Editor
+      check ide.gitChanges.selectEntry(gcgUnsaved, "unit1.nim")
+      check ide.gitChanges.diffButton.enabled
+      check not ide.gitChanges.stageButton.enabled
+      check not ide.gitChanges.unstageButton.enabled
+      ide.gitChanges.diffButton.click()
+      check opened == 3
+      check "Saved (Disk)" in gotLeftCap and "Editor (Unsaved)" in gotRightCap
+      check gotLeft == diskCode and gotRight == ed.code.text
+
+      # Staging Unsaved-only entry via command refuses and never saves
+      let refused = ide.stageGitChanges(ide.gitChanges.selectedEntries())
+      check not refused.ok
+      check "on-disk copy" in refused.message
+      check ed.modified and readFile(u1Path) == diskCode
+
+      # Multi-select Stage Selected on BOTH unstaged entries (unit1.nim + extra helper.nim)
+      check ide.gitChanges.selectEntries([
+        (gcgUnstaged, "unit1.nim"),
+        (gcgUnstaged, "extra helper.nim")
+      ]) == 2
+      check ide.gitChanges.stageButton.enabled
+      ide.gitChanges.stageButton.click()
+
+      # CRITICAL: Editor was NEVER silently saved, disk untouched, index got disk copy, warning shown!
+      check ed.modified
+      check ed.code.text == "# v4-editor\n" & origCode
+      check readFile(u1Path) == diskCode
+      check ide.gitChanges.noticeBar.visible
+      check ide.gitChanges.noticeIsWarning
+      check "on-disk copy" in ide.gitChanges.noticeLabel.caption
+      check "NOT saved" in ide.gitChanges.noticeLabel.caption
+      check "on-disk copy" in ide.status.panels[ord spMessage].text
+      check ide.gitChanges.snapshot.staged.len == 2
+      check ide.gitChanges.snapshot.unstaged.len == 0
+      check ide.gitChanges.snapshot.unsaved.len == 1
+
+      # Confirm staged diff now reflects HEAD (origCode) vs Index (diskCode, NOT editor!)
+      check ide.gitChanges.selectEntry(gcgStaged, "unit1.nim")
+      ide.gitChanges.diffButton.click()
+      check opened == 4
+      check gotLeft == origCode and gotRight == diskCode
+
+      # Multi-select Unstage Selected on both staged entries
+      check ide.gitChanges.selectEntries([
+        (gcgStaged, "unit1.nim"),
+        (gcgStaged, "extra helper.nim")
+      ]) == 2
+      check ide.gitChanges.unstageButton.enabled
+      ide.gitChanges.unstageButton.click()
+      check ide.gitChanges.snapshot.staged.len == 0
+      check ide.gitChanges.snapshot.unstaged.len == 2
+      check ide.gitChanges.snapshot.unsaved.len == 1
+      check ed.modified and readFile(u1Path) == diskCode
+
+      # Dirty form file (.nif) appears in Unsaved and opens Disk vs Editor diff
+      check ed.viewFormAsText()
+      let formPath = projDir / "unit1.nif"
+      let origForm = readFile(formPath)
+      ed.formText.insertAt((0, 0), "# unsaved-form\n")
+      ide.refreshGitChanges()
+      let fEntry = findEntry(ide.gitChanges.snapshot.unsaved, "unit1.nif")
+      check fEntry.found
+      check fEntry.entry.isForm
+      check ide.gitChanges.selectEntry(gcgUnsaved, "unit1.nif")
+      ide.gitChanges.diffButton.click()
+      check opened == 5
+      check gotLeft == origForm.replace("\r\n", "\n")
+      check gotRight.startsWith("# unsaved-form\n")
+      check readFile(formPath) == origForm
