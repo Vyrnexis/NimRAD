@@ -360,8 +360,10 @@ Build Profiles...** adds, duplicates, edits and deletes profiles.
   `build/debug/<name>` (Debug) and `build/release/<name>` (Release); the old file
   is left where it was and can be deleted. A `-d:release` or `-d:danger` in the
   project's flags or defines moves to the Release profile (a `-d:debug` to Debug).
-  A project that used to build in release mode keeps Release as its active
-  profile, so Run builds as before, while Debug now builds in debug mode. An
+  A project that used to build in release mode starts on Release for everyone
+  who opens it (saved as `defaultProfile` in the `.nimproj`, until they choose
+  a profile of their own), so Run builds as before, while Debug now builds in
+  debug mode. An
   `--opt:...` only sets the optimisation (Nim does not define `release` for it):
   it moves to the profile the project built as before, without a mode change.
   Save the project to keep the moved flags.
