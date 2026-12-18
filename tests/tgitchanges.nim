@@ -797,3 +797,43 @@ suite "Git Changes branch label":
       check ide.gitChanges.snapshot.state == grsNotARepo
       check ide.gitBranch == ""
       check ide.status.panels[ord spGit].text == ""
+
+suite "Git Changes code and form dirtiness":
+  test "code and form unsaved rows follow their own dirtiness":
+    let root = createTempDir("nimrad-tgitchanges-dirty-", "")
+    defer: removeDir(root)
+    Application.init()
+    let ide = newIdeForm(settingsFile = root / "settings.json", diskCheckDelay = 3600)
+    ide.showWindow(1200, 800)
+    ide.askSave = proc(name: string): SaveChoice = scDiscard
+    defer: ide.close()
+    let projDir = root / "DirtApp"
+    check ide.newApplication(projDir, "DirtApp")
+    let ed = ide.openUnit("unit1")
+    ed.showCode()
+    # Code becomes unsaved first ...
+    ed.code.insertAt((0, 0), "# unsaved-code\n")
+    ide.refreshGitChanges()
+    ide.waitGit()
+    check ide.gitChanges.snapshot.unsaved.len == 1
+    check not ide.gitChanges.snapshot.unsaved[0].isForm
+    # ... then the form turns unsaved too: the panel must hear about it even
+    # though the editor as a whole was already modified.
+    check ed.viewFormAsText()
+    ide.gitChangesDirty = false
+    ed.formText.insertAt((0, 0), "# unsaved-form\n")
+    check ide.gitChangesDirty
+    ide.refreshGitChanges()
+    ide.waitGit()
+    check ide.gitChanges.snapshot.unsaved.len == 2
+    check findEntry(ide.gitChanges.snapshot.unsaved, "unit1.nim").found
+    check findEntry(ide.gitChanges.snapshot.unsaved, "unit1.nif").entry.isForm
+    # The code is reverted while the form stays unsaved: only the form remains.
+    ide.gitChangesDirty = false
+    ed.code.text = ed.code.text.replace("# unsaved-code\n", "")
+    ed.code.modified = false
+    check ide.gitChangesDirty
+    ide.refreshGitChanges()
+    ide.waitGit()
+    check ide.gitChanges.snapshot.unsaved.len == 1
+    check ide.gitChanges.snapshot.unsaved[0].isForm
