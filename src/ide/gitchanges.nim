@@ -1,0 +1,672 @@
+## Pure Git status, diff-content, and index staging/unstaging model.
+##
+## * Zero UI / SDL / nimvcl imports; uses `proctree.runChildCapture` with
+##   explicit argument arrays (never a shell command string) and
+##   `git status --porcelain=v1 -z` for safe parsing of spaces, quotes,
+##   Unicode, renames, deletions, and merge conflicts.
+## * Distinguishes three groups: Staged (HEAD vs Index), Unstaged (Index vs
+##   Disk), and Unsaved (Disk vs Open Editor). A single file may appear in
+##   multiple groups simultaneously.
+## * Non-destructive by design: supports only read queries, `git add --`,
+##   `git reset -q HEAD --`, and `git rm --cached -f -q --` (unborn HEAD).
+##   Never saves editors, and never runs checkout/restore/reset --hard/discard.
+
+import std/[os, strutils, algorithm, sets]
+import ./[proctree, fileio, gitdiff]
+
+type
+  GitChangeGroup* = enum
+    gcgStaged      ## Index vs HEAD
+    gcgUnstaged    ## Working tree disk vs Index
+    gcgUnsaved     ## Open dirty editor buffer vs Disk
+
+  GitChangeKind* = enum
+    gckModified
+    gckAdded
+    gckDeleted
+    gckRenamed
+    gckCopied
+    gckTypeChange
+    gckUntracked
+    gckConflict
+    gckUnsaved
+
+  GitChangeEntry* = object
+    group*: GitChangeGroup
+    kind*: GitChangeKind
+    statusCode*: string    ## "M", "A", "D", "R", "C", "T", "?", "UU", "*", etc.
+    repoPath*: string      ## Repo-relative POSIX path when inside a Git repo
+    origPath*: string      ## Original repo-relative POSIX path for renames/copies
+    absPath*: string       ## Absolute OS path on disk
+    displayPath*: string   ## Human-readable path shown in the panel
+    hasUnsaved*: bool      ## True when an open dirty editor also exists for this path
+    isForm*: bool          ## True for unsaved form buffers (.nif/.nfm)
+    editorText*: string    ## Live editor text for `gcgUnsaved` entries
+
+  UnsavedBuffer* = object
+    absPath*: string
+    text*: string
+    isForm*: bool
+
+  GitRepoState* = enum
+    grsReady       ## Inside a Git repository and status succeeded
+    grsNoGit       ## `git` executable not found
+    grsNotARepo    ## Directory is outside a Git working tree
+    grsError       ## Git command failed or timed out
+
+  GitStatusSnapshot* = object
+    state*: GitRepoState
+    error*: string
+    repoRoot*: string      ## Normalized absolute path to repository root
+    branch*: string        ## Current branch, "@shortsha", or unborn branch name
+    hasHead*: bool         ## False when HEAD is unborn (before initial commit)
+    staged*: seq[GitChangeEntry]
+    unstaged*: seq[GitChangeEntry]
+    unsaved*: seq[GitChangeEntry]
+
+  GitDiffSides* = object
+    ok*: bool
+    error*: string
+    noChanges*: bool
+    title*: string
+    leftCaption*: string
+    rightCaption*: string
+    leftText*: string
+    rightText*: string
+    fileName*: string
+
+  GitOpResult* = object
+    ok*: bool
+    message*: string
+    warning*: string           ## Non-empty when staging files with unsaved editor edits
+    unsavedPaths*: seq[string] ## Display paths of staged files that had unsaved editor edits
+    affectedPaths*: seq[string]
+
+# ---------------------------------------------------------------- path helpers
+
+proc pathKey*(path: string): string =
+  ## Canonical comparison key for filesystem paths (handles symlinks and OS case).
+  if path.len == 0: return ""
+  let c = canonicalPath(path)
+  when FileSystemCaseSensitive: c else: c.toLowerAscii
+
+proc repoPathToAbs*(repoRoot, repoPath: string): string =
+  ## Converts a Git repo-relative POSIX path to a normalized absolute OS path.
+  if repoRoot.len == 0: return repoPath
+  when defined(windows):
+    normalizedPath(repoRoot / repoPath.replace('/', DirSep))
+  else:
+    normalizedPath(repoRoot / repoPath)
+
+proc absToRepoPath*(repoRoot, absPath: string): string =
+  ## Converts an absolute OS path inside `repoRoot` to a repo-relative POSIX path.
+  ## Returns "" when `absPath` lies outside `repoRoot`.
+  if repoRoot.len == 0 or absPath.len == 0: return ""
+  let cRoot = canonicalPath(repoRoot)
+  let cPath = canonicalPath(absPath)
+  if cmpPaths(cRoot, cPath) == 0: return ""
+  let rel = relPosix(cPath, cRoot)
+  if rel.len == 0 or rel == "." or rel == ".." or rel.startsWith("../") or rel.isAbsolute:
+    return ""
+  rel
+
+proc displayPathFor(baseDir, repoRoot, absPath, repoPath: string): string =
+  if repoPath.len > 0: return repoPath
+  if baseDir.len > 0:
+    let rel = absToRepoPath(baseDir, absPath)
+    if rel.len > 0: return rel
+  if repoRoot.len > 0:
+    let rel = absToRepoPath(repoRoot, absPath)
+    if rel.len > 0: return rel
+  absPath
+
+# ------------------------------------------------------------- porcelain parser
+
+func isUnmergedStatus*(x, y: char): bool =
+  ## True for any unmerged / merge-conflict XY status pair from porcelain v1.
+  x == 'U' or y == 'U' or (x == 'A' and y == 'A') or (x == 'D' and y == 'D')
+
+func kindFromStatusChar*(c: char): GitChangeKind =
+  case c
+  of 'A': gckAdded
+  of 'D': gckDeleted
+  of 'R': gckRenamed
+  of 'C': gckCopied
+  of 'T': gckTypeChange
+  of '?': gckUntracked
+  else: gckModified
+
+func kindLabel*(kind: GitChangeKind): string =
+  case kind
+  of gckModified: "Modified"
+  of gckAdded: "Added"
+  of gckDeleted: "Deleted"
+  of gckRenamed: "Renamed"
+  of gckCopied: "Copied"
+  of gckTypeChange: "Type changed"
+  of gckUntracked: "Untracked"
+  of gckConflict: "Conflict"
+  of gckUnsaved: "Unsaved"
+
+proc cmpEntries(a, b: GitChangeEntry): int =
+  result = cmpIgnoreCase(a.displayPath, b.displayPath)
+  if result == 0:
+    result = cmp(a.displayPath, b.displayPath)
+  if result == 0:
+    result = cmp(a.repoPath, b.repoPath)
+
+proc parsePorcelainV1Z*(output: string, repoRoot = ""):
+    tuple[staged, unstaged: seq[GitChangeEntry]] =
+  ## Parses NUL-delimited output of `git status --porcelain=v1 -z`.
+  ## Handles spaces, quotes, Unicode, renames (`XY new\0orig\0`), deletions,
+  ## untracked files, and merge conflicts without any shell escaping.
+  var i = 0
+  let n = output.len
+  while i < n:
+    let nul = output.find('\0', i)
+    let tokEnd = if nul < 0: n else: nul
+    let tok = output[i ..< tokEnd]
+    i = if nul < 0: n else: nul + 1
+    if tok.len < 4 or tok[2] != ' ':
+      continue
+    let x = tok[0]
+    let y = tok[1]
+    let path = tok[3 .. ^1]
+    var origPath = ""
+    if x in {'R', 'C'} or y in {'R', 'C'}:
+      if i < n:
+        let nul2 = output.find('\0', i)
+        let origEnd = if nul2 < 0: n else: nul2
+        origPath = output[i ..< origEnd]
+        i = if nul2 < 0: n else: nul2 + 1
+
+    if x == '!' and y == '!':
+      continue
+
+    let absPath = repoPathToAbs(repoRoot, path)
+
+    if x == '?' and y == '?':
+      result.unstaged.add GitChangeEntry(
+        group: gcgUnstaged,
+        kind: gckUntracked,
+        statusCode: "?",
+        repoPath: path,
+        absPath: absPath,
+        displayPath: path
+      )
+      continue
+
+    if isUnmergedStatus(x, y):
+      result.unstaged.add GitChangeEntry(
+        group: gcgUnstaged,
+        kind: gckConflict,
+        statusCode: $x & $y,
+        repoPath: path,
+        origPath: origPath,
+        absPath: absPath,
+        displayPath: path
+      )
+      continue
+
+    if x in {'M', 'T', 'A', 'D', 'R', 'C'}:
+      let orig = if x in {'R', 'C'}: origPath else: ""
+      let disp = if orig.len > 0: orig & " -> " & path else: path
+      result.staged.add GitChangeEntry(
+        group: gcgStaged,
+        kind: kindFromStatusChar(x),
+        statusCode: $x,
+        repoPath: path,
+        origPath: orig,
+        absPath: absPath,
+        displayPath: disp
+      )
+
+    if y in {'M', 'T', 'D', 'A', 'R', 'C'}:
+      let orig = if y in {'R', 'C'}: origPath else: ""
+      result.unstaged.add GitChangeEntry(
+        group: gcgUnstaged,
+        kind: kindFromStatusChar(y),
+        statusCode: $y,
+        repoPath: path,
+        origPath: orig,
+        absPath: absPath,
+        displayPath: path
+      )
+
+  result.staged.sort(cmpEntries)
+  result.unstaged.sort(cmpEntries)
+
+# ----------------------------------------------------------- status snapshot
+
+proc mergeUnsaved*(snap: var GitStatusSnapshot, baseDir: string,
+                   unsavedBuffers: openArray[UnsavedBuffer]) =
+  ## Populates `snap.unsaved` from open dirty editor buffers and cross-marks
+  ## `hasUnsaved` on matching staged/unstaged entries. Never reads or writes disk.
+  snap.unsaved.setLen(0)
+  var unsavedKeys = initHashSet[string]()
+  var seen = initHashSet[string]()
+  for ub in unsavedBuffers:
+    if ub.absPath.len == 0: continue
+    let key = pathKey(ub.absPath)
+    if key in seen: continue
+    seen.incl key
+    unsavedKeys.incl key
+    let rp = absToRepoPath(snap.repoRoot, ub.absPath)
+    let disp = displayPathFor(baseDir, snap.repoRoot, ub.absPath, rp)
+    snap.unsaved.add GitChangeEntry(
+      group: gcgUnsaved,
+      kind: gckUnsaved,
+      statusCode: "*",
+      repoPath: rp,
+      absPath: normalizedPath(absolutePath(ub.absPath)),
+      displayPath: disp,
+      hasUnsaved: true,
+      isForm: ub.isForm,
+      editorText: ub.text
+    )
+  snap.unsaved.sort(cmpEntries)
+
+  for e in snap.staged.mitems:
+    e.hasUnsaved = pathKey(e.absPath) in unsavedKeys
+  for e in snap.unstaged.mitems:
+    e.hasUnsaved = pathKey(e.absPath) in unsavedKeys
+
+proc stripLineEnd(s: string): string =
+  s.strip(leading = false, trailing = true, chars = {'\r', '\n'})
+
+proc buildGitStatusSnapshot*(dir: string, unsavedBuffers: openArray[UnsavedBuffer] = @[],
+                             timeoutMs = 5000, gitExe = "git"): GitStatusSnapshot =
+  ## Queries Git repository status for `dir` and combines it with `unsavedBuffers`.
+  ## Never raises and never modifies the working tree or open editors.
+  defer:
+    mergeUnsaved(result, dir, unsavedBuffers)
+
+  if findLaunchExe(gitExe).len == 0:
+    result.state = grsNoGit
+    result.error = "Git was not found on PATH"
+    return
+
+  if dir.len == 0 or not dirExists(dir) or not hasGitDir(dir):
+    result.state = grsNotARepo
+    result.error = "Project is outside a Git repository"
+    return
+
+  try:
+    let top = runChildCapture(gitExe, ["rev-parse", "--show-toplevel"],
+                              dir, timeoutMs = timeoutMs, maxBytes = 16 * 1024,
+                              stdoutOnly = true)
+    if top.timedOut:
+      result.state = grsError
+      result.error = "Git repository check timed out"
+      return
+    if not top.ok or top.exitCode != 0:
+      result.state = grsNotARepo
+      result.error = "Project is outside a Git repository"
+      return
+
+    let root = normalizedPath(stripLineEnd(top.output))
+    if root.len == 0 or not dirExists(root):
+      result.state = grsNotARepo
+      result.error = "Project is outside a Git repository"
+      return
+    result.repoRoot = root
+
+    let headCheck = runChildCapture(gitExe, ["rev-parse", "--verify", "--quiet", "HEAD"],
+                                    root, timeoutMs = timeoutMs, maxBytes = 4096,
+                                    stdoutOnly = true)
+    result.hasHead = headCheck.ok and headCheck.exitCode == 0
+
+    if result.hasHead:
+      let br = runChildCapture(gitExe, ["rev-parse", "--abbrev-ref", "HEAD"],
+                               root, timeoutMs = timeoutMs, maxBytes = 4096,
+                               stdoutOnly = true)
+      if br.ok and br.exitCode == 0:
+        let b = stripLineEnd(br.output)
+        if b == "HEAD":
+          let sha = runChildCapture(gitExe, ["rev-parse", "--short", "HEAD"],
+                                    root, timeoutMs = timeoutMs, maxBytes = 4096,
+                                    stdoutOnly = true)
+          if sha.ok and sha.exitCode == 0 and stripLineEnd(sha.output).len > 0:
+            result.branch = "@" & stripLineEnd(sha.output)
+          else:
+            result.branch = "HEAD"
+        else:
+          result.branch = b
+    else:
+      let sym = runChildCapture(gitExe, ["symbolic-ref", "--short", "HEAD"],
+                                root, timeoutMs = timeoutMs, maxBytes = 4096,
+                                stdoutOnly = true)
+      if sym.ok and sym.exitCode == 0 and stripLineEnd(sym.output).len > 0:
+        result.branch = stripLineEnd(sym.output)
+      else:
+        result.branch = "HEAD"
+
+    let st = runChildCapture(gitExe, ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+                             root, timeoutMs = timeoutMs, maxBytes = 4 * 1024 * 1024,
+                             stdoutOnly = true)
+    if st.timedOut:
+      result.state = grsError
+      result.error = "Git status timed out"
+      return
+    if not st.ok or st.exitCode != 0:
+      result.state = grsError
+      result.error = "Git status failed"
+      return
+
+    let parsed = parsePorcelainV1Z(st.output, root)
+    result.staged = parsed.staged
+    result.unstaged = parsed.unstaged
+    result.state = grsReady
+  except CatchableError as e:
+    result.state = grsError
+    result.error = "Git status error: " & e.msg
+
+# --------------------------------------------------------------- diff content
+
+proc readGitBlobSync*(repoRoot, objectSpec: string, timeoutMs = 5000,
+                      maxBytes = MaxCompareBytes, gitExe = "git"):
+    tuple[ok, found: bool, content, error: string] =
+  ## Reads a raw Git blob via `git cat-file blob <objectSpec>` without textconv
+  ## or shell expansion. Never strips whitespace or returns a truncated blob.
+  if findLaunchExe(gitExe).len == 0:
+    return (false, false, "", "Git was not found on PATH")
+  if repoRoot.len == 0 or not dirExists(repoRoot):
+    return (false, false, "", "Repository folder is unavailable")
+  try:
+    let r = runChildCapture(gitExe, ["cat-file", "blob", objectSpec],
+                            repoRoot, timeoutMs = timeoutMs,
+                            maxBytes = maxBytes + 1, stdoutOnly = true)
+    if r.timedOut:
+      return (false, false, "", "Reading Git object timed out")
+    if not r.ok:
+      return (false, false, "", "Cannot read Git object " & objectSpec)
+    if r.exitCode != 0:
+      return (true, false, "", "")
+    if r.output.len > maxBytes:
+      return (false, true, "", "File is too large to compare (16 MiB limit)")
+    (true, true, r.output, "")
+  except CatchableError as e:
+    (false, false, "", "Cannot read Git object: " & e.msg)
+
+proc readDiskForDiff(absPath: string, maxBytes = MaxCompareBytes):
+    tuple[ok, exists: bool, content, error: string] =
+  if absPath.len == 0 or not fileExists(absPath):
+    return (true, false, "", "")
+  try:
+    if getFileSize(absPath) > maxBytes:
+      return (false, true, "", "File is too large to compare (16 MiB limit)")
+    (true, true, readFile(absPath), "")
+  except CatchableError as e:
+    (false, true, "", "Cannot read file on disk: " & e.msg)
+
+proc loadChangeDiffSync*(snap: GitStatusSnapshot, entry: GitChangeEntry,
+                         timeoutMs = 5000, maxBytes = MaxCompareBytes,
+                         gitExe = "git"): GitDiffSides =
+  ## Loads the left and right text sides for comparing `entry`:
+  ## * `gcgStaged`: HEAD vs Index
+  ## * `gcgUnstaged`: Index vs Disk
+  ## * `gcgUnsaved`: Disk vs Editor
+  let fileName = if entry.repoPath.len > 0: extractFilename(entry.repoPath)
+                 elif entry.absPath.len > 0: extractFilename(entry.absPath)
+                 else: entry.displayPath
+  result.fileName = fileName
+
+  case entry.group
+  of gcgStaged:
+    if snap.state != grsReady or snap.repoRoot.len == 0:
+      result.error = if snap.error.len > 0: snap.error else: "Git repository is unavailable"
+      return
+    let leftPath = if entry.origPath.len > 0: entry.origPath else: entry.repoPath
+    let rightPath = entry.repoPath
+
+    var leftBytes = ""
+    var leftLabel = "Git HEAD"
+    if not snap.hasHead:
+      leftLabel = "Git HEAD (Initial Commit)"
+    elif entry.kind == gckAdded:
+      leftLabel = "Git HEAD (New File)"
+    else:
+      let blob = readGitBlobSync(snap.repoRoot, "HEAD:" & leftPath,
+                                 timeoutMs = timeoutMs, maxBytes = maxBytes, gitExe = gitExe)
+      if not blob.ok:
+        result.error = blob.error
+        return
+      if blob.found:
+        leftBytes = blob.content
+        if entry.origPath.len > 0:
+          leftLabel = "Git HEAD (Renamed from)"
+      else:
+        leftLabel = "Git HEAD (Missing)"
+
+    var rightBytes = ""
+    var rightLabel = "Index (Staged)"
+    if entry.kind == gckDeleted:
+      rightLabel = "Index (Deleted)"
+    else:
+      let blob = readGitBlobSync(snap.repoRoot, ":0:" & rightPath,
+                                 timeoutMs = timeoutMs, maxBytes = maxBytes, gitExe = gitExe)
+      if not blob.ok:
+        result.error = blob.error
+        return
+      if not blob.found:
+        result.error = "Cannot read staged index entry for " & rightPath
+        return
+      rightBytes = blob.content
+
+    result.ok = true
+    result.title = "Staged: " & entry.displayPath & " (HEAD vs Index)"
+    result.leftCaption = leftLabel & " - " & leftPath
+    result.rightCaption = rightLabel & " - " & rightPath
+    result.leftText = decodeFileText(leftBytes)
+    result.rightText = decodeFileText(rightBytes)
+    result.noChanges = result.leftText == result.rightText
+
+  of gcgUnstaged:
+    if snap.state != grsReady or snap.repoRoot.len == 0:
+      result.error = if snap.error.len > 0: snap.error else: "Git repository is unavailable"
+      return
+
+    var leftBytes = ""
+    var leftLabel = "Index"
+    if entry.kind == gckUntracked:
+      leftLabel = "Index (Untracked)"
+    elif entry.kind == gckConflict:
+      # Unmerged files have no stage 0; prefer Ours (:2:), then Base (:1:), then Theirs (:3:).
+      var foundStage = false
+      for stage in [(2, "Ours"), (1, "Base"), (3, "Theirs")]:
+        let blob = readGitBlobSync(snap.repoRoot, ":" & $stage[0] & ":" & entry.repoPath,
+                                   timeoutMs = timeoutMs, maxBytes = maxBytes, gitExe = gitExe)
+        if not blob.ok:
+          result.error = blob.error
+          return
+        if blob.found:
+          leftBytes = blob.content
+          leftLabel = "Index (Conflict " & entry.statusCode & " / " & stage[1] & ")"
+          foundStage = true
+          break
+      if not foundStage:
+        leftLabel = "Index (Conflict " & entry.statusCode & ")"
+    else:
+      let blob = readGitBlobSync(snap.repoRoot, ":0:" & entry.repoPath,
+                                 timeoutMs = timeoutMs, maxBytes = maxBytes, gitExe = gitExe)
+      if not blob.ok:
+        result.error = blob.error
+        return
+      if blob.found:
+        leftBytes = blob.content
+      else:
+        leftLabel = "Index (Not Staged)"
+
+    let disk = readDiskForDiff(entry.absPath, maxBytes = maxBytes)
+    if not disk.ok:
+      result.error = disk.error
+      return
+    let rightBytes = if disk.exists: disk.content else: ""
+    let rightLabel = if disk.exists: "Working Tree (Disk)" else: "Working Tree (Deleted)"
+
+    result.ok = true
+    result.title = "Unstaged: " & entry.displayPath & " (Index vs Disk)"
+    result.leftCaption = leftLabel & " - " & entry.repoPath
+    result.rightCaption = rightLabel & " - " & entry.repoPath
+    result.leftText = decodeFileText(leftBytes)
+    result.rightText = decodeFileText(rightBytes)
+    result.noChanges = result.leftText == result.rightText
+
+  of gcgUnsaved:
+    if entry.editorText.len > maxBytes:
+      result.error = "File is too large to compare (16 MiB limit)"
+      return
+    let disk = readDiskForDiff(entry.absPath, maxBytes = maxBytes)
+    if not disk.ok:
+      result.error = disk.error
+      return
+    let leftBytes = if disk.exists: disk.content else: ""
+    let leftLabel = if disk.exists: "Saved (Disk)" else: "Saved (Not on Disk)"
+
+    result.ok = true
+    result.title = "Unsaved: " & entry.displayPath & " (Disk vs Editor)"
+    result.leftCaption = leftLabel & " - " & entry.displayPath
+    result.rightCaption = "Editor (Unsaved) - " & entry.displayPath
+    result.leftText = decodeFileText(leftBytes)
+    result.rightText = decodeFileText(entry.editorText)
+    result.noChanges = result.leftText == result.rightText
+
+# ------------------------------------------------------- stage & unstage (safe)
+
+proc dedupPaths(paths: openArray[string]): seq[string] =
+  var seen = initHashSet[string]()
+  for p in paths:
+    if p.len == 0 or p in seen: continue
+    seen.incl p
+    result.add p
+
+proc stagePathsSync*(repoRoot: string, repoPaths: openArray[string],
+                     unsavedKeys: HashSet[string] = initHashSet[string](),
+                     timeoutMs = 10_000, gitExe = "git"): GitOpResult =
+  ## Stages the on-disk copies of `repoPaths` using `git add -- <paths>`.
+  ## Never saves open editors; if any path is in `unsavedKeys`, returns an
+  ## explicit warning noting that the on-disk copy was staged.
+  let paths = dedupPaths(repoPaths)
+  if paths.len == 0:
+    result.message = "No files selected to stage"
+    return
+  if findLaunchExe(gitExe).len == 0:
+    result.message = "Git was not found on PATH"
+    return
+  if repoRoot.len == 0 or not dirExists(repoRoot):
+    result.message = "Project is outside a Git repository"
+    return
+
+  var unsavedPaths: seq[string]
+  if unsavedKeys.len > 0:
+    for p in paths:
+      if pathKey(repoPathToAbs(repoRoot, p)) in unsavedKeys:
+        unsavedPaths.add p
+
+  var args = @["--literal-pathspecs", "add", "--"]
+  args.add paths
+  try:
+    let r = runChildCapture(gitExe, args, repoRoot, timeoutMs = timeoutMs,
+                            maxBytes = 64 * 1024, stdoutOnly = false)
+    if r.timedOut:
+      result.message = "Staging timed out"
+      return
+    if not r.ok or r.exitCode != 0:
+      let detail = r.output.strip()
+      result.message = if detail.len > 0: "Stage failed: " & detail else: "Stage failed"
+      return
+  except CatchableError as e:
+    result.message = "Stage failed: " & e.msg
+    return
+
+  result.ok = true
+  result.affectedPaths = paths
+  result.unsavedPaths = unsavedPaths
+  let noun = if paths.len == 1: " path" else: " paths"
+  if unsavedPaths.len > 0:
+    result.warning = "Staged the on-disk copy of " & unsavedPaths.join(", ") &
+                     " (unsaved editor changes were NOT saved)"
+    result.message = "Staged " & $paths.len & noun & " from disk. " & result.warning
+  else:
+    result.message = "Staged " & $paths.len & noun & " from disk"
+
+proc unstagePathsSync*(repoRoot: string, hasHead: bool, repoPaths: openArray[string],
+                       timeoutMs = 10_000, gitExe = "git"): GitOpResult =
+  ## Unstages `repoPaths` from the index only (never touches working tree files
+  ## or open editors). Uses `git reset -q HEAD -- <paths>` when HEAD exists, and
+  ## `git rm --cached -f -q -- <paths>` on an unborn HEAD (initial commit).
+  let paths = dedupPaths(repoPaths)
+  if paths.len == 0:
+    result.message = "No files selected to unstage"
+    return
+  if findLaunchExe(gitExe).len == 0:
+    result.message = "Git was not found on PATH"
+    return
+  if repoRoot.len == 0 or not dirExists(repoRoot):
+    result.message = "Project is outside a Git repository"
+    return
+
+  var args =
+    if hasHead: @["--literal-pathspecs", "reset", "-q", "HEAD", "--"]
+    else: @["--literal-pathspecs", "rm", "--cached", "-f", "-q", "--"]
+  args.add paths
+  try:
+    let r = runChildCapture(gitExe, args, repoRoot, timeoutMs = timeoutMs,
+                            maxBytes = 64 * 1024, stdoutOnly = false)
+    if r.timedOut:
+      result.message = "Unstaging timed out"
+      return
+    if not r.ok or r.exitCode != 0:
+      let detail = r.output.strip()
+      result.message = if detail.len > 0: "Unstage failed: " & detail else: "Unstage failed"
+      return
+  except CatchableError as e:
+    result.message = "Unstage failed: " & e.msg
+    return
+
+  result.ok = true
+  result.affectedPaths = paths
+  let noun = if paths.len == 1: " path" else: " paths"
+  result.message = "Unstaged " & $paths.len & noun
+
+proc stageEntriesSync*(snap: GitStatusSnapshot, entries: openArray[GitChangeEntry],
+                       unsavedKeys: HashSet[string] = initHashSet[string](),
+                       timeoutMs = 10_000, gitExe = "git"): GitOpResult =
+  ## Stages selected unstaged entries using their repo-relative paths.
+  if snap.state != grsReady:
+    result.message = if snap.error.len > 0: snap.error else: "Git repository is unavailable"
+    return
+  var paths: seq[string]
+  var sawUnsavedOnly = false
+  for e in entries:
+    if e.group == gcgUnstaged and e.repoPath.len > 0:
+      paths.add e.repoPath
+    elif e.group == gcgUnsaved:
+      sawUnsavedOnly = true
+  if paths.len == 0:
+    result.message =
+      if sawUnsavedOnly:
+        "Save unsaved editor changes before staging; Git staging operates on the on-disk copy"
+      else:
+        "Select one or more unstaged files to stage"
+    return
+  stagePathsSync(snap.repoRoot, paths, unsavedKeys = unsavedKeys,
+                 timeoutMs = timeoutMs, gitExe = gitExe)
+
+proc unstageEntriesSync*(snap: GitStatusSnapshot, entries: openArray[GitChangeEntry],
+                         timeoutMs = 10_000, gitExe = "git"): GitOpResult =
+  ## Unstages selected staged entries (including both original and destination
+  ## paths for staged renames).
+  if snap.state != grsReady:
+    result.message = if snap.error.len > 0: snap.error else: "Git repository is unavailable"
+    return
+  var paths: seq[string]
+  for e in entries:
+    if e.group == gcgStaged:
+      if e.origPath.len > 0: paths.add e.origPath
+      if e.repoPath.len > 0: paths.add e.repoPath
+  if paths.len == 0:
+    result.message = "Select one or more staged files to unstage"
+    return
+  unstagePathsSync(snap.repoRoot, snap.hasHead, paths,
+                   timeoutMs = timeoutMs, gitExe = gitExe)
