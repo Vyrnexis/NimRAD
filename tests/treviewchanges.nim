@@ -127,10 +127,37 @@ block blockedAndFailedUndo:
   ide.editRedo()
   doAssert readFile(second) == "newer" and ed.code.text == src
   writeFile(second, other)
+  atomicWriteHook = proc(path: string) =
+    if path == second: raise newException(IOError, "disk full during redo")
+  ide.editRedo()
+  atomicWriteHook = nil
+  unchanged()
+  doAssert "restored" in errors[^1]
   ide.editRedo()
   changed()
   ide.editUndo()
   unchanged()
+
+block consecutiveRenames:
+  doAssert apply() == (3, 4)
+  var next = plans
+  for plan in next.mitems:
+    for edit in plan.edits.mitems:
+      dec edit.endCol
+      edit.newText = "renamed"
+  doAssert ide.applyRenamePlans(next, "item", "renamed") == (3, 4)
+  for pass in 0..1:
+    doAssert ed.code.text == "echo renamed\n"
+    doAssert readFile(first) == raw.replace("token", "renamed")
+    doAssert readFile(second) == other.replace("token", "renamed")
+    ide.editUndo()
+    changed()
+    ide.editUndo()
+    unchanged()
+    if pass == 0:
+      ide.editRedo()
+      changed()
+      ide.editRedo()
 
 block multipleOpenBuffers:
   let peer = ide.openUnit("second")
