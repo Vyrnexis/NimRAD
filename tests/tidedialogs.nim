@@ -80,12 +80,16 @@ suite "idedialogs":
       var files: ListBox
       var view: DiffView
       var apply: Button
+      var summary = ""
       for c in f.children:
         if c of ListBox: files = ListBox(c)
         elif c of DiffView: view = DiffView(c)
         elif c of Panel:
           for sub in Panel(c).children:
+            if sub of Label and sub.caption.startsWith("3 changes"): summary = sub.caption
             if sub of Button and sub.caption.startsWith("Apply"): apply = Button(sub)
+      check ("saves 1 closed file to disk" in summary) == review.canApply
+      check ("Open files stay unsaved" in summary) == review.canApply
       check files.itemIndex == 0
       check view.currentChange == 1 and view.changeCount == 2
       var key = keyF7

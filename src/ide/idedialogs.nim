@@ -237,8 +237,17 @@ proc reviewChangesDefault*(review: ChangeReview): bool =
   header.padding = spacing(12, 8, 12, 6)
   header.height = if review.warning.len > 0: 86 else: 40
   let count = review.totalChanges
-  let summary = $count & (if count == 1: " change in " else: " changes in ") &
+  var summary = $count & (if count == 1: " change in " else: " changes in ") &
                 $review.files.len & (if review.files.len == 1: " file" else: " files")
+  if review.canApply:
+    var saved = 0
+    for file in review.files:
+      if file.onDisk: inc saved
+    if saved > 0:
+      summary.add "    Apply saves " & $saved &
+        (if saved == 1: " closed file" else: " closed files") & " to disk."
+    if saved < review.files.len:
+      summary.add "    Open files stay unsaved."
   let title = newLabel(header, summary, 0, 0, 600, 24)
   title.align = alTop
   if review.warning.len > 0:
