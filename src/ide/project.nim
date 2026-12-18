@@ -84,8 +84,10 @@ const
   tmplInhForm = staticRead("../../templates/inherited.nif.tmpl")
 
 type
-  UnusedProfileEntry = tuple[after: string, node: JsonNode]
-    ## `after`: ID of the usable profile before the entry in the file ("" = first)
+  UnusedProfileEntry = tuple[after: string, node: JsonNode, why: string]
+    ## `after`: ID of the usable profile before the entry in the file ("" = first).
+    ## `why`: for an entry that would be a valid profile on its own, why it is not
+    ## used; written into it as `IgnoredEntryKey` ("" for a malformed entry)
 
   ProjectError* = object of CatchableError
   ProjectConflict* = object of ProjectError
@@ -648,6 +650,12 @@ proc addExtra(rec, extra: JsonNode) =
     for k, v in extra:
       if not rec.hasKey(k): rec[k] = v
 
+proc written(e: UnusedProfileEntry): JsonNode =
+  ## The entry as saved: as it was, plus the note that it was set aside.
+  if e.why.len == 0 or e.node.kind != JObject or e.node.hasKey(IgnoredEntryKey): return e.node
+  result = e.node.copy
+  result[IgnoredEntryKey] = %e.why
+
 proc toJson*(p: Project): JsonNode =
   var us = newJArray()
   for u in p.units:
@@ -682,13 +690,13 @@ proc toJson*(p: Project): JsonNode =
       for i, e in p.unusedProfileEntries:
         if not placed[i] and e.after == id:
           placed[i] = true
-          ps.add e.node                    # kept as it was, where it was, so saving never loses it
+          ps.add e.written                 # kept as it was, where it was, so saving never loses it
     placeAfter("")
     for prof in p.profiles:
       ps.add profileToJson(prof)
       placeAfter(prof.id)
     for i, e in p.unusedProfileEntries:    # the profile it followed is gone
-      if not placed[i]: ps.add e.node
+      if not placed[i]: ps.add e.written
     result["buildProfiles"] = ps
   result.addExtra p.extra
 
@@ -783,17 +791,28 @@ proc loadProject*(path: string): Project =
       inc n
       let parsed = profileFromJson(e)
       var issue = ""
+      var why = ""
       if not parsed.ok:
         issue = "is malformed (" & parsed.reason & "); it is ignored and kept in the file as it is."
       elif parsed.prof.id in result.retiredProfileIds:
+        why = "uses the ID of a deleted profile"
         issue = "uses the ID '" & parsed.prof.id & "' of a deleted profile; it is ignored and " &
                 "kept in the file as it is."
       elif parsed.prof.id in seenIds:
+        why = "repeats the ID of an earlier entry"
         issue = "repeats the ID '" & parsed.prof.id & "'; the first entry is used and this one " &
                 "is kept in the file as it is."
+      elif e.hasKey(IgnoredEntryKey):
+        # set aside by an earlier save (its duplicate or deleted twin may be gone since):
+        # it stays unused until the note is removed from the file
+        why = if e[IgnoredEntryKey].kind == JString and e[IgnoredEntryKey].getStr.len > 0:
+                e[IgnoredEntryKey].getStr
+              else: "set aside earlier"
+        issue = "was set aside (" & why & "); it is ignored and kept in the file as it is. " &
+                "Remove its field '" & IgnoredEntryKey & "' to use it."
       if issue.len > 0:
         profileIssues.add "Build profile entry " & $n & " " & issue
-        result.unusedProfileEntries.add (lastUsed, e)
+        result.unusedProfileEntries.add (lastUsed, e, why)
       else:
         seenIds.add parsed.prof.id
         lastUsed = parsed.prof.id

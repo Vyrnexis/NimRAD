@@ -426,6 +426,14 @@ proc profileToJson*(prof: BuildProfile): JsonNode =
     for k, v in p.extra:
       if not result.hasKey(k): result[k] = v
 
+const IgnoredEntryKey* = "nimradIgnored"
+  ## Written into a `buildProfiles` entry that is usable on its own but was set
+  ## aside when the project was opened (a repeated or deleted ID), with the
+  ## reason as its value. An entry that carries it stays unused whatever the
+  ## rest of the file says, so it cannot become a live profile later by itself
+  ## (when the profile it repeated is removed by hand, say). Remove the field
+  ## to use the entry.
+
 const BuildModeNames = ["debug", "release", "custom"]
 
 proc profileFromJson*(j: JsonNode): tuple[ok: bool, prof: BuildProfile, reason: string] =

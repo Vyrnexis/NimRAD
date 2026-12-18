@@ -472,6 +472,47 @@ suite "loaded projects are validated":
     list.add BuildProfile(id: "fast", name: "Back", buildMode: bmCustom)
     check "cannot be used again" in again.validateProjectProfiles(list)
 
+  test "a set-aside duplicate stays unused when the entry it repeated is removed from the file":
+    let path = rawProject("setaside", """"buildProfiles": [
+      {"id": "a", "name": "A"},
+      {"id": "fast", "name": "Fast", "runArgs": ["one"]},
+      {"id": "fast", "name": "Fast again", "runArgs": ["two"]},
+      {"id": "slow", "name": "Slow"}]""")
+    let p = loadProject(path)
+    check p.profileById("fast").prof.runArgs == @["one"]
+    p.save()
+    let saved = parseJson(readFile(path))["buildProfiles"]
+    check saved[4][IgnoredEntryKey].getStr.len > 0         # the duplicate says it was set aside
+    check not saved[3].hasKey(IgnoredEntryKey)
+    check not p.projectModified
+    # the accepted entry disappears from the file without the ID being retired
+    # (a hand edit, a merge, another tool): the duplicate must not take its place
+    var edited = parseJson(readFile(path))
+    var kept = newJArray()
+    for i, e in edited["buildProfiles"].getElems:
+      if i != 3: kept.add e
+    edited["buildProfiles"] = kept
+    writeFile(path, edited.pretty)
+    let again = loadProject(path)
+    check not again.profileById("fast").found
+    check again.profiles.mapIt(it.id) == @["debug", "release", "a", "slow"]
+    check "set aside" in again.profileWarning and "Fast again" notin again.profileWarning
+    check IgnoredEntryKey in again.profileWarning
+    # it cannot be the active or last-run profile either
+    again.activeProfile = "fast"
+    again.lastRunProfile = "fast"
+    check again.activeProfileId == DefaultProfileId
+    check not again.profileById(again.lastRunProfile).found
+    again.save()                                           # still kept, with its note
+    let final = parseJson(readFile(path))["buildProfiles"]
+    check final.len == 5 and final[3]["name"].getStr == "Fast again"
+    check IgnoredEntryKey in final[3]
+    # removing the note is how a user takes it into use
+    var released = parseJson(readFile(path))
+    released["buildProfiles"][3].delete(IgnoredEntryKey)
+    writeFile(path, released.pretty)
+    check loadProject(path).profileById("fast").prof.runArgs == @["two"]
+
   test "an entry with a wrongly typed field is rejected and written back exactly where it was":
     let path = rawProject("strictfields", """"buildProfiles": [
       {"id": "a", "name": "A"},
