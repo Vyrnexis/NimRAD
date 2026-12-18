@@ -977,3 +977,36 @@ suite "Git Changes cancellation":
       check cancelled.state != grsReady
       flag.store(false)
       check stageEntriesSync(snap, snap.unstaged, cancel = addr flag).ok
+
+suite "Git Changes index stamp of the first discovery":
+  test "an external git add while the first status runs is noticed afterwards":
+    when defined(posix):
+      if gitAvailable():
+        let root = createTempDir("nimrad-tgitchanges-stamp-", "")
+        defer: removeDir(root)
+        Application.init()
+        let ide = newIdeForm(settingsFile = root / "settings.json", diskCheckDelay = 3600)
+        ide.showWindow(1200, 800)
+        defer: ide.close()
+        let outer = root / "outer"
+        initTestRepo(outer)
+        writeFile(outer / "README.md", "outer\n")
+        runGit(outer, ["add", "--", "README.md"])
+        runGit(outer, ["commit", "-m", "initial"])
+        check ide.newApplication(outer / "App", "App")
+        # Right after the status command finished, another tool stages the
+        # project into the parent repository (before the UI hears the reply).
+        let hook = root / "addgit"
+        writeFile(hook, "#!/bin/sh\ngit \"$@\"\nrc=$?\n" &
+          "case \" $* \" in *\" status \"*) git -C '" & outer & "' add -- App;; esac\nexit $rc\n")
+        setFilePermissions(hook, {fpUserRead, fpUserWrite, fpUserExec})
+        ide.gitChangesExe = hook
+        check ide.gitIndexPath == ""                  # first discovery
+        ide.refreshGitChanges()
+        ide.waitGit()
+        ide.gitChangesExe = ""
+        check ide.gitChanges.snapshot.state == grsReady
+        check ide.gitChanges.snapshot.staged.len == 0   # status ran before the add
+        check ide.gitIndexPath == outer / ".git" / "index"
+        check ide.pollGitIndex(force = true)
+        check ide.gitChangesDirty

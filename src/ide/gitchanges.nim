@@ -58,6 +58,8 @@ type
     state*: GitRepoState
     error*: string
     repoRoot*: string      ## Normalized absolute path to repository root
+    indexPath*: string     ## Index file of `repoRoot` ("" when unknown)
+    indexStamp*: string    ## `fileStamp(indexPath)` taken BEFORE `git status` ran
     branch*: string        ## Current branch, "@shortsha", or unborn branch name
     hasHead*: bool         ## False when HEAD is unborn (before initial commit)
     staged*: seq[GitChangeEntry]
@@ -340,6 +342,11 @@ proc buildGitStatusSnapshot*(dir: string, unsavedBuffers: openArray[UnsavedBuffe
       result.error = "Project is outside a Git repository"
       return
     result.repoRoot = root
+    # The stamp must predate the status command: an external `git add` that
+    # lands while Git runs (or before the reply reaches the UI) then still
+    # makes the stamp differ from the index file later on.
+    result.indexPath = gitIndexPath(root)
+    if result.indexPath.len > 0: result.indexStamp = fileStamp(result.indexPath)
 
     if stopped(cancel):
       result.state = grsError
@@ -384,7 +391,11 @@ proc buildGitStatusSnapshot*(dir: string, unsavedBuffers: openArray[UnsavedBuffe
       result.error = "Git status cancelled"
       return
     const statusLimit = 4 * 1024 * 1024
-    let st = runChildCapture(gitExe, ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+    # `--no-optional-locks`: a background status must not rewrite the index
+    # (stat refresh) or hold its lock against the user's own `git add`; it also
+    # keeps the index stamp above stable across refreshes.
+    let st = runChildCapture(gitExe, ["--no-optional-locks", "status", "--porcelain=v1", "-z",
+                                      "--untracked-files=all"],
                              root, timeoutMs = timeoutMs, maxBytes = statusLimit + 1,
                              stdoutOnly = true, cancel = cancel)
     if st.timedOut:

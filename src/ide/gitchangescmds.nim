@@ -63,7 +63,7 @@ proc gitChangesIdle*(ide: IdeForm): bool =
                      ide.gitChangesOpsInFlight > 0)
 
 proc applyGitStatus(ide: IdeForm, dir: string, snap: sink GitStatusSnapshot,
-                    keepNotice: bool, prevIndexPath = "", stampBefore = "") =
+                    keepNotice: bool) =
   mergeUnsaved(snap, dir, ide.collectUnsavedBuffers())
   # A missing branch (no repository, error, unborn or detached without a name)
   # clears the label instead of leaving the previous project's branch behind.
@@ -72,13 +72,10 @@ proc applyGitStatus(ide: IdeForm, dir: string, snap: sink GitStatusSnapshot,
   ide.gitBranch = branch
   ide.setPart(spGit, if branch.len > 0: "git: " & branch else: "")
   # Remember the index of the repository Git actually found (it may be a parent
-  # of the project folder, outside the folder watcher). Keeping the stamp taken
-  # before the request means a change made meanwhile is still noticed.
-  ide.gitIndexPath = if snap.state == grsReady: gitIndexPath(snap.repoRoot) else: ""
-  ide.gitIndexStamp =
-    if ide.gitIndexPath.len == 0: ""
-    elif ide.gitIndexPath == prevIndexPath: stampBefore
-    else: fileStamp(ide.gitIndexPath)
+  # of the project folder, outside the folder watcher). The worker took the
+  # stamp before running status, so a change made meanwhile is still noticed.
+  ide.gitIndexPath = if snap.state == grsReady: snap.indexPath else: ""
+  ide.gitIndexStamp = if ide.gitIndexPath.len == 0: "" else: snap.indexStamp
 
 proc pollGitIndex*(ide: IdeForm, force = false): bool {.discardable.} =
   ## Idle hook while the panel is shown: notices a changed `.git/index` of the
@@ -110,13 +107,11 @@ proc refreshGitChanges*(ide: IdeForm, gitExe = "", keepNotice = false,
   let dir = ide.gitChangesDir()
   let exe = ide.gitExeFor(gitExe)
   let gen = ide.gitChangesGen
-  let prevIndexPath = ide.gitIndexPath
-  let stampBefore = if prevIndexPath.len > 0: fileStamp(prevIndexPath) else: ""
   let id = requestGitChangesStatus(dir, proc(reqId: int, d: string, snap: GitStatusSnapshot) =
       if ide.gitChangesClosed or gen != ide.gitChangesGen or
           reqId != ide.gitChangesStatusReqId: return
       ide.gitChangesStatusInFlight = false
-      ide.applyGitStatus(dir, snap, keepNotice, prevIndexPath, stampBefore)
+      ide.applyGitStatus(dir, snap, keepNotice)
       ide.syncGitBusy(),
     timeoutMs = ide.gitChangesTimeoutMs, gitExe = exe)
   if id == 0:
