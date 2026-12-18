@@ -22,6 +22,7 @@ from ./quickopen import QuickOpenItem
 from ./navhistory import NavHistory
 from ./recentfiles import RecentFiles
 from ./gitdiff import GitLineKind
+from ./occurrences import TextEditSpan
 
 proc versionOf(nimble: string): string {.compileTime.} =
   ## The `version = "..."` line of nimrad.nimble.
@@ -46,6 +47,19 @@ const
 static: doAssert AppVersion.len > 0, "no version found in nimrad.nimble"
 
 type
+  ChangeTarget* = ref object
+    path*: string
+    editor*: UnitEditor
+    model*: CodeModel
+    version*: int
+    before*, after*: string        # raw bytes on disk, LF text in editors
+    edits*: seq[TextEditSpan]
+  ChangeBatch* = ref object
+    project*: Project
+    targets*: seq[ChangeTarget]
+    count*: int
+    undone*, detached*: bool
+
   SaveChoice* = enum scSave, scDiscard, scCancel
   MissingChoice* = enum mcRecreate, mcLocate, mcClose, mcCancel
     ## What to do with a loaded unit whose files were removed outside the IDE.
@@ -254,6 +268,8 @@ type
     lastCaretEd: UnitEditor
     lastCaretLine, lastCaretCol: int
     editors*: seq[UnitEditor]
+    steppingHistory*: bool
+    changeHistory*: seq[ChangeBatch]  ## coordinated undo, in application order
     sheets*: seq[TabSheet]
     bound*: UnitEditor
     defaultLayout*: string

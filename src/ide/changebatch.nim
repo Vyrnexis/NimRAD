@@ -6,17 +6,7 @@ import nimvcl
 import ./[fileio, ideform, lspcmds, occurrences, project, uniteditor]
 
 type
-  ChangeTarget* = ref object
-    path*: string
-    editor*: UnitEditor
-    model: CodeModel
-    version: int
-    before*, after*: string        # raw bytes on disk, LF text in editors
-    edits*: seq[TextEditSpan]
-  ChangeBatch* = ref object
-    project: Project
-    targets*: seq[ChangeTarget]
-    count*: int
+  BatchAction = enum baApply, baUndo, baRedo
   ChangeWriter* = proc(path, text: string)
 
 proc projectEditor(ide: IdeForm, path: string): UnitEditor =
@@ -97,33 +87,57 @@ proc editBuffer(t: ChangeTarget) =
   finally:
     c.endUndoGroup()
 
-proc applyBatch*(ide: IdeForm, batch: ChangeBatch, writeClosed: ChangeWriter = nil): bool =
+proc source(t: ChangeTarget, action: BatchAction): string =
+  if action == baUndo: t.after else: t.before
+
+proc destination(t: ChangeTarget, action: BatchAction): string =
+  if action == baUndo: t.before else: t.after
+
+proc moveBuffer(t: ChangeTarget, action: BatchAction) =
+  # Keep the real editor history, selections, markers and saved step.
+  let c = t.editor.code
+  case action
+  of baApply: t.editBuffer()
+  of baUndo:
+    if not c.undo(): raise newException(IOError, "undo unavailable")
+  of baRedo:
+    if not c.redo(): raise newException(IOError, "redo unavailable")
+  if c.text != t.destination(action):
+    if action == baUndo: c.redo() else: c.undo()
+    raise newException(IOError, "editor history changed")
+
+proc runBatch(ide: IdeForm, batch: ChangeBatch, action: BatchAction,
+              writeClosed: ChangeWriter = nil): bool =
   var current: ChangeTarget
   var written: seq[ChangeTarget]
   try:
+    if batch.detached: raise newException(IOError, "a participating editor closed or lost its history")
     if ide.project != batch.project: raise newException(IOError, "project changed")
     for t in batch.targets:
       current = t
-      ide.checkTarget(t, t.before, true)
+      ide.checkTarget(t, t.source(action), true)
+      if t.editor != nil and ((action == baUndo and not t.model.canUndo) or
+                              (action == baRedo and not t.model.canRedo)):
+        raise newException(IOError, "editor history changed")
     # Write closed files first. A failed write leaves editor undo stacks intact.
     for t in batch.targets:
       if t.editor != nil: continue
       current = t
-      ide.checkTarget(t, t.before, true)
-      if writeClosed == nil: writeFileAtomicIfUnchanged(t.path, t.after, t.before)
-      else: writeClosed(t.path, t.after)
+      ide.checkTarget(t, t.source(action), true)
+      if writeClosed == nil:
+        writeFileAtomicIfUnchanged(t.path, t.destination(action), t.source(action))
+      else: writeClosed(t.path, t.destination(action))
       written.add t
     # A file or buffer could have changed while another file was written.
     for t in batch.targets:
       current = t
-      ide.checkTarget(t, if t.editor == nil: t.after else: t.before, true)
+      ide.checkTarget(t, if t.editor == nil: t.destination(action) else: t.source(action), true)
     for t in batch.targets:
       if t.editor == nil: continue
       current = t
-      ide.checkTarget(t, t.before, true)
-      t.editBuffer()
+      ide.checkTarget(t, t.source(action), true)
+      t.moveBuffer(action)
       written.add t
-      if t.editor.code.text != t.after: raise newException(IOError, "editor change failed")
     ide.actionsDirty = true
     ide.updateTabs()
     result = true
@@ -132,13 +146,83 @@ proc applyBatch*(ide: IdeForm, batch: ChangeBatch, writeClosed: ChangeWriter = n
     for i in countdown(written.high, 0):
       let t = written[i]
       try:
-        ide.checkTarget(t, t.after, false)
-        if t.editor == nil: writeFileAtomicIfUnchanged(t.path, t.before, t.after)
-        elif not t.editor.code.undo(): lost.add extractFilename(t.path)
+        ide.checkTarget(t, t.destination(action), false)
+        if t.editor == nil:
+          writeFileAtomicIfUnchanged(t.path, t.source(action), t.destination(action))
+        else:
+          t.moveBuffer(if action == baUndo: baRedo else: baUndo)
+          t.version = t.model.version
       except CatchableError: lost.add extractFilename(t.path)
-    var msg = "Rename not applied: "
+    var msg = ["Rename not applied: ", "Cannot undo changes: ", "Cannot redo changes: "][action.ord]
     if current != nil: msg.add extractFilename(current.path) & ": "
     msg.add e.msg
     if lost.len > 0: msg.add "; could not restore " & lost.join(", ") & " - check these files"
     elif written.len > 0: msg.add "; the files already written were restored"
     ide.fail msg
+
+proc participant(batch: ChangeBatch, ed: UnitEditor): ChangeTarget =
+  for t in batch.targets:
+    if t.editor == ed: return t
+
+proc applyBatch*(ide: IdeForm, batch: ChangeBatch, writeClosed: ChangeWriter = nil): bool =
+  if not ide.runBatch(batch, baApply, writeClosed): return false
+  var hasEditor = false
+  for t in batch.targets:
+    if t.editor != nil:
+      t.version = t.model.version
+      hasEditor = true
+  if batch.targets.len > 1 and hasEditor:
+    ide.changeHistory.add batch
+  true
+
+proc boundary(ide: IdeForm, ed: UnitEditor, redo: bool): ChangeBatch =
+  # Only the nearest shared step in this editor can be reachable. Independent
+  # edits in other tabs have their own history.
+  for batch in ide.changeHistory:
+    if batch.undone == redo and batch.participant(ed) != nil:
+      result = batch
+      if redo: break
+
+proc reachedBoundary(ide: IdeForm, ed: UnitEditor, redo: bool) =
+  # A native undo/redo increments the version even when it returns exactly
+  # to a previously recorded step. Ordinary typing never updates this token.
+  let batch = ide.boundary(ed, redo)
+  if batch == nil: return
+  let t = batch.participant(ed)
+  if t.model == ed.code.model and ed.code.text == (if redo: t.before else: t.after):
+    t.version = t.model.version
+
+proc stepHistory*(ide: IdeForm, ed: UnitEditor, redo: bool) =
+  ide.steppingHistory = true
+  defer: ide.steppingHistory = false
+  let batch = ide.boundary(ed, redo)
+  if batch != nil:
+    let t = batch.participant(ed)
+    if t.model == ed.code.model and t.version == t.model.version:
+      if ide.runBatch(batch, if redo: baRedo else: baUndo):
+        batch.undone = not redo
+        for target in batch.targets:
+          if target.editor != nil:
+            target.version = target.model.version
+            ide.reachedBoundary(target.editor, redo)
+        ide.say (if redo: "Redid changes in " else: "Undid changes in ") &
+                $batch.targets.len & " files"
+      return  # never fall through to a partial undo on failure
+  let moved = if redo: ed.code.redo() else: ed.code.undo()
+  if moved: ide.reachedBoundary(ed, redo)
+
+proc detachHistory*(ide: IdeForm, ed: UnitEditor, closing = false) =
+  # Closing a tab or branching after Undo discards its native step. Keep
+  # the guard in any other participants so they cannot redo only their part.
+  if ide.steppingHistory or (not closing and ed.code.canRedo): return
+  for i in countdown(ide.changeHistory.high, 0):
+    let batch = ide.changeHistory[i]
+    if not closing and not batch.undone: continue
+    var retained = false
+    for t in batch.targets:
+      if t.editor == ed:
+        batch.detached = true
+        t.editor = nil
+        t.model = nil
+      elif t.editor != nil: retained = true
+    if not retained: ide.changeHistory.delete i

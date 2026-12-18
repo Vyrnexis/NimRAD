@@ -659,7 +659,7 @@ proc applyRenamePlans*(ide: IdeForm, plans: seq[FileRenamePlan], oldName, newNam
             $result.files & " files)"
   if saved > 0:
     msg.add "; " & $saved & " closed " & (if saved == 1: "file was" else: "files were") &
-            " saved on disk and Undo does not revert " & (if saved == 1: "it" else: "them")
+            " saved on disk"
   ide.say msg
 
 proc renameSymbol*(ide: IdeForm): bool {.discardable.} =
