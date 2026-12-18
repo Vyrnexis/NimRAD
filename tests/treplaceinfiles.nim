@@ -17,7 +17,13 @@ proc scan(text, pattern, replacement: string, regex = true): FindResult =
   searchProject(input)
 
 proc plan(r: FindResult): ReplacementPlan =
-  prepareReplacements(sample, r, ReplaceSnapshot(), fsUnits)
+  result = prepareReplacements(sample, r, ReplaceSnapshot(), fsUnits)
+  for f in result.review.files: f.refresh()  # the review builds proposed text on demand
+
+proc settle() =
+  ## The review rebuilds its preview once toggling pauses.
+  let until = getMonoTime() + initDuration(milliseconds = 150)
+  while getMonoTime() < until: Application.processMessages(5)
 
 block rawSpans:
   let raw = "\xEF\xBB\xBFé🐱éé\r\né\rtest\né"
@@ -55,6 +61,33 @@ block nativeMatching:
   var conflict = scan("abab", "ab", "x")
   dec conflict.sources[0].spans[1].first
   doAssertRaises(ValueError): discard plan(conflict)
+
+block lazyToggling:
+  # Toggling must not rebuild the file each time: counts stay exact at once and
+  # the text is built once, on demand.
+  let n = 30_000
+  let r = scan("ab ".repeat(n), "a", "x")
+  let p = prepareReplacements(sample, r, ReplaceSnapshot(), fsUnits)
+  let f = p.review.files[0]
+  doAssert f.changes == n and f.dirty and f.proposed.len == 0
+  let started = getMonoTime()
+  for i in 0 ..< n:
+    if i mod 3 != 0: f.setChecked(i, false, lazy = true)
+  for i in countup(1, n - 1, 3): f.setChecked(i, true, lazy = true)  # back on
+  f.setChecked(0, false, lazy = true)
+  doAssert (getMonoTime() - started).inMilliseconds < 1500
+  doAssert f.changes == 2 * (n div 3) - 1
+  doAssert f.dirty and f.proposed.len == 0 and p.review.canApply
+  let batch = p.selectedBatch()  # refreshes before copying the payload
+  doAssert not f.dirty and batch.count == f.changes
+  var expect = ""
+  var changed = 0
+  for i in 0 ..< n:
+    if f.matches[i].checked: (expect.add "xb "; inc changed)
+    else: expect.add "ab "
+  doAssert batch.targets[0].after == expect and changed == f.changes
+  f.setChecked(-1, false, lazy = true)
+  doAssert f.changes == 0 and not p.review.canApply and p.selectedBatch().targets.len == 0
 
 block limits:
   for r in [scan("x\n".repeat(MaxHits + 1), "x", "y"),
@@ -153,6 +186,7 @@ block menuAndReview:
     doAssert unit.childCount == 2 and "unit1.nim" in unit.text
     doAssert "first.nim" in disk.text and disk.childCount == 3
     tree.toggleCheck(unit.child(0))
+    settle()
     doAssert unit.checked == cbGrayed and view.comparison.right[0] == "echo token item"
     doAssert apply.caption == "Apply 6 Changes"
     tree.toggleCheck(disk)
@@ -164,6 +198,7 @@ block menuAndReview:
     doAssert not apply.enabled and apply.caption == "Apply 0 Changes"
     tree.toggleCheck(unit)
     tree.toggleCheck(disk.child(1))
+    settle()
     doAssert apply.enabled and apply.caption == "Apply 3 Changes"
     doAssert view.comparison.right[0] == "token item"
     unchanged()

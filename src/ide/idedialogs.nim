@@ -308,6 +308,7 @@ proc reviewChangesDefault*(review: ChangeReview): bool =
   proc preview(i: int) =
     if i notin 0 ..< review.files.len: return
     let f = review.files[i]
+    f.refresh()
     if not diffed[i]:
       diffs[i] = lineDiff(f.current, f.proposed)
       diffed[i] = true
@@ -316,9 +317,20 @@ proc reviewChangesDefault*(review: ChangeReview): bool =
                 else: nil
     view.setComparison(diffs[i], "Current (" & source & ") - " & f.path,
                        "Proposed - " & f.path, lexer)
+  # Toggling only marks a file stale. The text and diff of the file on show are
+  # rebuilt once the toggling pauses, so holding Space stays responsive.
+  let previewTimer = newTimer(d, 60)
+  previewTimer.enabled = false
+  var queued = -1
+  proc fileNode(node: TreeNode): TreeNode =
+    if node.parent == nil: node else: node.parent
+  previewTimer.onTimer = proc(sender: Timer) =
+    previewTimer.enabled = false
+    let i = queued
+    queued = -1
+    if i >= 0 and tree != nil and tree.selected != nil and tree.selected.fileNode.index == i:
+      preview(i)
   if selectable:
-    proc fileNode(node: TreeNode): TreeNode =
-      if node.parent == nil: node else: node.parent
     proc caption(f: ReviewFile): string =
       $f.changes & "/" & $f.matches.len & "    " & f.path
     tree.checkboxes = true
@@ -335,16 +347,22 @@ proc reviewChangesDefault*(review: ChangeReview): bool =
     tree.items[0].expand()
     tree.endUpdate()
     tree.onChange = proc(s: Control, node: TreeNode) =
+      previewTimer.enabled = false
+      queued = -1
       if node != nil: preview(node.fileNode.index)
     tree.onChecked = proc(s: Control, node: TreeNode) =
       let root = node.fileNode
       let i = root.index
       let file = review.files[i]
-      file.setChecked(if root == node: -1 else: node.index, node.checked == cbChecked)
+      file.setChecked(if root == node: -1 else: node.index, node.checked == cbChecked,
+                      lazy = true)
       root.text = caption(file)
       diffed[i] = false
       updateCounts()
-      if tree.selected == node: preview(i)
+      if tree.selected != nil and tree.selected.fileNode == root:
+        queued = i
+        previewTimer.enabled = false
+        previewTimer.enabled = true
       else: tree.selected = node
     tree.selected = tree.items[0]
   else:

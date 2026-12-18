@@ -56,6 +56,7 @@ type
     onDisk*: bool
     matches*: seq[ReviewMatch]
     rebuild*: proc(file: ReviewFile)  ## nil for all-or-nothing review
+    dirty*: bool                      ## `proposed` and the edit payload lag behind `matches`
   ChangeReview* = object
     title*, warning*: string       ## any warning prevents Apply
     notice*: string                ## omissions shown alongside a partial selection
@@ -400,14 +401,24 @@ type
 
 # ------------------------------------------------------------------ helpers
 
-proc setChecked*(file: ReviewFile, index: int, checked: bool) =
-  ## -1 selects the whole file. Rename exposes no selectable matches.
+proc refresh*(file: ReviewFile) =
+  ## Rebuilds `proposed` and the undo payload once after any number of toggles.
+  if file.dirty and file.rebuild != nil:
+    file.dirty = false
+    file.rebuild(file)
+
+proc setChecked*(file: ReviewFile, index: int, checked: bool, lazy = false) =
+  ## -1 selects the whole file. Rename exposes no selectable matches. `changes`
+  ## is exact at once; `lazy` leaves `proposed` for the next `refresh`.
   if file.rebuild == nil: return
   if index == -1:
     for m in file.matches.mitems: m.checked = checked
-  else:
+    file.changes = if checked: file.matches.len else: 0
+  elif file.matches[index].checked != checked:
     file.matches[index].checked = checked
-  file.rebuild(file)
+    file.changes += (if checked: 1 else: -1)
+  file.dirty = true
+  if not lazy: file.refresh()
 
 func totalChanges*(review: ChangeReview): int =
   for f in review.files: result += f.changes

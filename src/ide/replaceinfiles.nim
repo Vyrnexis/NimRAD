@@ -64,6 +64,8 @@ proc replacementFile(t: ChangeTarget, path: string, spans: seq[FindSpan]): Revie
       label: $(pos.line + 1) & ":" & $(pos.col + 1) & "  " &
         excerpt(old) & " → " & excerpt(s.newText))
     changes.add s
+  result.changes = result.matches.len
+  result.dirty = true   # `proposed` and the payload are built on first use
   result.rebuild = proc(file: ReviewFile) =
     # Splice raw bytes forward. Group editor edits per line, then apply them
     # backwards so all coordinates still refer to the original document.
@@ -91,7 +93,6 @@ proc replacementFile(t: ChangeTarget, path: string, spans: seq[FindSpan]): Revie
     t.after.add t.before[cursor ..< t.before.len]
     if t.after == t.before: file.changes = 0
     file.proposed = if disk: decodeFileText(t.after) else: t.after
-  result.rebuild(result)
 
 proc prepareReplacements*(p: Project, r: FindResult, snapshot: ReplaceSnapshot,
                           scope: FindScope): ReplacementPlan =
@@ -135,6 +136,7 @@ proc prepareReplacements*(p: Project, r: FindResult, snapshot: ReplaceSnapshot,
 proc selectedBatch*(plan: ReplacementPlan): ChangeBatch =
   result = ChangeBatch(project: plan.project, replacement: true)
   for i, f in plan.review.files:
+    f.refresh()
     if f.changes > 0:
       result.count += f.changes
       # A retained review must not be able to change the undo payload.
