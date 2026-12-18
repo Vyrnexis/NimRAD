@@ -3,10 +3,10 @@
 ## line diff, the caret and bookmark mapping, undo / redo of the reload, the
 ## fallbacks that load the file as a whole, and the history shared with
 ## coordinated multi-file edits.
-import std/[unittest, os, strutils, times, monotimes, random, algorithm, sequtils]
+import std/[unittest, os, osproc, json, strutils, times, monotimes, random, algorithm, sequtils, sugar]
 import nimvcl
 import ide/[mainform, project, uniteditor, session, bookmarks, ideform, codecmds, occurrences,
-            changebatch, reloaddiff, recovery, fileio, lspsync, lspproto]
+            changebatch, reloaddiff, recovery, fileio, lspsync, lspproto, lspclient, lspcmds]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -1549,32 +1549,115 @@ suite "recovery and local history stay independent":
 
 # ------------------------------------------------------- language server sync
 
-proc byteAt(doc: string, pos: LspPos): int =
-  ## What a server does with a position: 0-based lines (\r\n, \n), UTF-16 columns.
-  var line = 0
+# A tiny language server over stdio that keeps what it is told: the text of each document,
+# built from the notifications alone, and how many of them it got. A definition request
+# at line 90 makes it write its state down (the test's barrier: the server has handled
+# every notification sent before).
+const mockSrc = """
+import std/[json, os, strutils, tables]
+import ide/lspproto
+
+let statePrefix = paramStr(1)
+
+proc readMsg(): string =
+  var len = -1
+  while true:
+    var line: string
+    if not stdin.readLine(line): quit 0
+    if line.len == 0: break
+    if line.toLowerAscii.startsWith("content-length:"): len = parseInt(line[15 .. ^1].strip)
+  if len < 0: quit 2
+  result = newString(len)
+  if len > 0 and stdin.readBuffer(addr result[0], len) != len: quit 0
+
+proc send(n: JsonNode) =
+  stdout.write encodeMessage($n)
+  stdout.flushFile
+
+proc offset(doc: string, line, ch: int): int =
+  var l = 0
   var i = 0
-  while line < pos.line and i < doc.len:
-    if doc[i] == '\n': inc line
+  while l < line and i < doc.len:
+    if doc[i] == '\n': inc l
     inc i
   var stop = i
   while stop < doc.len and doc[stop] notin {'\r', '\n'}: inc stop
-  i + utf16ColToUtf8(doc[i ..< stop], pos.character)
+  i + utf16ColToUtf8(doc[i ..< stop], ch)
 
-proc serverApplies(doc: string, ch: LspIncrementalChange): string =
-  let a = byteAt(doc, ch.range.startPos)
-  let b = byteAt(doc, ch.range.endPos)
-  doc[0 ..< a] & ch.text & doc[b .. ^1]
+var docs = initTable[string, string]()
+var opens, changes, ranged, whole = 0
+while true:
+  let n = parseJson(readMsg())
+  let meth = n{"method"}.getStr
+  let id = n{"id"}
+  let p = n{"params"}
+  case meth
+  of "initialize":
+    send %*{"jsonrpc": "2.0", "id": id, "result": {"capabilities": {"definitionProvider": true,
+            "textDocumentSync": {"openClose": true, "change": 2}}}}
+  of "textDocument/didOpen":
+    let td = p["textDocument"]
+    docs[td["uri"].getStr] = td["text"].getStr
+    inc opens
+  of "textDocument/didChange":
+    let uri = p["textDocument"]["uri"].getStr
+    var cur = docs.getOrDefault(uri)
+    inc changes
+    for ch in p["contentChanges"]:
+      if ch.hasKey("range"):
+        inc ranged
+        let r = ch["range"]
+        let a = offset(cur, r["start"]["line"].getInt, r["start"]["character"].getInt)
+        let b = offset(cur, r["end"]["line"].getInt, r["end"]["character"].getInt)
+        cur = cur[0 ..< a] & ch["text"].getStr & cur[b .. ^1]
+      else:
+        inc whole
+        cur = ch["text"].getStr
+    docs[uri] = cur
+  of "textDocument/definition":
+    writeFile(statePrefix & ".doc", docs.getOrDefault(p["textDocument"]["uri"].getStr))
+    writeFile(statePrefix & ".stats", $(%*{"opens": opens, "changes": changes,
+                                           "ranged": ranged, "whole": whole}))
+    send %*{"jsonrpc": "2.0", "id": id, "result": newJNull()}
+  of "shutdown": send %*{"jsonrpc": "2.0", "id": id, "result": newJNull()}
+  of "exit": quit 0
+  else: discard
+"""
+
+proc pumpUntil(cond: proc(): bool, seconds = 10.0): bool =
+  let t0 = epochTime()
+  while not cond():
+    if epochTime() - t0 > seconds: return false
+    Application.processMessages(20)
+    lspTick()
+  true
 
 suite "the language server follows a reload":
-  proc follows(ed: UnitEditor, server: var string, version: var int): bool =
-    ## The editor's version moved, and the change `syncDoc` sends (one incremental
-    ## range from the text the server holds) rebuilds the editor's text.
-    result = ed.code.model.version != version
-    server = serverApplies(server, computeIncrementalChange(server, ed.code.text))
-    version = ed.code.model.version
-    result = result and server == ed.code.text
-
-  test "a multi-hunk reload, its undo and its redo reach the server as the buffer":
+  test "a multi-hunk reload, its undo and its redo reach the server as notifications":
+    # The text the server holds is built from what the IDE sent it (the notifications
+    # of the editor's own sync path), never from what the editor computes here.
+    let mockExe = root / addFileExt("mocklsp", ExeExt)
+    block buildMock:
+      let src = root / "mocklsp.nim"
+      writeFile(src, mockSrc)
+      let srcDir = currentSourcePath().parentDir.parentDir / "src"
+      let (output, code) = execCmdEx(quoteShellCommand([getCurrentCompilerExe(), "c",
+        "--hints:off", "--warnings:off", "--path:" & srcDir, "--nimcache:" & root / "mockcache",
+        "-o:" & mockExe, src]))
+      if code != 0: echo output
+      require code == 0
+    let state = root / "mockstate"
+    check startLsp(LspConfig(exe: mockExe, args: @[state], rootDir: dir,
+                             mainFile: dir / "main.nim", configGraceMs: 50))
+    defer: stopLsp()
+    require pumpUntil(() => lspReady())
+    check lspSyncKind() == lskIncremental
+    proc held(ed: UnitEditor): tuple[doc: string, stats: JsonNode] =
+      ## What the server holds of the editor's unit, after it has handled everything sent.
+      var done = false
+      require lspRequestDefinition(lspFileOf(ed), 90, 0, proc(ls: seq[LspLocation]) = done = true)
+      require pumpUntil(() => done)
+      (readFile(state & ".doc"), parseJson(readFile(state & ".stats")))
     for crlf in [false, true]:
       let eol = if crlf: "\r\n" else: "\n"
       let before = ["proc a() =", "  echo \"😀 café\"", "  let x = 1", "", "proc b() = discard",
@@ -1585,16 +1668,29 @@ suite "the language server follows a reload":
       ed.code.text = before                          # a text with the line ending of the file
       writeFile(path, before)
       check not ed.modified
-      var server = ed.code.text
-      var version = ed.code.model.version
+      ide.lspOpenEditor(ed)
+      let opened = ed.held
+      check opened.doc == ed.code.text and opened.stats["opens"].getInt >= 1
+      var changes = opened.stats["changes"].getInt
+      var ranged = opened.stats["ranged"].getInt
+      proc step(what: string): bool =
+        ## The editor's own sync sends the change; true when the server's text is the editor's
+        ## and it got exactly one more change notification, a ranged one.
+        ide.lspSyncEditorNow(ed)
+        let h = ed.held
+        inc changes
+        inc ranged
+        result = h.doc == ed.code.text and h.stats["changes"].getInt == changes and
+                 h.stats["ranged"].getInt == ranged and h.stats["whole"].getInt == 0
+        if not result: echo "  not as the editor holds it after ", what, ": ", h.stats
       check reload(path, after) == 1
       check ed.lastReload.kind == rkDiff
       check ed.code.model.toText == after
-      check ed.follows(server, version)              # the reload
+      check step("the reload")
       check ed.code.undo()
       check ed.code.model.toText == before
-      check ed.follows(server, version)              # its undo
+      check step("its undo")
       check ed.code.redo()
       check ed.code.model.toText == after
-      check ed.follows(server, version)              # its redo
-      check server == ed.code.text
+      check step("its redo")
+      ide.lspCloseEditor(ed)
