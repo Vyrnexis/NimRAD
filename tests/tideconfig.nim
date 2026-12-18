@@ -68,13 +68,15 @@ suite "settings":
   test "profile states: round trip per project, default state forgotten, bad entries dropped":
     var s = defaultSettings()
     s.rememberProfileState(("/p/a.nimproj", "release", "fast", "Fast", "fp1"))
-    s.rememberProfileState(("/p/b.nimproj", "", "", "", ""))          # all default: nothing kept
+    s.rememberProfileState(("/p/b.nimproj", "", "", "", ""))          # nothing chosen: nothing kept
     check s.profileStates.len == 1
     check s.profileStateOf("/p/a.nimproj") == ("/p/a.nimproj", "release", "fast", "Fast", "fp1")
     check s.profileStateOf("/p/none.nimproj").lastRun == ""
     check saveSettings(s, path)
     check loadSettings(path).profileStates == s.profileStates
-    s.rememberProfileState(("/p/a.nimproj", "debug", "", "", ""))     # back to defaults: forgotten
+    s.rememberProfileState(("/p/a.nimproj", "debug", "", "", ""))     # a deliberate Debug choice is kept
+    check s.profileStateOf("/p/a.nimproj").active == "debug"
+    s.rememberProfileState(("/p/a.nimproj", "", "", "", ""))          # nothing chosen or run: forgotten
     check s.profileStates.len == 0
     for i in 1 .. 60: s.rememberProfileState(("/p/x" & $i & ".nimproj", "release", "", "", ""))
     check s.profileStates.len == MaxProfileStates and s.profileStates[0].project == "/p/x60.nimproj"

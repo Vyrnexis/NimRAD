@@ -245,6 +245,89 @@ suite "isolated outputs, nimcaches, and structured arguments":
     check "arg5=\"quoted\"" in outCus.lines
     check not fileExists(pwnPath)
 
+suite "build-mode flags belong to profiles":
+  const legacyHead = """{
+  "formatVersion": 1,
+  "name": "NAME",
+  "mainFile": "NAME.nim",
+  "outputDir": "build",
+  "nimFlags": FLAGS
+}"""
+  proc legacyProject(name, flags: string): string =
+    let d = root / name
+    createDir d
+    writeFile(d / name & ".nim", probeSrc)
+    writeFile(d / name & ".nimproj", legacyHead.replace("NAME", name).replace("FLAGS", flags))
+    d / name & ".nimproj"
+
+  test "legacy -d:release moves to Release; Debug stays a debug build; Release stays the active profile":
+    let p = loadProject(legacyProject("modeflags", """["-d:release", "-d:keepme"]"""))
+    check p.nimFlags == @["-d:keepme"]
+    check p.projectModified                          # the migration is saved only on request
+    check p.migratedActiveProfile == ReleaseProfileId
+    check "Release" in p.profileWarning and "Debug builds in debug mode" in p.profileWarning
+    check "-d:release" notin p.compileArgs(p.profileById(DefaultProfileId).prof)
+    check "-d:release" in p.compileArgs(p.profileById(ReleaseProfileId).prof)
+    check "-d:keepme" in p.compileArgs(p.profileById(DefaultProfileId).prof)
+    p.save()
+    let q = loadProject(p.filePath)
+    check q.nimFlags == @["-d:keepme"] and not q.projectModified and q.profileWarning == ""
+
+  test "other mode flags move to the matching profile; mixed flags are reported":
+    let p = loadProject(legacyProject("modemixed", """["-d:danger", "--opt:speed", "--opt:none", "-d:debug"]"""))
+    check p.nimFlags.len == 0
+    let rel = p.profileById(ReleaseProfileId).prof
+    let dbg = p.profileById(DefaultProfileId).prof
+    check rel.compilerArgs == @["-d:danger", "--opt:speed"]
+    check dbg.compilerArgs == @["--opt:none", "-d:debug"]
+    check p.migratedActiveProfile == ReleaseProfileId        # release took effect before
+    check "both release and debug flags" in p.profileWarning
+    let onlyDebug = loadProject(legacyProject("modedebug", """["--opt:none"]"""))
+    check onlyDebug.migratedActiveProfile == ""
+    check onlyDebug.profileById(DefaultProfileId).prof.compilerArgs == @["--opt:none"]
+
+  test "a Debug profile cannot carry release flags, a project cannot carry mode flags":
+    let p = mkProbeProject("modevalid")
+    var dbg = p.profileById(DefaultProfileId).prof
+    dbg.compilerArgs = @["-d:release"]
+    expect ProjectError:
+      discard p.updateBuildProfile(dbg)
+    dbg.buildMode = bmCustom
+    check p.updateBuildProfile(dbg)
+    p.nimFlags = @["-d:danger"]
+    check "build profile" in p.buildFlagError()
+
+  test "opening a legacy -d:release project builds Debug as debug and keeps Release as the default":
+    let ide = newIdeForm(settingsFile = root / "mode-settings.json")
+    ide.projectLockDir = root / "mode-locks"
+    ide.showWindow(1200, 720)
+    var errs: seq[string]
+    ide.showError = proc(text: string) = errs.add text
+    ide.askSave = proc(unitName: string): SaveChoice = scSave
+    let path = legacyProject("modeide", """["-d:release"]""")
+    check ide.openProject(path)
+    check ide.project.activeProfileId == ReleaseProfileId
+    check ide.noteCaptions().anyIt("moved from the project flags" in it)
+    # Debug is a real debug build now
+    check ide.selectBuildProfile(DefaultProfileId)
+    check ide.run()
+    check ide.waitIdle(120)
+    check "mode=debug" in ide.messages.output.text
+    # the choice sticks across a reopen, also once the migrated flags were saved
+    ide.project.save()
+    check ide.closeProject()
+    check ide.openProject(path)
+    check ide.project.activeProfileId == DefaultProfileId
+    check ide.rerunLast()
+    check ide.waitIdle(120)
+    # project options refuse a mode flag that would again apply to every profile
+    errs.setLen 0
+    ide.applyOptions ProjectOptions(outputDir: "build", flags: "-d:release")
+    check errs.anyIt("build profile" in it)
+    check ide.project.nimFlags.len == 0
+    check ide.closeProject()
+    ide.close()
+
 suite "IDE build profiles UI, favourites, Quick Open, and Rerun Last":
   let ide = newIdeForm(settingsFile = root / "ide-settings.json")
   ide.projectLockDir = root / "locks"

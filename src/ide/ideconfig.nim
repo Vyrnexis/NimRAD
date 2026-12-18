@@ -235,10 +235,11 @@ proc profileStateOf*(s: Settings, project: string): ProfileState =
   result.project = project
 
 proc rememberProfileState*(s: var Settings, st: ProfileState) =
-  ## Keeps `st` for its project (moving it to the front); an all-default state
-  ## (Debug active, nothing run) forgets the project.
+  ## Keeps `st` for its project (moving it to the front); an empty state (no
+  ## profile ever chosen or run) forgets the project. An explicit "debug" is kept:
+  ## it tells a deliberate choice from "nothing chosen yet".
   var l: seq[ProfileState]
-  let isDefault = (st.active.len == 0 or st.active == "debug") and st.lastRun.len == 0
+  let isDefault = st.active.len == 0 and st.lastRun.len == 0
   if not isDefault: l.add st
   for e in s.profileStates:
     if e.project != st.project and l.len < MaxProfileStates: l.add e

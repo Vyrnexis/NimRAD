@@ -129,6 +129,7 @@ type
     activeProfile*: string                ## stable ID of the active profile ("" = DefaultProfileId); personal, kept in the user settings (not the `.nimproj`)
     lastRunProfile*: string               ## stable ID of the last-run profile ("" = none yet); personal, kept in the user settings
     retiredProfileIds*: seq[string]       ## IDs of deleted custom profiles: never handed out again
+    migratedActiveProfile*: string        ## set by loadProject: profile that keeps the legacy effective mode (until the user chooses one)
     profileWarning*: string               ## problems found with the profiles when the project was opened (reported by the IDE)
     classScan: Table[string, ClassScan]   ## the classes each unit file provides, by path
     extra: JsonNode      ## the fields of the file this version does not know, kept for `save`
@@ -298,6 +299,12 @@ proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile]): string
       if cmpIgnoreCase(prev, prof.name) == 0:
         return "Duplicate build profile name '" & prof.name & "'."
     seenNames.add prof.name
+    if prof.buildMode == bmDebug:
+      for f in prof.compilerArgs:
+        if selectsReleaseBuild(f):
+          return "Profile '" & prof.name & "' is a Debug profile but its flag '" & f &
+                 "' builds in release mode. Set the profile's build mode to Release or Custom, " &
+                 "or remove the flag."
     for f in prof.compilerArgs:
       if isOutputFlag(f):
         return "Remove '" & f & "' from profile '" & prof.name &
@@ -401,6 +408,46 @@ proc toggleProfileFavourite*(p: Project, id: string): tuple[ok, favourite: bool]
   if idx < 0: return (false, false)
   p.buildProfiles[idx].favourite = not p.buildProfiles[idx].favourite
   (true, p.buildProfiles[idx].favourite)
+
+proc addUniqueFlags(args: var seq[string], flags: seq[string], skipPlainRelease: bool) =
+  for f in flags:
+    if skipPlainRelease and f.strip in ["-d:release", "--define:release", "-d:release:true"]: continue
+    if f notin args: args.add f
+
+proc migrateModeFlags*(p: Project): string =
+  ## Moves build-mode flags (`-d:release`, `-d:danger`, `--opt:*`, `-d:debug`) out
+  ## of the project-wide `nimFlags`, where they would apply to every profile (a
+  ## Debug build silently compiling in release): release-style flags go to the
+  ## Release profile, debug-style ones to the Debug profile. A legacy project
+  ## that built in release mode keeps doing so by default: Release becomes the
+  ## profile in use until the user chooses one (`migratedActiveProfile`).
+  ## Returns the notice for the user ("" when nothing moved).
+  let parts = splitModeFlags(p.nimFlags)
+  if parts.release.len == 0 and parts.debug.len == 0: return ""
+  p.ensureProfiles()
+  p.nimFlags = parts.kept
+  let ri = p.findProfile(ReleaseProfileId)
+  let di = p.findProfile(DefaultProfileId)
+  if parts.release.len > 0:
+    p.buildProfiles[ri].compilerArgs.addUniqueFlags(parts.release,
+      skipPlainRelease = p.buildProfiles[ri].buildMode == bmRelease)
+    p.migratedActiveProfile = ReleaseProfileId
+  if parts.debug.len > 0:
+    p.buildProfiles[di].compilerArgs.addUniqueFlags(parts.debug, skipPlainRelease = false)
+  result = "Build-mode flags moved from the project flags to the build profiles: "
+  if parts.release.len > 0:
+    result.add "'" & parts.release.join(" ") & "' to Release"
+  if parts.debug.len > 0:
+    if parts.release.len > 0: result.add " and "
+    result.add "'" & parts.debug.join(" ") & "' to Debug"
+  result.add ". "
+  if parts.release.len > 0:
+    result.add "Release is the active profile so Run keeps building as before"
+    if parts.debug.len > 0:
+      result.add " (the project had both release and debug flags: release took effect, " &
+                 "the debug flags now apply to Debug only)"
+    result.add "; Debug builds in debug mode. "
+  result.add "Save the project to keep this change."
 
 proc outputPath*(p: Project): string = p.profileOutputPath(p.activeBuildProfile)
 proc nimcachePath*(p: Project): string = p.profileNimcachePath(p.activeBuildProfile)
@@ -599,6 +646,10 @@ proc loadProject*(path: string): Project =
         result.retireProfileIds([e.getStr.strip])
   result.savedBytes = raw
   result.savedModel = result.toJson.pretty & "\n"
+  # after savedModel: the project counts as modified until the migrated flags are saved
+  let migrated = result.migrateModeFlags()
+  if migrated.len > 0:
+    result.profileWarning = (if result.profileWarning.len > 0: result.profileWarning & "\n" else: "") & migrated
 
 # ------------------------------------------------------------------- editing
 

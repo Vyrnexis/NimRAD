@@ -174,6 +174,55 @@ func definesRelease(flags: openArray[string]): bool =
     if s.startsWith("-d:release:") or s.startsWith("--define:release:"):
       return true
 
+type ModeFlagKind* = enum
+  mfNone       ## not a build-mode flag
+  mfRelease    ## selects a release-style build (`-d:release`, `-d:danger`, `--opt:speed|size`)
+  mfDebug      ## selects a debug-style build (`-d:debug`, `--opt:none`)
+
+func modeFlagKind*(flag: string): ModeFlagKind =
+  ## Whether `flag` selects the build mode (so it belongs to a profile, not the project).
+  let f = flag.strip
+  if not f.startsWith("-"): return mfNone
+  let parts = f.strip(chars = {'-'}, trailing = false).split({':', '='})
+  if parts.len < 2: return mfNone
+  let key = parts[0].normalize
+  let val = parts[1].normalize
+  if key in ["d", "define"]:
+    case val
+    of "release", "danger": mfRelease
+    of "debug": mfDebug
+    else: mfNone
+  elif key == "opt":
+    case val
+    of "speed", "size": mfRelease
+    of "none": mfDebug
+    else: mfNone
+  else: mfNone
+
+func selectsReleaseBuild*(flag: string): bool =
+  ## `-d:release` / `-d:danger` (any spelling): the program is built in release mode.
+  if modeFlagKind(flag) != mfRelease: return false
+  let parts = flag.strip.strip(chars = {'-'}, trailing = false).split({':', '='})
+  parts[0].normalize in ["d", "define"]
+
+func modeFlagError*(flags: openArray[string]): string =
+  ## Non-empty message for the first project-level flag that selects the build
+  ## mode: it would apply to every profile, so Debug could silently build in release.
+  for f in flags:
+    if modeFlagKind(f) != mfNone:
+      return "Move '" & f.strip & "' from the project flags to a build profile " &
+             "(Project > Build Profiles): a project-wide build-mode flag would apply to " &
+             "every profile, including Debug."
+
+func splitModeFlags*(flags: openArray[string]): tuple[kept, release, debug: seq[string]] =
+  ## Partitions `flags` into the ones that are not about the build mode and the
+  ## release-style and debug-style ones (order kept).
+  for f in flags:
+    case modeFlagKind(f)
+    of mfNone: result.kept.add f
+    of mfRelease: result.release.add f
+    of mfDebug: result.debug.add f
+
 func profileModeFlags*(mode: BuildMode, existingFlags: openArray[string] = @[]): seq[string] =
   ## Implicit compiler flags implied by `mode` (omitting `-d:release` if already present).
   case mode

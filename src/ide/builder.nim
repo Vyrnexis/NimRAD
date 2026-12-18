@@ -64,6 +64,8 @@ proc buildFlagError*(p: Project, prof: BuildProfile, opts = defaultBuildOptions(
   ## single managed output path or isolated profile nimcache.
   let badProj = compilerFlagError(p.nimFlags)
   if badProj.len > 0: return badProj
+  let badMode = modeFlagError(p.nimFlags)
+  if badMode.len > 0: return badMode
   let badProfOut = conflictingOutputFlag(prof.compilerArgs)
   if badProfOut.len > 0:
     return "Remove '" & badProfOut & "' from profile '" & prof.name &

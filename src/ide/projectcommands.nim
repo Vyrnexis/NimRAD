@@ -146,7 +146,11 @@ proc restoreProfileState(ide: IdeForm) =
   if st.lastRun.len > 0 and st.lastRunFingerprint.len > 0:
     ide.lastRunProfileSnapshot = BuildProfileSnapshot(
       id: st.lastRun, name: st.lastRunName, fingerprint: st.lastRunFingerprint)
-  if st.active.len > 0 and st.active != DefaultProfileId:
+  if st.active.len == 0 and p.migratedActiveProfile.len > 0 and
+     p.findProfile(p.migratedActiveProfile) >= 0:
+    p.activeProfile = p.migratedActiveProfile      # keep the legacy effective mode until the user chooses
+    discard ide.persistProfileState(modal = false) # ... and keep it once the migrated flags are saved
+  elif st.active.len > 0:
     if p.findProfile(st.active) >= 0:
       p.activeProfile = st.active
     else:
@@ -200,8 +204,9 @@ proc openProject*(ide: IdeForm, path: string): bool =
   p.registerFonts()
   ide.activateProject()
   if p.profileWarning.len > 0:
-    ide.messages.addNote(p.profileWarning, icWarning)
-    ide.say p.profileWarning
+    for line in p.profileWarning.splitLines:
+      if line.len > 0: ide.messages.addNote(line, icWarning)
+    ide.say p.profileWarning.replace("\n", " ")
   else:
     ide.say "Opened project " & p.name
   if p.nfmFormUnits.len > 0:
@@ -561,7 +566,8 @@ proc applyOptions*(ide: IdeForm, o: ProjectOptions) =
   if ide.project == nil: return
   let p = ide.project
   let flags = splitArgs(o.flags)
-  let conflict = compilerFlagError(flags)
+  var conflict = compilerFlagError(flags)
+  if conflict.len == 0: conflict = modeFlagError(flags)
   if conflict.len > 0:
     ide.fail conflict
     return
