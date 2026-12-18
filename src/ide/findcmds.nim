@@ -54,7 +54,8 @@ proc searchInput*(ide: IdeForm, o: FindOptions, keepMatches = false): SearchInpu
           result.addOversizedBuffer(p.nfmPathOf(p.units[i]), skFormText)
           continue
       let form = ed.pendingFormText
-      if form.len > 0:
+      # Clearing the entire text view must also mask the saved form.
+      if ed.textPending or form.len > 0:
         result.addBuffer(p.nfmPathOf(p.units[i]), form,
                          if ed.textPending: skFormText else: skDesign)
 

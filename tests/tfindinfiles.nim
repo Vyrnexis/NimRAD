@@ -147,6 +147,12 @@ suite "find in files in the IDE":
     check e.viewFormAsText()
     let t = e.formText.text
     check "(caption \"Form1\")" in t
+    e.formText.text = ""
+    e.formText.modified = true
+    check e.textPending
+    let cleared = searchProject(ide.searchInput(FindOptions(text: "Form1", scope: fsFolder), true))
+    check cleared.sources.allIt(it.file != nif)
+    check cleared.hits.allIt(it.file != nif)
     e.formText.text = t.replace("(caption \"Form1\")", "(caption \"Zebrafish\")")
     e.formText.modified = true
     check e.modified and e.textPending
