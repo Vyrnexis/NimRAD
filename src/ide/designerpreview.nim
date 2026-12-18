@@ -72,7 +72,8 @@ func checkSiblings*(items: openArray[PreviewItem]): seq[PreviewIssue] =
       if not overlap and r.intersects(other.bounds):
         report(pcOverlap, "Overlaps " & other.name)
         overlap = true
-      if not duplicate and item.mnemonic != Rune(0) and item.mnemonic == other.mnemonic:
+      if not duplicate and not item.disabled and not other.disabled and
+          item.mnemonic != Rune(0) and item.mnemonic == other.mnemonic:
         report(pcMnemonic, "Alt+" & $item.mnemonic & " also used by " & other.name)
         duplicate = true
       # All-zero is nimvcl's normal default, resolved in child order.
