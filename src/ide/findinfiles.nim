@@ -257,8 +257,7 @@ proc scan(input: SearchInput, files: seq[string], textOf: TextOf,
     elif (textOf == nil or not textOf(f, text)) and not readSource(f, text):
       inc result.skipped
       continue
-    let prefixLen = min(text.len, 4096)
-    if text.len > MaxFileSize or (prefixLen > 0 and text.find('\0', 0, prefixLen - 1) >= 0):
+    if text.len > MaxFileSize or '\0' in text:
       inc result.skipped
       continue
     inc result.scanned

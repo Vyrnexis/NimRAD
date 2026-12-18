@@ -79,6 +79,9 @@ proc exercise() =
     doAssert missing.incomplete and missing.skipped == 1
     writeFile(path, "cat\x00cat")
     doAssert searchProject(searchInput(project, opts)).skipped == 1
+    writeFile(path, "cat" & "x".repeat(4096) & "\0tail")
+    let binary = searchProject(searchInput(project, opts, true))
+    doAssert binary.skipped == 1 and binary.sources.len == 0
     writeFile(path, "cat \xff")
     let invalid = searchProject(searchInput(project, opts, true))
     doAssert invalid.hits.len == 1 and invalid.sources.len == 0 and invalid.invalidSources == 1
