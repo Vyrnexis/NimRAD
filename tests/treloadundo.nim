@@ -205,6 +205,27 @@ suite "bounded line diff":
     check plan(big, other, lf, l).reason == frBudget
     check plan(big, other).kind == rkDiff        # the defaults take it
 
+  test "two edits far apart are two hunks, however long the span between them":
+    var old: seq[string]
+    for i in 0 ..< 11_000: old.add "line " & $i
+    var new = old
+    new[0] = "first changed"
+    new[^1] = "last changed"
+    let p = planReload(old, new.join("\n"), lf)          # 22,000 lines in the span
+    check p.kind == rkDiff
+    check p.hunks == @[hunk(0, 1, 0, 1), hunk(10_999, 1, 10_999, 1)]
+    check applyHunks(old, p) == new
+    new.insert("inserted", 5_000)                       # and a third one in the middle
+    let q = planReload(old, new.join("\n"), lf)
+    check q.kind == rkDiff and q.hunks.len == 3
+    check applyHunks(old, q) == new
+    # the limits still count the edits themselves
+    var l = defaultReloadLimits()
+    l.maxChangedLines = 4                               # 2 + 2 replaced lines and 1 inserted
+    check planReload(old, new.join("\n"), lf, l).reason == frTooManyChanges
+    l.maxChangedLines = 5
+    check planReload(old, new.join("\n"), lf, l).kind == rkDiff
+
   test "a clock that runs out, or a stop request, is a timeout":
     var big = ""
     var other = ""

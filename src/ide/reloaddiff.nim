@@ -157,8 +157,10 @@ proc diffLines*(old, new: openArray[string],
   let n = nOld - suffix - prefix
   let m = nNew - suffix - prefix
   if n == 0 and m == 0: return
-  if n + m > limits.maxChangedLines: return (frTooManyChanges, @[])
+  # the compared span can be long with few edits (one change at each end of the
+  # file): only the edits count against the limits, not the span
   if n == 0 or m == 0:
+    if n + m > limits.maxChangedLines: return (frTooManyChanges, @[])
     return (frNone, @[LineHunk(oldStart: prefix, oldCount: n, newStart: prefix, newCount: m)])
 
   # intern the lines of the middle: comparing ints is what the loops do most
@@ -174,7 +176,8 @@ proc diffLines*(old, new: openArray[string],
   for j in 0 ..< m: b[j] = idOf(ids, new[prefix + j])
 
   let deadline = if limits.timeoutMs > 0: nowMs(limits) + limits.timeoutMs else: 0'i64
-  let maxD = min(n + m, limits.maxEditDistance)
+  let maxD = min([n + m, limits.maxEditDistance, limits.maxChangedLines])
+  # Myers' D is the number of changed lines (deletes + inserts)
   let off = maxD + 1
   var v = newSeq[int32](2 * maxD + 3)
   var trace: seq[seq[int32]]       # trace[d]: v[-d .. d] after round d
