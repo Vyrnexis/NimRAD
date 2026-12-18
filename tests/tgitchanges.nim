@@ -399,17 +399,20 @@ suite "gitchanges real git repository model":
       let f1Rel = "sub dir/café 'single' 日本語.nim"
       let f2Rel = "-leading-dash.nim"
       let f3Rel = "sub dir/a; $(touch shell_injection_sentinel).nim"
-      let f4Rel = ":glob[1].nim"
+      let f4Rel = "glob[1].nim"              # brackets are valid on every platform
+      let f5Rel = ":glob[1].nim"             # a leading colon is POSIX-only
       let f1 = repoPathToAbs(repo, f1Rel)
       let f2 = repoPathToAbs(repo, f2Rel)
       let f3 = repoPathToAbs(repo, f3Rel)
       let f4 = repoPathToAbs(repo, f4Rel)
+      let f5 = repoPathToAbs(repo, f5Rel)
 
       writeFile(f1, "u1\n")
       writeFile(f2, "d1\n")
       writeFile(f3, "s1\n")
+      writeFile(f4, "g1\n")
       when not defined(windows):
-        writeFile(f4, "g1\n")
+        writeFile(f5, "p1\n")
 
       # Query from nested subdirectory `sub` (repo root is parent!)
       var snap = buildGitStatusSnapshot(sub)
@@ -418,8 +421,9 @@ suite "gitchanges real git repository model":
       check findEntry(snap.unstaged, f1Rel).found
       check findEntry(snap.unstaged, f2Rel).found
       check findEntry(snap.unstaged, f3Rel).found
+      check findEntry(snap.unstaged, f4Rel).found
       when not defined(windows):
-        check findEntry(snap.unstaged, f4Rel).found
+        check findEntry(snap.unstaged, f5Rel).found
 
       # Stage all via safe arg array
       check stageEntriesSync(snap, snap.unstaged).ok
@@ -430,8 +434,9 @@ suite "gitchanges real git repository model":
       writeFile(f1, "u2-idx\n")
       writeFile(f2, "d2-idx\n")
       writeFile(f3, "s2-idx\n")
+      writeFile(f4, "g2-idx\n")
       when not defined(windows):
-        writeFile(f4, "g2-idx\n")
+        writeFile(f5, "p2-idx\n")
       snap = buildGitStatusSnapshot(sub)
       check stageEntriesSync(snap, snap.unstaged).ok
       check not fileExists(sentinel)
