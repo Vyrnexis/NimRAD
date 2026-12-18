@@ -167,78 +167,94 @@ proc moveBuffer(t: ChangeTarget, action: BatchAction) =
   of baRedo:
     if not c.redo(): raise newException(IOError, "redo unavailable")
   if c.text != t.destination(action):
-    if action == baUndo: c.redo() else: c.undo()
+    if action == baUndo: discard c.redo()
+    else:
+      discard c.undo()
+      if action == baApply: discard t.model.dropRedoTop()
     raise newException(IOError, "editor history changed")
 
 proc atBoundary(t: ChangeTarget, redo: bool): bool =
   t.editor != nil and t.model == t.editor.code.model and t.stepId > 0 and
     (if redo: t.model.redoTopId == t.stepId else: t.model.undoTopId == t.stepId)
 
+proc detachHistory*(ide: IdeForm, ed: UnitEditor, closing = false)
+
 proc runBatch(ide: IdeForm, batch: ChangeBatch, action: BatchAction,
               writeClosed: ChangeWriter = nil): bool =
+  let prevStepping = ide.steppingHistory
+  ide.steppingHistory = true
   var current: ChangeTarget
   var written: seq[ChangeTarget]
   var entryVersions = newSeq[int](batch.targets.len)
   try:
-    if batch.detached: raise newException(IOError, "a participating editor closed or lost its history")
-    if ide.project != batch.project: raise newException(IOError, "project changed")
-    for i, t in batch.targets:
-      current = t
-      ide.checkTarget(t, t.source(action), action == baApply)
-      if t.editor != nil:
-        if action != baApply and not t.atBoundary(action == baRedo):
-          raise newException(IOError, "editor history changed")
-        entryVersions[i] = t.model.version
-    # Write closed files first. A failed write leaves editor undo stacks intact.
-    for t in batch.targets:
-      if t.editor != nil: continue
-      current = t
-      ide.checkTarget(t, t.source(action), true)
-      if writeClosed == nil:
-        writeFileAtomicIfUnchanged(t.path, t.destination(action), t.source(action))
-      else:
-        try: writeClosed(t.path, t.destination(action))
-        except CatchableError:
-          # A supplied writer can report a failure after publishing the file.
-          if fileHolds(t.path, t.destination(action)): written.add t
-          raise
-      written.add t
-    # A file or buffer could have changed while another file was written.
-    for i, t in batch.targets:
-      current = t
-      ide.checkTarget(t, if t.editor == nil: t.destination(action) else: t.source(action),
-                      action == baApply)
-      if t.editor != nil and t.model.version != entryVersions[i]:
-        raise newException(IOError, "editor changed")
-    for i, t in batch.targets:
-      if t.editor == nil: continue
-      current = t
-      ide.checkTarget(t, t.source(action), action == baApply)
-      if t.model.version != entryVersions[i]:
-        raise newException(IOError, "editor changed")
-      t.moveBuffer(action)
-      written.add t
-    ide.actionsDirty = true
-    ide.updateTabs()
-    result = true
-  except CatchableError as e:
-    var lost: seq[string]
-    for i in countdown(written.high, 0):
-      let t = written[i]
-      try:
-        ide.checkTarget(t, t.destination(action), false)
-        if t.editor == nil:
-          writeFileAtomicIfUnchanged(t.path, t.source(action), t.destination(action))
+    try:
+      if batch.detached: raise newException(IOError, "a participating editor closed or lost its history")
+      if ide.project != batch.project: raise newException(IOError, "project changed")
+      for i, t in batch.targets:
+        current = t
+        ide.checkTarget(t, t.source(action), action == baApply)
+        if t.editor != nil:
+          if action != baApply and not t.atBoundary(action == baRedo):
+            raise newException(IOError, "editor history changed")
+          entryVersions[i] = t.model.version
+      # Write closed files first. A failed write leaves editor undo stacks intact.
+      for t in batch.targets:
+        if t.editor != nil: continue
+        current = t
+        ide.checkTarget(t, t.source(action), true)
+        if writeClosed == nil:
+          writeFileAtomicIfUnchanged(t.path, t.destination(action), t.source(action))
         else:
-          t.moveBuffer(if action == baUndo: baRedo else: baUndo)
-          t.version = t.model.version
-      except CatchableError: lost.add extractFilename(t.path)
-    var msg = ["Rename not applied: ", "Cannot undo changes: ", "Cannot redo changes: "][action.ord]
-    if current != nil: msg.add extractFilename(current.path) & ": "
-    msg.add e.msg
-    if lost.len > 0: msg.add "; could not restore " & lost.join(", ") & " - check these files"
-    elif written.len > 0: msg.add "; the files already written were restored"
-    ide.fail msg
+          try: writeClosed(t.path, t.destination(action))
+          except CatchableError:
+            # A supplied writer can report a failure after publishing the file.
+            if fileHolds(t.path, t.destination(action)): written.add t
+            raise
+        written.add t
+      # A file or buffer could have changed while another file was written.
+      for i, t in batch.targets:
+        current = t
+        ide.checkTarget(t, if t.editor == nil: t.destination(action) else: t.source(action),
+                        action == baApply)
+        if t.editor != nil and t.model.version != entryVersions[i]:
+          raise newException(IOError, "editor changed")
+      for i, t in batch.targets:
+        if t.editor == nil: continue
+        current = t
+        ide.checkTarget(t, t.source(action), action == baApply)
+        if t.model.version != entryVersions[i]:
+          raise newException(IOError, "editor changed")
+        t.moveBuffer(action)
+        written.add t
+      ide.actionsDirty = true
+      ide.updateTabs()
+      result = true
+    except CatchableError as e:
+      var lost: seq[string]
+      for i in countdown(written.high, 0):
+        let t = written[i]
+        try:
+          ide.checkTarget(t, t.destination(action), false)
+          if t.editor == nil:
+            writeFileAtomicIfUnchanged(t.path, t.source(action), t.destination(action))
+          else:
+            t.moveBuffer(if action == baUndo: baRedo else: baUndo)
+            if action == baApply:
+              discard t.model.dropRedoTop()
+            t.version = t.model.version
+        except CatchableError: lost.add extractFilename(t.path)
+      var msg = ["Rename not applied: ", "Cannot undo changes: ", "Cannot redo changes: "][action.ord]
+      if current != nil: msg.add extractFilename(current.path) & ": "
+      msg.add e.msg
+      if lost.len > 0: msg.add "; could not restore " & lost.join(", ") & " - check these files"
+      elif written.len > 0: msg.add "; the files already written were restored"
+      ide.fail msg
+  finally:
+    ide.steppingHistory = prevStepping
+  if action == baApply:
+    # Any open editor touched by `editBuffer` cleared its redo stack.
+    for t in written:
+      if t.editor != nil: ide.detachHistory(t.editor)
 
 proc participant(batch: ChangeBatch, ed: UnitEditor): ChangeTarget =
   for t in batch.targets:

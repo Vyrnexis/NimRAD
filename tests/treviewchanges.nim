@@ -407,6 +407,31 @@ block exactStepIdentityBoundary:
   atomicWriteHook = nil
   unchanged()
 
+block failedApplyRollbackDropsRedo:
+  let peer = ide.openUnit("second")
+  let peerBefore = peer.code.text
+  peer.showCode()
+  ide.openUnit("unit1").showCode()
+  let prevOnCodeEdit = ide.onCodeEdit
+  var sawStepping = false
+  ide.onCodeEdit = proc(changedEd: UnitEditor) =
+    if changedEd == peer and ed.code.text == src:
+      sawStepping = ide.steppingHistory
+      ed.code.insertAt((0, 0), "#")  # sabotage second open editor mid-baApply
+  doAssert apply() == (0, 0)
+  ide.onCodeEdit = prevOnCodeEdit
+  doAssert sawStepping
+  doAssert not ide.steppingHistory
+  doAssert readFile(first) == raw
+  doAssert peer.code.text == peerBefore
+  doAssert not peer.code.canRedo and peer.code.model.redoTopId == 0
+  doAssert not peer.code.redo() and peer.code.text == peerBefore
+  doAssert ed.code.text == "#" & src
+  ed.code.undo()
+  doAssert ed.code.text == src
+  doAssert ide.closeEditor(peer, promptSave = false)
+  ide.openUnit("unit1").showCode()
+
 shutdownGitDiff()
 ide.close()
 removeDir root
