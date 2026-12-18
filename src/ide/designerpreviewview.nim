@@ -216,6 +216,7 @@ proc showDesignerPreview*(preview: Form): string =
   var zoom = 1'f32
   var ctx: RenderContext
   var displayScale: float32
+  var idleId: string
 
   proc selectRow() =
     selected = nil
@@ -272,7 +273,6 @@ proc showDesignerPreview*(preview: Form): string =
 
   picture.onPaint = proc(s: Control, canvas: Canvas) =
     if ctx == nil: return
-    if displayScale != canvas.scale: refresh()
     # The nested canvas borrows the dialog renderer. Carry over the current
     # dirty/scroll clip and origin in preview units. endFrame restores SDL state.
     let ratio = canvas.scale / ctx.scale
@@ -296,11 +296,15 @@ proc showDesignerPreview*(preview: Form): string =
   d.onShow = proc(s: Control) =
     ctx = newRenderContext(d.ctx.renderer)
     preview.ui.ctx = ctx
+    idleId = "designer-preview-" & $d.win.id
+    Application.addIdleHook(idleId, proc() =
+      if d.ctx != nil and displayScale != d.ctx.scale: refresh())
     refresh()
     d.activeControl = if issues.len > 0: Control(rows) else: Control(scale)
   try:
     if d.showModal() == mrOk and selected != nil: result = selected.name
   finally:
+    if idleId.len > 0: Application.removeIdleHook(idleId)
     preview.ui.ctx = nil
     if ctx != nil: ctx.close()
     d.freeWindow()

@@ -100,6 +100,15 @@ proc run() =
       doAssert rows.find("Far", "caption") >= 0
       doAssert rows.find("Far", "Outside") == -1
       doAssert rows.find("Negative", "Outside") >= 0
+      let original = Application.forceScale
+      defer: Application.forceScale = original
+      let before = ctx.scale
+      Application.forceScale = if before == 1.5: 1'f32 else: 1.5'f32
+      doAssert f.ctx.scale != before
+      doAssert f.paintIfDirty()
+      doAssert ctx.scale == before  # painting must not rebuild layout or rows
+      Application.processMessages()
+      doAssert ctx.scale == f.ctx.scale
       f.modalResult = mrCancel
     doAssert showDesignerPreview(preview) == ""
     doAssert preview.ctx == nil and ctx.isClosed
