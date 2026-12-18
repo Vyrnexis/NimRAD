@@ -98,6 +98,21 @@ proc askTrashDefault*(unitName: string, files: seq[string]): bool =
             target & "?" & list
   messageDlg(msg, mtWarning, {mbYes, mbCancel}, mbCancel, "Move Unit to " & target) == mrYes
 
+proc askForgetStepDefault*(text, choice: string): bool =
+  let d = newForm(nil, 540, 250)
+  d.caption = "Multi-File Change"
+  d.borderStyle = bsSingle
+  d.position = poScreenCenter
+  newLabel(d, text, 24, 24, 492).wordWrap = true
+  let only = newButton(d, choice, 240, 196, 172, 32)
+  only.modalResult = mrYes
+  let cancel = newButton(d, "Cancel", 420, 196, 96, 32)
+  cancel.modalResult = mrCancel
+  cancel.isCancel = true
+  cancel.isDefault = true   # keeping the shared step is the safe answer
+  withModal(d):
+    result = dlgResult == mrYes
+
 proc askClearAllHistoryDefault*(): bool =
   messageDlg("Forget the Terminal commands of every project and delete their saved files?",
              mtWarning, {mbYes, mbCancel}, mbCancel, "Clear Terminal History") == mrYes

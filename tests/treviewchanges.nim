@@ -1,6 +1,6 @@
 ## Workspace transactions with real editors and files, including failures at
 ## the atomic write boundary. No language server or interactive dialogs.
-import std/[assertions, os, osproc, strutils, tables, times]
+import std/[assertions, os, osproc, sequtils, strutils, tables, times]
 import nimvcl
 import ide/[mainform, session, ideform, uniteditor, codecmds, fileio, occurrences, gitdiff, lspproto, lspclient, project, changebatch, proctree]
 
@@ -13,6 +13,10 @@ let ide = newIdeForm(settingsFile = root / "settings.json")
 ide.showWindow(1200, 760)
 var errors: seq[string]
 ide.showError = proc(msg: string) = errors.add msg
+var forget = false   # the answer when a multi-file step cannot be stepped together
+ide.askForgetStep = proc(text, choice: string): bool =
+  errors.add text
+  forget
 ide.askSave = proc(name: string): SaveChoice = scDiscard
 let dir = root / "Demo"
 doAssert ide.newApplication(dir, "Demo")
@@ -131,44 +135,71 @@ block blockedAndFailedUndo:
   ide.editUndo()
   unchanged()
 
-block staleStepsFallThroughToNativeUndo:
-  # A participant changed outside the recorded history: the coordinated step can
-  # never succeed again, so it must not block ordinary undo and redo forever.
+block conflictsKeepTheStep:
+  # A conflict that can be resolved keeps the coordinated step: nothing changes,
+  # native history never steps across it, and the step works once resolved.
   errors.setLen 0
   ide.editRedo()
   changed()
   writeFile(first, "newer")
   ide.editUndo()
-  doAssert readFile(first) == "newer" and ed.code.text == src
-  doAssert ide.changeHistory.len == 0 and "file changed on disk" in errors[^1]
-  ide.editRedo()
-  doAssert ed.code.text == "echo item\n"
-  writeFile(first, raw)
-  writeFile(second, other)
-  ed.code.text = src
-  # A closed participant opened as an editor: same outcome.
-  doAssert apply() == (3, 4)
-  errors.setLen 0
+  doAssert "file changed on disk" in errors[^1] and ide.changeHistory.len == 1
+  doAssert readFile(first) == "newer" and ed.code.text == "echo item\n"
+  writeFile(first, raw.replace("token", "item"))   # the external change is reverted
+  ide.editUndo()
+  unchanged()
+  # Undo, open a participant that was closed, Redo: the step waits for it to close.
   let opened = ide.openUnit("second")
   opened.showCode()
   discard ide.openUnit("unit1")
-  ed.code.insertAt((0, 0), "#")
   ide.activeControl = ed.code
-  ide.pressKey('z'.key, {ssCtrl})
-  doAssert ed.code.text == "echo item\n" and ide.changeHistory.len == 1
-  doAssert "item" in opened.code.text and "token" notin opened.code.text
-  ide.pressKey('z'.key, {ssCtrl})
+  ide.pressKey('y'.key, {ssCtrl})
   doAssert "editor opened or closed" in errors[^1]
-  doAssert ide.changeHistory.len == 0 and ed.code.text == src
-  ide.pressKey('z'.key, {ssCtrl})
-  doAssert ed.code.text == src
-  ide.editRedo()
-  doAssert ed.code.text == "echo item\n"
+  unchanged()
+  doAssert "token" in opened.code.text and ide.changeHistory.len == 1
   doAssert ide.closeEditor(opened, promptSave = false)
-  ed.code.text = src
+  ide.pressKey('y'.key, {ssCtrl})
+  changed()
+  # Keeping the external change is an explicit choice: undo only this file.
+  writeFile(first, "newer")
+  forget = true
+  ide.editUndo()
+  forget = false
+  doAssert "Resolve the conflict" in errors[^1]
+  doAssert ed.code.text == src and ide.changeHistory.len == 0
+  doAssert readFile(first) == "newer" and readFile(second) == other.replace("token", "item")
+  ide.editRedo()                                   # now an ordinary step of this file
+  doAssert ed.code.text == "echo item\n" and readFile(first) == "newer"
+  ide.editUndo()
+  doAssert ed.code.text == src
   writeFile(first, raw)
   writeFile(second, other)
-  ide.changeHistory.setLen 0
+  errors.setLen 0
+
+block closedParticipantNeedsAChoice:
+  # A participant closed with its part: the step can never run again. Undo in
+  # the survivor asks every time, and only the user's choice steps this file.
+  let peer = ide.openUnit("second")
+  peer.showCode()
+  discard ide.openUnit("unit1")
+  ide.activeControl = ed.code
+  doAssert apply() == (3, 4)
+  doAssert ide.closeEditor(peer, promptSave = false)
+  doAssert ide.changeHistory.len == 1 and ide.changeHistory[0].detached
+  ide.editUndo()
+  ide.editUndo()
+  doAssert errors.len == 2 and errors.allIt("lost its history" in it and "no longer" in it)
+  doAssert ed.code.text == "echo item\n" and ide.changeHistory.len == 1
+  forget = true
+  ide.editUndo()
+  forget = false
+  doAssert ed.code.text == src and ide.changeHistory.len == 0
+  doAssert readFile(first) == raw.replace("token", "item") and readFile(second) == other
+  ide.editRedo()
+  doAssert ed.code.text == "echo item\n"
+  ide.editUndo()
+  doAssert ed.code.text == src and errors.len == 3
+  writeFile(first, raw)
   errors.setLen 0
   ide.openUnit("unit1").showCode()
 

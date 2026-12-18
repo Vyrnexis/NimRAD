@@ -704,7 +704,9 @@ a whole file or everything (mouse, or `Space` and the arrow keys); `F7` and `Shi
 between changes. **Apply** writes the closed files to disk and edits the open ones in
 place, so unsaved text stays unsaved and each editor keeps its own undo history. Undo and
 Redo in an editor that took part reverse the whole replacement, files on disk included; if
-a write fails, everything already written is restored. Nothing changes while the review
+a write fails, everything already written is restored. If a file that took part was opened,
+closed or changed since, Undo changes nothing and says why: resolve it and try again, or
+choose **Undo Only This File** to keep the other files as they are. Nothing changes while the review
 is open or after Cancel. A scan that hit a limit (too many matches, unreadable or oversized
 files) says so and only offers fully scanned files. Forms that are open only in the designer
 (open them as text with `Alt+F12`) and files shown in read-only editors are skipped with a

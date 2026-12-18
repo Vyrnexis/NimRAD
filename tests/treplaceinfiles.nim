@@ -169,6 +169,10 @@ let ide = newIdeForm(settingsFile = root / "settings.json")
 ide.showWindow(1200, 760)
 var errors: seq[string]
 ide.showError = proc(msg: string) = errors.add msg
+var forget = false   # the answer when a multi-file step cannot be stepped together
+ide.askForgetStep = proc(text, choice: string): bool =
+  errors.add text
+  forget
 ide.askSave = proc(name: string): SaveChoice = scDiscard
 let dir = root / "Demo"
 doAssert ide.newApplication(dir, "Demo")
@@ -637,6 +641,42 @@ block cleanFormTextRedo:
   doAssert fe.code.text == "echo Form1\n" and fe.formText.text == clean
   doAssert ide.closeEditor(fe, promptSave = false)
   ide.changeHistory.setLen 0
+
+block staleDiskStepKeepsEarlierBatch:
+  # A disk-only step sits right after a shared step in the active editor. When
+  # it fails, it stays; forgetting it must not undo that editor's part of the
+  # shared step natively.
+  ide.changeHistory.setLen 0
+  let ue = ide.openUnit("unit1")
+  ue.showCode()
+  ue.code.text = src
+  ue.code.modified = true
+  ide.activeControl = ue.code
+  ide.reviewChanges = proc(review: ChangeReview): bool = true
+  run()
+  doAssert ue.code.text == "echo item item\n" and readFile(first) == raw.replace("token", "item")
+  ide.reviewChanges = proc(review: ChangeReview): bool =
+    for f in review.files:
+      if not f.path.endsWith("first.nim"): f.setChecked(-1, false)
+    true
+  run(FindOptions(text: "echo", caseSensitive: true), "print")
+  let disk = raw.replace("token", "item").replace("echo", "print")
+  doAssert readFile(first) == disk and ide.changeHistory.len == 2 and ide.changeHistory[1].diskOnly
+  writeFile(first, "external")
+  ide.editUndo()
+  doAssert "file changed on disk" in errors[^1] and ide.changeHistory.len == 2
+  doAssert ue.code.text == "echo item item\n" and readFile(first) == "external"
+  forget = true
+  ide.editUndo()
+  forget = false
+  doAssert ide.changeHistory.len == 1 and not ide.changeHistory[0].undone
+  doAssert ue.code.text == "echo item item\n" and readFile(first) == "external"
+  writeFile(first, raw.replace("token", "item"))
+  ide.editUndo()
+  doAssert ue.code.text == src and readFile(first) == raw and readFile(second) == other
+  doAssert ide.closeEditor(ue, promptSave = false)
+  ide.changeHistory.setLen 0
+  errors.setLen 0
 
 doAssert errors.len == 0
 ide.startReplaceInFiles(query, "item")

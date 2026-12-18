@@ -343,6 +343,10 @@ type
     askTrash*: proc(unitName: string, files: seq[string]): bool
       ## Confirmation dialog before moving a unit's files to the Trash / Recycle Bin.
     askClearAllHistory*: proc(): bool
+    askForgetStep*: proc(text, choice: string): bool
+      ## A change to several files cannot be undone (redone) together: true
+      ## forgets the shared step and steps only this file (`choice` names that
+      ## button). Without a hook the step is kept and `text` is shown as an error.
       ## Confirmation before deleting the terminal history of every project.
     askConvertForms*: proc(forms: seq[string], target: string, atOpen: bool): bool
       ## Confirmation before Project > Convert Forms to NIF (the form files, where the old ones go).

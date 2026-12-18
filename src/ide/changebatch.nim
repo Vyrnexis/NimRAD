@@ -269,10 +269,10 @@ proc atBoundary(t: ChangeTarget, redo: bool): bool =
 
 proc detachHistory*(ide: IdeForm, ed: UnitEditor, closing = false, formText = false)
 
-proc runBatch(ide: IdeForm, batch: ChangeBatch, action: BatchAction, stale: var bool,
+proc runBatch(ide: IdeForm, batch: ChangeBatch, action: BatchAction, failure: var string,
               writeClosed: ChangeWriter = nil): bool =
-  ## `stale` reports a failure that can never succeed: the files this step
-  ## covers were opened, closed or edited outside of the recorded history.
+  ## Nothing is left half done: on failure every file is restored (or named in
+  ## `failure`) and the step can be tried again.
   let prevStepping = ide.steppingHistory
   ide.steppingHistory = true
   var current: ChangeTarget
@@ -323,7 +323,6 @@ proc runBatch(ide: IdeForm, batch: ChangeBatch, action: BatchAction, stale: var 
       result = true
     except CatchableError as e:
       var lost: seq[string]
-      stale = e.msg in ["editor opened or closed", "file changed on disk"]
       for i in countdown(written.high, 0):
         let t = written[i]
         try:
@@ -336,13 +335,12 @@ proc runBatch(ide: IdeForm, batch: ChangeBatch, action: BatchAction, stale: var 
               discard t.model.dropRedoTop()
             t.version = t.model.version
         except CatchableError: lost.add extractFilename(t.path)
-      let failure = if batch.replacement: "Replace in Files not applied: " else: "Rename not applied: "
-      var msg = [failure, "Cannot undo changes: ", "Cannot redo changes: "][action.ord]
-      if current != nil: msg.add extractFilename(current.path) & ": "
-      msg.add e.msg
-      if lost.len > 0: msg.add "; could not restore " & lost.join(", ") & " - check these files"
-      elif written.len > 0: msg.add "; the files already written were restored"
-      ide.fail msg
+      let applying = if batch.replacement: "Replace in Files not applied: " else: "Rename not applied: "
+      failure = [applying, "Cannot undo changes: ", "Cannot redo changes: "][action.ord]
+      if current != nil: failure.add extractFilename(current.path) & ": "
+      failure.add e.msg
+      if lost.len > 0: failure.add "; could not restore " & lost.join(", ") & " - check these files"
+      elif written.len > 0: failure.add "; the files already written were restored"
   finally:
     ide.steppingHistory = prevStepping
   if action == baApply:
@@ -356,8 +354,10 @@ proc participant(batch: ChangeBatch, ed: UnitEditor): ChangeTarget =
     if t.editor == ed and t.buffer == ed.activeCode: return t
 
 proc applyBatch*(ide: IdeForm, batch: ChangeBatch, writeClosed: ChangeWriter = nil): bool =
-  var stale = false
-  if not ide.runBatch(batch, baApply, stale, writeClosed): return false
+  var failure = ""
+  if not ide.runBatch(batch, baApply, failure, writeClosed):
+    ide.fail failure
+    return false
   var hasEditor = false
   for t in batch.targets:
     if t.editor != nil:
@@ -381,20 +381,45 @@ proc applyBatch*(ide: IdeForm, batch: ChangeBatch, writeClosed: ChangeWriter = n
     ide.changeHistory.add batch
   true
 
-proc boundary(ide: IdeForm, ed: UnitEditor, redo: bool): ChangeBatch =
-  # Only the nearest shared step in this editor can be reachable. Independent
-  # edits in other tabs have their own history.
+type Place = enum
+  plNone     ## not in this history
+  plNative   ## the native step of this history is newer, so it goes first
+  plNext     ## the next step of this history
+  plLost     ## this history no longer holds the step where it was recorded
+
+proc place(batch: ChangeBatch, ed: UnitEditor, redo: bool): Place =
+  ## Where `batch` sits in the history that Undo (Redo) of `ed` walks. Step ids
+  ## of a CodeModel only grow, so they order native and coordinated steps.
+  ## `ed` is nil for disk-only steps applied while no editor was active.
+  if batch.diskOnly:
+    # The step sits right after native step `anchorId` of the anchor buffer.
+    if batch.anchor == nil: return (if ed == nil: plNext else: plNone)
+    if ed == nil or ed.activeCode.model != batch.anchor: return plNone
+    let top = batch.anchor.undoTopId
+    if top == batch.anchorId: return plNext
+    if not redo: return (if top > batch.anchorId: plNative else: plLost)
+    return (if top < batch.anchorId and batch.anchor.canRedo: plNative else: plLost)
+  let t = batch.participant(ed)
+  if t == nil: return plNone
+  if t.model != t.buffer.model: return plLost
+  if not redo:
+    let top = t.model.undoTopId
+    if top == t.stepId: plNext elif top > t.stepId: plNative else: plLost
+  else:
+    let top = t.model.redoTopId
+    if top == t.stepId: plNext elif top != 0 and top < t.stepId: plNative else: plLost
+
+proc boundary(ide: IdeForm, ed: UnitEditor, redo: bool): tuple[batch: ChangeBatch, lost: bool] =
+  ## The coordinated step that Undo (Redo) in `ed` reaches before any native
+  ## step, or nil when native steps are newer than every coordinated one here.
+  ## Native history never crosses a coordinated step. Edits in other tabs have
+  ## their own history.
   for batch in ide.changeHistory:
     if batch.undone != redo: continue
-    if batch.diskOnly:
-      # Without an anchor (no editor was active) only an editor-less undo reaches it.
-      if batch.anchor == nil:
-        if ed != nil: continue
-      elif ed == nil or ed.activeCode.model != batch.anchor or
-           batch.anchor.undoTopId != batch.anchorId: continue
-    elif batch.participant(ed) == nil: continue
-    result = batch
-    if redo: break
+    let p = batch.place(ed, redo)
+    if p in {plNext, plLost}:
+      result = (batch, p == plLost)
+      if redo: break        # Redo: the oldest undone step; Undo: the newest applied one
 
 proc clearBatchPayload(batch: ChangeBatch) =
   for t in batch.targets:
@@ -403,32 +428,55 @@ proc clearBatchPayload(batch: ChangeBatch) =
     t.edits.setLen 0
 
 proc diskStepReady*(ide: IdeForm, redo: bool): bool =
-  let batch = ide.boundary(ide.activeEditor, redo)
+  let batch = ide.boundary(ide.activeEditor, redo).batch
   batch != nil and batch.diskOnly
 
-proc stepHistory*(ide: IdeForm, ed: UnitEditor, redo: bool) =
-  ide.steppingHistory = true
-  defer: ide.steppingHistory = false
-  let batch = ide.boundary(ed, redo)
-  if batch != nil:
-    let t = batch.participant(ed)
-    if batch.diskOnly or t.atBoundary(redo):
-      var stale = false
-      if ide.runBatch(batch, if redo: baRedo else: baUndo, stale):
-        batch.undone = not redo
-        for target in batch.targets:
-          if target.editor != nil:
-            target.version = target.model.version
-        ide.say (if redo: "Redid changes in " else: "Undid changes in ") &
-                $batch.targets.len & " files"
-        return
-      if not stale: return  # never fall through to a partial undo on failure
-      # The step can never succeed again. Drop it so ordinary undo works.
-      batch.detached = true
-      clearBatchPayload(batch)
-      ide.changeHistory.delete ide.changeHistory.find(batch)
+proc nativeStep(ed: UnitEditor, redo: bool) =
   if ed == nil: return
   if redo: discard ed.activeCode.redo() else: discard ed.activeCode.undo()
+
+proc stepHistory*(ide: IdeForm, ed: UnitEditor, redo: bool) =
+  ## Undo or Redo in `ed` (nil: no editor is active). See "Coordinated history"
+  ## in docs/dev/design-review-changes.md.
+  ide.steppingHistory = true
+  defer: ide.steppingHistory = false
+  let (batch, lost) = ide.boundary(ed, redo)
+  if batch == nil:
+    ed.nativeStep(redo)
+    return
+  var failure = ""
+  if batch.detached or lost:
+    failure = (if redo: "Cannot redo changes: " else: "Cannot undo changes: ") &
+              "a participating editor closed or lost its history"
+  elif ide.runBatch(batch, if redo: baRedo else: baUndo, failure):
+    batch.undone = not redo
+    for target in batch.targets:
+      if target.editor != nil:
+        target.version = target.model.version
+    ide.say (if redo: "Redid changes in " else: "Undid changes in ") &
+            $batch.targets.len & " files"
+    return
+  # Keep the step: a conflict can be resolved and the step tried again. Only
+  # the user's explicit choice drops it.
+  ide.say failure
+  if ide.askForgetStep == nil:
+    ide.showError failure
+    return
+  let verb = if redo: "Redo" else: "Undo"
+  let together = if batch.detached or lost:
+      "The change to " & $batch.targets.len & " files can no longer be " &
+        verb.toLowerAscii & "ne together."
+    else:
+      "The change to " & $batch.targets.len & " files is kept as one step. " &
+        "Resolve the conflict and try again, or " & verb.toLowerAscii & " only this file."
+  let choice = if ed == nil: "Forget Step" else: verb & " Only This File"
+  if not ide.askForgetStep(failure & "\n\n" & together & " The other files stay as they are " &
+                           "and keep their own history.", choice):
+    return
+  ide.changeHistory.delete ide.changeHistory.find(batch)
+  clearBatchPayload(batch)
+  ide.actionsDirty = true
+  if ide.boundary(ed, redo).batch == nil: ed.nativeStep(redo)
 
 proc detachHistory*(ide: IdeForm, ed: UnitEditor, closing = false, formText = false) =
   # Closing a tab, reloading, or branching after Undo discards its native step.

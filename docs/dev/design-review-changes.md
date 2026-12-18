@@ -30,6 +30,36 @@ Undo and Redo must cover the whole rename, including closed files. Check every
 target first. A newer edit in another tab or an external disk change must never
 be overwritten. Keep ordinary editing and designer undo independent.
 
+## Coordinated history
+
+A change to several files is one shared step. In each open editor that takes
+part it sits at that editor's own native undo step. A Replace in Files that
+changes only closed files is anchored right after the native step that was on
+top in the active editor; with no active editor it belongs to the editor-less
+history. Native step ids only grow, so they order native and shared steps.
+
+- Undo and Redo in an editor take native steps only while those are newer than
+  every shared step in that editor. The nearest shared step is a boundary that
+  native history never crosses, whatever happens to it.
+- A shared step runs only for all of its files or not at all. Each target is
+  checked against what the step recorded: closed files must still be closed and
+  hold the exact bytes, open files must still be the same editor and buffer.
+  Whether a hidden form text view would be offered for a new replacement does
+  not matter here.
+- A conflict that can be resolved (a file opened or closed, changed on disk, or
+  an editor changed) keeps the step. Nothing changes and the reason is shown.
+  Closing the file or reverting the change lets the same step run again.
+- A step that can never run again (a participant closed or lost its history,
+  or the editor no longer holds the step where it was recorded) is reported the
+  same way.
+- In both cases the user can choose "Undo (Redo) Only This File". This forgets
+  the shared step for every file and then steps this editor natively if no
+  other shared step is next. The other files stay as they are and keep their
+  own history. Cancel, the default, keeps the step. Nothing is ever forgotten
+  without that choice; the next shared step is never run by the same command.
+- Paths are compared the way the file system does (case-folded on Windows and
+  macOS), for exclusions, editor lookup and step participants alike.
+
 ## Verification
 
 - Cancel and compare the original buffer text, dirty state, undo history and disk bytes.
