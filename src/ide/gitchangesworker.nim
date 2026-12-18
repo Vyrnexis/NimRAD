@@ -79,6 +79,9 @@ var
   workerBusy: bool                     ## guarded by workLock
   generation: Atomic[int]
   cancelFlag: Atomic[bool]             ## set while shutting down: kills the running read-only Git child
+  opCancelFlag: Atomic[bool]           ## per-mutation token: cleared when the worker takes a
+                                       ## mutation (under workLock), set by reset/shutdown
+                                       ## (under workLock); checked right before `git add`/`reset`
 
   nextReqId: int                       ## guarded by workLock
   latestStatusReqId: int               ## guarded by workLock
@@ -140,6 +143,7 @@ proc workerLoop() {.thread.} =
         if pendingOps.len > 0:
           opReq = move pendingOps[0]
           pendingOps.delete(0)
+          opCancelFlag.store(false)
           jobKind = opReq.kind
         elif hasPendingDiff:
           diffReq = move pendingDiff
@@ -205,7 +209,7 @@ proc workerLoop() {.thread.} =
 
         of gcjStage, gcjUnstage:
           var res: GitOpResult
-          if cancelFlag.load or reqGen != currentGen():
+          if cancelFlag.load or opCancelFlag.load or reqGen != currentGen():
             # Shutting down, or the project was closed since the request was
             # taken: never start an index change nobody is waiting for.
             res = GitOpResult(ok: false, message: "Cancelled")
@@ -216,12 +220,12 @@ proc workerLoop() {.thread.} =
                                        unsavedKeys = opReq.unsavedKeys,
                                        timeoutMs = opReq.timeoutMs,
                                        gitExe = opReq.gitExe,
-                                       cancel = addr cancelFlag)
+                                       cancel = addr opCancelFlag)
               else:
                 res = unstageEntriesSync(opReq.snapshot, opReq.entries,
                                          timeoutMs = opReq.timeoutMs,
                                          gitExe = opReq.gitExe,
-                                         cancel = addr cancelFlag)
+                                         cancel = addr opCancelFlag)
             except CatchableError as e:
               let verb = if jobKind == gcjStage: "Stage" else: "Unstage"
               res = GitOpResult(ok: false, message: verb & " failed: " & e.msg)
@@ -415,8 +419,12 @@ proc waitGitChangesIdle*(timeoutMs = 5_000): bool =
 proc resetGitChangesWorker*() =
   ## UI thread: bumps the generation counter and drops all pending requests and
   ## callbacks without blocking on any currently executing child process.
-  discard generation.fetchAdd(1)
   withLock workLock:
+    # Bump and invalidate under the queue lock: a mutation the worker already
+    # took (and may be preflighting) sees the token before it spawns Git, and a
+    # still-queued one can no longer be taken with the new generation.
+    discard generation.fetchAdd(1)
+    opCancelFlag.store(true)
     inc nextReqId
     latestStatusReqId = nextReqId
     latestDiffReqId = nextReqId
@@ -434,9 +442,10 @@ proc resetGitChangesWorker*() =
 proc shutdownGitChangesWorker*() =
   ## UI thread: invalidates pending work, stops and joins the worker thread
   ## cleanly, and clears all callbacks. Idempotent; worker restarts on demand.
-  discard generation.fetchAdd(1)
   var needJoin = false
   withLock workLock:
+    discard generation.fetchAdd(1)
+    opCancelFlag.store(true)
     inc nextReqId
     latestStatusReqId = nextReqId
     latestDiffReqId = nextReqId

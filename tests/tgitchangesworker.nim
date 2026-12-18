@@ -135,3 +135,30 @@ suite "git changes worker":
       check requestGitChangesStatus(repo, cb2) > 0
       check pumpUntil(proc(): bool = ok)
       check waitGitChangesIdle()
+
+    test "closing the project during a Stage preflight never runs git add":
+      let repo3 = root / "repo3"
+      initRepo(repo3)
+      writeFile(repo3 / "c.txt", "c\n")
+      let mark = root / "preflight.mark"
+      let release = root / "preflight.release"
+      # The listing step of the preflight parks until the test lets it go.
+      let hold = root / "holdgit"
+      writeFile(hold, "#!/bin/sh\ncase \"$*\" in\n*ls-files*)\n  touch '" & mark &
+        "'\n  while [ ! -e '" & release & "' ]; do sleep 0.02; done;;\nesac\nexec git \"$@\"\n")
+      setFilePermissions(hold, {fpUserRead, fpUserWrite, fpUserExec})
+      let snap = buildGitStatusSnapshot(repo3)
+      check snap.state == grsReady
+      let ec = entryFor(snap, "c.txt")
+      var results: seq[GitOpResult]
+      let cb = proc(reqId: int, kind: GitChangesJobKind, dir: string, res: GitOpResult) =
+        results.add res
+      check requestGitChangesStage(repo3, snap, [ec], initHashSet[string](), cb,
+                                   gitExe = hold) > 0
+      check pumpUntil(proc(): bool = fileExists(mark))   # the worker is mid-preflight
+      resetGitChangesWorker()                            # the project is closed
+      writeFile(release, "go")
+      check waitGitChangesIdle()
+      discard pumpUntil(proc(): bool = false, 0.3)
+      check results.len == 0                             # the reply was discarded
+      check buildGitStatusSnapshot(repo3).staged.len == 0   # and nothing was staged
