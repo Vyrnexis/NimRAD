@@ -103,13 +103,23 @@ proc askForgetStepDefault*(text, choice: string): bool =
   d.caption = "Multi-File Change"
   d.borderStyle = bsSingle
   d.position = poScreenCenter
-  newLabel(d, text, 24, 24, 492).wordWrap = true
+  let msg = newLabel(d, text, 24, 24, 492, 20)
+  msg.wordWrap = true
   let only = newButton(d, choice, 240, 196, 172, 32)
   only.modalResult = mrYes
   let cancel = newButton(d, "Cancel", 420, 196, 96, 32)
   cancel.modalResult = mrCancel
   cancel.isCancel = true
   cancel.isDefault = true   # keeping the shared step is the safe answer
+  d.onShow = proc(s: Control) =
+    # The wrapped text can be measured once the form has a window.
+    let h = max(20'f32, ceil(msg.measure(text, msg.font, msg.width).h))
+    msg.height = h
+    let by = msg.top + h + 24
+    only.top = by
+    cancel.top = by
+    d.setBounds(d.left, d.top, d.width, by + 32 + 20)
+    d.activeControl = cancel
   withModal(d):
     result = dlgResult == mrYes
 
