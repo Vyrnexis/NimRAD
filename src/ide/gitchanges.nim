@@ -398,14 +398,26 @@ proc readGitBlobSync*(repoRoot, objectSpec: string, timeoutMs = 5000,
   except CatchableError as e:
     (false, false, "", "Cannot read Git object: " & e.msg)
 
-proc readDiskForDiff(absPath: string, maxBytes = MaxCompareBytes):
+proc readDiskForDiff(absPath: string, maxBytes = MaxCompareBytes, gitEntry = false):
     tuple[ok, exists: bool, content, error: string] =
-  if absPath.len == 0 or not fileExists(absPath):
-    return (true, false, "", "")
+  if absPath.len == 0: return (true, false, "", "")
   try:
-    if getFileSize(absPath) > maxBytes:
+    # Git stores a symbolic link's destination string, never its target bytes.
+    if gitEntry and symlinkExists(absPath):
+      return (true, true, expandSymlink(absPath), "")
+    if not fileExists(absPath):
+      return (true, false, "", "")
+    let info = getFileInfo(absPath)
+    if info.isSpecial: return (false, true, "", "Cannot compare a special file")
+    if info.size < 0 or info.size > maxBytes:
       return (false, true, "", "File is too large to compare (16 MiB limit)")
-    (true, true, readFile(absPath), "")
+    let f = open(absPath)
+    defer: f.close()
+    var bytes = newString(info.size.int + 1)
+    if f.readBuffer(addr bytes[0], bytes.len) != info.size:
+      return (false, true, "", "File changed while reading. Refresh Git Changes.")
+    bytes.setLen(info.size.int)
+    (true, true, move(bytes), "")
   except CatchableError as e:
     (false, true, "", "Cannot read file on disk: " & e.msg)
 
@@ -507,7 +519,7 @@ proc loadChangeDiffSync*(snap: GitStatusSnapshot, entry: GitChangeEntry,
       else:
         leftLabel = "Index (Not Staged)"
 
-    let disk = readDiskForDiff(entry.absPath, maxBytes = maxBytes)
+    let disk = readDiskForDiff(entry.absPath, maxBytes = maxBytes, gitEntry = true)
     if not disk.ok:
       result.error = disk.error
       return

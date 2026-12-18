@@ -41,4 +41,16 @@ proc exercise() =
   doAssert git("ls-files", "--", "copy").len == 0
   doAssert git("diff", "--cached", "--name-only").strip == "source"
 
+  when defined(posix):
+    let link = root / "link"
+    createSymlink("source", link)
+    let entry = GitChangeEntry(group: gcgUnstaged, kind: gckUntracked,
+                               absPath: link, repoPath: "link")
+    let diff = loadChangeDiffSync(snap, entry)
+    doAssert diff.ok and diff.rightText == "source"
+    removeFile(link)
+    createSymlink("missing", link)
+    let missing = loadChangeDiffSync(snap, entry)
+    doAssert missing.ok and missing.rightText == "missing"
+
 if findExe("git").len > 0: exercise()
