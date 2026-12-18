@@ -63,6 +63,7 @@ type
     fTitle: Panel
     fForm: Form                    ## the model of the designed form
     fDesigner: FormDesigner
+    previewPages: seq[tuple[pages: PageControl, original, shown: TabSheet]]
     fDesignerMenu: PopupMenu
     fCode: CodeEdit
     symbolVersion: int
@@ -689,6 +690,12 @@ proc className(c: Component): string =
 
 proc selectionChanged(e: UnitEditor) =
   if e.fBusy: return
+  let selected = e.fDesigner.primary
+  for i in countdown(e.previewPages.high, 0):
+    let (pages, original, shown) = e.previewPages[i]
+    if selected == nil or (selected != shown and not shown.isAncestorOf(selected)):
+      if pages.activePage == shown: pages.activePage = original
+      e.previewPages.delete(i)
   e.fExtra = nil
   e.refreshInspector()
   if e.onSelectionChanged != nil: e.onSelectionChanged(e)
@@ -808,6 +815,7 @@ proc buildDesign(e: UnitEditor, text: string, strict = true) =
   e.syncNames()
 
 proc teardownDesign(e: UnitEditor) =
+  e.previewPages.setLen(0)
   if e.fDesigner != nil or e.fForm != nil: inc e.fDesignGen
   if e.fDesigner != nil:
     e.fDesigner.detach()
@@ -925,8 +933,7 @@ proc findNamed(root: Obj, name: string): Obj =
   var seen: HashSet[Obj]
   findNamed(root, name, seen)
 
-proc releaseCopy(o: Obj) =
-  ## Frees a form that was only built to be read (its timers must not run).
+proc stopCopyTimers(o: Obj) =
   var seen: HashSet[Obj]
   proc stop(x: Obj) =
     if x == nil or seen.containsOrIncl(x): return
@@ -935,6 +942,10 @@ proc releaseCopy(o: Obj) =
     if x of Component:
       for c in Component(x).components: stop(Obj(c))
   stop(o)
+
+proc releaseCopy(o: Obj) =
+  ## Frees a form that was only built to be read (its timers must not run).
+  stopCopyTimers(o)
   if o of Control:
     try: Control(o).free()
     except CatchableError: discard
@@ -1409,18 +1420,50 @@ proc redo*(e: UnitEditor): bool {.discardable.} =
 
 # ---------------------------------------------------------------- save / load
 
-proc designNfm(e: UnitEditor): string =
-  ## The form file text of the designed form. An inherited form is written as the
+proc revealPreviewPages*(e: UnitEditor, target: Control) =
+  ## A preview jump is temporary navigation. Keep the designed startup page.
+  var c = target
+  while c != nil and c != e.fBody:
+    if c of TabSheet and c.parent of PageControl:
+      let pages = PageControl(c.parent)
+      let sheet = TabSheet(c)
+      if sheet.tabVisible and pages.activePage != sheet:
+        e.previewPages.add (pages, pages.activePage, sheet)
+        pages.activePage = sheet
+    c = c.parent
+
+proc designNode(e: UnitEditor): NfmNode =
+  ## The form file tree of the designed form. An inherited form is written as the
   ## difference from its ancestor's file (read afresh).
   ## The references between the form's objects (`images`, `popupMenu`...) are
   ## written only when the target is in the saved tree, so every child is saved
   ## through one call that sees the whole tree.
-  if e.fForm == nil or e.fBody == nil: return ""
+  # Both tabIndex and the sheets' visibility are streamed by nimvcl.
+  let revealed = e.previewPages        # a copy: page flips must not disturb it
+  for (pages, original, shown) in revealed:
+    pages.activePage = original
+  defer:
+    for (pages, original, shown) in revealed:
+      pages.activePage = shown
   var kids: seq[Obj]
   for c in e.fBody.children: kids.add Obj(c)
   for t in e.tiles: kids.add Obj(t.component)
-  let root = formToNfmNode(e.fForm, kids)
-  result = writeNifForm(root)
+  formToNfmNode(e.fForm, kids)
+
+proc newPreviewForm*(e: UnitEditor): Form =
+  ## A detached copy with no event bindings, window or running timers.
+  ## Use an owner so buildNfm also frees a partially built tree on failure.
+  let owner = newComponent()
+  let copy = buildNfm(e.designNode(), owner, newNfmOptions(),
+                      e.project.nfmPathOf(e.fUnit))
+  # Component is ORC-managed. Detach the form so the temporary owner dies here.
+  result = Form(copy)
+  owner.removeComponent(result)
+  stopCopyTimers(copy)
+
+proc designNfm(e: UnitEditor): string =
+  if e.fForm == nil or e.fBody == nil: return ""
+  result = writeNifForm(e.designNode())
   if e.fNfmEol == "\r\n": result = result.replace("\n", "\r\n")
 
 proc designNfmText*(e: UnitEditor): string =

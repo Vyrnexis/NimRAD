@@ -3,6 +3,12 @@
 ## Unreleased
 
 - **Replace in Files.** **Search > Replace in Files...** (`Shift+Ctrl+H`) searches like Find in Files, expands the replacement natively (`$1` or `\1` for groups, `\n` for a line break that keeps each line's own ending) and opens **Review Changes**. Tick or untick single matches, a file or everything while the diff updates; Apply writes the closed files and edits the open editors in place, so unsaved text and each editor's history stay intact. Undo and Redo in an editor that took part reverse the whole replacement, closed files included, with rollback if a write fails. Forms open only in the designer and files in read-only editors are skipped with a notice.
+- **Designer preview and accessibility checks.** Preview the current form at 100–200% scale with longer captions. Jump from a layout or keyboard warning to the affected control without changing the form or its undo history.
+
+- **Review project renames.** Inspect proposed edits by file before applying a rename with F2. Coordinated Undo and Redo include closed files while the participating editors and their history remain available.
+- **Quick Open previews.** Preview a file or symbol before jumping to it, including unsaved code.
+- **Background Find in Files.** Search the project while continuing to edit. Cancel a running search from Messages. No external search program is required.
+- **Incremental language server updates.** NimRAD sends changed ranges to servers that support them and retains full document updates for servers that request them.
 
 - **Swap split panes.** Use **View > Swap Split Panes** (or the editor tab menu / Command Palette) in split view to swap the Form Designer and Code Editor between left and right across all open split tabs. Each tab keeps its divider position, keyboard focus, and unsaved edits, and the chosen orientation is remembered in settings for new and restored split tabs (default: designer left, code right).
 
