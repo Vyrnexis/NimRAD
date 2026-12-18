@@ -242,7 +242,8 @@ proc reviewChangesDefault*(review: ChangeReview): bool =
   title.align = alTop
   var warning: Label
   if message.len > 0:
-    warning = newLabel(header, "Warning: " & message, 0, 0, 600, 44)
+    warning = newLabel(header, (if review.warning.len > 0: "Warning: " else: "") & message,
+                       0, 0, 600, 44)
     warning.wordWrap = true
     warning.align = alClient
   proc syncHeaderHeight() =

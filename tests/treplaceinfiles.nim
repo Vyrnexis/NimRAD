@@ -1,7 +1,7 @@
 ## Project replacement from worker snapshot to modal review and shared history.
 import std/[assertions, monotimes, os, sequtils, strutils, times]
 import nimvcl
-import ide/[actions, changebatch, fileio, ideform, findcmds, findinfiles, findjob, mainform, messagespanel,
+import ide/[actions, changebatch, fileio, idedialogs, ideform, findcmds, findinfiles, findjob, mainform, messagespanel,
             project, replaceinfiles, session, uniteditor]
 
 let root = canonicalPath(getTempDir()) / ("nimrad-replace-" & $getCurrentProcessId())
@@ -88,6 +88,71 @@ block lazyToggling:
   doAssert batch.targets[0].after == expect and changed == f.changes
   f.setChecked(-1, false, lazy = true)
   doAssert f.changes == 0 and not p.review.canApply and p.selectedBatch().targets.len == 0
+
+block reviewKeyboardAndHeader:
+  # Matches can be toggled from the keyboard, and only warnings are labelled so.
+  let oldLoop = modalLoopProc
+  defer: modalLoopProc = oldLoop
+  var p = plan(scan("ab ab ab", "ab", "x"))
+  p.review.notice = "Skipped 1 open designs."
+  var captions: seq[string]
+  var summary = ""
+  modalLoopProc = proc(d: Form) =
+    d.syncMetrics()
+    discard d.paintIfDirty()
+    var tree: TreeView
+    var view: DiffView
+    var apply: Button
+    captions.setLen 0
+    for c in d.children:
+      if c of TreeView: tree = TreeView(c)
+      if c of DiffView: view = DiffView(c)
+      if c of Panel:
+        for sub in Panel(c).children:
+          if sub of Button and sub.caption.startsWith("Apply"): apply = Button(sub)
+          if sub of Label: captions.add sub.caption
+    proc press(key: Key, shift: ShiftState = {}) =
+      var k = key
+      tree.doKeyDown(k, shift)
+    doAssert tree.selected == tree.items[0] and apply.caption == "Apply 3 Changes"
+    press(keyDown)                      # first match
+    press(keySpace)                     # uncheck it
+    settle()
+    doAssert apply.caption == "Apply 2 Changes" and tree.items[0].checked == cbGrayed
+    doAssert view.comparison.right[0] == "ab x x", $view.comparison.right
+    press(keyDown)
+    press(keyDown)                      # last match
+    press(keySpace)
+    settle()
+    doAssert apply.caption == "Apply 1 Change" and view.comparison.right[0] == "ab x ab"
+    press(keyUp)
+    press(keyUp)
+    press(keyUp)                        # back on the file
+    press(keySpace)                     # all on again
+    settle()
+    doAssert apply.caption == "Apply 3 Changes" and view.comparison.right[0] == "x x x"
+    press(keyDown)
+    press(keySpace)
+    press(keyDown)
+    press(keySpace)
+    settle()
+    doAssert apply.caption == "Apply 1 Change" and view.comparison.right[0] == "ab ab x"
+    d.modalResult = mrOk
+  doAssert reviewChangesDefault(p.review)
+  doAssert captions.anyIt(it == "Skipped 1 open designs.") and
+           not captions.anyIt(it.startsWith("Warning:"))
+  doAssert p.selectedBatch().targets[0].after == "ab ab x"
+  p.review.warning = "Careful"
+  modalLoopProc = proc(d: Form) =
+    d.syncMetrics()
+    captions.setLen 0
+    for c in d.children:
+      if c of Panel:
+        for sub in Panel(c).children:
+          if sub of Label: captions.add sub.caption
+    d.modalResult = mrOk
+  doAssert not reviewChangesDefault(p.review)  # a warning prevents Apply
+  doAssert captions.anyIt(it == "Warning: Careful")
 
 block limits:
   for r in [scan("x\n".repeat(MaxHits + 1), "x", "y"),
