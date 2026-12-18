@@ -104,6 +104,8 @@ type
     fNimStamp, fNfmStamp: string   ## size and time of the `.nim` / form file when read or last written
     fNimDigest, fNfmDigest: string ## their SHA-1 then ("" = larger than `DigestBytes`, or unknown)
     fDiskNotified: string          ## the disk stamps a conflict with unsaved edits was last reported for
+    fReloadSels: seq[Selection]    ## the carets a reload inside an enclosing undo group mapped,
+                                   ## for that group to restore once it is complete
     fGoneNotified: string          ## the vanished files the idle poll last asked about
     fBusy: bool                    ## ignore designer callbacks while rebuilding
 
@@ -1874,7 +1876,9 @@ proc applyReloadPlan(e: UnitEditor, plan: ReloadPlan): bool =
   if not ok:
     if edited > 0: discard m.undo()           # the step the group made
     return false
-  if multi:                                    # the edit dropped the extras: put them back
+  if m.inGroup:                                # more edits join the step: the group restores them
+    e.fReloadSels = sels
+  elif multi:                                  # the edit dropped the extras: put them back
     for i in 1 ..< sels.len: e.fCode.addCaret(sels[i].caret, sels[i].anchor)
   m.markSaved()
   true
@@ -2009,15 +2013,30 @@ proc reloadCleanFromDisk*(e: UnitEditor): tuple[nim, nfm: bool] =
     # program that edits both may not have written them): that edit joins the
     # step the .nim diff made, so one undo takes both back. The imports are not
     # on disk, so the code stays modified - in every state of that step.
+    # The carets the diff mapped are restored (and recorded for redo) once the
+    # import edits are made too: they follow those edits, and an edit drops the
+    # editor's secondary carets.
     let m = e.fCode.model
+    var sels: seq[Selection]
     m.withGroup:
+      e.fReloadSels.setLen 0
       result.nim = e.reloadFromDisk(nim = true, nfm = false, preserveUndo = true)
       let kept = result.nim and e.lastReload.kind == rkDiff
-      let onDisk = e.fCode.text
+      if kept: sels = move e.fReloadSels
+      e.fReloadSels.setLen 0
+      let onDisk = m.codeLines
       result.nfm = e.reloadFromDisk(nim = false, nfm = true, safe = true)
-      if kept and e.fCode.text != onDisk:
+      let now = m.codeLines
+      if kept and now != onDisk:
+        let d = diffLines(onDisk, now)       # the import lines: a few hunks at the top
+        if d.reason == frNone:
+          for s in sels.mitems:
+            s = sel(mapPos(d.hunks, s.anchor, now), mapPos(d.hunks, s.caret, now))
+          sels = mergeSelections(sels)
         e.fCode.modified = true
         e.checkModified()
+      if sels.len > 0: m.setSelections(sels)  # what redo brings back
+    for i in 1 ..< sels.len: e.fCode.addCaret(sels[i].caret, sels[i].anchor)
 
 proc pendingDesign*(e: UnitEditor): string =
   ## The form file text of the form's unsaved changes ("" when there are none), as

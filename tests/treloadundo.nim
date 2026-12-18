@@ -738,6 +738,53 @@ suite "reloading clean code as one undo step":
     check ed.code.undo() and ed.code.text == old and ed.modified   # saved text is a step away
     check ed.code.redo() and not ed.modified
 
+  test "secondary carets go through a reload of both files, its undo and its redo":
+    let ed = ide.openUnit("unit1")
+    ed.showCode()
+    let u = ide.project.units[ide.project.findUnit("unit1")]
+    let nim = ide.project.nimPathOf(u)
+    let nfmPath = ide.project.nfmPathOf(u)
+    for (cls, imports) in [("Label", true), ("Button", false)]:   # Button is imported already
+      checkpoint cls
+      check not ed.modified
+      let old = ed.code.text
+      let n = ed.code.lineCount
+      let want = [ed.code.lineAt(n - 4), ed.code.lineAt(n - 3), ed.code.lineAt(n - 2)]
+      check want[0].len >= 2
+      ed.code.caretPos = (n - 3, 0)
+      ed.code.addCaret((n - 2, 0))
+      ed.code.addCaret((n - 4, 2), (n - 4, 0))       # a selection
+      let before = (ed.code.caretPos, ed.code.extraCarets)
+      check ed.code.extraCaretCount == 2
+      let nfm = readFile(nfmPath)
+      let at = nfm.rfind(")")
+      external(nim, "# above\n" & readFile(nim) & "\nproc carets" & cls & "*() = discard\n")
+      external(nfmPath, nfm[0 ..< at] & "\n  (object :Carets" & cls & " " & cls &
+               " (left 10) (top 40))" & nfm[at .. ^1])
+      check ide.checkDiskChanges(force = true) == 1
+      check ed.lastReload.kind == rkDiff
+      check ed.modified == imports                    # an import the IDE added is not on disk
+      proc where(): seq[string] =
+        result.add ed.code.lineAt(ed.code.caretPos.line)
+        for x in ed.code.extraCarets: result.add ed.code.lineAt(x.pos.line)
+      proc check3() =
+        check ed.code.extraCaretCount == 2
+        check where() == @[want[1], want[0], want[2]]
+        let x = ed.code.extraCarets
+        if x.len == 2:
+          check ed.code.caretPos.col == 0 and x[0].anchor.col == 0 and x[0].pos.col == 2
+          check x[1].pos.col == 0 and x[0].pos.line + 2 == x[1].pos.line
+      check3()
+      let after = (ed.code.caretPos, ed.code.extraCarets)
+      check ed.code.undo()
+      check ed.code.text == old
+      check (ed.code.caretPos, ed.code.extraCarets) == before
+      check ed.code.redo()
+      check3()
+      check (ed.code.caretPos, ed.code.extraCarets) == after
+      check ide.trySave(ed)
+      ed.code.clearExtraCarets()
+
 template fallbackTest(initial, disk: string, reason: FallbackReason, expectText: string,
                       bom = false, crlf = false) =
   ## `initial` is the unit's text (saved once after a typed "#", so there is a history),
