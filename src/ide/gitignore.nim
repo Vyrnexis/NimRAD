@@ -188,7 +188,9 @@ proc parseIgnore*(text, dir: string): IgnoreFile =
 proc readIgnore(path: string): string =
   ## Returns the file's text, or "" if missing, too big, or unreadable.
   try:
-    if getFileSize(path) <= MaxIgnoreFileSize: result = readFile(path)
+    # A named pipe here could block the search worker through shutdown.
+    let info = getFileInfo(path)
+    if not info.isSpecial and info.size <= MaxIgnoreFileSize: result = readFile(path)
   except CatchableError: discard
 
 proc withIgnoreFile*(ign: Ignores; path, dir: string): Ignores =
