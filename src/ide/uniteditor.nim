@@ -1829,10 +1829,19 @@ proc applyReloadPlan(e: UnitEditor, plan: ReloadPlan): bool =
       e.fCode.folding = true
       let f = e.fCode.foldMap
       if f != nil and collapsed.len > 0:
-        for l in collapsed:
-          if not ok: discard f.collapse(l)              # undone: the old text is back
-          elif survives(hunks, l): discard f.collapse(plan.mapLine(l))
-        f.expandTo(m.caret.line)                        # the caret is never hidden
+        # one notification for all of them: each one makes the editor count the
+        # visible rows again, a pass over every collapsed region (after Fold All
+        # that was quadratic)
+        let notify = f.onChanged
+        f.onChanged = nil
+        try:
+          for l in collapsed:
+            if not ok: discard f.collapse(l)            # undone: the old text is back
+            elif survives(hunks, l): discard f.collapse(plan.mapLine(l))
+          f.expandTo(m.caret.line)                      # the caret is never hidden
+        finally:
+          f.onChanged = notify
+        if notify != nil: notify()
   proc newText(h: LineHunk, first, count: int): string =
     for j in 0 ..< count:
       if j > 0: result.add '\n'

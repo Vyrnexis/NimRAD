@@ -3,7 +3,7 @@
 ## line diff, the caret and bookmark mapping, undo / redo of the reload, the
 ## fallbacks that load the file as a whole, and the history shared with
 ## coordinated multi-file edits.
-import std/[unittest, os, strutils, times, random, algorithm, sequtils]
+import std/[unittest, os, strutils, times, monotimes, random, algorithm, sequtils]
 import nimvcl
 import ide/[mainform, project, uniteditor, session, bookmarks, ideform, codecmds, occurrences,
             changebatch, reloaddiff, recovery, fileio, lspsync, lspproto]
@@ -433,6 +433,33 @@ suite "reloading clean code as one undo step":
     check ed.code.isFolded(4) and ed.code.isFolded(11)   # collapsed again where they went
     check not ed.code.isFolded(3)
     check ed.code.undo() and ed.code.text == text
+
+  test "after Fold All a one-line reload takes time in proportion to the regions":
+    # every region collapsed again on its own redid the hidden ranges of all of them
+    proc timed(regions: int): float =
+      var text = ""
+      for i in 0 ..< regions: text.add "proc p" & $i & "() =\n  discard\n"
+      result = Inf
+      for run in 0 ..< 3:
+        let (ed, path) = addUnit(text)
+        ed.code.folding = true
+        ed.code.caretPos = (0, 0)
+        ed.code.foldAll()
+        check ed.code.isFolded(0) and ed.code.isFolded(2 * regions - 2)
+        external(path, "# top\n" & text)
+        let t0 = getMonoTime()                        # the reload alone, not the IDE's disk check
+        check ed.reloadFromDisk(nim = true, nfm = false, preserveUndo = true)
+        result = min(result, float((getMonoTime() - t0).inMicroseconds) / 1000)
+        check ed.lastReload.kind == rkDiff
+        check ed.code.isFolded(1) and ed.code.isFolded(2 * regions - 1)   # all collapsed again
+        check not ed.code.isFolded(0)
+        discard ide.closeEditor(ed)
+    let small = timed(1_000)
+    let big = timed(4_000)
+    checkpoint "1000 regions: " & $small & " ms, 4000 regions: " & $big & " ms"
+    echo "    fold all + reload: 1000 regions ", small.formatFloat(ffDecimal, 1), " ms, 4000 regions ",
+         big.formatFloat(ffDecimal, 1), " ms"
+    check big < 10 * max(small, 5.0)                 # four times the regions: not sixteen times the time
 
   test "a reload that changes nothing leaves the history alone":
     let (ed, path) = withHistory("a\nb\nc\n")
