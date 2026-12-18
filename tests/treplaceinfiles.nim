@@ -47,8 +47,11 @@ block nativeMatching:
   let zeros = plan(scan("é🐱", "x*", "+"))
   doAssert zeros.review.totalChanges == 3
   doAssert zeros.review.files[0].proposed == "+é+🐱+"
+  # Each line keeps its own terminator. The unterminated last line uses the first.
   let mixed = plan(scan("aa\r\nb\r", "a|$", r"X\n"))
-  doAssert mixed.selectedBatch().targets[0].after == "X\r\nX\r\nX\r\n\r\nbX\r\n\rX\r\n"
+  doAssert mixed.selectedBatch().targets[0].after == "X\r\nX\r\nX\r\n\r\nbX\r\rX\r\n"
+  let lf = plan(scan("a\nb\r\nc\rd", "[a-d]", r"\n"))
+  doAssert lf.selectedBatch().targets[0].after == "\n\n\r\n\r\n\r\r\n"
   var conflict = scan("abab", "ab", "x")
   dec conflict.sources[0].spans[1].first
   doAssertRaises(ValueError): discard plan(conflict)

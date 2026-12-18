@@ -324,7 +324,16 @@ proc scan(input: SearchInput, files: seq[string], textOf: TextOf,
               result.matchLimit = true
               continue
           newText = searcher.replacementFor(model, mt, input.replacement)
-          if eol != "\n": newText = newText.replace("\n", eol)
+          if i < 0 and '\n' in newText:
+            # A line keeps its own terminator. The file's first one only covers
+            # an unterminated last line.
+            var lineEol = eol
+            let at = lineStart + model.line(mt.a.line).len
+            if at < text.len:
+              lineEol = if text[at] != '\r': "\n"
+                        elif at + 1 < text.len and text[at + 1] == '\n': "\r\n"
+                        else: "\r"
+            if lineEol != "\n": newText = newText.replace("\n", lineEol)
           replacementBytes += newText.len
           if replacementBytes > MaxSearchBytes:
             result.matchLimit = true
