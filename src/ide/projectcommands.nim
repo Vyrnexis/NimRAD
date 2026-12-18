@@ -596,6 +596,13 @@ proc applyOptions*(ide: IdeForm, o: ProjectOptions) =
   p.title = o.title.strip
   p.version = o.version.strip
   p.autoImports = o.autoImports
+  if p.outputDir != prevOutputDir:
+    # the base folder decides where every profile without its own output folder builds
+    let err = p.validateProjectProfiles(p.profiles)
+    if err.len > 0:
+      restoreOptions()
+      ide.fail err
+      return
   var changed: seq[string]
   if modeChanged:
     p.importAll = o.importAll

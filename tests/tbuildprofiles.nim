@@ -366,6 +366,82 @@ suite "build-mode flags belong to profiles":
     check ide.closeProject()
     ide.close()
 
+suite "loaded projects are validated":
+  proc rawProject(name, extra: string, outputDir = "build"): string =
+    let d = root / name
+    createDir d
+    writeFile(d / name & ".nim", probeSrc)
+    writeFile(d / name & ".nimproj", "{\"formatVersion\": 1, \"name\": \"" & name &
+              "\", \"mainFile\": \"" & name & ".nim\", \"outputDir\": \"" & outputDir &
+              "\", " & extra & "}")
+    d / name & ".nimproj"
+
+  test "malformed and duplicate entries are reported and kept in the file":
+    let path = rawProject("badentries", """"buildProfiles": [
+      {"id": "debug", "name": "Debug"},
+      {"id": "fast", "name": "Fast"},
+      {"id": "fast", "name": "Fast again"},
+      {"id": "has space", "name": "Broken"},
+      42]""")
+    let p = loadProject(path)
+    check p.profiles.len == 3                    # debug, release, fast
+    check p.profileById("fast").prof.name == "Fast"
+    check p.profileWarning.splitLines.len == 3
+    check "entry 3" in p.profileWarning and "repeats the ID 'fast'" in p.profileWarning
+    check "entry 4" in p.profileWarning and "has space" in p.profileWarning
+    check "entry 5" in p.profileWarning
+    p.save()                                      # nothing is lost by saving
+    let raw = parseJson(readFile(path))["buildProfiles"]
+    check raw.len == 6
+    check raw[5].kind == JInt and raw[3]["name"].getStr == "Fast again"
+
+  test "colliding or outside folders are reported on load and refuse a build":
+    let shared = loadProject(rawProject("shared", """"buildProfiles": [
+      {"id": "a", "name": "A", "outputDir": "out/x"},
+      {"id": "b", "name": "B", "outputDir": "out/x"}]"""))
+    check "Builds are blocked" in shared.profileWarning and "shares its output folder" in shared.profileWarning
+    check "shares its output folder" in shared.buildFlagError()
+    let outside = loadProject(rawProject("outside", "\"nimFlags\": []", outputDir = "../outside-build"))
+    check "outside the project folder" in outside.profileWarning
+    check "Project > Options" in outside.buildFlagError()
+    let fine = loadProject(rawProject("fine", "\"nimFlags\": []"))
+    check fine.profileWarning == "" and fine.buildFlagError() == ""
+
+  test "the IDE reports a bad profile set at open, refuses to build, and checks the base folder on change":
+    let ide = newIdeForm(settingsFile = root / "valid-settings.json")
+    ide.projectLockDir = root / "valid-locks"
+    ide.showWindow(1200, 720)
+    var errs: seq[string]
+    ide.showError = proc(text: string) = errs.add text
+    ide.askSave = proc(unitName: string): SaveChoice = scSave
+    let path = rawProject("idebad", """"buildProfiles": [
+      {"id": "a", "name": "A", "outputDir": "out/x"},
+      {"id": "b", "name": "B", "outputDir": "out/x"}]""")
+    check ide.openProject(path)
+    check ide.noteCaptions().anyIt("Builds are blocked" in it)
+    ide.messages.clear()
+    check not ide.run()
+    check ide.noteCaptions().anyIt("shares its output folder" in it)
+    check ide.buildPhase == bpIdle
+    check ide.closeProject()
+    # a base folder that would make an automatic folder collide with a custom one is refused
+    let p2 = mkProbeProject("basechange")
+    discard p2.addBuildProfile("Mine", outputDir = "alt/debug")
+    p2.save()
+    check ide.openProject(p2.filePath)
+    errs.setLen 0
+    ide.applyOptions ProjectOptions(outputDir: "alt", flags: "")
+    check errs.len == 1 and "shares" in errs[0]
+    check ide.project.outputDir == "build"
+    ide.applyOptions ProjectOptions(outputDir: "elsewhere", flags: "")
+    check ide.project.outputDir == "elsewhere"
+    errs.setLen 0
+    ide.applyOptions ProjectOptions(outputDir: "../outside", flags: "")
+    check errs.len == 1 and "outside the project folder" in errs[0]
+    check ide.project.outputDir == "elsewhere"
+    check ide.closeProject()
+    ide.close()
+
 suite "IDE build profiles UI, favourites, Quick Open, and Rerun Last":
   let ide = newIdeForm(settingsFile = root / "ide-settings.json")
   ide.projectLockDir = root / "locks"

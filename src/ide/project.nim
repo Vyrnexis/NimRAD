@@ -129,6 +129,7 @@ type
     activeProfile*: string                ## stable ID of the active profile ("" = DefaultProfileId); personal, kept in the user settings (not the `.nimproj`)
     lastRunProfile*: string               ## stable ID of the last-run profile ("" = none yet); personal, kept in the user settings
     retiredProfileIds*: seq[string]       ## IDs of deleted custom profiles: never handed out again
+    unusedProfileEntries: seq[JsonNode]   ## buildProfiles entries that could not be used: reported on load and written back untouched
     migratedActiveProfile*: string        ## set by loadProject: profile that keeps the legacy effective mode (until the user chooses one)
     profileWarning*: string               ## problems found with the profiles when the project was opened (reported by the IDE)
     classScan: Table[string, ClassScan]   ## the classes each unit file provides, by path
@@ -280,7 +281,8 @@ proc allProfileIgnoredDirs*(p: Project): seq[string] =
 proc rawDestination(p: Project, rel: string): string =
   ## A stored path made absolute without `..` being folded away (a symlink in
   ## front of it would make that wrong); see `fileio.resolveDestination`.
-  if rel.isAbsolute: rel else: p.dir & "/" & rel      # `/` would fold `link/..` lexically
+  if rel.isAbsolute or p.dir.len == 0: rel
+  else: p.dir & "/" & rel      # `/` would fold `link/..` lexically
 
 proc destinationOutput(p: Project, prof: BuildProfile): string =
   resolveDestination(
@@ -339,8 +341,12 @@ proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile]): string
     for (path, what) in [(p.destinationOutput(prof), "output folder"),
                          (p.destinationNimcache(prof), "nimcache folder")]:
       if not insideDir(path, projDir):
+        let derived = (what == "output folder" and prof.outputDir.len == 0) or
+                      (what == "nimcache folder" and prof.nimcacheDir.len == 0)
         return "The " & what & " of profile '" & prof.name & "' (" & toPosixPath(path) &
-               ") is outside the project folder. Use a folder inside the project."
+               ") is outside the project folder. " &
+               (if derived: "Use an output folder inside the project (Project > Options)."
+                else: "Use a folder inside the project.")
       dests.add (path, prof.name, what)
   for i in 0 ..< dests.len:
     for j in i + 1 ..< dests.len:
@@ -581,10 +587,12 @@ proc toJson*(p: Project): JsonNode =
   if p.importAll: result["importAll"] = %true
   if p.retiredProfileIds.len > 0:
     result["retiredProfileIds"] = %p.retiredProfileIds
-  if not isDefaultProfileSet(p.buildProfiles):
+  if not isDefaultProfileSet(p.buildProfiles) or p.unusedProfileEntries.len > 0:
     var ps = newJArray()
     for prof in p.profiles:
       ps.add profileToJson(prof)
+    for e in p.unusedProfileEntries:        # kept as they were, so saving never loses them
+      ps.add e
     result["buildProfiles"] = ps
   result.addExtra p.extra
 
@@ -665,12 +673,31 @@ proc loadProject*(path: string): Project =
       let f = ProjectFont(file: toPosixPath(e.str("file", "")), family: e.str("family", ""),
                           style: e.str("style", "regular"), extra: e.unknownKeys(FontKeys))
       if f.file.len > 0 and f.family.len > 0: result.fonts.add f
+  var profileIssues: seq[string]
   if j.hasKey("buildProfiles") and j["buildProfiles"].kind == JArray:
     var loadedProfiles: seq[BuildProfile]
+    var seenIds: seq[string]
+    var n = 0
     for e in j["buildProfiles"]:
+      inc n
       let parsed = profileFromJson(e)
-      if parsed.ok: loadedProfiles.add parsed.prof
+      if not parsed.ok:
+        let id = if e.kind == JObject and e.hasKey("id") and e["id"].kind == JString: e["id"].getStr else: ""
+        profileIssues.add "Build profile entry " & $n & " is malformed" &
+          (if id.len > 0: " (ID '" & id & "' is not a valid profile ID)" else: " (no usable ID or name)") &
+          "; it is ignored and kept in the file as it is."
+        result.unusedProfileEntries.add e
+      elif parsed.prof.id in seenIds:
+        profileIssues.add "Build profile entry " & $n & " repeats the ID '" & parsed.prof.id &
+          "'; the first entry is used and this one is kept in the file as it is."
+        result.unusedProfileEntries.add e
+      else:
+        seenIds.add parsed.prof.id
+        loadedProfiles.add parsed.prof
     result.buildProfiles = normalizeBuildProfiles(loadedProfiles)
+  elif j.hasKey("buildProfiles"):
+    profileIssues.add "The buildProfiles field is not a list; it is ignored and kept in the file as it is."
+    result.unusedProfileEntries.add j["buildProfiles"]
   if j.hasKey("retiredProfileIds") and j["retiredProfileIds"].kind == JArray:
     for e in j["retiredProfileIds"]:
       if e.kind == JString and isValidProfileId(e.getStr.strip):
@@ -679,8 +706,13 @@ proc loadProject*(path: string): Project =
   result.savedModel = result.toJson.pretty & "\n"
   # after savedModel: the project counts as modified until the migrated flags are saved
   let migrated = result.migrateModeFlags()
-  if migrated.len > 0:
-    result.profileWarning = (if result.profileWarning.len > 0: result.profileWarning & "\n" else: "") & migrated
+  if migrated.len > 0: profileIssues.add migrated
+  # the folders the profiles build into must be usable as they stand: say so now,
+  # not when the first build fails (a build is refused until this is fixed)
+  let invalid = result.validateProjectProfiles(result.profiles)
+  if invalid.len > 0:
+    profileIssues.add "Builds are blocked until this is fixed: " & invalid
+  result.profileWarning = profileIssues.join("\n")
 
 # ------------------------------------------------------------------- editing
 

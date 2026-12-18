@@ -62,6 +62,8 @@ proc buildFlagError*(p: Project, prof: BuildProfile, opts = defaultBuildOptions(
   ## Non-empty actionable error when `p.nimFlags`, `prof.compilerArgs`, or
   ## `opts.extraArgs` contains a compiler flag that conflicts with NimRAD's
   ## single managed output path or isolated profile nimcache.
+  let badProfiles = p.validateProjectProfiles(p.profiles)
+  if badProfiles.len > 0: return badProfiles
   let badProj = compilerFlagError(p.nimFlags)
   if badProj.len > 0: return badProj
   let badMode = modeFlagError(p.nimFlags)
