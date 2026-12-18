@@ -2,21 +2,23 @@
 ## editor. The editor shows a bookmark marker in the gutter; which slot
 ## (0 .. 9) owns the line is kept here, because nimvcl's markers have no number.
 ##
-## nimvcl's markers are the truth: they follow their line when lines are
-## inserted or removed, are dropped with a deleted line, are carried by
-## Alt+Up/Down and come back with an undo. The slots follow them. Before each
-## edit of the text the slots move by the same rule as the markers (nimvcl's
-## `markersSplice`: an Enter or a multi-line insert at the start of a line
-## pushes the line down, a deleted or joined line is dropped); a change that is
-## not an edit (a load) moves them like `markersChanged`. `reconcile` then
-## compares them with `markerLines`: a slot whose marker is not where the slot
-## is takes the unclaimed marker on a neighbouring line, else it is dropped.
-## An edit that dropped or moved slots remembers, in `stash`, which slot was on
-## which line of the replaced range (before and after), keyed like nimvcl's
-## marker stash by where and what the edit replaced. The undo of that edit puts
-## every slot back on its own line (a marker is shared by the slots on its
-## line), and the redo moves them again; nothing is guessed from line numbers.
-## A slot never stays on a line without a marker.
+## The slots follow their lines. Before each edit of the text they move by the
+## rule of nimvcl's `markersSplice` (an Enter or a multi-line insert at the
+## start of a line pushes the line down, a deleted or joined line is dropped,
+## Alt+Up/Down carries its lines); a change that is not an edit (a load) moves
+## them like `markersChanged`.
+##
+## Undo and redo do not guess from the text. Every undo step of the model (by
+## its id, `undoTopId` / `redoTopId`) has a record of where the slots were
+## before it and after it; undoing the step puts the slots back where they
+## were before it, redoing it where they were after it. Two edits that look the
+## same (the same text removed at the same place) are two steps, never taken
+## for an undo or redo of each other. Records are kept as long as the model can still undo or redo their step.
+##
+## The slots are the truth for the bookmark markers: after every change the
+## markers are made to match them (nimvcl's own marker stash may disagree), and
+## a slot whose marker was removed from outside (a load clears all markers) is
+## freed.
 
 import nimvcl
 
@@ -25,19 +27,23 @@ const BookmarkSlots* = 10
 type
   LinesMove = tuple[active: bool, first, last, nbFirst, nbLast: int, up: bool]
 
-  SlotLine = tuple[slot, line: int]    ## `line` relative to the first line of the range
+  Slots = array[BookmarkSlots, int]
 
-  SlotStash = object
-    ## The slots an edit moved or dropped: [pos, ..) held `removed` before the
-    ## edit and `inserted` after it.
-    pos: CodePos
-    removed, inserted: string
-    before, after: seq[SlotLine]
+  StepSlots = object
+    ## Where the slots were before and after the undo step `id`; only the
+    ## slots in `live` are restored by its undo and redo.
+    id: int
+    before, after: Slots
+    live: set[0 .. BookmarkSlots - 1]
 
   Bookmarks* = ref object
     code: CodeEdit
-    lines: array[BookmarkSlots, int]     ## -1: the slot is free
-    stash: seq[SlotStash]                ## for undo / redo, oldest first
+    lines: Slots                         ## -1: the slot is free
+    steps: seq[StepSlots]                ## by ascending id
+    prevUndo, maxSeen: int               ## the model's undo top at the last change, the
+                                         ## highest step id seen
+    pending: Slots                       ## the slots before the first splice of a change
+    havePending: bool
     spliced: bool                        ## the slots were moved by `splice`
     move: LinesMove                      ## an Alt+Up/Down about to happen
 
@@ -78,81 +84,84 @@ func splicedLine*(l: int, a, b: CodePos, repl: string): int =
     else: (if i <= k: i else: -1)
   if r < 0: -1 else: a.line + r
 
-const MaxSlotStash = 64                  ## like nimvcl's marker stash
-
-proc restoreFromStash(b: Bookmarks, a, z: CodePos, repl: string): bool =
-  ## An undo or redo of an edit that dropped or moved slots: they go back to
-  ## the lines they had (undo) or to where the edit put them (redo).
-  if b.stash.len == 0: return false
-  var now = ""
-  var haveNow = false
-  for j in countdown(b.stash.high, 0):
-    let st = b.stash[j]
-    if st.pos != a: continue
-    if not haveNow:
-      now = b.code.model.textBetween(a, z)
-      haveNow = true
-    let set = if st.inserted == now and st.removed == repl: st.before
-              elif st.removed == now and st.inserted == repl: st.after
-              else: continue
-    var k = 0
-    for c in repl:
-      if c == '\n': inc k
-    let delta = k - (z.line - a.line)
-    for i in 0 ..< BookmarkSlots:
-      let l = b.lines[i]
-      if l > z.line: b.lines[i] = l + delta
-      elif l >= a.line: b.lines[i] = -1
-    for (slot, line) in set: b.lines[slot] = a.line + line
-    return true
+const MaxStepRecords = 10_000            ## nimvcl's default undo depth
 
 proc splice(b: Bookmarks, a, z: CodePos, repl: string) =
-  ## Before an edit of the text: the slots move with their lines.
+  ## Before an edit of the text (an undo and a redo too): the slots move with
+  ## their lines.
   b.spliced = true
+  if not b.havePending:
+    b.pending = b.lines
+    b.havePending = true
   let mv = b.move
   b.move.active = false
-  if b.restoreFromStash(a, z, repl): return
   var k = 0
   for c in repl:
     if c == '\n': inc k
   let isMove = mv.active and a.col == 0 and k == z.line - a.line and
                a.line == (if mv.up: mv.nbFirst else: mv.first)
-  var before, after: seq[SlotLine]
   for i in 0 ..< BookmarkSlots:
     let l = b.lines[i]
     if l < 0: continue
-    let inside = l in a.line .. z.line
-    if isMove and inside:
-      b.lines[i] = movedLine(l, mv)
-    else:
-      b.lines[i] = splicedLine(l, a, z, repl)
-    if inside:
-      before.add (i, l - a.line)
-      if b.lines[i] >= 0: after.add (i, b.lines[i] - a.line)
-  if before.len > 0 and before != after:
-    b.stash.add SlotStash(pos: a, removed: b.code.model.textBetween(a, z), inserted: repl,
-                          before: before, after: after)
-    if b.stash.len > MaxSlotStash: b.stash.delete 0
+    b.lines[i] = if isMove and l in a.line .. z.line: movedLine(l, mv)
+                 else: splicedLine(l, a, z, repl)
+
+proc findStep(b: Bookmarks, id: int): int =
+  for j in countdown(b.steps.high, 0):
+    if b.steps[j].id == id: return j
+    if b.steps[j].id < id: break
+  -1
+
+proc stepDone(b: Bookmarks) =
+  ## After the change an edit, an undo or a redo made: which step it was is told
+  ## by the model's step ids, and the slots are recorded (an edit) or restored
+  ## (an undo or a redo).
+  let m = b.code.model
+  let u = m.undoTopId
+  let r = m.redoTopId
+  if r != 0 and r == b.prevUndo and u != b.prevUndo:          # step `r` undone
+    let j = b.findStep(r)
+    if j >= 0:
+      for i in b.steps[j].live: b.lines[i] = b.steps[j].before[i]
+  elif u != 0 and u != b.prevUndo and u <= b.maxSeen:         # step `u` redone
+    let j = b.findStep(u)
+    if j >= 0:
+      for i in b.steps[j].live: b.lines[i] = b.steps[j].after[i]
+  elif u != 0 and u > b.maxSeen:                              # a new step
+    var keep = b.steps.len                                    # the redo branch is gone
+    while keep > 0 and b.steps[keep - 1].id > b.prevUndo: dec keep
+    b.steps.setLen keep
+    b.steps.add StepSlots(id: u, before: b.pending, after: b.lines,
+                          live: {0 .. BookmarkSlots - 1})
+    if b.steps.len > 2 * MaxStepRecords:                      # older steps are gone from the model
+      b.steps = b.steps[b.steps.len - MaxStepRecords .. ^1]
+  elif u != 0:                                                # more edits in the same step
+    let j = b.findStep(u)
+    if j >= 0: b.steps[j].after = b.lines
+
+proc syncMarkers(b: Bookmarks) =
+  ## The bookmark markers are put where the slots are, and only there.
+  var want: seq[int]
+  for l in b.lines:
+    if l >= 0 and l < b.code.lineCount and l notin want: want.add l
+  for l in b.code.markerLines(MarkerKind.mkBookmark):
+    if l notin want: b.code.removeMarker(l, MarkerKind.mkBookmark)
+  for l in want: b.code.addMarker(l, MarkerKind.mkBookmark)
 
 proc reconcile(b: Bookmarks) =
+  ## A slot whose marker was removed from outside (a load clears the markers)
+  ## is freed.
   let marks = b.code.markerLines(MarkerKind.mkBookmark)
-  var claimed: seq[int]
   for i in 0 ..< BookmarkSlots:
-    if b.lines[i] >= 0 and b.lines[i] in marks: claimed.add b.lines[i]
-  for i in 0 ..< BookmarkSlots:
-    let l = b.lines[i]
-    if l < 0 or l in marks: continue
-    b.lines[i] = -1
-    for d in [1, -1]:                    # the line was moved up or down
-      if l + d in marks and l + d notin claimed:
-        b.lines[i] = l + d
-        claimed.add l + d
-        break
+    if b.lines[i] >= 0 and b.lines[i] notin marks: b.lines[i] = -1
 
 proc newBookmarks*(code: CodeEdit): Bookmarks =
   let b = Bookmarks(code: code)
   for i in 0 ..< BookmarkSlots:
     b.lines[i] = -1
+  let m = code.model
+  b.prevUndo = m.undoTopId
+  b.maxSeen = max(b.prevUndo, m.redoTopId)
   code.onLinesMove = proc(e: CodeEdit, first, last, nbFirst, nbLast: int, up: bool) =
     ## Alt+Up/Down: the slots go with their lines when the edit comes.
     b.move = (true, first, last, nbFirst, nbLast, up)
@@ -163,11 +172,15 @@ proc newBookmarks*(code: CodeEdit): Bookmarks =
   discard code.model.addChangeListener(proc(first, oldN, newN: int) =
     if b.spliced:
       b.spliced = false
-    else:                                # a load: no undo brings markers back
-      b.stash.setLen 0
+      b.stepDone()
+    else:                                # a load: no undo brings the slots back
+      b.steps.setLen 0
       for i in 0 ..< BookmarkSlots:
         if b.lines[i] >= 0: b.lines[i] = shifted(b.lines[i], first, oldN, newN)
-    b.reconcile())
+    b.havePending = false
+    b.prevUndo = m.undoTopId
+    b.maxSeen = max(b.maxSeen, max(b.prevUndo, m.redoTopId))
+    b.syncMarkers())
   b
 
 proc lineOf*(b: Bookmarks, slot: int): int =

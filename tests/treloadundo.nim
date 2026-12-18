@@ -1069,6 +1069,43 @@ suite "bookmarks through multi-hunk reloads, undo and redo":
       check ed.orphanFree
     check diffs > rounds * 3 div 5
 
+  test "two reloads that make the same edit are two steps, not an undo and a redo":
+    let (ed, path) = addUnit("a\nx\nx\nc\n")
+    ed.bookmarks.set(1, 1)                           # both x lines
+    ed.bookmarks.set(2, 2)
+    let start = ed.marks
+    check reload(path, "a\nx\nc\n") == 1             # one x goes ...
+    let one = ed.marks
+    check (one[1] == -1) != (one[2] == -1)           # one slot dropped, the other on the x left
+    check ed.orphanFree
+    check reload(path, "a\nc\n") == 1                # ... then the other: the same edit again
+    check ed.bookmarks.lineOf(1) == -1 and ed.bookmarks.lineOf(2) == -1
+    check not ed.code.hasMarker(1, MarkerKind.mkBookmark)   # nothing left on c
+    check ed.orphanFree
+    check ed.code.undo()
+    check ed.code.text == "a\nx\nc\n" and ed.marks == one and ed.orphanFree
+    check ed.code.undo()
+    check ed.code.text == "a\nx\nx\nc\n" and ed.marks == start and ed.orphanFree
+    check ed.code.redo()
+    check ed.marks == one and ed.orphanFree
+    check ed.code.redo()
+    check ed.bookmarks.lineOf(1) == -1 and ed.bookmarks.lineOf(2) == -1 and ed.orphanFree
+
+  test "a dropped slot comes back however many edits came after the reload":
+    let (ed, path) = addUnit("a\nb\nc\nd\n")
+    ed.bookmarks.set(4, 2)                           # on c
+    ed.bookmarks.set(5, 0)                           # on a: every edit below moves it
+    check reload(path, "a\nb\nd\n") == 1
+    check ed.bookmarks.lineOf(4) == -1
+    for i in 0 ..< 100: ed.code.insertAt((0, 0), "\n")
+    check ed.bookmarks.lineOf(5) == 100
+    for i in 0 ..< 100: check ed.code.undo()
+    check ed.code.text == "a\nb\nd\n" and ed.bookmarks.lineOf(5) == 0
+    check ed.code.undo()
+    check ed.code.text == "a\nb\nc\nd\n"
+    check ed.bookmarks.lineOf(4) == 2 and ed.bookmarks.lineOf(5) == 0
+    check ed.orphanFree
+
 suite "recovery and local history stay independent":
   test "a clean reload leaves no recovery copy; undoing it leaves the unsaved text":
     let (ed, path) = withHistory("a\nb\n")
