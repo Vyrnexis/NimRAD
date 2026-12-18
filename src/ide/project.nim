@@ -84,6 +84,9 @@ const
   tmplInhForm = staticRead("../../templates/inherited.nif.tmpl")
 
 type
+  UnusedProfileEntry = tuple[after: string, node: JsonNode]
+    ## `after`: ID of the usable profile before the entry in the file ("" = first)
+
   ProjectError* = object of CatchableError
   ProjectConflict* = object of ProjectError
 
@@ -129,7 +132,8 @@ type
     activeProfile*: string                ## stable ID of the active profile ("" = DefaultProfileId); personal, kept in the user settings (not the `.nimproj`)
     lastRunProfile*: string               ## stable ID of the last-run profile ("" = none yet); personal, kept in the user settings
     retiredProfileIds*: seq[string]       ## IDs of deleted custom profiles: never handed out again
-    unusedProfileEntries: seq[JsonNode]   ## buildProfiles entries that could not be used: reported on load and written back untouched
+    unusedProfileEntries: seq[UnusedProfileEntry] ## buildProfiles entries that could not be used: reported on load and written back untouched, after the profile they followed
+    rawBuildProfiles: JsonNode            ## a `buildProfiles` value that is not a list: kept and written back as it is (nil otherwise)
     migratedActiveProfile*: string        ## set by loadProject: profile that keeps the legacy effective mode (until the user chooses one)
     profileWarning*: string               ## problems found with the profiles when the project was opened (reported by the IDE)
     classScan: Table[string, ClassScan]   ## the classes each unit file provides, by path
@@ -307,6 +311,9 @@ proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile]): string
   ## profile must be its own, and inside the project.
   if list.len == 0:
     return "At least one build profile is required."
+  if p.rawBuildProfiles != nil and not isDefaultProfileSet(list):
+    return "The buildProfiles field of " & p.filePath.extractFilename & " is not a list, so the " &
+           "profiles cannot be changed. Fix it in the file and reopen the project."
   var seenIds: seq[string]
   var seenNames: seq[string]
   type Dest = tuple[path, profile, what: string]
@@ -598,12 +605,22 @@ proc toJson*(p: Project): JsonNode =
   if p.importAll: result["importAll"] = %true
   if p.retiredProfileIds.len > 0:
     result["retiredProfileIds"] = %p.retiredProfileIds
-  if not isDefaultProfileSet(p.buildProfiles) or p.unusedProfileEntries.len > 0:
+  if p.rawBuildProfiles != nil:
+    result["buildProfiles"] = p.rawBuildProfiles    # not a list: the file's own value, as it was
+  elif not isDefaultProfileSet(p.buildProfiles) or p.unusedProfileEntries.len > 0:
     var ps = newJArray()
+    var placed = newSeq[bool](p.unusedProfileEntries.len)
+    proc placeAfter(id: string) =
+      for i, e in p.unusedProfileEntries:
+        if not placed[i] and e.after == id:
+          placed[i] = true
+          ps.add e.node                    # kept as it was, where it was, so saving never loses it
+    placeAfter("")
     for prof in p.profiles:
       ps.add profileToJson(prof)
-    for e in p.unusedProfileEntries:        # kept as they were, so saving never loses them
-      ps.add e
+      placeAfter(prof.id)
+    for i, e in p.unusedProfileEntries:    # the profile it followed is gone
+      if not placed[i]: ps.add e.node
     result["buildProfiles"] = ps
   result.addExtra p.extra
 
@@ -692,31 +709,32 @@ proc loadProject*(path: string): Project =
   if j.hasKey("buildProfiles") and j["buildProfiles"].kind == JArray:
     var loadedProfiles: seq[BuildProfile]
     var seenIds: seq[string]
+    var lastUsed = ""
     var n = 0
     for e in j["buildProfiles"]:
       inc n
       let parsed = profileFromJson(e)
+      var issue = ""
       if not parsed.ok:
-        let id = if e.kind == JObject and e.hasKey("id") and e["id"].kind == JString: e["id"].getStr else: ""
-        profileIssues.add "Build profile entry " & $n & " is malformed" &
-          (if id.len > 0: " (ID '" & id & "' is not a valid profile ID)" else: " (no usable ID or name)") &
-          "; it is ignored and kept in the file as it is."
-        result.unusedProfileEntries.add e
+        issue = "is malformed (" & parsed.reason & "); it is ignored and kept in the file as it is."
       elif parsed.prof.id in result.retiredProfileIds:
-        profileIssues.add "Build profile entry " & $n & " uses the ID '" & parsed.prof.id &
-          "' of a deleted profile; it is ignored and kept in the file as it is."
-        result.unusedProfileEntries.add e
+        issue = "uses the ID '" & parsed.prof.id & "' of a deleted profile; it is ignored and " &
+                "kept in the file as it is."
       elif parsed.prof.id in seenIds:
-        profileIssues.add "Build profile entry " & $n & " repeats the ID '" & parsed.prof.id &
-          "'; the first entry is used and this one is kept in the file as it is."
-        result.unusedProfileEntries.add e
+        issue = "repeats the ID '" & parsed.prof.id & "'; the first entry is used and this one " &
+                "is kept in the file as it is."
+      if issue.len > 0:
+        profileIssues.add "Build profile entry " & $n & " " & issue
+        result.unusedProfileEntries.add (lastUsed, e)
       else:
         seenIds.add parsed.prof.id
+        lastUsed = parsed.prof.id
         loadedProfiles.add parsed.prof
     result.buildProfiles = normalizeBuildProfiles(loadedProfiles)
   elif j.hasKey("buildProfiles"):
-    profileIssues.add "The buildProfiles field is not a list; it is ignored and kept in the file as it is."
-    result.unusedProfileEntries.add j["buildProfiles"]
+    profileIssues.add "The buildProfiles field is not a list; it is ignored and kept in the file as it is. " &
+      "Fix it in the file (and reopen the project) before editing the build profiles."
+    result.rawBuildProfiles = j["buildProfiles"]
   result.savedBytes = raw
   result.savedModel = result.toJson.pretty & "\n"
   # after savedModel: the project counts as modified until the migrated flags are saved

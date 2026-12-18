@@ -365,25 +365,46 @@ proc profileToJson*(prof: BuildProfile): JsonNode =
     for k, v in p.extra:
       if not result.hasKey(k): result[k] = v
 
-proc profileFromJson*(j: JsonNode): tuple[ok: bool, prof: BuildProfile] =
-  if j == nil or j.kind != JObject: return (false, BuildProfile())
-  proc getStrField(k: string, def = ""): string =
-    if j.hasKey(k) and j[k].kind == JString: j[k].getStr else: def
-  proc getStrSeq(k: string): seq[string] =
-    if j.hasKey(k) and j[k].kind == JArray:
+const BuildModeNames = ["debug", "release", "custom"]
+
+proc profileFromJson*(j: JsonNode): tuple[ok: bool, prof: BuildProfile, reason: string] =
+  ## Reads one `buildProfiles` entry. Nothing is guessed: a known field of the
+  ## wrong type, an unknown build mode, or a list with something other than text
+  ## in it makes the whole entry unusable (`reason` says why), so that saving
+  ## the project never turns it into a different profile.
+  proc bad(reason: string): tuple[ok: bool, prof: BuildProfile, reason: string] =
+    (false, BuildProfile(), reason)
+  if j == nil or j.kind != JObject: return bad("it is not an object")
+  for k in ["id", "name", "buildMode", "outputDir", "nimcacheDir", "workingDir"]:
+    if j.hasKey(k) and j[k].kind != JString:
+      return bad("the field '" & k & "' is not text")
+  for k in ["compilerArgs", "runArgs"]:
+    if j.hasKey(k):
+      if j[k].kind != JArray: return bad("the field '" & k & "' is not a list")
       for e in j[k]:
-        if e.kind == JString: result.add e.getStr
+        if e.kind != JString: return bad("the field '" & k & "' has an entry that is not text")
+  if j.hasKey("favourite") and j["favourite"].kind != JBool:
+    return bad("the field 'favourite' is not true or false")
+  proc getStrField(k: string, def = ""): string =
+    if j.hasKey(k): j[k].getStr else: def
+  proc getStrSeq(k: string): seq[string] =
+    if j.hasKey(k):
+      for e in j[k]: result.add e.getStr
   var id = getStrField("id").strip
   let name = getStrField("name").strip
   if id.len == 0 and name.len > 0:
     id = slugifyProfileId(name)
-  if not isValidProfileId(id): return (false, BuildProfile())
+  if id.len == 0 and name.len == 0: return bad("no usable ID or name")
+  if not isValidProfileId(id): return bad("ID '" & id & "' is not a valid profile ID")
   let modeDefault = if id == ReleaseProfileId: bmRelease
                     elif id == DefaultProfileId: bmDebug
                     else: bmCustom
-  let mode = if j.hasKey("buildMode") and j["buildMode"].kind == JString:
-               parseBuildMode(j["buildMode"].getStr)
-             else: modeDefault
+  var mode = modeDefault
+  if j.hasKey("buildMode"):
+    let m = j["buildMode"].getStr.strip.toLowerAscii
+    if m notin BuildModeNames:
+      return bad("the build mode '" & j["buildMode"].getStr & "' is not debug, release or custom")
+    mode = parseBuildMode(m)
   var extra: JsonNode = nil
   for k, v in j:
     if k notin ProfileKeys:
@@ -399,7 +420,7 @@ proc profileFromJson*(j: JsonNode): tuple[ok: bool, prof: BuildProfile] =
     compilerArgs: getStrSeq("compilerArgs"),
     runArgs: getStrSeq("runArgs"),
     workingDir: toPosixPath(getStrField("workingDir").strip),
-    favourite: j.hasKey("favourite") and j["favourite"].kind == JBool and j["favourite"].getBool,
+    favourite: j.hasKey("favourite") and j["favourite"].getBool,
     extra: extra
   )
-  (true, prof)
+  (true, prof, "")

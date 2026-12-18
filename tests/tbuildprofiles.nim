@@ -448,6 +448,49 @@ suite "loaded projects are validated":
     list.add BuildProfile(id: "fast", name: "Back", buildMode: bmCustom)
     check "cannot be used again" in again.validateProjectProfiles(list)
 
+  test "an entry with a wrongly typed field is rejected and written back exactly where it was":
+    let path = rawProject("strictfields", """"buildProfiles": [
+      {"id": "a", "name": "A"},
+      {"id": "fast", "runArgs": [1, "x"], "buildMode": "typo"},
+      {"id": "b", "name": "B", "favourite": "yes"},
+      {"id": "c", "name": "C", "compilerArgs": "-d:x"},
+      {"id": "d", "name": "D", "buildMode": "fast"},
+      {"id": "e", "name": "E", "outputDir": 5},
+      {"id": "f", "name": "F", "buildMode": "Custom", "runArgs": ["ok"]}]""")
+    let p = loadProject(path)
+    check p.profiles.mapIt(it.id) == @["debug", "release", "a", "f"]
+    check p.profileById("f").prof.buildMode == bmCustom and p.profileById("f").prof.runArgs == @["ok"]
+    for n in 2 .. 6: check ("entry " & $n & " is malformed") in p.profileWarning
+    check "'runArgs' has an entry that is not text" in p.profileWarning
+    check "build mode 'fast'" in p.profileWarning
+    let before = parseJson(readFile(path))["buildProfiles"]
+    p.save()
+    let after = parseJson(readFile(path))["buildProfiles"]
+    check after.len == 9                       # debug and release are added, nothing else changes
+    for i in 1 .. 5: check after[i + 2] == before[i]    # the rejected ones, as written, after "a"
+    check after[8]["id"].getStr == "f"
+    check after[2]["id"].getStr == "a" and after[3]["id"].getStr == "fast"
+    check after[3]["runArgs"][0].kind == JInt and after[3]["buildMode"].getStr == "typo"
+    let again = loadProject(path)
+    check again.profiles.mapIt(it.id) == p.profiles.mapIt(it.id)
+    check not again.profileById("fast").found
+
+  test "a buildProfiles value that is not a list is kept as it is and blocks profile edits":
+    for raw in ["""{"id": "fast", "name": "Fast"}""", "\"fast\"", "7"]:
+      let path = rawProject("notalist", """"buildProfiles": """ & raw)
+      let p = loadProject(path)
+      check p.profiles.mapIt(it.id) == @["debug", "release"]
+      check "not a list" in p.profileWarning
+      check not p.projectModified
+      p.save()
+      check parseJson(readFile(path))["buildProfiles"] == parseJson(raw)
+      check "profiles cannot be changed" in p.validateProjectProfiles(
+        p.profiles & BuildProfile(id: "x", name: "X", buildMode: bmCustom))
+      expect ProjectError: discard p.addBuildProfile("Extra")
+      p.save()
+      check parseJson(readFile(path))["buildProfiles"] == parseJson(raw)
+      check not loadProject(path).profileById("fast").found
+
   test "colliding or outside folders are reported on load and refuse a build":
     let shared = loadProject(rawProject("shared", """"buildProfiles": [
       {"id": "a", "name": "A", "outputDir": "out/x"},
