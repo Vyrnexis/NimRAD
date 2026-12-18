@@ -1960,8 +1960,19 @@ proc reloadCleanFromDisk*(e: UnitEditor): tuple[nim, nfm: bool] =
   elif nfmOk and not nimOk:
     result.nfm = e.reloadFromDisk(nim = false, nfm = true, safe = true)
   else:
-    result.nim = e.reloadFromDisk(nim = true, nfm = false, preserveUndo = true)
-    result.nfm = e.reloadFromDisk(nim = false, nfm = true, safe = true)
+    # Both files changed. The imports of the unit then follow the form file (a
+    # program that edits both may not have written them): that edit joins the
+    # step the .nim diff made, so one undo takes both back. The imports are not
+    # on disk, so the code stays modified - in every state of that step.
+    let m = e.fCode.model
+    m.withGroup:
+      result.nim = e.reloadFromDisk(nim = true, nfm = false, preserveUndo = true)
+      let kept = result.nim and e.lastReload.kind == rkDiff
+      let onDisk = e.fCode.text
+      result.nfm = e.reloadFromDisk(nim = false, nfm = true, safe = true)
+      if kept and e.fCode.text != onDisk:
+        e.fCode.modified = true
+        e.checkModified()
 
 proc pendingDesign*(e: UnitEditor): string =
   ## The form file text of the form's unsaved changes ("" when there are none), as

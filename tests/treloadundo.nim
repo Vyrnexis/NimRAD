@@ -647,6 +647,46 @@ suite "reloading clean code as one undo step":
     check ed.code.redo()
     check "agentMadeThis" in ed.code.text and not ed.modified
 
+  test "the .nim and the form file changed together: one undo step, the unit stays unsaved":
+    # another program adds a Button to the form file and a proc to the .nim, but not
+    # the control's import: the IDE adds that line (the unit needs saving to keep it)
+    let ed = ide.openUnit("unit1")
+    ed.showCode()
+    check ed.isForm and not ed.modified
+    let u = ide.project.units[ide.project.findUnit("unit1")]
+    let nim = ide.project.nimPathOf(u)
+    let nfmPath = ide.project.nfmPathOf(u)
+    let old = ed.code.text
+    check "controls/button" notin old
+    let top = ed.code.model.undoTopId
+    let nfm = readFile(nfmPath)
+    let at = nfm.rfind(")")
+    external(nim, readFile(nim) & "\nproc reloadedTogether*() = discard\n")
+    external(nfmPath, nfm[0 ..< at] &
+             "\n  (object :ReloadBtn Button (left 10) (top 12) (caption \"Hi\"))" & nfm[at .. ^1])
+    check ide.checkDiskChanges(force = true) == 1
+    check ed.lastReload.kind == rkDiff
+    let after = ed.code.text
+    check "reloadedTogether" in after and "import nimvcl/controls/button" in after
+    var names: seq[string]
+    for (c, _) in ed.componentTree: names.add c.name
+    check "ReloadBtn" in names
+    check ed.modified and ed.code.modified               # the import line is not on disk
+    check ed.code.model.undoTopId != top
+    check ed.code.undo()                                 # ONE undo takes both the diff and the import
+    check ed.code.text == old
+    check ed.code.model.undoTopId == top
+    check ed.modified
+    check ed.code.redo()
+    check ed.code.text == after
+    check ed.modified                                    # still unsaved after the redo
+    check ed.code.undo() and ed.code.text == old
+    check ed.code.redo()
+    check ide.trySave(ed)
+    check not ed.modified and "controls/button" in readFile(nim)
+    check ed.code.undo() and ed.code.text == old and ed.modified   # saved text is a step away
+    check ed.code.redo() and not ed.modified
+
 template fallbackTest(initial, disk: string, reason: FallbackReason, expectText: string,
                       bom = false, crlf = false) =
   ## `initial` is the unit's text (saved once after a typed "#", so there is a history),
