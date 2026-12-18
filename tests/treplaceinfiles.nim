@@ -133,7 +133,8 @@ block reviewKeyboardAndHeader:
     doAssert apply.caption == "Apply 3 Changes" and view.comparison.right[0] == "x x x"
     press(keyDown)
     press(keySpace)
-    press(keyDown)
+    press(keyDown)                      # same file: the rebuild stays deferred
+    doAssert p.review.files[0].dirty and view.comparison.right[0] == "x x x"
     press(keySpace)
     settle()
     doAssert apply.caption == "Apply 1 Change" and view.comparison.right[0] == "ab ab x"

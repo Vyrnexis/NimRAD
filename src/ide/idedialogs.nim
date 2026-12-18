@@ -348,6 +348,8 @@ proc reviewChangesDefault*(review: ChangeReview): bool =
     tree.items[0].expand()
     tree.endUpdate()
     tree.onChange = proc(s: Control, node: TreeNode) =
+      # Moving within the file whose rebuild is pending keeps the debounce.
+      if node != nil and node.fileNode.index == queued: return
       previewTimer.enabled = false
       queued = -1
       if node != nil: preview(node.fileNode.index)
