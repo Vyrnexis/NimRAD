@@ -1,0 +1,71 @@
+## No window or SDL initialisation required.
+import std/[assertions, unicode, sequtils]
+import nimvcl/graphics/geometry
+import ide/designerpreview
+
+func item(name: string, x = 0'f32): PreviewItem =
+  PreviewItem(name: name, bounds: rectF(x, 10, 40, 20),
+              client: rectF(0, 0, 100, 30), focusable: true, tabStop: true)
+
+func hits(issues: seq[PreviewIssue], kind: PreviewCheck): seq[string] =
+  issues.filterIt(it.check == kind).mapIt(it.component)
+
+block expansion:
+  doAssert expandedCaption("&Ö&&K", "Ö&K", 0) == "&Ö&&K"
+  doAssert expandedCaption("&Ö&&K", "Ö&K", 30) == "&Ö&&Ká"
+  doAssert expandedCaption("Åbc&", "Åbc", 50) == "Åbcáë&"
+  doAssert expandedCaption(" ", " ", 50) == " "
+
+block geometry:
+  var a = item("A")
+  var b = item("B", 40)
+  a.textArea = sizeF(32, 18)
+  a.textSize = a.textArea
+  doAssert checkSiblings([a, b]).len == 0
+  b.bounds.x = 39
+  a.textSize.w += 0.25
+  doAssert checkSiblings([a, b]).hits(pcClipped) == @["A"]
+  doAssert checkSiblings([a, b]).hits(pcOverlap) == @["A", "B"]
+  a.textSize = sizeF(10, 19)
+  a.bounds.x = -1
+  b.bounds.x = 61
+  doAssert checkSiblings([a, b]).hits(pcOutside) == @["A", "B"]
+  doAssert checkSiblings([a]).hits(pcClipped) == @["A"]
+  b.bounds.x = 0
+  b.hidden = true
+  doAssert checkSiblings([a, b]).hits(pcOverlap).len == 0
+
+block keyboard:
+  var a = item("A")
+  var b = item("B", 40)
+  a.tabOrder = 1
+  b.tabOrder = 1
+  doAssert checkSiblings([a, b]).hits(pcTabOrder) == @["A", "B"]
+  a.tabOrder = -1
+  b.tabStop = false
+  doAssert checkSiblings([a, b]).hits(pcTabOrder) == @["A"]
+  a.disabled = true
+  doAssert checkSiblings([a, b]).hits(pcKeyboard) == @["A", "B"]
+  a.focusable = false
+  b.hidden = true
+  b.tabStop = true
+  doAssert checkSiblings([a, b]).hits(pcKeyboard) == @["B"]
+
+block captions:
+  var a = item("A")
+  var b = item("B", 40)
+  a.mnemonic = Rune(0xe9)
+  b.mnemonic = a.mnemonic
+  a.label = true
+  doAssert checkSiblings([a, b]).hits(pcMnemonic) == @["A", "B"]
+  doAssert checkSiblings([a]).hits(pcMnemonic).len == 0
+  doAssert checkSiblings([a]).hits(pcLabelTarget) == @["A"]
+  a.mnemonic = Rune(0)
+  b.button = true
+  b.caption = "   "
+  doAssert checkSiblings([a, b]).hits(pcCaption) == @["B"]
+  doAssert checkSiblings([a]).len == 0
+  a.caption = "two\nlines"
+  doAssert checkSiblings([a]).hits(pcClipped) == @["A"]
+  a.wordWrap = true
+  doAssert checkSiblings([a]).len == 0
