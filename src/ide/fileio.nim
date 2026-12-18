@@ -1,8 +1,10 @@
 ## Writing the user's files: a crash or a full disk in the middle of a write
 ## must not leave a truncated file behind.
 
-import std/[os, strutils, times]
+import std/[os, strutils, times, unicode]
 when defined(posix): import std/posix
+when defined(windows):
+  import std/[winlean, widestrs]
 
 proc toPosixPath*(path: string): string =
   ## `path` with `/` separators.
@@ -32,31 +34,150 @@ proc canonicalPath*(path: string): string =
     except OSError: discard
   normalizedPath(absolutePath(path))
 
+# ------------------------------------------------------------ destinations
+# Folders a build writes to are compared after they are resolved to where the
+# system really puts them. The pieces that do not depend on the system the code
+# runs on (roots, `..`, case) are plain string functions, so that they are
+# tested everywhere.
+
+const PathSeps = {'/', '\\'}
+
+proc splitRoot*(path: string, windowsStyle = defined(windows)): tuple[root, rest: string] =
+  ## The root of an absolute `path` (always spelled with `/` and a closing one:
+  ## `/`, `C:/`, `//server/share/`) and what follows it. A Windows UNC root
+  ## keeps its leading `//` and names its share; `\\?\C:\` and `\\?\UNC\s\x\`
+  ## are the same roots as `C:\` and `\\s\x\`. No root ("") for a relative path.
+  var p = path
+  if windowsStyle:
+    if p.len >= 4 and p[0] in PathSeps and p[1] in PathSeps and p[2] in {'?', '.'} and p[3] in PathSeps:
+      p = p[4 .. ^1]                                    # the extended prefix
+      if p.len >= 4 and cmpIgnoreCase(p[0 .. 2], "UNC") == 0 and p[3] in PathSeps:
+        p = "\\\\" & p[4 .. ^1]
+    if p.len >= 2 and p[0] in PathSeps and p[1] in PathSeps and not (p.len > 2 and p[2] in PathSeps):
+      var i = 2                                         # `//server/share/`
+      var parts: seq[string]
+      while parts.len < 2 and i <= p.len:
+        var j = i
+        while j < p.len and p[j] notin PathSeps: inc j
+        parts.add p[i ..< j]
+        i = j + 1
+      if parts.len == 2 and parts[0].len > 0:
+        let rest = if i <= p.len: p[i .. ^1] else: ""
+        return ("//" & parts[0] & "/" & parts[1] & "/", rest.strip(chars = PathSeps, trailing = false))
+      if parts.len >= 1 and parts[0].len > 0:
+        return ("//" & parts[0] & "/", "")
+    if p.len >= 2 and p[1] == ':' and p[0] in {'a' .. 'z', 'A' .. 'Z'}:
+      return (p[0 .. 1] & "/", p[2 .. ^1].strip(chars = PathSeps, trailing = false))
+  if p.len > 0 and (p[0] == '/' or (windowsStyle and p[0] == '\\')):
+    return ("/", p.strip(chars = {'/'} + (if windowsStyle: {'\\'} else: {}), trailing = false))
+  ("", p)
+
+proc stripExtendedPrefix*(path: string): string =
+  ## A Windows final path without its `\\?\` (or `\\?\UNC\`, which becomes `\\`) prefix.
+  if path.len >= 8 and path.startsWith("\\\\?\\") and cmpIgnoreCase(path[4 .. 6], "UNC") == 0 and
+     path[7] == '\\':
+    "\\\\" & path[8 .. ^1]
+  elif path.startsWith("\\\\?\\") and path.len > 4: path[4 .. ^1]
+  else: path
+
+proc pathParts*(path: string, windowsStyle = defined(windows)): tuple[root: string, parts: seq[string]] =
+  ## `path` as its root and its components, `.` and `..` folded away (so only
+  ## for a path whose links were resolved already).
+  let (root, rest) = splitRoot(path, windowsStyle)
+  result.root = root
+  let seps = if windowsStyle: PathSeps else: {'/'}
+  for c in rest.split(seps):
+    if c.len == 0 or c == ".": continue
+    if c == "..":
+      if result.parts.len > 0: result.parts.setLen(result.parts.len - 1)
+      continue
+    result.parts.add c
+
+proc foldedParts(path: string, caseInsensitive, windowsStyle: bool): tuple[root: string, parts: seq[string]] =
+  result = pathParts(path, windowsStyle)
+  if caseInsensitive:
+    result.root = result.root.toLower
+    for c in result.parts.mitems: c = c.toLower
+
+proc sameDestination*(a, b: string, caseInsensitive = not FileSystemCaseSensitive,
+                      windowsStyle = defined(windows)): bool =
+  ## Whether two resolved paths name the same folder: roots and components are
+  ## compared, case-insensitively where the file system is.
+  foldedParts(a, caseInsensitive, windowsStyle) == foldedParts(b, caseInsensitive, windowsStyle)
+
+proc insideDestination*(path, dir: string, caseInsensitive = not FileSystemCaseSensitive,
+                        windowsStyle = defined(windows)): bool =
+  ## Whether the resolved `path` is `dir` or in it (same root, `dir`'s components first).
+  let (rp, pp) = foldedParts(path, caseInsensitive, windowsStyle)
+  let (rd, pd) = foldedParts(dir, caseInsensitive, windowsStyle)
+  if rp != rd or pd.len > pp.len: return false
+  for i in 0 ..< pd.len:
+    if pp[i] != pd[i]: return false
+  true
+
+when defined(windows):
+  proc getFinalPathNameByHandleW(h: Handle, buf: pointer, n: int32, flags: int32): int32 {.
+    stdcall, dynlib: "kernel32", importc: "GetFinalPathNameByHandleW".}
+
+  proc physicalPath(path: string): string =
+    ## The folder or file `path` really is: links and junctions followed, the
+    ## names spelled as the file system has them (`expandFilename` does neither
+    ## for a junction). Raises OSError when it is not there.
+    let h = createFileW(newWideCString(path), 0,
+                        FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil,
+                        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, 0)   # a folder opens only with this
+    if h == INVALID_HANDLE_VALUE: raiseOSError(osLastError(), path)
+    defer: discard closeHandle(h)
+    var buf = newSeq[uint16](1024)
+    var n = getFinalPathNameByHandleW(h, addr buf[0], buf.len.int32, 0)
+    if n > buf.len:
+      buf = newSeq[uint16](n + 1)
+      n = getFinalPathNameByHandleW(h, addr buf[0], buf.len.int32, 0)
+    if n <= 0 or n >= buf.len: raiseOSError(osLastError(), path)
+    stripExtendedPrefix($cast[WideCString](addr buf[0]))
+else:
+  proc physicalPath(path: string): string = expandFilename(path)
+
+proc joinSlash(dir, name: string): string =
+  if dir.endsWith('/'): dir & name else: dir & "/" & name
+
+proc parentSlash(dir: string, windowsStyle: bool): string =
+  let root = splitRoot(dir, windowsStyle).root
+  if dir.len <= root.len: return dir
+  let i = dir.rfind('/')
+  if i < root.len: root else: dir[0 ..< i]
+
 proc resolveDestination*(path: string): string =
   ## Absolute path of a folder that may not exist yet, the way the system would
-  ## open it: components are walked from the root, symlinks are resolved as they
-  ## are met (so `link/..` leaves the link's target, not the link's folder), and
-  ## the part that does not exist is appended as written (and a `..` after it
-  ## steps back out of it, resuming the resolution). Two paths that reach the
-  ## same place give the same string.
+  ## open it: components are walked from the root, symlinks (and, on Windows,
+  ## junctions) are resolved as they are met (so `link/..` leaves the link's
+  ## target, not the link's folder), and the part that does not exist is
+  ## appended as written (a `..` after it steps back out of it, resuming the
+  ## resolution). Two paths that reach the same place give the same string;
+  ## roots (drive, UNC share) are kept.
+  let windows = defined(windows)
   let abs = if path.isAbsolute: path else: getCurrentDir() & "/" & path   # `absolutePath` folds `..`
-  var cur = "/"
-  var rest = abs
-  when defined(windows):
-    if abs.len >= 3 and abs[1] == ':':
-      cur = abs[0 .. 2]
-      rest = abs[3 .. ^1]
-  for comp in rest.split({'/', DirSep, AltSep}):
+  var (root, rest) = splitRoot(abs, windows)
+  if root.len == 0: root = "/"
+  elif windows and root == "/":                      # `\dir`: the drive of the current folder
+    let cwdRoot = splitRoot(getCurrentDir(), true).root
+    if cwdRoot.len > 0: root = cwdRoot
+  var cur = root
+  for comp in rest.split(if windows: PathSeps else: {'/'}):
     if comp.len == 0 or comp == ".": continue
     if comp == "..":
-      cur = parentDir(cur)      # `cur` is physical (or missing, so no link): lexical is right
+      cur = parentSlash(cur, windows)      # `cur` is physical (or missing, so no link): lexical is right
       continue
-    let cand = cur / comp
+    let cand = joinSlash(cur, comp)
     # every component is tried again: after `missing/..` the walk is back in a
     # folder that exists, and what follows may be a link
-    try: cur = expandFilename(cand)
+    try:
+      cur = physicalPath(cand)
+      if windows:
+        cur = cur.replace('\\', '/')
+        if splitRoot(cur, true).root.len == 0: cur = cand    # not a full path: keep the walk
     except OSError: cur = cand
-  cur
+  if windows: cur.replace('/', '\\') else: cur
 
 proc osPath*(path: string): string =
   ## The file the system opens for `path`: its folder resolved the way the

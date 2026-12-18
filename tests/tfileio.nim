@@ -154,3 +154,63 @@ suite "writeFileAtomic":
       let missingViaReal = canonicalPath(realDir / "fonts" / "test.ttf")
       check missingViaLink == missingViaReal
       check relPosix(missingViaLink, canonicalPath(linkDir)) == "fonts/test.ttf"
+
+  test "roots keep their drive or UNC share, whatever system runs the test":
+    check splitRoot("C:\\proj\\build", true) == ("C:/", "proj\\build")
+    check splitRoot("c:/", true) == ("c:/", "")
+    check splitRoot("\\\\server\\share\\a\\b", true) == ("//server/share/", "a\\b")
+    check splitRoot("//server/share", true) == ("//server/share/", "")
+    check splitRoot("\\\\?\\UNC\\server\\share\\a", true) == ("//server/share/", "a")
+    check splitRoot("\\\\?\\unc\\server\\share", true) == ("//server/share/", "")
+    check splitRoot("\\\\?\\C:\\x", true) == ("C:/", "x")
+    check splitRoot("\\x", true) == ("/", "x")
+    check splitRoot("/a/b", false) == ("/", "a/b")
+    check splitRoot("a/b", false) == ("", "a/b")
+    check splitRoot("a\\b", true) == ("", "a\\b")
+    check stripExtendedPrefix("\\\\?\\C:\\proj") == "C:\\proj"
+    check stripExtendedPrefix("\\\\?\\UNC\\server\\share\\a") == "\\\\server\\share\\a"
+    check stripExtendedPrefix("C:\\proj") == "C:\\proj"
+
+  test "destinations compare by root and components, case-insensitively where the file system is":
+    check sameDestination("C:\\Proj\\Build\\Debug", "c:/proj/BUILD/debug", true, true)
+    check not sameDestination("C:\\Proj\\Build", "c:/proj/BUILD", false, true)
+    check not sameDestination("C:\\proj", "D:\\proj", true, true)
+    check sameDestination("\\\\Srv\\Share\\a", "//srv/share/A", true, true)
+    check not sameDestination("\\\\srv\\share\\a", "/srv/share/a", true, true)    # a UNC root is not the drive's root
+    check not sameDestination("\\\\srv\\share1\\a", "\\\\srv\\share2\\a", true, true)
+    check insideDestination("//srv/share/proj/build", "\\\\SRV\\Share\\proj", true, true)
+    check insideDestination("C:\\proj", "C:/proj", true, true)
+    check not insideDestination("//srv/share2/proj", "//srv/share/proj", true, true)
+    check not insideDestination("C:\\projx\\a", "C:\\proj", true, true)
+    check not insideDestination("C:\\proj\\..\\other", "C:\\proj", true, true)
+    check not insideDestination("/Proj/a", "/proj", false, false)
+    check insideDestination("/proj/a/../b", "/proj", false, false)
+
+  when defined(posix):
+    test "resolution resumes after a missing folder and `..`":
+      let base = dir / "resume"
+      createDir(base / "real")
+      createSymlink(base / "real", base / "link")
+      let rb = expandFilename(base)
+      check resolveDestination(base / "gone" / ".." / "link" / "out") == rb / "real" / "out"
+      check resolveDestination(base / "link" / ".." / "x") == rb / "x"
+      check resolveDestination(base / "a" / "b" / ".." / ".." / "link") == rb / "real"
+
+  when defined(windows):
+    test "a junction and a differently spelled path are the folder they lead to":
+      let base = dir / "winresolve"
+      createDir(base / "real")
+      let junction = base / "junction"
+      check execShellCmd("mklink /J \"" & junction & "\" \"" & (base / "real") & "\" > nul") == 0
+      let viaJunction = resolveDestination(junction / "out")
+      let viaReal = resolveDestination(base / "real" / "out")
+      check sameDestination(viaJunction, viaReal)
+      check insideDestination(viaJunction, resolveDestination(base / "real"))
+      check not insideDestination(viaJunction, resolveDestination(base / "other"))
+      # `junction\..` leaves the target
+      check sameDestination(resolveDestination(junction / ".." / "x"), resolveDestination(base / "x"))
+      # a spelling in other case is the same folder
+      check sameDestination(resolveDestination(base.toUpperAscii / "REAL" / "Out"), viaReal)
+      check insideDestination(resolveDestination(base.toLowerAscii / "real"), resolveDestination(base.toUpperAscii))
+      # the results keep their drive
+      check resolveDestination(base)[1] == ':'

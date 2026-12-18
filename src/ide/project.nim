@@ -291,17 +291,12 @@ proc allProfileIgnoredDirs*(p: Project): seq[string] =
     if path.len == 0: return
     let np = normalizedPath(path)
     for existing in acc:
-      if cmpPaths(existing, np) == 0: return
+      if sameDestination(existing, np): return
     acc.add np
   addUnique(result, p.baseOutputPath)
   for prof in p.profiles:
     addUnique(result, p.profileOutputPath(prof))
     addUnique(result, p.profileNimcachePath(prof))
-
-proc insideDir(path, dir: string): bool =
-  let rel = relativePath(path, dir)
-  not rel.isAbsolute and rel != ".." and not rel.startsWith(".." & DirSep) and
-    not rel.startsWith("../")
 
 proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile]): string =
   ## Validates a set of profiles for `p`. Returns "" when valid, or an
@@ -350,7 +345,7 @@ proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile]): string
                "' compiler flags. Set the profile's Nimcache folder instead."
     for (path, what) in [(p.destinationOutput(prof), "output folder"),
                          (p.destinationNimcache(prof), "nimcache folder")]:
-      if not insideDir(path, projDir):
+      if not insideDestination(path, projDir):
         let derived = (what == "output folder" and prof.outputDir.len == 0) or
                       (what == "nimcache folder" and prof.nimcacheDir.len == 0)
         return "The " & what & " of profile '" & prof.name & "' (" & toPosixPath(path) &
@@ -360,7 +355,7 @@ proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile]): string
       dests.add (path, prof.name, what)
   for i in 0 ..< dests.len:
     for j in i + 1 ..< dests.len:
-      if cmpPaths(dests[i].path, dests[j].path) != 0: continue
+      if not sameDestination(dests[i].path, dests[j].path): continue
       let (a, b) = (dests[i], dests[j])
       if a.profile == b.profile:
         return "Profile '" & a.profile & "' uses the same folder (" & toPosixPath(a.path) &
