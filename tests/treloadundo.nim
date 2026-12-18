@@ -405,6 +405,35 @@ suite "reloading clean code as one undo step":
     check ed.code.redo() and ed.code.redo()
     check ed.code.text == "a\nB\nc\n" and not ed.modified
 
+  test "the fold map is built once for the whole reload, not after every hunk":
+    # thousands of hunks each rebuilding the regions over the whole text froze the IDE
+    var text, disk = ""
+    for i in 0 ..< 40:
+      text.add "proc p" & $i & "() =\n  discard 1\n  discard 2\n"
+      disk.add "proc p" & $i & "() =\n  discard 1\n"
+      if i mod 2 == 0: disk.add "  # new\n"
+      disk.add "  discard 2\n"
+    let (ed, path) = addUnit(text)
+    ed.code.folding = true
+    ed.code.caretPos = (0, 0)
+    check ed.code.canFold(3) and ed.code.canFold(9)
+    ed.code.toggleFold(3)                            # p1, above the hunk of p2
+    ed.code.toggleFold(9)                            # p3, below hunks: it moves down
+    check ed.code.isFolded(3) and ed.code.isFolded(9)
+    var notes, withFolds = 0
+    let id = ed.code.model.addChangeListener(proc(first, oldN, newN: int) =
+      inc notes
+      if ed.code.foldMap != nil: inc withFolds)
+    check reload(path, disk) == 1
+    ed.code.model.removeChangeListener(id)
+    check ed.lastReload.kind == rkDiff and ed.code.text == disk
+    check notes == 20                                # one edit per hunk ...
+    check withFolds == 0                             # ... and no fold map to keep up to date
+    check ed.code.folding and ed.code.foldMap != nil
+    check ed.code.isFolded(4) and ed.code.isFolded(11)   # collapsed again where they went
+    check not ed.code.isFolded(3)
+    check ed.code.undo() and ed.code.text == text
+
   test "a reload that changes nothing leaves the history alone":
     let (ed, path) = withHistory("a\nb\nc\n")
     ed.code.caretPos = (2, 1)

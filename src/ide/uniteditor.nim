@@ -1786,6 +1786,26 @@ proc applyReloadPlan(e: UnitEditor, plan: ReloadPlan): bool =
     else: inc i
   var edited = 0
   var failed = false
+  # Every hunk is an edit of its own, and the fold map follows each one with a
+  # pass over the whole text (its line caches are spliced, the regions rebuilt
+  # for the caret): with thousands of hunks the IDE would freeze. The map is
+  # dropped while the hunks go in and built once at the end, and the regions
+  # that were collapsed (on lines that survive) are collapsed again.
+  let folding = e.fCode.folding
+  var collapsed: seq[int]
+  if folding:
+    if e.fCode.foldMap != nil: collapsed = e.fCode.foldMap.collapsedLines
+    e.fCode.folding = false
+  var ok = false
+  defer:
+    if folding:
+      e.fCode.folding = true
+      let f = e.fCode.foldMap
+      if f != nil and collapsed.len > 0:
+        for l in collapsed:
+          if not ok: discard f.collapse(l)              # undone: the old text is back
+          elif survives(hunks, l): discard f.collapse(plan.mapLine(l))
+        f.expandTo(m.caret.line)                        # the caret is never hidden
   proc newText(h: LineHunk, first, count: int): string =
     for j in 0 ..< count:
       if j > 0: result.add '\n'
@@ -1820,7 +1840,7 @@ proc applyReloadPlan(e: UnitEditor, plan: ReloadPlan): bool =
           failed = true                       # the whole text: not a hunk
       if failed: break
     if not failed: m.setSelections(sels)
-  var ok = not failed and m.lineCount == plan.newLines.len
+  ok = not failed and m.lineCount == plan.newLines.len
   if ok:
     for i in 0 ..< m.lineCount:
       if m.line(i) != plan.newLines[i]:
