@@ -1851,18 +1851,23 @@ proc mergeSelections(list: seq[Selection]): seq[Selection] =
   for i, s in res:
     if i != pri: result.add s
 
-proc collapseFolds(e: UnitEditor, lines: openArray[int], visible: int) =
+proc collapseFolds(e: UnitEditor, lines, visible: openArray[int]) =
   ## Collapses the regions headed by `lines` (ascending; a line that heads none
-  ## is skipped) and expands any that hides line `visible`, with one refresh of
-  ## the editor: each refresh counts the visible rows again, a pass over every
-  ## collapsed region (one per region was quadratic after Fold All).
+  ## is skipped) and expands any that hides one of the lines `visible` (the
+  ## carets), with one refresh of the editor: each refresh counts the visible
+  ## rows again, a pass over every collapsed region (one per region was
+  ## quadratic after Fold All).
   let f = e.fCode.foldMap
   if f == nil or lines.len == 0: return
   let notify = f.onChanged
   f.onChanged = nil
   try:
     for l in lines: discard f.collapse(l)
-    f.expandTo(visible)
+    var seen = @visible
+    seen.sort()
+    for s in f.collapsedLines:               # one walk over the regions, not one per caret
+      let k = seen.lowerBound(s + 1)
+      if k < seen.len and seen[k] <= f.foldEnd(s): f.expand(s)
   finally:
     f.onChanged = notify
   if notify != nil: notify()
@@ -1913,7 +1918,13 @@ proc applyReloadPlan(e: UnitEditor, plan: ReloadPlan): bool =
         for l in collapsed:
           if not ok: lines.add l                        # undone: the old text is back
           elif survives(hunks, l): lines.add plan.mapLine(l)
-        e.collapseFolds(lines, m.caret.line)            # the caret is never hidden
+        var seen: seq[int]                              # no caret is ever hidden
+        if ok:
+          for c in sels: seen.add c.caret.line
+        else:
+          seen.add m.caret.line
+          for x in e.fCode.extraCarets: seen.add x.pos.line
+        e.collapseFolds(lines, seen)
   m.withGroup:
     failed = not m.applyHunkEdits(hunks, plan.newLines, edited)
     if not failed: m.setSelections(sels)
@@ -1987,7 +1998,7 @@ proc reloadCode(e: UnitEditor, path: string, preserveUndo = false): bool =
   var col = clamp(pos.col, 0, text.len)
   while col > 0 and text.isCont(col): dec col
   e.fCode.caretPos = (line, col)
-  e.collapseFolds(refold, line)
+  e.collapseFolds(refold, [line])
   e.fCode.scrollTo(sx, sy)
   true
 

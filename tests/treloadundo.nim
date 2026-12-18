@@ -877,6 +877,23 @@ suite "reloading clean code as one undo step":
     check ide.trySave(ed)
     ed.code.clearExtraCarets()
 
+  test "a reload folds nothing over a secondary caret":
+    # the caret's line joins the folded procedure: the fold opens, so typing edits what shows
+    let (ed, path) = addUnit("proc a() =\n  discard\necho 1\n# tail\n")
+    ed.code.folding = true
+    ed.code.caretPos = (3, 0)
+    ed.code.addCaret((2, 1))
+    ed.code.toggleFold(0)
+    check ed.code.foldMap.collapsedLines == @[0]
+    check reload(path, "proc a() =\n  discard\n  echo 1\n# tail\n") == 1
+    check ed.lastReload.kind == rkDiff and ed.code.extraCaretCount == 1
+    check ed.code.extraCarets[0].pos == (2, 1)
+    check not ed.code.foldMap.isHidden(2) and not ed.code.foldMap.isHidden(3)
+    var key = "Z"
+    ed.code.doKeyPress(key)
+    check ed.code.text == "proc a() =\n  discard\n Z echo 1\nZ# tail\n"
+    ed.code.folding = false
+
   test "undoing an import added to a touched .nim brings back the saved state":
     # same bytes on disk, a form file that needs an import: the import edit is a step
     # of its own, so undoing it gives the file as it is on disk and the unit is clean
