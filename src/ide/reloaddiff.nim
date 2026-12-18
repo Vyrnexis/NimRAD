@@ -26,7 +26,7 @@
 ## of a document would otherwise move a marker on that empty line).
 
 import std/[tables, monotimes]
-from std/unicode import validateUtf8
+import nimvcl/controls/textutil   # firstInvalidUtf8: what `CodeModel.loadText` repairs
 
 type
   ReloadKind* = enum
@@ -108,7 +108,7 @@ proc parseDisk*(data: string, maxLines = high(int)): DiskText =
   let bom = data.len >= 3 and data[0] == '\xEF' and data[1] == '\xBB' and data[2] == '\xBF'
   result.format.bom = bom
   let off = if bom: 3 else: 0
-  if validateUtf8(data) != -1:
+  if firstInvalidUtf8(data) >= 0:
     result.invalidUtf8 = true
     return
   var crlf, lf, lone, nl = 0

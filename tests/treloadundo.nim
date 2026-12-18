@@ -170,6 +170,9 @@ suite "bounded line diff":
     check plan(a, "a\r\nb\nc\n").reason == frMixedEndings
     check plan(a, "a\nb\nc\n", TextFormat(mixed: true)).reason == frMixedEndings
     check plan(a, "a\nb\xff\n").reason == frInvalidUtf8
+    # a UTF-16 surrogate (ED A0 80) passes Nim's validator but not the editor's
+    check plan(a, "a\n\xED\xA0\x80\n").reason == frInvalidUtf8
+    check plan(a, "a\nb\xC0\x80\n").reason == frInvalidUtf8
     check plan(a, "a\rb\nc\n").reason == frLoneCr
     check plan(a, "a\nb\r").reason == frLoneCr
     for p in [plan(a, "\xEF\xBB\xBFa\n"), plan(a, "a\nb\xff\n"), plan(a, "a\r\nb\r\n")]:
