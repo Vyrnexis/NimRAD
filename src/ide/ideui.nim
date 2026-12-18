@@ -291,6 +291,7 @@ proc connectActions*(ide: IdeForm) =
   on aFormatUnit: discard ide.formatActiveUnit()
   on aRun: discard ide.run()
   on aReset: ide.programReset()
+  on aDesignerPreview: ide.designerPreviewDialog()
   on aPointer:
     ide.palette.pick("")
   on aFindComponent:
@@ -421,6 +422,7 @@ proc buildMenu*(ide: IdeForm) =
   for id in [aNextMessage, aShowHints]: run.addAct a[id]
   let comp = m.addItem("&Component")
   comp.addAct a[aPointer]
+  comp.addAct a[aDesignerPreview]
   comp.addSeparator()
   for id in [aBringToFront, aSendToBack]: comp.addAct a[id]
   comp.addSeparator()
@@ -444,7 +446,7 @@ proc buildMenu*(ide: IdeForm) =
   dm.addSeparator()
   for id in [aBringToFront, aSendToBack]: dm.items.addAct a[id]
   dm.addSeparator()
-  for id in [aAlignDlg, aSizeDlg, aTabOrder]: dm.items.addAct a[id]
+  for id in [aAlignDlg, aSizeDlg, aTabOrder, aDesignerPreview]: dm.items.addAct a[id]
   dm.addSeparator()
   dm.items.addAct a[aRevertComponent]
   dm.addSeparator()

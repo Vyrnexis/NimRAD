@@ -3,6 +3,12 @@
 ## Unreleased
 
 - **Git Changes.** **View > Git Changes** shows the project's changes in three groups: Staged (HEAD against the index), Unstaged (index against the files on disk) and Unsaved (open editor text against the file). Open a side-by-side diff for any entry, and stage or unstage the selected files without leaving the IDE. Staging uses the file on disk and never saves your editors; unsaved changes are reported, not staged. Git runs in the background, so the IDE stays responsive. NimRAD refuses a change that could lose work: unstaging a staged new file that is missing on disk, files that became folders (or the reverse), submodules, and a repository that changed since the last refresh.
+- **Designer preview and accessibility checks.** Preview the current form at 100–200% scale with longer captions. Jump from a layout or keyboard warning to the affected control without changing the form or its undo history.
+
+- **Review project renames.** Inspect proposed edits by file before applying a rename with F2. Coordinated Undo and Redo include closed files while the participating editors and their history remain available.
+- **Quick Open previews.** Preview a file or symbol before jumping to it, including unsaved code.
+- **Background Find in Files.** Search the project while continuing to edit. Cancel a running search from Messages. No external search program is required.
+- **Incremental language server updates.** NimRAD sends changed ranges to servers that support them and retains full document updates for servers that request them.
 
 - **Swap split panes.** Use **View > Swap Split Panes** (or the editor tab menu / Command Palette) in split view to swap the Form Designer and Code Editor between left and right across all open split tabs. Each tab keeps its divider position, keyboard focus, and unsaved edits, and the chosen orientation is remembered in settings for new and restored split tabs (default: designer left, code right).
 
