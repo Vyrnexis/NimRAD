@@ -707,6 +707,131 @@ proc canFormat*(ed: UnitEditor): bool =
   ed != nil and not ed.isExternal and not ed.code.readOnly and
     not (ed.isForm and (ed.designerVisible or ed.textViewVisible))
 
+proc refreshBuildProfiles*(ide: IdeForm)
+proc selectBuildProfile*(ide: IdeForm, id: string): bool {.discardable.}
+
+proc profileClickHandler(ide: IdeForm, id: string): MenuItemEvent =
+  result = proc(s: MenuItem) = discard ide.selectBuildProfile(id)
+
+proc refreshBuildProfiles*(ide: IdeForm) =
+  ## Syncs the toolbar profile selector, exact target executable display,
+  ## Run > Build Profile submenu, and Run / Rerun Last hints with `ide.project`.
+  let p = ide.project
+  let hasProject = p != nil
+  let busy = ide.busy
+  if ide.profileCombo != nil:
+    ide.profileComboSyncing = true
+    try:
+      ide.profileCombo.items.clear()
+      ide.profileComboIds.setLen 0
+      if hasProject:
+        let ordered = orderedProfiles(p.profiles)
+        let activeId = p.activeProfileId
+        var selIdx = 0
+        for i, prof in ordered:
+          let label = (if prof.favourite: "* " else: "") & prof.name
+          ide.profileCombo.items.add label
+          ide.profileComboIds.add prof.id
+          if prof.id == activeId: selIdx = i
+        if ordered.len > 0:
+          ide.profileCombo.itemIndex = selIdx
+      ide.profileCombo.enabled = hasProject and not busy
+    finally:
+      ide.profileComboSyncing = false
+
+  if ide.profileTargetLabel != nil:
+    if hasProject:
+      let prof = p.activeBuildProfile
+      let relExe = p.profileDisplayExe(prof)
+      ide.profileTargetLabel.caption = relExe
+      ide.profileTargetLabel.width = clamp(float32(relExe.len * 7 + 14), 96'f32, 240'f32)
+      if ide.profileTargetLabel.parent != nil:
+        ide.profileTargetLabel.parent.requestLayout()
+      ide.profileTargetLabel.hint =
+        "Active profile: " & prof.name & " (" & prof.id & ")\n" &
+        "Target executable: " & p.profileExePath(prof) & "\n" &
+        "Nimcache: " & p.profileNimcachePath(prof) & "\n" &
+        "Working dir: " & p.profileWorkingDir(prof) & "\n" &
+        "Click to manage build profiles"
+    else:
+      ide.profileTargetLabel.caption = ""
+      ide.profileTargetLabel.width = 0
+      if ide.profileTargetLabel.parent != nil:
+        ide.profileTargetLabel.parent.requestLayout()
+      ide.profileTargetLabel.hint = ""
+
+  if ide.profileMenu != nil:
+    ide.profileMenu.clear()
+    if not hasProject:
+      let none = ide.profileMenu.addItem("(no project)")
+      none.enabled = false
+    else:
+      let activeId = p.activeProfileId
+      var favs, others: seq[BuildProfile]
+      for prof in p.profiles:
+        if prof.favourite: favs.add prof else: others.add prof
+      proc addProfileEntry(prof: BuildProfile, starred: bool) =
+        let relExe = p.profileDisplayExe(prof)
+        let cap = ((if starred: "* " else: "") & prof.name & "   " & relExe).replace("&", "&&")
+        let item = ide.profileMenu.addItem(cap, profileClickHandler(ide, prof.id))
+        item.checked = prof.id == activeId
+        item.enabled = not busy
+      for prof in favs: addProfileEntry(prof, true)
+      if favs.len > 0 and others.len > 0:
+        ide.profileMenu.addSeparator()
+      for prof in others: addProfileEntry(prof, false)
+      ide.profileMenu.addSeparator()
+      let pinItem = ide.profileMenu.addItem(ide.acts[aToggleProfileFav].caption)
+      pinItem.action = ide.acts[aToggleProfileFav]
+      let mgrItem = ide.profileMenu.addItem(ide.acts[aBuildProfiles].caption)
+      mgrItem.action = ide.acts[aBuildProfiles]
+
+  if ide.acts != nil:
+    if hasProject:
+      let active = p.activeBuildProfile
+      let relExe = p.profileDisplayExe(active)
+      ide.acts[aRun].hint = "Compile (if needed) and run [" & active.name & " -> " & relExe & "]"
+      if p.lastRunProfile.len > 0:
+        let last = p.profileById(p.lastRunProfile)
+        if last.found:
+          ide.acts[aRerunLast].hint = "Rerun last profile: " & last.prof.name & " (" &
+                                      p.profileDisplayExe(last.prof) & ")"
+        else:
+          ide.acts[aRerunLast].hint = "Rerun last profile (removed: " & p.lastRunProfile & ")"
+      else:
+        ide.acts[aRerunLast].hint = "Rerun the last selected build/run profile"
+    else:
+      ide.acts[aRun].hint = "Compile (if needed) and run"
+      ide.acts[aRerunLast].hint = "Rerun the last selected build/run profile"
+
+proc selectBuildProfile*(ide: IdeForm, id: string): bool {.discardable.} =
+  ## Switches the active build profile to `id`, updates the displayed target
+  ## executable immediately, and saves the project.
+  if ide.project == nil: return false
+  if ide.busy:
+    ide.fail "Cannot switch build profiles while a build or program is running; use Program Reset first."
+    ide.refreshBuildProfiles()
+    return false
+  let found = ide.project.profileById(id)
+  if not found.found:
+    ide.fail "Build profile '" & id & "' no longer exists."
+    ide.refreshBuildProfiles()
+    return false
+  let prevActive = ide.project.activeProfile
+  let prevProfiles = ide.project.buildProfiles
+  if not ide.project.setActiveProfile(id):
+    ide.refreshBuildProfiles()
+    return false
+  if not ide.trySaveProject():
+    ide.project.activeProfile = prevActive
+    ide.project.buildProfiles = prevProfiles
+    ide.refreshBuildProfiles()
+    return false
+  ide.refreshBuildProfiles()
+  ide.actionsDirty = true
+  ide.say "Active build profile: " & found.prof.name & " (" & ide.project.profileDisplayExe(found.prof) & ")"
+  true
+
 proc refreshActions*(ide: IdeForm) =
   let a = ide.acts
   let ed = ide.activeEditor
@@ -790,11 +915,22 @@ proc refreshActions*(ide: IdeForm) =
   a[aShowHints].checked = ide.settings.showHints
   a[aNextMessage].enabled = ide.messages.hasJumpTarget()
   a[aProjectOptions].enabled = hasProject
+  a[aBuildProfiles].enabled = hasProject and not busy
+  a[aSwitchProfile].enabled = hasProject and not busy
+  a[aToggleProfileFav].enabled = hasProject and not busy
+  a[aToggleProfileFav].checked = hasProject and ide.project.activeBuildProfile.favourite
   a[aCompile].enabled = hasProject and not busy
   for id in [aBuild, aSyntaxCheck]: a[id].enabled = hasProject and not busy
   a[aFormatUnit].enabled = canFormat(ed)
   a[aRun].enabled = hasProject and not busy
+  a[aRerunLast].enabled = hasProject and not busy and ide.project.lastRunProfile.len > 0
   a[aReset].enabled = busy
+  if ide.profileCombo != nil:
+    ide.profileCombo.enabled = hasProject and not busy
+  if ide.profileMenu != nil:
+    for item in ide.profileMenu.items:
+      if item.action == nil and item.caption != "(no project)" and item.caption != "-":
+        item.enabled = hasProject and not busy
   a[aPointer].enabled = designer
   for id in [aBringToFront, aSendToBack, aAlignLefts, aAlignTops, aCenterH, aCenterV]:
     a[id].enabled = hasCompSel
@@ -1622,6 +1758,7 @@ proc saveAll*(ide: IdeForm): bool {.discardable.} =
 proc refreshProject*(ide: IdeForm) =
   ide.todoDirty = true
   ide.projectTree.refresh(ide.project)
+  ide.refreshBuildProfiles()
   ide.updateCaption()
   ide.updateTabs()
   ide.actionsDirty = true

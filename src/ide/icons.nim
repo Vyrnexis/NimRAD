@@ -64,7 +64,8 @@ const
   icCheck* = 37
   icTheme* = 38
   icFormat* = 39
-  icCount* = 40
+  icRerun* = 40
+  icCount* = 41
 
   StrokePx = 1.85        ## outline width in display pixels
   FillAlphaDark = 0.28   ## tint of the interior on a dark background
@@ -345,6 +346,13 @@ proc formatS(u, v: float): bool =
     ln(u, v, 0.26, 0.6, 0.52, 0.6) or ln(u, v, 0.1, 0.8, 0.5, 0.8) or
     ln(u, v, 0.8, 0.56, 0.8, 0.92) or ln(u, v, 0.62, 0.74, 0.98, 0.74)
 proc formatF(u, v: float): bool = disc(u, v, 0.8, 0.74, 0.13)
+proc rerunS(u, v: float): bool =
+  # circular replay arrow around a small play triangle
+  arc(u, v, 0.5, 0.5, 0.36, -60, 225) or
+    path(u, v, [(0.62, 0.08), (0.76, 0.24), (0.56, 0.28)]) or
+    path(u, v, [(0.42, 0.36), (0.64, 0.5), (0.42, 0.64)], closed = true)
+proc rerunF(u, v: float): bool =
+  poly(u, v, [(0.42, 0.36), (0.64, 0.5), (0.42, 0.64)])
 
 proc makeIdeIcons*(size = 16, dark = false): ImageList =
   ## Icons in the order of the `ic*` constants; `dark` picks the accents for a
@@ -391,7 +399,8 @@ proc makeIdeIcons*(size = 16, dark = false): ImageList =
     def(findFilesS, findFilesF, acSky),   # icFindFiles
     def(checkS, checkF, acSuccess),       # icCheck
     def(themeS, themeF, acIndigo),        # icTheme
-    def(formatS, formatF, acAmber)]       # icFormat
+    def(formatS, formatF, acAmber),       # icFormat
+    def(rerunS, rerunF, acEmerald)]       # icRerun
   for d in defs: result.add render(size, d, dark)
 
 # ------------------------------------------------------------------ palette

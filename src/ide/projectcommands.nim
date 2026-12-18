@@ -87,6 +87,12 @@ proc closeProject*(ide: IdeForm): bool =
     ide.project.unregisterFonts()
   ide.projectLock.release()
   ide.project = nil
+  ide.lastRunProfileSnapshot = BuildProfileSnapshot()
+  ide.buildProfileId = ""
+  ide.buildProfileName = ""
+  ide.buildProfileFingerprint = ""
+  ide.buildProfileRunArgs.setLen 0
+  ide.buildProfileWorkDir = ""
   ide.checkOnSavePending = false
   if ide.terminal != nil: ide.terminal.setHistoryProject("")
   ide.messages.clear()
@@ -172,7 +178,11 @@ proc openProject*(ide: IdeForm, path: string): bool =
     ide.say "Cannot update nim.cfg: " & e.msg
   p.registerFonts()
   ide.activateProject()
-  ide.say "Opened project " & p.name
+  if p.profileWarning.len > 0:
+    ide.messages.addNote(p.profileWarning, icWarning)
+    ide.say p.profileWarning
+  else:
+    ide.say "Opened project " & p.name
   if p.nfmFormUnits.len > 0:
     # the retired .nfm forms cannot load: offer to convert them now. Declined, the
     # project stays open, the forms show the load error and Project > Convert Forms remains
@@ -580,6 +590,7 @@ proc applyOptions*(ide: IdeForm, o: ProjectOptions) =
     return
   if p.outputDir != prevOutputDir:
     discard ide.startFileWatch()
+  ide.refreshBuildProfiles()
   if modeChanged:
     ide.say(if p.importAll: "All units import nimvcl (" & $changed.len & " files changed)"
             else: "Units import the prelude and their controls (" & $changed.len & " files changed)")
@@ -601,6 +612,118 @@ proc showRunParameters*(ide: IdeForm) =
   var v = ide.runParameters
   let ok = ide.askText("Run Parameters", "Parameters:", v)
   if ok: ide.setRunParameters v
+
+# build profiles --------------------------------------------------------
+
+proc switchBuildProfile*(ide: IdeForm): bool {.discardable.} =
+  ## Prompts to pick a build profile (favourites listed first with exact
+  ## target executable) and switches to it immediately.
+  if ide.project == nil or ide.pickItem == nil: return false
+  if ide.refuseWhileBusy("switch build profiles"): return false
+  let ordered = orderedProfiles(ide.project.profiles)
+  if ordered.len == 0: return false
+  let activeId = ide.project.activeProfileId
+  var labels: seq[string]
+  var cur = 0
+  for i, prof in ordered:
+    let prefix = if prof.favourite: "* " else: ""
+    labels.add prefix & prof.name & "   (" & ide.project.profileDisplayExe(prof) & ")"
+    if prof.id == activeId: cur = i
+  let idx = ide.pickItem("Switch Build Profile", labels, cur)
+  if idx < 0 or idx >= ordered.len: return false
+  ide.selectBuildProfile(ordered[idx].id)
+
+proc toggleBuildProfileFavourite*(ide: IdeForm, id: string): bool {.discardable.} =
+  ## Pins or unpins profile `id` as a favourite and saves the project.
+  if ide.project == nil: return false
+  let p = ide.project
+  let prevProfiles = p.buildProfiles
+  let prevActive = p.activeProfile
+  let res = p.toggleProfileFavourite(id)
+  if not res.ok:
+    ide.fail "Build profile '" & id & "' no longer exists."
+    return false
+  if not ide.trySaveProject():
+    p.buildProfiles = prevProfiles
+    p.activeProfile = prevActive
+    ide.refreshBuildProfiles()
+    return false
+  let prof = p.profileById(id).prof
+  ide.refreshBuildProfiles()
+  ide.refreshActions()
+  ide.say(if res.favourite: "Pinned '" & prof.name & "' as a favourite build profile"
+          else: "Unpinned '" & prof.name & "' from favourite build profiles")
+  true
+
+proc toggleActiveProfileFavourite*(ide: IdeForm): bool {.discardable.} =
+  if ide.project == nil: return false
+  ide.toggleBuildProfileFavourite(ide.project.activeProfileId)
+
+proc applyBuildProfiles*(ide: IdeForm, newProfiles: seq[BuildProfile],
+                         newActiveId = ""): bool =
+  ## Validates and applies updated build profiles and active profile selection,
+  ## reporting explicitly when the active profile was deleted and fell back to Debug.
+  if ide.project == nil: return false
+  if ide.refuseWhileBusy("edit build profiles"): return false
+  let p = ide.project
+  let normalized = normalizeBuildProfiles(newProfiles)
+  let err = p.validateProjectProfiles(normalized)
+  if err.len > 0:
+    ide.fail err
+    return false
+  let prevProfiles = p.buildProfiles
+  let prevActiveId = p.activeProfileId
+  let prevActive = p.activeProfile
+  let prevActiveInfo = p.profileById(prevActiveId)
+  var targetActive = if newActiveId.len > 0: newActiveId else: prevActiveId
+  var fallbackNotice = ""
+  if not normalized.anyIt(it.id == targetActive):
+    let oldLabel =
+      if targetActive == prevActiveId and prevActiveInfo.found: prevActiveInfo.prof.name
+      else: targetActive
+    targetActive = DefaultProfileId
+    fallbackNotice = "Active profile '" & oldLabel & "' was removed; switched to Debug."
+  p.buildProfiles = normalized
+  p.activeProfile = targetActive
+  if not ide.trySaveProject():
+    p.buildProfiles = prevProfiles
+    p.activeProfile = prevActive
+    ide.refreshBuildProfiles()
+    return false
+  ide.refreshBuildProfiles()
+  ide.refreshActions()
+  if fallbackNotice.len > 0:
+    let active = p.activeBuildProfile
+    let msg = fallbackNotice & " (" & p.profileDisplayExe(active) & ")"
+    ide.messages.addNote(msg, icInfo)
+    ide.say msg
+  else:
+    let active = p.activeBuildProfile
+    ide.say "Build profiles saved (" & active.name & ": " & p.profileDisplayExe(active) & ")"
+  true
+
+proc deleteBuildProfileCommand*(ide: IdeForm, id: string): bool {.discardable.} =
+  ## Deletes custom profile `id`, handling active-profile fallback explicitly.
+  if ide.project == nil: return false
+  if ide.refuseWhileBusy("delete a build profile"): return false
+  if isBuiltinProfileId(id):
+    ide.fail "Built-in profiles (Debug, Release) cannot be deleted."
+    return false
+  let found = ide.project.profileById(id)
+  if not found.found:
+    ide.fail "Build profile '" & id & "' no longer exists."
+    return false
+  var remaining = ide.project.profiles.filterIt(it.id != id)
+  ide.applyBuildProfiles(remaining, ide.project.activeProfileId)
+
+proc manageBuildProfiles*(ide: IdeForm): bool {.discardable.} =
+  ## Project > Build Profiles... / Run > Build Profile > Manage Build Profiles...
+  if ide.project == nil or ide.askBuildProfiles == nil: return false
+  if ide.refuseWhileBusy("edit build profiles"): return false
+  var draft = ide.project.profiles
+  var activeId = ide.project.activeProfileId
+  if not ide.askBuildProfiles(ide.project, draft, activeId): return false
+  ide.applyBuildProfiles(draft, activeId)
 
 # units and forms -------------------------------------------------------
 

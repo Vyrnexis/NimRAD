@@ -280,6 +280,9 @@ proc connectActions*(ide: IdeForm) =
   on aViewSource: discard ide.openMain()
   on aConvertForms: discard ide.convertFormsToNif()
   on aProjectOptions: ide.showProjectOptions()
+  on aBuildProfiles: discard ide.manageBuildProfiles()
+  on aSwitchProfile: discard ide.switchBuildProfile()
+  on aToggleProfileFav: discard ide.toggleActiveProfileFavourite()
   on aRunParameters: ide.showRunParameters()
   on aShowHints: ide.setShowHints(not ide.settings.showHints)
   on aNextMessage: discard ide.nextMessage()
@@ -288,6 +291,7 @@ proc connectActions*(ide: IdeForm) =
   on aSyntaxCheck: discard ide.syntaxCheck()
   on aFormatUnit: discard ide.formatActiveUnit()
   on aRun: discard ide.run()
+  on aRerunLast: discard ide.rerunLast()
   on aReset: ide.programReset()
   on aPointer:
     ide.palette.pick("")
@@ -408,12 +412,14 @@ proc buildMenu*(ide: IdeForm) =
              aConvertForms]: proj.addAct a[id]
   proj.addSeparator()
   proj.addAct a[aProjectOptions]
+  proj.addAct a[aBuildProfiles]
   proj.addSeparator()
   proj.addAct a[aBuild]
   proj.addAct a[aSyntaxCheck]
   let run = m.addItem("&Run")
-  for id in [aCompile, aRun, aReset]: run.addAct a[id]
+  for id in [aCompile, aRun, aRerunLast, aReset]: run.addAct a[id]
   run.addSeparator()
+  ide.profileMenu = run.addItem("Build &Profile")
   run.addAct a[aRunParameters]
   run.addSeparator()
   for id in [aNextMessage, aShowHints]: run.addAct a[id]
@@ -435,6 +441,7 @@ proc buildMenu*(ide: IdeForm) =
   help.addSeparator()
   help.addAct a[aAbout]
   ide.rebuildRecentMenu()
+  ide.refreshBuildProfiles()
   # Form Designer right-click context menu (attached to each form's `fBody`)
   let dm = newPopupMenu(ide)
   dm.images = ide.ideIcons
@@ -486,9 +493,31 @@ proc buildToolbars*(ide: IdeForm, parent: Container): ToolBar {.discardable.} =
   divider()
   for id in [aFind, aFindInFiles, aSyntaxCheck, aFormatUnit]: button(id)
   divider()
+  let profCombo = newComboBox(bar, csDropDownList, 0, 0, 132, 26)
+  profCombo.align = alCustom
+  profCombo.margins = spacing(2, 0, 4, 0)
+  profCombo.hint = "Active build and run profile (* = favourite)"
+  profCombo.enabled = false
+  profCombo.onChange = proc(s: Control) =
+    if ide.profileComboSyncing: return
+    let idx = profCombo.itemIndex
+    if idx in 0 ..< ide.profileComboIds.len:
+      discard ide.selectBuildProfile(ide.profileComboIds[idx])
+  ide.profileCombo = profCombo
+  let targetLbl = newLabel(bar, "", 0, 0, 152, 24)
+  targetLbl.align = alCustom
+  targetLbl.margins = spacing(2, 0, 6, 0)
+  targetLbl.muted = true
+  targetLbl.cursor = crHand
+  targetLbl.onClick = proc(s: Control) =
+    if ide.project != nil and not ide.busy:
+      discard ide.manageBuildProfiles()
+  ide.profileTargetLabel = targetLbl
   button(aCompile, caption = true)
   button(aRun, caption = true)
+  button(aRerunLast)
   button(aReset)
+  ide.refreshBuildProfiles()
   divider()
   let sw = newSegmentedControl(bar, @["Design", "Split", "Code"], itemIndex = 2)
   sw.align = alCustom

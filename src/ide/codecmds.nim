@@ -40,6 +40,7 @@ import ./[ideconfig, nimsource, uniteditor, ideform, ideeditors, codeinsight, co
           lspproto, lspcmds, project, nimsuggest, fastsyms, findinfiles, actions, quickopen,
           occurrences, refactor, fileio, changebatch, messagespanel, icons, wordindex]
 from ./navhistory import NavLocation, record
+from ./buildcontroller import runProfile
 
 proc postSuggestReply(r: sink SuggestReply) {.nimcall, gcsafe.} =
   runOnUi(r, deliverSuggestReply)
@@ -1052,6 +1053,8 @@ proc openQuickOpen*(ide: IdeForm, initialQuery = ""): bool {.discardable.} =
   let activeFile = editorNimFile(activeEd)
   var activeSyms: FileSyms      # the `#` query's declarations, taken when first needed
   var activeSymsLoaded = false
+  let profileCmdBase = ord(high(ActId)) + 1000
+  var profileCmds: seq[tuple[id: string, runAfter: bool]]
   for id, act in ide.acts:
     if id in {aQuickOpen, aCommandPalette}: continue
     acts.add QuickActionInfo(
@@ -1061,6 +1064,30 @@ proc openQuickOpen*(ide: IdeForm, initialQuery = ""): bool {.discardable.} =
       shortcut: if act.shortcut.isSet: $act.shortcut else: "",
       enabled: act.enabled
     )
+  if ide.project != nil:
+    let enabled = not ide.busy
+    for prof in orderedProfiles(ide.project.profiles):
+      let relExe = ide.project.profileDisplayExe(prof)
+      let star = if prof.favourite: "* " else: ""
+      let favTag = if prof.favourite: " (Favourite)" else: ""
+      let switchId = profileCmdBase + profileCmds.len
+      profileCmds.add (prof.id, false)
+      acts.add QuickActionInfo(
+        id: switchId,
+        caption: "Switch Profile: " & star & prof.name,
+        hint: "Switch active build profile to " & prof.name & favTag & " (" & relExe & ")",
+        shortcut: relExe,
+        enabled: enabled
+      )
+      let runId = profileCmdBase + profileCmds.len
+      profileCmds.add (prof.id, true)
+      acts.add QuickActionInfo(
+        id: runId,
+        caption: "Run Profile: " & star & prof.name,
+        hint: "Build and run profile " & prof.name & favTag & " (" & relExe & ")",
+        shortcut: relExe,
+        enabled: enabled
+      )
   let picked = ide.askQuickOpen(initialQuery, proc(q: string): seq[QuickOpenItem] =
     let parsed = parseQuickQuery(q)
     let mode = parsed.mode
@@ -1085,5 +1112,13 @@ proc openQuickOpen*(ide: IdeForm, initialQuery = ""): bool {.discardable.} =
   of qkSymbol:
     result = ide.jumpTo(item.file, item.line + 1, item.col + 1)
   of qkAction:
-    if item.actId >= ord(low(ActId)) and item.actId <= ord(high(ActId)):
+    if item.actId >= profileCmdBase:
+      let idx = item.actId - profileCmdBase
+      if idx in 0 ..< profileCmds.len:
+        let cmd = profileCmds[idx]
+        if cmd.runAfter:
+          result = ide.runProfile(cmd.id)
+        else:
+          result = ide.selectBuildProfile(cmd.id)
+    elif item.actId >= ord(low(ActId)) and item.actId <= ord(high(ActId)):
       result = ide.acts[ActId(item.actId)].execute()

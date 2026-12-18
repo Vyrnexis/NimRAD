@@ -220,6 +220,11 @@ type
     ## after the automatic import fix (it never runs a third time).
     bpIdle, bpCompiling, bpCompilingForRun, bpRetrying, bpRetryingForRun, bpChecking, bpRunning
 
+  BuildProfileSnapshot* = object
+    ## Snapshot of the profile that was last run, used by Rerun Last to detect
+    ## whether that profile was edited or renamed since its last run.
+    id*, name*, exePath*, fingerprint*: string
+
   IdeForm* = ref object of Form
     settings*: Settings
     settingsFile*: string
@@ -234,6 +239,11 @@ type
     designerMenu*: PopupMenu
     codeMenu*: PopupMenu
     recentMenu*: MenuItem
+    profileMenu*: MenuItem
+    profileCombo*: ComboBox
+    profileComboIds*: seq[string]
+    profileComboSyncing*: bool
+    profileTargetLabel*: Label
     settingsFailed: bool       ## the last write of the settings file failed (said once)
     palette*: ComponentPalette
     viewSwitch*: SegmentedControl
@@ -295,6 +305,12 @@ type
     failedPhase*: BuildPhase    ## the phase of the last build that failed (what a fix repeats)
     buildForce*: bool           ## the build in progress ignores the up-to-date state (`-f`)
     buildStart*: float
+    buildProfileId*: string     ## profile ID captured when the active build started
+    buildProfileName*: string   ## profile display name captured at build start
+    buildProfileFingerprint*: string  ## profile config fingerprint captured at build start
+    buildProfileRunArgs*: seq[string] ## structured run arguments captured at build start
+    buildProfileWorkDir*: string      ## working directory captured at build start
+    lastRunProfileSnapshot*: BuildProfileSnapshot  ## last profile run in this session
     lastExitCode*: int          ## exit code of the program that ran last
     lastBuildOk*: bool
     lastBuildInfo*: string
@@ -347,6 +363,9 @@ type
       ## The Size dialog; false when cancelled.
     askEditorOptions*: proc(o: var EditorOptions): bool
       ## The Editor Options dialog; false when cancelled.
+    askBuildProfiles*: proc(project: Project, profiles: var seq[BuildProfile],
+                            activeProfileId: var string): bool
+      ## The Manage Build Profiles dialog; false when cancelled.
     optionsInitialPage*: int
       ## Tab index to select when `askEditorOptions` opens (reset after use).
     askFindInFiles*: proc(o: var FindOptions): bool
@@ -556,6 +575,17 @@ proc updateStatus*(ide: IdeForm) =
       ide.lastCaretCol = -1
     ide.setPart(spCaret, "")
   ide.setPart(spModified, if ed != nil and ed.modified: "Modified" else: "")
+
+proc displayedTargetExe*(ide: IdeForm): string =
+  ## Exact target executable currently shown beside Run in the toolbar.
+  if ide.profileTargetLabel != nil: ide.profileTargetLabel.caption else: ""
+
+proc displayedProfileLabel*(ide: IdeForm): string =
+  ## Active profile label currently shown in the toolbar selector.
+  if ide.profileCombo != nil and ide.profileCombo.itemIndex >= 0 and
+     ide.profileCombo.itemIndex < ide.profileCombo.items.count:
+    ide.profileCombo.items[ide.profileCombo.itemIndex]
+  else: ""
 
 proc unitOfFile*(ide: IdeForm, file: string): string =
   ## The unit whose `.nim` is `file` ("" when it is not a unit of the project);
