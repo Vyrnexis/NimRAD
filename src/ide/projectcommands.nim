@@ -149,10 +149,8 @@ proc restoreProfileState(ide: IdeForm) =
   if st.lastRun.len > 0 and st.lastRunFingerprint.len > 0:
     ide.lastRunProfileSnapshot = BuildProfileSnapshot(
       id: st.lastRun, name: st.lastRunName, fingerprint: st.lastRunFingerprint)
-  if st.active.len == 0 and p.migratedActiveProfile.len > 0 and
-     p.findProfile(p.migratedActiveProfile) >= 0:
-    p.activeProfile = p.migratedActiveProfile      # keep the legacy effective mode until the user chooses
-    discard ide.persistProfileState(modal = false) # ... and keep it once the migrated flags are saved
+  if st.active.len == 0 and p.defaultProfile.len > 0 and p.findProfile(p.defaultProfile) >= 0:
+    p.activeProfile = p.defaultProfile             # the project's own start (a migrated release build: Release), for every user
   elif st.active.len > 0:
     if p.findProfile(st.active) >= 0:
       p.activeProfile = st.active

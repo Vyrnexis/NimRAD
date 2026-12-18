@@ -73,7 +73,7 @@ const
   KnownKeys = ["formatVersion", "name", "mainFile", "units", "fonts", "outputDir", "nimFlags",
                "defines", "title", "version", "runArgs", "nimvclPath", "autoImports", "importAll",
                "classImports", "buildProfiles", "activeProfile", "lastRunProfile",
-               "retiredProfileIds"]
+               "retiredProfileIds", "defaultProfile"]
   UnitKeys = ["name", "nim", "nfm", "isForm", "formType", "ancestor"]
   FontKeys = ["file", "family", "style"]
   tmplMain = staticRead("../../templates/main.nim.tmpl")
@@ -137,6 +137,7 @@ type
     approvedDestinations*: seq[string]    ## resolved output/nimcache folders outside the project this user allowed; personal, kept in the user settings (not the `.nimproj`)
     unusedProfileEntries: seq[UnusedProfileEntry] ## buildProfiles entries that could not be used: reported on load and written back untouched, after the profile they followed
     rawBuildProfiles: JsonNode            ## a `buildProfiles` value that is not a list: kept and written back as it is (nil otherwise)
+    defaultProfile*: string               ## shared: the profile a user with no state of their own starts with ("" = Debug)
     migratedActiveProfile*: string        ## set by loadProject: profile that keeps the legacy effective mode (until the user chooses one)
     profileWarning*: string               ## problems found with the profiles when the project was opened (reported by the IDE)
     classScan: Table[string, ClassScan]   ## the classes each unit file provides, by path
@@ -570,6 +571,7 @@ proc migrateModeFlags*(p: Project): string =
     p.buildProfiles[ri].compilerArgs.addUniqueFlags(parts.release,
       skipPlainRelease = p.buildProfiles[ri].buildMode == bmRelease)
     p.migratedActiveProfile = ReleaseProfileId
+    p.defaultProfile = ReleaseProfileId      # saved with the project: every user starts with it
   if parts.debug.len > 0:
     p.buildProfiles[di].compilerArgs.addUniqueFlags(parts.debug, skipPlainRelease = false)
   if parts.optimize.len > 0:
@@ -696,6 +698,8 @@ proc toJson*(p: Project): JsonNode =
     result["classImports"] = ci
   if p.autoImports: result["autoImports"] = %true
   if p.importAll: result["importAll"] = %true
+  if p.defaultProfile.len > 0 and p.defaultProfile != DefaultProfileId:
+    result["defaultProfile"] = %p.defaultProfile
   if p.retiredProfileIds.len > 0:
     result["retiredProfileIds"] = %p.retiredProfileIds
   if p.rawBuildProfiles != nil:
@@ -798,6 +802,8 @@ proc loadProject*(path: string): Project =
     for e in j["retiredProfileIds"]:
       if e.kind == JString and isValidProfileId(e.getStr.strip):
         result.retireProfileIds([e.getStr.strip])
+  if j.hasKey("defaultProfile") and j["defaultProfile"].kind == JString:
+    result.defaultProfile = j["defaultProfile"].getStr.strip
   var profileIssues: seq[string]
   if j.hasKey("buildProfiles") and j["buildProfiles"].kind == JArray:
     var loadedProfiles: seq[BuildProfile]

@@ -333,6 +333,31 @@ suite "build-mode flags belong to profiles":
     let q = loadProject(p.filePath)
     check q.nimFlags == @["-d:keepme"] and not q.projectModified and q.profileWarning == ""
 
+  test "a migrated release project starts every user, not only the first, on Release":
+    let path = legacyProject("modeshared", """["-d:release"]""")
+    let p = loadProject(path)
+    check p.defaultProfile == ReleaseProfileId
+    p.save()
+    check parseJson(readFile(path))["defaultProfile"].getStr == ReleaseProfileId
+    for who in ["first", "second"]:
+      let ide = newIdeForm(settingsFile = root / ("shared-" & who & ".json"))
+      ide.projectLockDir = root / ("shared-locks-" & who)
+      ide.showWindow(1200, 720)
+      check ide.openProject(path)
+      check ide.project.activeProfileId == ReleaseProfileId      # no state of this user yet
+      check ide.closeProject()
+    # a missing, unknown or retired id means Debug
+    for bad in ["", "nope"]:
+      var j = parseJson(readFile(path))
+      if bad.len > 0: j["defaultProfile"] = %bad else: j.delete("defaultProfile")
+      writeFile(path, $j)
+      let ide = newIdeForm(settingsFile = root / ("shared-bad" & bad & ".json"))
+      ide.projectLockDir = root / "shared-locks-bad"
+      ide.showWindow(1200, 720)
+      check ide.openProject(path)
+      check ide.project.activeProfileId == DefaultProfileId
+      check ide.closeProject()
+
   test "other mode flags move to the matching profile; mixed flags are reported":
     let p = loadProject(legacyProject("modemixed", """["-d:danger", "--opt:speed", "--opt:none", "-d:debug"]"""))
     check p.nimFlags.len == 0
