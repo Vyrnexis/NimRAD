@@ -937,14 +937,20 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
   ed.code.onHoverEnd = proc(e: CodeEdit) = ide.lspHoverEnd(ed)
   ed.code.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
     # CodeEdit handles these before menu shortcuts.
-    if CodeEdit(s).inChord: return
-    if key == 'h'.key and shift == {ssCtrl, ssShift} and ide.project != nil:
-      ide.acts[aReplaceInFiles].execute()
-      key = Key(0)
-    elif ide.changeHistory.len > 0 and
+    let c = CodeEdit(s)
+    if ide.changeHistory.len > 0 and
        ssCtrl in shift and ssAlt notin shift and
        ssSuper notin shift and key in ['z'.key, 'y'.key]:
+      # Ctrl+Z after Ctrl+K is no chord either: CodeEdit would undo natively.
+      if c.inChord:
+        # End the chord with a key CodeEdit does nothing else with.
+        var done = keyF12
+        c.doKeyDown(done, {})
       ide.stepHistory(ed, redo = ssShift in shift or key == 'y'.key)
+      key = Key(0)
+    elif c.inChord: return
+    elif key == 'h'.key and shift == {ssCtrl, ssShift} and ide.project != nil:
+      ide.acts[aReplaceInFiles].execute()
       key = Key(0)
   ed.onFormTextEdit = proc() = ide.detachHistory(ed, formText = true)
   ed.code.onChange = proc(s: Control) =

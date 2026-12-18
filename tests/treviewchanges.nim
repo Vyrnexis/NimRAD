@@ -561,7 +561,7 @@ block detachOnReloadAndClearPayload:
   ed.code.text = src
   ide.openUnit("unit1").showCode()
 
-block chordSkipsCoordinatedHistory:
+block chordKeepsCoordinatedHistory:
   doAssert apply() == (3, 4)
   changed()
   ide.activeControl = ed.code
@@ -569,12 +569,7 @@ block chordSkipsCoordinatedHistory:
   doAssert ed.code.inChord
   ide.pressKey('z'.key, {ssCtrl})
   doAssert not ed.code.inChord
-  # Coordinated stepHistory did not run while in Ctrl+K chord
-  doAssert readFile(first) == raw.replace("token", "item")
-  doAssert readFile(second) == other.replace("token", "item")
-  # Restore clean state
-  discard ed.code.redo()
-  ide.editUndo()
+  # Ctrl+Z after Ctrl+K is no chord: the whole shared step is undone
   unchanged()
 
 block loneCrAndOpenEditorBom:

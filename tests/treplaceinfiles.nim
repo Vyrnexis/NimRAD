@@ -867,6 +867,25 @@ block diskOnlyRedoKeptForOtherAnchor:
   doAssert ide.closeEditor(a, promptSave = false)
   ide.changeHistory.setLen 0
 
+block chordDoesNotBypassSharedUndo:
+  # Ctrl+K, Ctrl+Z is no chord: it undoes the shared step, not only this buffer.
+  ide.changeHistory.setLen 0
+  let ce = ide.openUnit("unit1")
+  ce.showCode()
+  ce.code.text = src
+  ce.code.modified = true
+  ide.activeControl = ce.code
+  ide.reviewChanges = proc(review: ChangeReview): bool = true
+  run()
+  doAssert ce.code.text == src.replace("token", "item") and readFile(first) != raw
+  ide.pressKey('k'.key, {ssCtrl})
+  doAssert ce.code.inChord
+  ide.pressKey('z'.key, {ssCtrl})
+  doAssert errors.len == 0, $errors
+  doAssert not ce.code.inChord and ide.changeHistory[0].undone
+  doAssert ce.code.text == src and readFile(first) == raw and readFile(second) == other
+  ide.changeHistory.setLen 0
+
 block designerEditsBlockFormTextStep:
   # A caption changed in the designer after Undo is newer than the form text
   # step: Redo must not bring back the old text and lose it on save.
