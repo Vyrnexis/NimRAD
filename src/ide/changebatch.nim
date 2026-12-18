@@ -3,9 +3,10 @@
 import std/[os, strutils, tables]
 from std/unicode import validateUtf8
 import nimvcl
-import ./[fileio, ideform, lspcmds, occurrences, project, uniteditor]
+import ./[fileio, ideform, lspcmds, lspproto, occurrences, project, uniteditor]
 
 type
+  RenameSources* = Table[string, ChangeTarget]
   BatchAction = enum baApply, baUndo, baRedo
   ChangeWriter* = proc(path, text: string)
 
@@ -23,8 +24,7 @@ proc projectEditor(ide: IdeForm, path: string): UnitEditor =
   if result == nil and fpUserWrite notin getFilePermissions(path):
     raise newException(IOError, "file is not writable")
 
-proc snapshot(ide: IdeForm, path: string): ChangeTarget =
-  let ed = ide.projectEditor(path)
+proc snapshot(path: string, ed: UnitEditor): ChangeTarget =
   result = ChangeTarget(path: path, editor: ed)
   if ed != nil:
     result.model = ed.code.model
@@ -45,20 +45,29 @@ proc checkTarget(ide: IdeForm, t: ChangeTarget, expected: string, strict: bool) 
     raise newException(IOError, "editor changed")
 
 proc prepareRename*(ide: IdeForm, plans: seq[FileRenamePlan], oldName, newName: string,
-                    versions = initTable[string, int]()): ChangeBatch =
+                    versions = initTable[string, int](),
+                    sources = initTable[string, ChangeTarget]()): ChangeBatch =
   ## Merge duplicate file entries and validate every span before any writes.
   result = ChangeBatch(project: ide.project)
   var order: seq[string]
   var merged: Table[string, seq[TextEditSpan]]
   for plan in plans:
     if plan.edits.len == 0: continue
-    if plan.file.len == 0: raise newException(IOError, "missing file name")
+    if plan.file.len == 0 or '\0' in plan.file: raise newException(IOError, "missing file name")
     let path = canonicalPath(plan.file)
     if path notin merged: order.add path
     merged.mgetOrPut(path, @[]).add plan.edits
   for path in order:
     try:
-      let t = ide.snapshot(path)
+      var t: ChangeTarget
+      if sources.len > 0:
+        let src = sources.getOrDefault(path)
+        if src == nil: raise newException(IOError, "no request-time snapshot")
+        ide.checkTarget(src, src.before, true)
+        new t
+        t[] = src[]
+      else:
+        t = snapshot(path, ide.projectEditor(path))
       if versions.len > 0 and ((path in versions) != (t.editor != nil) or
           (path in versions and versions[path] != t.version)):
         raise newException(IOError, "editor changed since the rename was planned")
@@ -77,6 +86,60 @@ proc prepareRename*(ide: IdeForm, plans: seq[FileRenamePlan], oldName, newName: 
         result.count += t.edits.len
     except CatchableError as e:
       raise newException(IOError, extractFilename(path) & ": " & e.msg)
+
+proc renameSources*(ide: IdeForm): RenameSources =
+  ## The server can name any project unit. Retain the exact request-time
+  ## contents until the reply arrives, including closed files.
+  let p = ide.project
+  let root = canonicalPath(p.dir)
+  var editors: Table[string, UnitEditor]
+  for ed in ide.editors:
+    let file = lspFileOf(ed)
+    if file.len > 0: editors[canonicalPath(file)] = ed
+  var paths = @[p.mainPath]
+  for unit in p.units: paths.add p.nimPathOf(unit)
+  for file in paths:
+    let path = canonicalPath(file)
+    if not path.isRelativeTo(root): continue
+    try: result[path] = snapshot(path, editors.getOrDefault(path))
+    except CatchableError: discard  # cannot authorize an edit to this file
+
+proc serverRename*(ide: IdeForm, sources: RenameSources, we: LspWorkspaceEdit,
+                   oldName, newName: string, active: UnitEditor, hit: IdentSpan): ChangeBatch =
+  var plans: seq[FileRenamePlan]
+  var includesSymbol = false
+  for fe in we.files:
+    if not fe.file.isAbsolute or '\0' in fe.file:
+      raise newException(IOError, "invalid target path")
+    let path = canonicalPath(fe.file)
+    let src = sources.getOrDefault(path)
+    if src == nil: raise newException(IOError, "unavailable project file: " & path)
+    if fe.versioned and (src.editor == nil or fe.version != src.version):
+      raise newException(IOError, "stale document version for " & path)
+    let lines = decodeFileText(src.before).splitLines()
+    proc byteCol(line, col: int): int =
+      if line notin 0 ..< lines.len: raise newException(IOError, "invalid line in " & path)
+      result = utf16ColToUtf8(lines[line], col)
+      if utf8ColToUtf16(lines[line], result) != col:
+        raise newException(IOError, "invalid UTF-16 column in " & path)
+    var plan = FileRenamePlan(file: path)
+    for e in fe.edits:
+      let a = byteCol(e.line, e.col)
+      let b = byteCol(e.endLine, e.endCol)
+      if src.editor == active and e.line == hit.line and a <= hit.col and b >= hit.endCol:
+        includesSymbol = true
+      plan.edits.add TextEditSpan(line: e.line, col: a, endLine: e.endLine,
+                                  endCol: b, newText: e.newText)
+    plans.add plan
+  if not includesSymbol: raise newException(IOError, "missing edit for the selected symbol")
+  ide.prepareRename(plans, oldName, newName, sources = sources)
+
+proc reviewOf*(batch: ChangeBatch, title: string): ChangeReview =
+  result.title = title
+  for t in batch.targets:
+    result.files.add ReviewFile(path: relPosix(t.path, batch.project.dir),
+      current: decodeFileText(t.before), proposed: decodeFileText(t.after),
+      changes: t.edits.len, onDisk: t.editor == nil)
 
 proc editBuffer(t: ChangeTarget) =
   let c = t.editor.code

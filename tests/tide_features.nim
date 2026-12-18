@@ -28,6 +28,7 @@ ide.showWindow(1360, 860)
 var errors: seq[string]
 ide.showError = proc(text: string) = errors.add text
 ide.askSave = proc(unitName: string): SaveChoice = scDiscard
+ide.reviewChanges = proc(review: ChangeReview): bool = false
 
 let projDir = root / "DemoProj"
 doAssert ide.newApplication(projDir, "DemoProj")

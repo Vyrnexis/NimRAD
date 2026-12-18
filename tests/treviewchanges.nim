@@ -2,7 +2,7 @@
 ## the atomic write boundary. No language server or interactive dialogs.
 import std/[assertions, os, strutils]
 import nimvcl
-import ide/[mainform, session, ideform, uniteditor, codecmds, fileio, occurrences, gitdiff]
+import ide/[mainform, session, ideform, uniteditor, codecmds, fileio, occurrences, gitdiff, lspproto, lspclient]
 
 let root = canonicalPath(getTempDir()) / ("nimrad-review-" & $getCurrentProcessId())
 removeDir root
@@ -146,6 +146,133 @@ block multipleOpenBuffers:
   doAssert ed.code.text == "echo item\n"
   ide.openUnit("second").showCode()
   ide.editUndo()
+  unchanged()
+
+doAssert ide.closeEditor(ide.editorOf("second"), promptSave = false)
+ide.openUnit("unit1").showCode()
+ide.askRename = proc(old: string, name: var string): bool =
+  doAssert old == "token"
+  name = "item"
+  true
+
+var pending: RenameProc
+proc capture(file: string, line, col: int, name: string, cb: RenameProc): bool =
+  doAssert file == active and name == "item"
+  pending = cb
+  true
+proc start(): RenameProc =
+  ed.code.caretPos = (0, 5)
+  doAssert ide.renameSymbol(capture)
+  result = pending
+  pending = nil
+
+proc tokenEdit(line, col: int): LspTextEdit =
+  LspTextEdit(line: line, col: col, endLine: line, endCol: col + 5, newText: "item")
+
+let edits = LspWorkspaceEdit(files: @[
+  LspFileEdits(file: active, edits: @[tokenEdit(0, 5)]),
+  LspFileEdits(file: first, edits: @[tokenEdit(0, 4), tokenEdit(1, 5)]),
+  LspFileEdits(file: second, edits: @[tokenEdit(0, utf8ColToUtf16(other, other.find("token")))])])
+
+block cancelAndApply:
+  var seen = 0
+  var approve = false
+  ide.reviewChanges = proc(review: ChangeReview): bool =
+    inc seen
+    doAssert review.canApply and review.totalChanges == 4
+    doAssert review.files.len == 3 and review.files[1].changes == 2
+    doAssert review.files[0].current == src and not review.files[0].onDisk
+    doAssert review.files[1].current == decodeFileText(raw) and review.files[1].onDisk
+    doAssert review.files[2].proposed == decodeFileText(other).replace("token", "item")
+    unchanged()
+    approve
+  let v = ed.code.model.version
+  start()(edits)
+  doAssert seen == 1 and ed.code.model.version == v
+  unchanged()
+  approve = true
+  let cb = start()
+  cb(edits)
+  cb(edits) # reject duplicate callback
+  doAssert seen == 2
+  changed()
+  ide.editUndo()
+  unchanged()
+
+block staleReplies:
+  var seen = 0
+  ide.reviewChanges = proc(review: ChangeReview): bool =
+    inc seen
+    true
+  let earlier = start()
+  let later = start()
+  earlier(edits)
+  writeFile(first, raw & "# new content\n")
+  later(edits)
+  doAssert readFile(first) == raw & "# new content\n"
+  writeFile(first, raw)
+  let beforeTyping = start()
+  ed.code.insertAt((0, 0), "#")
+  beforeTyping(edits)
+  doAssert ed.code.text == "#" & src
+  ide.editUndo()
+  let beforeOpening = start()
+  let peer = ide.openUnit("second")
+  ide.openUnit("unit1").showCode()
+  beforeOpening(edits)
+  doAssert ide.closeEditor(peer, promptSave = false)
+  var stale = edits
+  stale.files[0].versioned = true
+  stale.files[0].version = ed.code.model.version - 1
+  start()(stale)
+  var invalid = edits
+  invalid.files[^1].edits[0].endCol = 99
+  start()(invalid)
+  var external = edits
+  external.files[^1].file = root / "outside.nim"
+  writeFile(external.files[^1].file, other)
+  start()(external)
+  doAssert readFile(external.files[^1].file) == other
+  doAssert seen == 0
+  unchanged()
+
+block stalePreview:
+  ide.reviewChanges = proc(review: ChangeReview): bool =
+    writeFile(first, raw & "# new\n")
+    true
+  start()(edits)
+  doAssert readFile(first) == raw & "# new\n" and readFile(second) == other
+  doAssert ed.code.text == src
+  writeFile(first, raw)
+  ide.reviewChanges = proc(review: ChangeReview): bool =
+    ed.code.insertAt((0, 0), "#")
+    true
+  start()(edits)
+  doAssert ed.code.text == "#" & src
+  ide.editUndo()
+  unchanged()
+
+block unresolvedIsNeverApplicable:
+  var seen = 0
+  ide.reviewChanges = proc(review: ChangeReview): bool =
+    inc seen
+    doAssert not review.canApply and "Unresolved" in review.warning
+    doAssert review.totalChanges == 4 and review.files.len == 3
+    true # even a hook returning true cannot authorize an unsafe rename
+  ed.code.caretPos = (0, 5)
+  doAssert not ide.renameSymbol()
+  start()(LspWorkspaceEdit(incomplete: true, files: edits.files))
+  doAssert seen == 2
+  unchanged()
+
+block resolvedSingleFileStillNeedsReview:
+  var seen = 0
+  ide.reviewChanges = proc(review: ChangeReview): bool =
+    inc seen
+    doAssert review.canApply and review.files.len == 1
+    false
+  start()(LspWorkspaceEdit(files: @[edits.files[0]]))
+  doAssert seen == 1
   unchanged()
 
 shutdownGitDiff()
