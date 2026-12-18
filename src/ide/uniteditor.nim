@@ -1758,6 +1758,37 @@ proc codeLines(m: CodeModel): seq[string] =
   result = newSeqOfCap[string](m.lineCount)
   for i in 0 ..< m.lineCount: result.add m.line(i)
 
+proc mergeSelections(list: seq[Selection]): seq[Selection] =
+  ## The selections (the primary one first) with those that overlap or start at
+  ## the same place merged into one, the way the code editor merges its carets
+  ## (`CodeEdit.addCaret`): the primary one first, then the others in document
+  ## order. A merged selection keeps the direction of the primary one when it
+  ## takes part, else that of the first one.
+  if list.len <= 1: return list
+  func pc(a, b: CodePos): int = (if a.line != b.line: cmp(a.line, b.line) else: cmp(a.col, b.col))
+  var idx = newSeq[int](list.len)
+  for i in 0 ..< idx.len: idx[i] = i
+  idx.sort(proc(x, y: int): int =
+    result = pc(list[x].startPos, list[y].startPos)
+    if result == 0: result = pc(list[x].endPos, list[y].endPos))
+  var res: seq[Selection]
+  var pri = 0
+  for k in idx:
+    let s = list[k]
+    if res.len > 0 and (pc(s.startPos, res[^1].endPos) < 0 or s.startPos == res[^1].startPos):
+      let prev = res[^1]
+      let lo = prev.startPos
+      let hi = if pc(prev.endPos, s.endPos) >= 0: prev.endPos else: s.endPos
+      let fwd = if k == 0: pc(s.anchor, s.caret) <= 0 else: pc(prev.anchor, prev.caret) <= 0
+      res[^1] = if fwd: sel(lo, hi) else: sel(hi, lo)
+      if k == 0: pri = res.high
+    else:
+      res.add s
+      if k == 0: pri = res.high
+  result = @[res[pri]]
+  for i, s in res:
+    if i != pri: result.add s
+
 proc applyReloadPlan(e: UnitEditor, plan: ReloadPlan): bool =
   ## Turns the code into the file's lines with the plan's hunks as ONE undo
   ## step (an earlier history stays; undo leaves the old text unsaved) and
@@ -1777,13 +1808,7 @@ proc applyReloadPlan(e: UnitEditor, plan: ReloadPlan): bool =
   if multi: m.setSelections(sels)             # what undo brings back
   for s in sels.mitems:
     s = sel(plan.mapPos(s.anchor), plan.mapPos(s.caret))
-  var i = 1                                    # carets that now coincide are one
-  while i < sels.len:
-    var dup = false
-    for j in 0 ..< i:
-      if sels[j] == sels[i] or sels[j].caret == sels[i].caret: dup = true
-    if dup: sels.delete i
-    else: inc i
+  sels = mergeSelections(sels)                 # what redo brings back, as the editor shows it
   var edited = 0
   var failed = false
   # Every hunk is an edit of its own, and the fold map follows each one with a

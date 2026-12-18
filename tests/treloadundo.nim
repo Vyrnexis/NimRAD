@@ -541,6 +541,28 @@ suite "reloading clean code as one undo step":
     check ed.code.undo()
     check ed.code.extraCaretCount == 2
 
+  test "a caret that lands on a selection merges with it, the same after redo":
+    for backward in [true, false]:
+      let (ed, path) = addUnit("a\nb\nc\nd\n")
+      ed.code.caretPos = (1, 1)                      # on b, which goes
+      if backward: ed.code.addCaret((2, 0), (2, 1))  # c, selected from its start
+      else: ed.code.addCaret((2, 1), (2, 0))
+      check ed.code.extraCaretCount == 1
+      check reload(path, "a\nc\nd\n") == 1
+      checkpoint "backward=" & $backward
+      check ed.code.extraCaretCount == 0             # one selection, not two on top of each other
+      let merged = ed.code.model.selections
+      check merged == @[sel((1, 0), (1, 1))]
+      check ed.code.undo()
+      check ed.code.caretPos == (2 - 1, 1)
+      check ed.code.extraCaretCount == 1
+      let x = ed.code.extraCarets[0]
+      check x.pos == (if backward: (2, 0) else: (2, 1))
+      check x.anchor == (if backward: (2, 1) else: (2, 0))
+      check ed.code.redo()
+      check ed.code.extraCaretCount == 0
+      check ed.code.model.selections == merged
+
   test "a bookmark on a line the file shortened is dropped and comes back with undo":
     let (ed, path) = addUnit("a\nb\nc\nd\ne\n")
     ed.bookmarks.set(7, 4)
