@@ -91,6 +91,12 @@ Turn each reproduction into a failing regression test first, including the two s
 **Required before either release.** Once feature work is complete, review the full codebases of both nimvcl and NimRAD. Hold both version bumps, tags and releases until both reviews are complete and all release blockers are fixed and verified.
 
 - [ ] Review nimvcl in full.
+  Known nimvcl issues found during this cycle's feature reviews:
+  - Assertion failures inside dialog handlers and `modalLoopProc` are swallowed, so tests still exit 0 unless `Application.reraiseDefects` is set.
+  - `MarkerStash` treats an identical edit as a redo, so breakpoints and other markers can land on the wrong line.
+  - The marker stash keeps at most 64 entries, so Undo after deleting more separately marked lines restores only 64 breakpoints.
+  - The regex matcher silently gives up on very long lines. It records an internal `aborted` flag but does not expose it, so NimRAD's Replace in Files uses a line-length heuristic instead.
+  - `CodeEdit` has no public way to cancel a pending key chord. NimRAD feeds a plain F12 to end one.
 - [ ] Review NimRAD in full, including its integration with the proposed nimvcl release.
 - [ ] Record the commits reviewed, findings by severity, fixes, deferred items and remaining risks. Review subsequent changes and rerun both full test suites and relevant benchmarks before tagging.
 
