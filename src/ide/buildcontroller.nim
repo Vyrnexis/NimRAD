@@ -145,7 +145,9 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
   ide.buildPhase = phase
   ide.buildForce = force
   let opts = ide.buildOptions
-  let flagErr = ide.project.buildFlagError(prof, opts)
+  var flagErr = ide.project.buildFlagError(prof, opts)
+  if flagErr.len > 0 and ide.offerOutsideFolders(ide.project.profiles):
+    flagErr = ide.project.buildFlagError(prof, opts)   # allowed now: the build goes on
   if flagErr.len > 0:
     ide.buildPhase = beforePhase
     ide.buildForce = beforeForce

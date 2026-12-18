@@ -132,6 +132,7 @@ type
     activeProfile*: string                ## stable ID of the active profile ("" = DefaultProfileId); personal, kept in the user settings (not the `.nimproj`)
     lastRunProfile*: string               ## stable ID of the last-run profile ("" = none yet); personal, kept in the user settings
     retiredProfileIds*: seq[string]       ## IDs of deleted custom profiles: never handed out again
+    approvedDestinations*: seq[string]    ## resolved output/nimcache folders outside the project this user allowed; personal, kept in the user settings (not the `.nimproj`)
     unusedProfileEntries: seq[UnusedProfileEntry] ## buildProfiles entries that could not be used: reported on load and written back untouched, after the profile they followed
     rawBuildProfiles: JsonNode            ## a `buildProfiles` value that is not a list: kept and written back as it is (nil otherwise)
     migratedActiveProfile*: string        ## set by loadProject: profile that keeps the legacy effective mode (until the user chooses one)
@@ -298,12 +299,39 @@ proc allProfileIgnoredDirs*(p: Project): seq[string] =
     addUnique(result, p.profileOutputPath(prof))
     addUnique(result, p.profileNimcachePath(prof))
 
-proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile]): string =
+proc isApprovedDestination(p: Project, path: string, extra: openArray[string]): bool =
+  for a in p.approvedDestinations:
+    if sameDestination(a, path): return true
+  for a in extra:
+    if sameDestination(a, path): return true
+
+type OutsideDestination* = tuple[path, profile, what: string]
+  ## A resolved output or nimcache folder of a profile that is outside the project.
+
+proc outsideDestinations*(p: Project, list: openArray[BuildProfile],
+                          includeApproved = false): seq[OutsideDestination] =
+  ## The resolved output and nimcache folders of `list` that lie outside the
+  ## project and that this user has not approved (every one with
+  ## `includeApproved`), each folder once.
+  let projDir = resolveDestination(p.dir)
+  for raw in list:
+    let prof = sanitizeProfilePaths(raw)
+    for (path, what) in [(p.destinationOutput(prof), "output folder"),
+                         (p.destinationNimcache(prof), "nimcache folder")]:
+      if insideDestination(path, projDir): continue
+      if not includeApproved and p.isApprovedDestination(path, []): continue
+      if result.anyIt(sameDestination(it.path, path)): continue
+      result.add (path, prof.name, what)
+
+proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile],
+                              extraApproved: openArray[string] = []): string =
   ## Validates a set of profiles for `p`. Returns "" when valid, or an
   ## actionable error message explaining what needs to be fixed. Folders are
   ## compared after symlinks are resolved, so two spellings (or a link) of one
   ## folder count as the same folder; every output and nimcache folder of every
-  ## profile must be its own, and inside the project.
+  ## profile must be its own, and inside the project unless this user approved
+  ## that resolved folder (`approvedDestinations`, or `extraApproved` to ask
+  ## what would be valid once they are).
   if list.len == 0:
     return "At least one build profile is required."
   if p.rawBuildProfiles != nil and not isDefaultProfileSet(list):
@@ -345,13 +373,15 @@ proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile]): string
                "' compiler flags. Set the profile's Nimcache folder instead."
     for (path, what) in [(p.destinationOutput(prof), "output folder"),
                          (p.destinationNimcache(prof), "nimcache folder")]:
-      if not insideDestination(path, projDir):
+      if not insideDestination(path, projDir) and not p.isApprovedDestination(path, extraApproved):
         let derived = (what == "output folder" and prof.outputDir.len == 0) or
                       (what == "nimcache folder" and prof.nimcacheDir.len == 0)
         return "The " & what & " of profile '" & prof.name & "' (" & toPosixPath(path) &
                ") is outside the project folder. " &
-               (if derived: "Use an output folder inside the project (Project > Options)."
-                else: "Use a folder inside the project.")
+               (if derived: "Use an output folder inside the project (Project > Options), "
+                else: "Use a folder inside the project, ") &
+               "or allow this folder when Compile or Run asks (your own choice, kept in your settings; " &
+               "NimRAD asks again if the folder resolves somewhere else)."
       dests.add (path, prof.name, what)
   for i in 0 ..< dests.len:
     for j in i + 1 ..< dests.len:
@@ -366,6 +396,18 @@ proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile]): string
       return "The " & a.what & " of profile '" & a.profile & "' and the " & b.what &
              " of profile '" & b.profile & "' are the same folder (" & toPosixPath(a.path) &
              "). Each profile needs its own isolated output and nimcache folders."
+
+const BlockedPrefix = "Builds are blocked until this is fixed: "
+
+proc refreshBlockedNotice*(p: Project) =
+  ## Brings the "builds are blocked" line of `profileWarning` up to date with
+  ## the profiles as they validate now (also after this user's approvals are known).
+  var lines: seq[string]
+  for l in p.profileWarning.splitLines:
+    if l.len > 0 and not l.startsWith(BlockedPrefix): lines.add l
+  let invalid = p.validateProjectProfiles(p.profiles)
+  if invalid.len > 0: lines.add BlockedPrefix & invalid
+  p.profileWarning = lines.join("\n")
 
 proc setActiveProfile*(p: Project, id: string): bool =
   ## Switches the active profile to `id`. Returns false if `id` does not exist.
@@ -746,10 +788,8 @@ proc loadProject*(path: string): Project =
   if migrated.len > 0: profileIssues.add migrated
   # the folders the profiles build into must be usable as they stand: say so now,
   # not when the first build fails (a build is refused until this is fixed)
-  let invalid = result.validateProjectProfiles(result.profiles)
-  if invalid.len > 0:
-    profileIssues.add "Builds are blocked until this is fixed: " & invalid
   result.profileWarning = profileIssues.join("\n")
+  result.refreshBlockedNotice()
 
 # ------------------------------------------------------------------- editing
 

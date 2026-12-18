@@ -527,6 +527,7 @@ suite "loaded projects are validated":
     var errs: seq[string]
     ide.showError = proc(text: string) = errs.add text
     ide.askSave = proc(unitName: string): SaveChoice = scSave
+    ide.askOutsideFolders = proc(name: string, folders: seq[string]): bool = false
     let path = rawProject("idebad", """"buildProfiles": [
       {"id": "a", "name": "A", "outputDir": "out/x"},
       {"id": "b", "name": "B", "outputDir": "out/x"}]""")
@@ -552,6 +553,135 @@ suite "loaded projects are validated":
     ide.applyOptions ProjectOptions(outputDir: "../outside", flags: "")
     check errs.len == 1 and "outside the project folder" in errs[0]
     check ide.project.outputDir == "elsewhere"
+    check ide.closeProject()
+    ide.close()
+
+suite "folders outside the project need this user's approval":
+  const asked = "outside"
+  proc outsideProject(name: string, outputDir: string): string =
+    let d = root / name
+    createDir d
+    writeFile(d / name & ".nim", probeSrc)
+    writeFile(d / name & ".nimproj", "{\"formatVersion\": 1, \"name\": \"" & name &
+              "\", \"mainFile\": \"" & name & ".nim\", \"outputDir\": \"" & outputDir & "\"}")
+    d / name & ".nimproj"
+
+  test "an approved resolved folder passes containment, collisions still apply, a new folder needs a new approval":
+    let p = loadProject(outsideProject("apmodel", "../apmodel-out"))
+    let outs = p.outsideDestinations(p.profiles)
+    check outs.len == 4                              # output and nimcache of Debug and Release
+    check "outside the project folder" in p.buildFlagError()
+    check "when Compile or Run asks" in p.buildFlagError()
+    let paths = outs.mapIt(it.path)
+    check p.validateProjectProfiles(p.profiles, paths) == ""      # what an approval would make valid
+    p.approvedDestinations = paths
+    check p.outsideDestinations(p.profiles).len == 0
+    check p.outsideDestinations(p.profiles, includeApproved = true).len == 4
+    check p.buildFlagError() == ""
+    check ("--outdir:" & root / "apmodel-out" / "debug") in p.compileArgs()
+    # collision checks apply to approved folders as well
+    var dup = p.profiles
+    dup.add BuildProfile(id: "same", name: "Same", buildMode: bmCustom,
+                         outputDir: "../apmodel-out/debug/nimcache", nimcacheDir: "cache/same")
+    p.approvedDestinations.add root / "apmodel-out" / "debug" / "nimcache"   # already Debug's cache
+    check "same folder" in p.validateProjectProfiles(dup)
+    p.approvedDestinations.setLen(p.approvedDestinations.len - 1)
+    # another destination is not covered by the old approval
+    p.outputDir = "../apmodel-other"
+    check "outside the project folder" in p.buildFlagError()
+    check p.outsideDestinations(p.profiles).len == 4
+    p.outputDir = "../apmodel-out"
+    check p.buildFlagError() == ""
+    # a link that now leads elsewhere changes the resolved folder
+    when defined(posix):
+      createDir root / "apmodel-t1"
+      createDir root / "apmodel-t2"
+      createSymlink(root / "apmodel-t1", root / "apmodel-link")
+      p.outputDir = "../apmodel-link"
+      p.approvedDestinations = p.outsideDestinations(p.profiles).mapIt(it.path)
+      check p.buildFlagError() == ""
+      removeFile root / "apmodel-link"
+      createSymlink(root / "apmodel-t2", root / "apmodel-link")
+      check "outside the project folder" in p.buildFlagError()
+
+  test "the IDE asks at open, on a refused build and on an options change, and remembers the answer per user":
+    let ide = newIdeForm(settingsFile = root / "outside-settings.json")
+    ide.projectLockDir = root / "outside-locks"
+    ide.showWindow(1200, 720)
+    var errs: seq[string]
+    ide.showError = proc(text: string) = errs.add text
+    ide.askSave = proc(unitName: string): SaveChoice = scSave
+    var asks: seq[seq[string]]
+    var answer = false
+    ide.askOutsideFolders = proc(name: string, folders: seq[string]): bool =
+      asks.add folders
+      answer
+    let path = outsideProject("apide", "../apide-out")
+    # declined at open: reported, builds refused, the build asks again
+    check ide.openProject(path)
+    check asks.len == 1 and asks[0].len == 4 and "apide-out" in asks[0][0]
+    check ide.noteCaptions().anyIt("Builds are blocked" in it and "outside the project folder" in it)
+    check not ide.run()
+    check asks.len == 2
+    check ide.noteCaptions().anyIt("outside the project folder" in it)
+    check ide.project.approvedDestinations.len == 0
+    check not fileExists(root / "apide-out" / "debug" / "apide".addFileExt(ExeExt))
+    # approved by the build's own question: the build goes on, the approval is kept in the settings
+    answer = true
+    check ide.run()
+    check ide.waitIdle(120)
+    check asks.len == 3
+    check fileExists(root / "apide-out" / "debug" / "apide".addFileExt(ExeExt))
+    let st = ide.settings.profileStateOf(ide.project.filePath)
+    check st.approvedOutside.len == 4
+    check "apide-out" in loadSettings(ide.settingsFile).profileStateOf(ide.project.filePath).approvedOutside[0]
+    check "approvedOutside" notin readFile(ide.project.filePath)         # personal: not in the .nimproj
+    check ide.project.profileWarning.find("Builds are blocked") < 0
+    # reopened: no question, builds
+    check ide.closeProject()
+    check ide.openProject(path)
+    check asks.len == 3
+    check ide.project.profileWarning.find("Builds are blocked") < 0
+    check ide.project.buildFlagError() == ""
+    # a different folder is asked again (and a declined one is not kept)
+    answer = false
+    errs.setLen 0
+    ide.applyOptions ProjectOptions(outputDir: "../apide-moved", flags: "")
+    check asks.len == 4 and errs.len == 1 and "outside the project folder" in errs[0]
+    check ide.project.outputDir == "../apide-out"
+    answer = true
+    ide.applyOptions ProjectOptions(outputDir: "../apide-moved", flags: "")
+    check asks.len == 5 and ide.project.outputDir == "../apide-moved"
+    check ide.project.buildFlagError() == ""
+    # another user (settings without the approval) is asked again
+    check ide.closeProject()
+    let other = newIdeForm(settingsFile = root / "outside-settings-other.json")
+    other.projectLockDir = root / "outside-locks"
+    other.showWindow(1200, 720)
+    var otherAsks = 0
+    other.askOutsideFolders = proc(name: string, folders: seq[string]): bool =
+      inc otherAsks
+      false
+    other.showError = proc(text: string) = discard
+    check other.openProject(path)
+    check otherAsks == 1 and other.project.approvedDestinations.len == 0
+    check other.closeProject()
+    other.close()
+    ide.close()
+
+  test "an approval that cannot be written is not kept":
+    let ide = newIdeForm(settingsFile = root / "not-a-dir2" / "settings.json")
+    writeFile(root / "not-a-dir2", "x")                  # the settings folder cannot be made
+    ide.projectLockDir = root / "outside-locks2"
+    ide.showWindow(1200, 720)
+    var errs: seq[string]
+    ide.showError = proc(text: string) = errs.add text
+    ide.askSave = proc(unitName: string): SaveChoice = scSave
+    ide.askOutsideFolders = proc(name: string, folders: seq[string]): bool = true
+    check ide.openProject(outsideProject("apfail", "../apfail-out"))
+    check errs.anyIt("Cannot save the build profile state" in it)
+    check ide.project.approvedDestinations.len == 0
+    check not ide.run()
     check ide.closeProject()
     ide.close()
 
@@ -781,7 +911,7 @@ suite "IDE build profiles UI, favourites, Quick Open, and Rerun Last":
   "mainFile": "ma.nim",
   "outputDir": "build"
 }""")
-    ide.settings.rememberProfileState((d / "ma.nimproj", "ghost-profile", "removed-last", "", ""))
+    ide.settings.rememberProfileState((d / "ma.nimproj", "ghost-profile", "removed-last", "", "", @[]))
     check ide.openProject(d / "ma.nimproj")
     ide.sync()
     check ide.project.activeProfileId == DefaultProfileId

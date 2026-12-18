@@ -144,6 +144,8 @@ proc restoreProfileState(ide: IdeForm) =
   let st = ide.settings.profileStateOf(p.filePath)
   ide.lastRunProfileSnapshot = BuildProfileSnapshot()
   p.lastRunProfile = st.lastRun
+  p.approvedDestinations = st.approvedOutside
+  if st.approvedOutside.len > 0: p.refreshBlockedNotice()   # what this user allowed is known now
   if st.lastRun.len > 0 and st.lastRunFingerprint.len > 0:
     ide.lastRunProfileSnapshot = BuildProfileSnapshot(
       id: st.lastRun, name: st.lastRunName, fingerprint: st.lastRunFingerprint)
@@ -208,6 +210,9 @@ proc openProject*(ide: IdeForm, path: string): bool =
     for line in p.profileWarning.splitLines:
       if line.len > 0: ide.messages.addNote(line, icWarning)
     ide.say p.profileWarning.replace("\n", " ")
+    # folders outside the project are this user's call: ask now (Compile and Run ask too)
+    if ide.offerOutsideFolders(p.profiles):
+      ide.messages.addNote("Builds into the approved folders outside the project are allowed.", icInfo)
   else:
     ide.say "Opened project " & p.name
   if p.nfmFormUnits.len > 0:
@@ -599,7 +604,9 @@ proc applyOptions*(ide: IdeForm, o: ProjectOptions) =
   p.autoImports = o.autoImports
   if p.outputDir != prevOutputDir:
     # the base folder decides where every profile without its own output folder builds
-    let err = p.validateProjectProfiles(p.profiles)
+    var err = p.validateProjectProfiles(p.profiles)
+    if err.len > 0 and ide.offerOutsideFolders(p.profiles):
+      err = p.validateProjectProfiles(p.profiles)
     if err.len > 0:
       restoreOptions()
       ide.fail err
@@ -700,7 +707,9 @@ proc applyBuildProfiles*(ide: IdeForm, newProfiles: seq[BuildProfile],
   if ide.refuseWhileBusy("edit build profiles"): return false
   let p = ide.project
   let normalized = normalizeBuildProfiles(newProfiles)
-  let err = p.validateProjectProfiles(normalized)
+  var err = p.validateProjectProfiles(normalized)
+  if err.len > 0 and ide.offerOutsideFolders(normalized):
+    err = p.validateProjectProfiles(normalized)
   if err.len > 0:
     ide.fail err
     return false
@@ -763,7 +772,8 @@ proc manageBuildProfiles*(ide: IdeForm): bool {.discardable.} =
   if ide.refuseWhileBusy("edit build profiles"): return false
   var draft = ide.project.profiles
   var activeId = ide.project.activeProfileId
-  if not ide.askBuildProfiles(ide.project, draft, activeId): return false
+  let approve = proc(list: seq[BuildProfile]): bool = ide.offerOutsideFolders(list)
+  if not ide.askBuildProfiles(ide.project, draft, activeId, approve): return false
   ide.applyBuildProfiles(draft, activeId)
 
 # units and forms -------------------------------------------------------

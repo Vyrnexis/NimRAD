@@ -20,7 +20,8 @@
 ##  "sessions": [{"project": "/home/me/app/app.nimproj", "units": ["app", "unit1"], "active": "unit1",
 ##                "views": {"unit1": "split"}}],
 ##  "profileStates": [{"project": "/home/me/app/app.nimproj", "active": "release", "lastRun": "release",
-##                     "lastRunName": "Release", "lastRunFingerprint": "{...}"}]}
+##                     "lastRunName": "Release", "lastRunFingerprint": "{...}",
+##                     "approvedOutside": ["/data/out/app/release"]}]}
 ## ```
 ##
 ## `sessions` remember which units were open in a project when it was closed
@@ -32,6 +33,9 @@
 ## recent first, at most `MaxProfileStates`): the active profile, the last-run
 ## profile and the fingerprint of its configuration at that run (what Rerun Last
 ## compares). The profile definitions are shared and stay in the `.nimproj`.
+## `approvedOutside` lists the resolved output and nimcache folders outside the
+## project that this user allowed it to build into (at most `MaxApprovedFolders`,
+## the newest kept); a folder that resolves elsewhere needs a new approval.
 ##
 ## `tokenOverrides` change single token kinds of the color scheme: the key is a
 ## `colorschemes.tokenKey` and each entry only has the fields it changes
@@ -58,6 +62,7 @@ const
   MaxRecent* = 10
   MaxSessions* = 20
   MaxProfileStates* = 50
+  MaxApprovedFolders* = 16
   MaxSessionUnits = 200
   DefaultFontSize* = 13
   DefaultTabWidth* = 2
@@ -138,9 +143,11 @@ type
   Session* = tuple[project: string, units: seq[string], active: string, views: seq[ViewMode]]
     ## The units open in a project (tab order) and the one that was active.
 
-  ProfileState* = tuple[project, active, lastRun, lastRunName, lastRunFingerprint: string]
+  ProfileState* = tuple[project, active, lastRun, lastRunName, lastRunFingerprint: string,
+                        approvedOutside: seq[string]]
     ## A user's build-profile state in one project: the active profile ID ("" = Debug),
-    ## the last-run profile ID and its name and configuration fingerprint at that run.
+    ## the last-run profile ID and its name and configuration fingerprint at that run,
+    ## and the resolved folders outside the project this user approved for builds.
 
   UserTemplate* = tuple[name, description, code: string]
 
@@ -237,9 +244,10 @@ proc profileStateOf*(s: Settings, project: string): ProfileState =
 proc rememberProfileState*(s: var Settings, st: ProfileState) =
   ## Keeps `st` for its project (moving it to the front); an empty state (no
   ## profile ever chosen or run) forgets the project. An explicit "debug" is kept:
-  ## it tells a deliberate choice from "nothing chosen yet".
+  ## it tells a deliberate choice from "nothing chosen yet"; an approved folder
+  ## is state too.
   var l: seq[ProfileState]
-  let isDefault = st.active.len == 0 and st.lastRun.len == 0
+  let isDefault = st.active.len == 0 and st.lastRun.len == 0 and st.approvedOutside.len == 0
   if not isDefault: l.add st
   for e in s.profileStates:
     if e.project != st.project and l.len < MaxProfileStates: l.add e
@@ -248,6 +256,7 @@ proc rememberProfileState*(s: var Settings, st: ProfileState) =
 proc profileStateJson(e: ProfileState): JsonNode =
   result = %*{"project": e.project, "active": e.active, "lastRun": e.lastRun,
               "lastRunName": e.lastRunName, "lastRunFingerprint": e.lastRunFingerprint}
+  if e.approvedOutside.len > 0: result["approvedOutside"] = %e.approvedOutside
 
 proc sessionJson(e: Session): JsonNode =
   result = %*{"project": e.project, "units": e.units, "active": e.active}
@@ -400,8 +409,13 @@ proc loadSettings*(path = settingsPath()): Settings =
       if e.kind != JObject or result.profileStates.len >= MaxProfileStates: continue
       proc str(k: string): string =
         if e.hasKey(k) and e[k].kind == JString: e[k].getStr else: ""
+      var approved: seq[string]
+      if e.hasKey("approvedOutside") and e["approvedOutside"].kind == JArray:
+        for a in e["approvedOutside"]:
+          if a.kind == JString and a.getStr.len > 0 and a.getStr notin approved and
+             approved.len < MaxApprovedFolders: approved.add a.getStr
       let st: ProfileState = (str("project"), str("active").strip, str("lastRun").strip,
-                              str("lastRunName"), str("lastRunFingerprint"))
+                              str("lastRunName"), str("lastRunFingerprint"), approved)
       if st.project.len > 0 and result.profileStates.allIt(it.project != st.project):
         result.profileStates.add st
   if j.hasKey("window") and j["window"].kind == JObject:

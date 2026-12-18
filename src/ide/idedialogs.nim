@@ -102,6 +102,14 @@ proc askClearAllHistoryDefault*(): bool =
   messageDlg("Forget the Terminal commands of every project and delete their saved files?",
              mtWarning, {mbYes, mbCancel}, mbCancel, "Clear Terminal History") == mrYes
 
+proc askOutsideFoldersDefault*(projectName: string, folders: seq[string]): bool =
+  ## Whether this user allows a project to build into folders outside it.
+  let msg = projectName & " builds into folders outside its project folder:\n\n" &
+    folders.join("\n") & "\n\nNimRAD keeps builds inside the project unless you allow it. " &
+    "Allow these folders for you in this project? (This is kept in your own settings, " &
+    "not in the project file; NimRAD asks again if a folder resolves somewhere else.)"
+  messageDlg(msg, mtWarning, {mbYes, mbCancel}, mbCancel, "Folders Outside the Project") == mrYes
+
 proc askConvertFormsDefault*(forms: seq[string], target: string, atOpen = false): bool =
   ## `atOpen`: asked when a project that still has `.nfm` forms is opened.
   let list = if forms.len > 0: "\n\n" & forms.join("\n") else: ""
@@ -1593,6 +1601,9 @@ type
     activeProfileId*: string
     retiredIds*: seq[string]  ## IDs of deleted profiles (project's and this session's): never reused
     selectedIdx*: int
+    approveOutside*: proc(profiles: seq[BuildProfile]): bool
+      ## Offered when OK finds only folders outside the project wrong: asks the
+      ## user and records the approval; true when the folders were approved.
     list*: ListBox
     addBtn*, dupBtn*, delBtn*, setActiveBtn*: Button
     idLabel*: Label
@@ -1857,7 +1868,10 @@ proc newBuildProfilesDialog*(project: Project, profiles: seq[BuildProfile],
   d.modeCombo.onChange = proc(s: Control) = d.saveSelectedFromControls()
   d.favCheck.onChange = proc(s: Control) = d.saveSelectedFromControls()
   d.okBtn.onClick = proc(s: Control) =
-    if d.validate().len == 0:
+    var err = d.validate()
+    if err.len > 0 and d.approveOutside != nil and d.approveOutside(d.profiles):
+      err = d.validate()
+    if err.len == 0:
       f.modalResult = mrOk
 
   d.syncList()
@@ -1866,9 +1880,11 @@ proc newBuildProfilesDialog*(project: Project, profiles: seq[BuildProfile],
   d
 
 proc askBuildProfilesDefault*(project: Project, profiles: var seq[BuildProfile],
-                              activeProfileId: var string): bool =
+                              activeProfileId: var string,
+                              approveOutside: proc(profiles: seq[BuildProfile]): bool = nil): bool =
   ## Shows the Manage Build Profiles modal dialog.
   let d = newBuildProfilesDialog(project, profiles, activeProfileId)
+  d.approveOutside = approveOutside
   withModal(d.form):
     if dlgResult == mrOk:
       let res = d.collect()

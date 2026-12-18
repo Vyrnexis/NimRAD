@@ -222,6 +222,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
       clear = proc(): string = ide.clearProjectHistory().msg
     askEditorOptionsDefault(o, ide.optionsInitialPage, clear)
   ide.askBuildProfiles = askBuildProfilesDefault
+  ide.askOutsideFolders = askOutsideFoldersDefault
   ide.pickFile = pickFileDefault(ide)
   Application.theme = if ide.isDark: themeDark() else: themeLight()
 
