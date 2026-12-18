@@ -2,7 +2,7 @@
 ## the atomic write boundary. No language server or interactive dialogs.
 import std/[assertions, os, strutils]
 import nimvcl
-import ide/[mainform, session, ideform, uniteditor, codecmds, fileio, occurrences, gitdiff, lspproto, lspclient]
+import ide/[mainform, session, ideform, uniteditor, codecmds, fileio, occurrences, gitdiff, lspproto, lspclient, project]
 
 let root = canonicalPath(getTempDir()) / ("nimrad-review-" & $getCurrentProcessId())
 removeDir root
@@ -309,6 +309,49 @@ block resolvedSingleFileStillNeedsReview:
   start()(LspWorkspaceEdit(files: @[edits.files[0]]))
   doAssert seen == 1
   unchanged()
+
+block openMainFileRename:
+  let mainEd = ide.openUnit("Demo")
+  doAssert mainEd != nil and ide.isMainEditor(mainEd)
+  mainEd.showCode()
+  let mainPath = canonicalPath(ide.project.mainPath)
+  let mainLocalSrc = "proc run() =\n  let value = 1\n  echo value\n"
+  mainEd.code.text = mainLocalSrc
+  ide.askRename = proc(old: string, name: var string): bool =
+    doAssert old == "value"
+    name = "amount"
+    true
+  mainEd.code.caretPos = (1, 6)
+  doAssert ide.renameSymbol()
+  doAssert mainEd.code.text == mainLocalSrc.replace("value", "amount")
+  ide.editUndo()
+  doAssert mainEd.code.text == mainLocalSrc
+
+  # Cross-file LSP rename touching open main program file
+  let mainSharedSrc = "echo token\n"
+  mainEd.code.text = mainSharedSrc
+  ide.openUnit("unit1").showCode()
+  ide.askRename = proc(old: string, name: var string): bool =
+    doAssert old == "token"
+    name = "item"
+    true
+  var reviewSeen = 0
+  ide.reviewChanges = proc(review: ChangeReview): bool =
+    inc reviewSeen
+    doAssert review.canApply and review.files.len == 2
+    true
+  let crossEdits = LspWorkspaceEdit(files: @[
+    LspFileEdits(file: active, edits: @[tokenEdit(0, 5)]),
+    LspFileEdits(file: mainPath, edits: @[tokenEdit(0, 5)])])
+  start()(crossEdits)
+  doAssert reviewSeen == 1
+  doAssert ed.code.text == "echo item\n"
+  doAssert mainEd.code.text == "echo item\n"
+  ide.editUndo()
+  doAssert ed.code.text == src
+  doAssert mainEd.code.text == mainSharedSrc
+  doAssert ide.closeEditor(mainEd, promptSave = false)
+  ide.openUnit("unit1").showCode()
 
 shutdownGitDiff()
 ide.close()

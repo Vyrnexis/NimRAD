@@ -17,7 +17,8 @@ proc projectEditor(ide: IdeForm, path: string): UnitEditor =
   for ed in ide.editors:
     let file = lspFileOf(ed)
     if file.len > 0 and canonicalPath(file) == path:
-      if ed.isExternal or ed.project != ide.project or ed.code.readOnly:
+      if ed.isExternal or (ed.project != ide.project and not ide.isMainEditor(ed)) or
+         ed.code.readOnly:
         raise newException(IOError, "read-only editor")
       if result != nil: raise newException(IOError, "multiple editors for the same file")
       result = ed
