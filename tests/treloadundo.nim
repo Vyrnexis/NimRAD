@@ -434,6 +434,31 @@ suite "reloading clean code as one undo step":
     check not ed.code.isFolded(3)
     check ed.code.undo() and ed.code.text == text
 
+  test "folds survive a reload whose hunks did not come out as planned":
+    var text, disk = "# top\n"
+    for i in 0 ..< 6:
+      text.add "proc p" & $i & "() =\n  discard 1\n"
+      disk.add "proc p" & $i & "() =\n  discard " & (if i == 2: "2" else: "1") & "\n"
+    let (ed, path) = addUnit(text)
+    ed.code.folding = true
+    ed.code.caretPos = (0, 0)
+    ed.code.toggleFold(3)                            # p1
+    ed.code.toggleFold(9)                            # p4
+    check ed.code.isFolded(3) and ed.code.isFolded(9)
+    var armed = true
+    let id = ed.code.model.addChangeListener(proc(first, oldN, newN: int) =
+      if armed:                                      # something else edits the text meanwhile
+        armed = false
+        discard ed.code.model.replace((0, 0), (0, 0), "x"))
+    check reload(path, "\n" & disk) == 1
+    ed.code.model.removeChangeListener(id)
+    check not armed
+    check ed.lastReload == (rkFallback, frNone)
+    check ed.code.text == "\n" & disk and not ed.modified
+    check ed.code.folding
+    check ed.code.isFolded(4) and ed.code.isFolded(10)   # where they went
+    check not ed.code.isFolded(6)
+
   test "after Fold All a one-line reload takes time in proportion to the regions":
     # every region collapsed again on its own redid the hidden ranges of all of them
     proc timed(regions: int): float =

@@ -1791,6 +1791,28 @@ proc mergeSelections(list: seq[Selection]): seq[Selection] =
   for i, s in res:
     if i != pri: result.add s
 
+proc collapseFolds(e: UnitEditor, lines: openArray[int], visible: int) =
+  ## Collapses the regions headed by `lines` (ascending; a line that heads none
+  ## is skipped) and expands any that hides line `visible`, with one refresh of
+  ## the editor: each refresh counts the visible rows again, a pass over every
+  ## collapsed region (one per region was quadratic after Fold All).
+  let f = e.fCode.foldMap
+  if f == nil or lines.len == 0: return
+  let notify = f.onChanged
+  f.onChanged = nil
+  try:
+    for l in lines: discard f.collapse(l)
+    f.expandTo(visible)
+  finally:
+    f.onChanged = notify
+  if notify != nil: notify()
+
+proc survivingFolds(e: UnitEditor, plan: ReloadPlan): seq[int] =
+  ## The collapsed fold headers that the plan keeps, where it takes them.
+  if e.fCode.foldMap == nil: return
+  for l in e.fCode.foldMap.collapsedLines:
+    if survives(plan.hunks, l): result.add plan.mapLine(l)
+
 proc applyReloadPlan(e: UnitEditor, plan: ReloadPlan): bool =
   ## Turns the code into the file's lines with the plan's hunks as ONE undo
   ## step (an earlier history stays; undo leaves the old text unsaved) and
@@ -1827,21 +1849,12 @@ proc applyReloadPlan(e: UnitEditor, plan: ReloadPlan): bool =
   defer:
     if folding:
       e.fCode.folding = true
-      let f = e.fCode.foldMap
-      if f != nil and collapsed.len > 0:
-        # one notification for all of them: each one makes the editor count the
-        # visible rows again, a pass over every collapsed region (after Fold All
-        # that was quadratic)
-        let notify = f.onChanged
-        f.onChanged = nil
-        try:
-          for l in collapsed:
-            if not ok: discard f.collapse(l)            # undone: the old text is back
-            elif survives(hunks, l): discard f.collapse(plan.mapLine(l))
-          f.expandTo(m.caret.line)                      # the caret is never hidden
-        finally:
-          f.onChanged = notify
-        if notify != nil: notify()
+      if collapsed.len > 0:
+        var lines: seq[int]
+        for l in collapsed:
+          if not ok: lines.add l                        # undone: the old text is back
+          elif survives(hunks, l): lines.add plan.mapLine(l)
+        e.collapseFolds(lines, m.caret.line)            # the caret is never hidden
   proc newText(h: LineHunk, first, count: int): string =
     for j in 0 ..< count:
       if j > 0: result.add '\n'
@@ -1908,6 +1921,7 @@ proc reloadCode(e: UnitEditor, path: string, preserveUndo = false): bool =
   for s in 0 ..< BookmarkSlots:
     savedMarks[s] = if e.bookmarks != nil: e.bookmarks.lineOf(s) else: -1
   let stamp = fileStamp(path)             # before reading: a change meanwhile is noticed
+  var refold: seq[int]                    # collapsed folds that a fallback keeps
   var data: string
   try: data = readFile(path)              # once: the digest is of the bytes the editor holds
   except IOError, OSError: return false
@@ -1920,7 +1934,9 @@ proc reloadCode(e: UnitEditor, path: string, preserveUndo = false): bool =
     var kept = plan.kind == rkNoChange
     if plan.kind == rkDiff:
       kept = e.applyReloadPlan(plan)
-      if not kept: e.lastReload = (rkFallback, frNone)
+      if not kept:
+        e.lastReload = (rkFallback, frNone)
+        refold = e.survivingFolds(plan)     # the plan still says where the folds go
     if kept:
       e.generatedStubs.clear()
       e.fNimStamp = stamp
@@ -1943,6 +1959,7 @@ proc reloadCode(e: UnitEditor, path: string, preserveUndo = false): bool =
   var col = clamp(pos.col, 0, text.len)
   while col > 0 and text.isCont(col): dec col
   e.fCode.caretPos = (line, col)
+  e.collapseFolds(refold, line)
   e.fCode.scrollTo(sx, sy)
   true
 
