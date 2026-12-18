@@ -634,7 +634,11 @@ suite "Git Changes panel & IDE UI integration":
       check ide.gitChanges.noticeIsWarning
       check "on-disk copy" in ide.gitChanges.noticeLabel.caption
       check "NOT saved" in ide.gitChanges.noticeLabel.caption
-      check "on-disk copy" in ide.status.panels[ord spMessage].text
+      # The folder watcher may report the earlier disk writes right after the
+      # stage reply under load and say "changed on disk" over it; the warning
+      # banner above is the stable proof, the status bar shows one of the two.
+      let statusText = ide.status.panels[ord spMessage].text
+      check "on-disk copy" in statusText or "changed on disk (unsaved edits kept)" in statusText
       check ide.gitChanges.snapshot.staged.len == 2
       check ide.gitChanges.snapshot.unstaged.len == 0
       check ide.gitChanges.snapshot.unsaved.len == 1
