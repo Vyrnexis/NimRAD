@@ -1,0 +1,44 @@
+## Operate only on temporary repositories. Check index contents independently
+## of the panel's own status parser.
+import std/[os, tempfiles, strutils]
+import ide/[gitchanges, proctree]
+
+proc exercise() =
+  let root = createTempDir("nimrad-index-", "")
+  defer: removeDir(root)
+  proc git(args: varargs[string]): string {.discardable.} =
+    let r = runChildCapture("git", args, root)
+    doAssert r.ok and r.exitCode == 0, r.output
+    r.output
+
+  git("init", "-q")
+  git("config", "user.email", "test@example.com")
+  git("config", "user.name", "Git panel tests")
+  writeFile(root / "source", "initial")
+  git("add", "--", "source")
+  let initial = buildGitStatusSnapshot(root)
+  doAssert initial.state == grsReady and not initial.hasHead
+  git("-c", "commit.gpgsign=false", "commit", "-qm", "initial")
+  doAssert not unstageEntriesSync(initial, initial.staged).ok
+  doAssert git("show", ":source") == "initial"
+
+  writeFile(root / "source", "independent change")
+  writeFile(root / "copy", "initial")
+  git("add", "--", "source", "copy")
+  # Copy detection varies by Git config. Feed the exact NUL-framed copy row.
+  let copied = parsePorcelainV1Z("C  copy\0source\0", root)
+  let snap = buildGitStatusSnapshot(root)
+  let op = unstageEntriesSync(snap, copied.staged)
+  doAssert op.ok and op.affectedPaths == @["copy"]
+  doAssert git("show", ":source") == "independent change"
+  doAssert git("ls-files", "--", "copy").len == 0
+
+  removeFile(root / "copy")
+  createDir(root / "copy")
+  writeFile(root / "copy" / "unselected", "must remain untracked")
+  doAssert not stagePathsSync(root, ["copy"]).ok
+  doAssert not stagePathsSync(root, ["."]).ok
+  doAssert git("ls-files", "--", "copy").len == 0
+  doAssert git("diff", "--cached", "--name-only").strip == "source"
+
+if findExe("git").len > 0: exercise()

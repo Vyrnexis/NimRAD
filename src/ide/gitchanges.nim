@@ -314,7 +314,11 @@ proc buildGitStatusSnapshot*(dir: string, unsavedBuffers: openArray[UnsavedBuffe
     let headCheck = runChildCapture(gitExe, ["rev-parse", "--verify", "--quiet", "HEAD"],
                                     root, timeoutMs = timeoutMs, maxBytes = 4096,
                                     stdoutOnly = true)
-    result.hasHead = headCheck.ok and headCheck.exitCode == 0
+    if not headCheck.ok or headCheck.exitCode notin [0, 1]:
+      result.state = grsError
+      result.error = "Cannot determine Git HEAD"
+      return
+    result.hasHead = headCheck.exitCode == 0
 
     if result.hasHead:
       let br = runChildCapture(gitExe, ["rev-parse", "--abbrev-ref", "HEAD"],
@@ -341,8 +345,9 @@ proc buildGitStatusSnapshot*(dir: string, unsavedBuffers: openArray[UnsavedBuffe
       else:
         result.branch = "HEAD"
 
+    const statusLimit = 4 * 1024 * 1024
     let st = runChildCapture(gitExe, ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
-                             root, timeoutMs = timeoutMs, maxBytes = 4 * 1024 * 1024,
+                             root, timeoutMs = timeoutMs, maxBytes = statusLimit + 1,
                              stdoutOnly = true)
     if st.timedOut:
       result.state = grsError
@@ -353,6 +358,11 @@ proc buildGitStatusSnapshot*(dir: string, unsavedBuffers: openArray[UnsavedBuffe
       result.error = "Git status failed"
       return
 
+    # A partial last record could be a different valid path, even a folder.
+    if st.output.len > statusLimit or (st.output.len > 0 and st.output[^1] != '\0'):
+      result.state = grsError
+      result.error = "Git status is incomplete or exceeds 4 MiB"
+      return
     let parsed = parsePorcelainV1Z(st.output, root)
     result.staged = parsed.staged
     result.unstaged = parsed.unstaged
@@ -540,6 +550,18 @@ proc dedupPaths(paths: openArray[string]): seq[string] =
     seen.incl p
     result.add p
 
+proc unsafeSelection(root: string, paths: seq[string]): string =
+  # Even a literal Git pathspec names an entire subtree if a file has
+  # become a directory since the last refresh.
+  for path in paths:
+    if path.isAbsolute or '\0' in path:
+      return "Invalid Git path"
+    for part in path.split('/'):
+      if part in ["", ".", ".."]: return "Invalid Git path"
+    let absolute = repoPathToAbs(root, path)
+    if dirExists(absolute) and not symlinkExists(absolute):
+      return "Cannot change a directory as one file. Refresh Git Changes."
+
 proc stagePathsSync*(repoRoot: string, repoPaths: openArray[string],
                      unsavedKeys: HashSet[string] = initHashSet[string](),
                      timeoutMs = 10_000, gitExe = "git"): GitOpResult =
@@ -557,6 +579,8 @@ proc stagePathsSync*(repoRoot: string, repoPaths: openArray[string],
     result.message = "Project is outside a Git repository"
     return
 
+  result.message = unsafeSelection(repoRoot, paths)
+  if result.message.len > 0: return
   var unsavedPaths: seq[string]
   if unsavedKeys.len > 0:
     for p in paths:
@@ -606,6 +630,19 @@ proc unstagePathsSync*(repoRoot: string, hasHead: bool, repoPaths: openArray[str
     result.message = "Project is outside a Git repository"
     return
 
+  result.message = unsafeSelection(repoRoot, paths)
+  if result.message.len > 0: return
+  # Never use an old unborn-branch snapshot to remove newly committed paths.
+  if not hasHead:
+    try:
+      let head = runChildCapture(gitExe, ["rev-parse", "--verify", "--quiet", "HEAD"],
+                                 repoRoot, timeoutMs = timeoutMs, maxBytes = 4096)
+      if not head.ok or head.exitCode != 1:
+        result.message = "Git HEAD changed or is unavailable. Refresh Git Changes."
+        return
+    except CatchableError as e:
+      result.message = "Cannot verify Git HEAD: " & e.msg
+      return
   var args =
     if hasHead: @["--literal-pathspecs", "reset", "-q", "HEAD", "--"]
     else: @["--literal-pathspecs", "rm", "--cached", "-f", "-q", "--"]
@@ -640,6 +677,7 @@ proc stageEntriesSync*(snap: GitStatusSnapshot, entries: openArray[GitChangeEntr
   var sawUnsavedOnly = false
   for e in entries:
     if e.group == gcgUnstaged and e.repoPath.len > 0:
+      if e.kind == gckRenamed and e.origPath.len > 0: paths.add e.origPath
       paths.add e.repoPath
     elif e.group == gcgUnsaved:
       sawUnsavedOnly = true
@@ -663,7 +701,7 @@ proc unstageEntriesSync*(snap: GitStatusSnapshot, entries: openArray[GitChangeEn
   var paths: seq[string]
   for e in entries:
     if e.group == gcgStaged:
-      if e.origPath.len > 0: paths.add e.origPath
+      if e.kind == gckRenamed and e.origPath.len > 0: paths.add e.origPath
       if e.repoPath.len > 0: paths.add e.repoPath
   if paths.len == 0:
     result.message = "Select one or more staged files to unstage"
