@@ -3,7 +3,7 @@ import std/[unittest, os, strutils, json, sequtils, unicode]
 import nimvcl
 import ide/[project, builder, buildprofiles, mainform, ideform,
             idedialogs, ideeditors, projectcommands, buildcontroller, actions,
-            quickopen, messagespanel, session, ideconfig]
+            quickopen, messagespanel, session, ideconfig, ideui]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -373,6 +373,13 @@ suite "build-mode flags belong to profiles":
     check "-d:level=2" in p.compileArgs(p.profileById(DefaultProfileId).prof)
     p.defines = @["danger"]
     check "build profile" in p.buildFlagError()
+
+  test "the Project Options hint recommends no define that the options refuse":
+    for d in ProjectOptionsExampleDefines:
+      check d in ProjectOptionsHint
+      check modeFlagError(["-d:" & d]) == ""
+    check "e.g.  release" notin ProjectOptionsHint
+    check modeFlagError(["-d:release"]).len > 0
 
   test "a Debug profile cannot carry release flags, a project cannot carry mode flags":
     let p = mkProbeProject("modevalid")

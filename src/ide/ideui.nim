@@ -105,6 +105,13 @@ proc editorOptions*(ide: IdeForm, initialPage = 0): bool {.discardable.} =
   ide.actionsDirty = true
   true
 
+const
+  ProjectOptionsExampleDefines* = ["level=2", "useFoo"]
+    ## the defines the hint shows: ordinary ones, never a build-mode define
+    ## (`release`, `danger`, `debug` belong to a build profile and are refused here)
+  ProjectOptionsHint* = "Flags go to `nim c`, e.g.  --threads:on.  Defines are -d: names, e.g.  " &
+    "level=2  useFoo.  Release and debug settings belong to a build profile."
+
 proc showProjectOptions*(ide: IdeForm) =
   ## Project > Options: output folder, compiler flags, conditional defines,
   ## application title and version.
@@ -120,7 +127,7 @@ proc showProjectOptions*(ide: IdeForm) =
   let flags = newEdit(d, o.flags, 160, 62, 340)
   newLabel(d, "Conditional defines:", 20, 108, 130)
   let defs = newEdit(d, o.defines, 160, 104, 340)
-  let hint = newLabel(d, "Flags go to `nim c`, e.g.  --threads:on.  Defines are -d: names, e.g.  release  level=2", 20, 142, 480)
+  let hint = newLabel(d, ProjectOptionsHint, 20, 142, 480)
   hint.muted = true
   newLabel(d, "Application title:", 20, 186, 130)
   let title = newEdit(d, o.title, 160, 182, 340)
