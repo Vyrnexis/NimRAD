@@ -16,6 +16,12 @@ const
   MaxSearchSpans* = 50_000
   MaxWalkEntries = 100_000            # bound sorted directory entries and visited set
   MaxWalkDepth = 128
+  RegexWork* = 500_000
+    ## Pattern size times line length a regular expression may search. nimvcl's
+    ## matcher gives up on a line silently when its backtracking stack (2M
+    ## entries) or step budget runs out, which is about program size times line
+    ## length; this stays well below. Lines longer than `regexLineLimit` are not
+    ## searched and the file is reported, never searched in part.
 
 type
   FindScope* = enum fsUnits, fsFolder
@@ -73,6 +79,7 @@ type
     sources*: seq[MatchedSource]   ## only with keepMatches, complete files only
     matchLimit*: bool              ## original bytes or span budget exhausted
     invalidSources*: int           ## matched, but repaired UTF-8 has no safe raw spans
+    longLines*: int                ## files with a line over `regexLineLimit`, not searched
 
   TextOf* = proc(file: string, text: var string): bool
     ## Gives the text of a file that is not the one on disk (an edited unit);
@@ -275,6 +282,29 @@ proc readSource(path: string, text: var string): bool =
   except CatchableError:
     false
 
+func regexLineLimit*(pattern: string): int =
+  ## The longest line a regular expression `pattern` searches completely (see
+  ## `RegexWork`). A counted repetition `{n}` copies its body n times.
+  var rep = 1
+  var i = 0
+  while i < pattern.len:
+    if pattern[i] == '\\':
+      i += 2
+      continue
+    if pattern[i] == '{':
+      var n = 0
+      var j = i + 1
+      var counted = false
+      while j < pattern.len and pattern[j] in {'0'..'9', ','}:
+        if pattern[j] == ',': n = 0
+        elif n < RegexWork: n = n * 10 + (pattern[j].ord - '0'.ord)
+        counted = true
+        inc j
+      if counted and j < pattern.len and pattern[j] == '}':
+        rep = min(rep * max(n, 1), RegexWork)
+    inc i
+  max(1, RegexWork div max(1, pattern.len * rep))
+
 proc scan(input: SearchInput, files: seq[string], textOf: TextOf,
           cancel: CancelFlag): FindResult =
   let o = input.options
@@ -288,6 +318,7 @@ proc scan(input: SearchInput, files: seq[string], textOf: TextOf,
     return
   let index = input.bufferIndex(cancel)
   let model = newCodeModel()
+  let lineLimit = if o.regex: regexLineLimit(o.text) else: high(int)
   var retained, spanCount, replacementBytes: int
   for f in files:
     if cancel.stopped: break
@@ -310,8 +341,17 @@ proc scan(input: SearchInput, files: seq[string], textOf: TextOf,
     if text.len > MaxFileSize or '\0' in text:
       inc result.skipped
       continue
-    inc result.scanned
     let report = model.loadText(text)
+    if lineLimit < text.len:
+      var long = false
+      for l in 0 ..< model.lineCount:
+        if model.line(l).len > lineLimit:
+          long = true
+          break
+      if long:
+        inc result.longLines
+        continue
+    inc result.scanned
     var lastLine = -1
     var spans: seq[FindSpan]
     var lineStart = if report.bom: 3 else: 0
@@ -413,7 +453,8 @@ func incomplete*(r: FindResult): bool =
   ## Check before planning edits. Limited scans may contain partial display
   ## rows, but never partial span sets for a file in sources.
   r.cancelled or r.error.len > 0 or r.truncated or r.fileLimit or r.walkLimit or
-    r.matchLimit or r.invalidSources > 0 or r.skipped > 0 or r.skippedDirs > 0
+    r.matchLimit or r.invalidSources > 0 or r.skipped > 0 or r.skippedDirs > 0 or
+    r.longLines > 0
 
 proc findInFiles*(files: seq[string], o: FindOptions, textOf: TextOf = nil): FindResult =
   scan(SearchInput(options: o), files, textOf, nil)

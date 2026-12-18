@@ -164,6 +164,15 @@ block limits:
             FindResult(walkLimit: true), FindResult(skippedDirs: 1), FindResult(fileLimit: true)]:
     doAssert r.incomplete and "Incomplete scan" in plan(r).review.notice
     doAssert r.sources.len == 0 and not plan(r).review.canApply
+  # nimvcl's matcher gives up on a very long line without saying so: such a
+  # file is reported and left out, never replaced in part.
+  let long = scan("aaa\n" & "a".repeat(700_000) & "\naaa\n", "^(a)+$", "x")
+  doAssert long.longLines == 1 and long.incomplete and long.sources.len == 0
+  doAssert "too long for a regular expression" in plan(long).review.notice
+  doAssert scan("aaa\n" & "b".repeat(700_000) & "\naaa\n", "aaa", "x", regex = false).sources.len == 1
+  doAssert regexLineLimit("a{1000}") < regexLineLimit("a") and regexLineLimit("a\\{1000}") > 1000
+  let short = scan("aaa\nb\naaa\n", "^(a)+$", "x")
+  doAssert short.sources.len == 1 and short.sources[0].spans.len == 2 and not short.incomplete
 
 Application.init()
 Application.reraiseDefects = true  # an assertion in a callback must fail the test

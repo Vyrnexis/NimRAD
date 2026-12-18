@@ -39,6 +39,8 @@ func scanNotice*(r: FindResult): string =
   if r.invalidSources > 0: reasons.add $r.invalidSources & " files with invalid UTF-8"
   if r.skipped > 0: reasons.add $r.skipped & " oversized, binary or unreadable files skipped"
   if r.skippedDirs > 0: reasons.add $r.skippedDirs & " folders skipped"
+  if r.longLines > 0:
+    reasons.add $r.longLines & " files with lines too long for a regular expression skipped"
   "Incomplete scan (" & reasons.join(", ") & "). Only fully scanned files are included."
 
 func excerpt(s: string): string =
