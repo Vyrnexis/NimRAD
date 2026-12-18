@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Designer preview and accessibility checks.** Preview the current form at 100–200% scale with longer captions. Jump from a layout or keyboard warning to the affected control without changing the form or its undo history.
+
 - **Review project renames.** Inspect proposed edits by file before applying a rename with F2. Coordinated Undo and Redo include closed files while the participating editors and their history remain available.
 - **Quick Open previews.** Preview a file or symbol before jumping to it, including unsaved code.
 - **Background Find in Files.** Search the project while continuing to edit. Cancel a running search from Messages. No external search program is required.
