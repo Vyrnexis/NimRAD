@@ -491,6 +491,45 @@ suite "reloading clean code as one undo step":
     check ed.bookmarks.lineOf(7) == 4 and ed.bookmarks.lineOf(2) == 1
     check ed.orphanFree
 
+  test "two reloads that each drop a bookmark give them back to their own slots":
+    let (ed, path) = addUnit("a\nb\nc\n")
+    ed.bookmarks.set(1, 1)                           # on b
+    ed.bookmarks.set(2, 2)                           # on c
+    check reload(path, "a\nc\n") == 1               # b goes
+    check ed.bookmarks.lineOf(1) == -1 and ed.bookmarks.lineOf(2) == 1
+    check reload(path, "a\n") == 1                   # c goes
+    check ed.bookmarks.lineOf(1) == -1 and ed.bookmarks.lineOf(2) == -1
+    check ed.orphanFree
+    check ed.code.undo()                             # c is back, and it is slot 2
+    check ed.code.text == "a\nc\n"
+    check ed.bookmarks.lineOf(2) == 1 and ed.bookmarks.lineOf(1) == -1
+    check ed.orphanFree
+    check ed.code.undo()                             # b is back, and it is slot 1
+    check ed.code.text == "a\nb\nc\n"
+    check ed.bookmarks.lineOf(1) == 1 and ed.bookmarks.lineOf(2) == 2
+    check ed.orphanFree
+    check ed.code.redo() and ed.code.redo()          # both are dropped again
+    check ed.code.text == "a\n"
+    check ed.bookmarks.lineOf(1) == -1 and ed.bookmarks.lineOf(2) == -1
+    check ed.orphanFree
+
+  test "two bookmarks on one deleted line both come back with undo":
+    let (ed, path) = addUnit("a\nb\nc\nd\n")
+    ed.bookmarks.set(3, 2)
+    ed.bookmarks.set(4, 2)
+    ed.bookmarks.set(6, 3)                           # d, below
+    check reload(path, "a\nb\nd\n") == 1
+    check ed.bookmarks.lineOf(3) == -1 and ed.bookmarks.lineOf(4) == -1
+    check ed.bookmarks.lineOf(6) == 2
+    check ed.code.undo()
+    check ed.bookmarks.lineOf(3) == 2 and ed.bookmarks.lineOf(4) == 2
+    check ed.bookmarks.lineOf(6) == 3
+    check ed.orphanFree
+    check ed.code.redo()
+    check ed.bookmarks.lineOf(3) == -1 and ed.bookmarks.lineOf(4) == -1
+    check ed.bookmarks.lineOf(6) == 2
+    check ed.orphanFree
+
   test "text added after a trailing empty line leaves a bookmark on it alone":
     let (ed, path) = addUnit("a\n")                   # lines "a" and ""
     ed.bookmarks.set(5, 1)                           # on the empty last line
