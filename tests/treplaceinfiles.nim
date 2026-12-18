@@ -163,6 +163,7 @@ block limits:
     doAssert r.sources.len == 0 and not plan(r).review.canApply
 
 Application.init()
+Application.reraiseDefects = true  # an assertion in a callback must fail the test
 let ide = newIdeForm(settingsFile = root / "settings.json")
 ide.showWindow(1200, 760)
 var errors: seq[string]
