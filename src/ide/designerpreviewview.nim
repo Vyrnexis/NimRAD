@@ -1,6 +1,6 @@
 ## Read-only modal preview. The detached form has its own text/layout context
 ## but no window or input route. Only the dialog receives keyboard and mouse.
-import std/tables
+import std/[tables, unicode]
 import nimvcl
 import nimvcl/dsl/props
 import ./designerpreview
@@ -98,12 +98,35 @@ proc snapshot(c: Control): PreviewItem =
     result.wordWrap = result.label and Label(c).wordWrap
     result.textSize = c.measure(parsed.text, c.font, if result.wordWrap: result.textArea.w else: 0)
 
-proc collectChecks(parent: Container, issues: var seq[PreviewIssue]) =
-  var siblings: seq[PreviewItem]
-  for c in parent.visualChildren:
-    siblings.add snapshot(c)
-    if c of Container: collectChecks(Container(c), issues)
-  issues.add checkSiblings(siblings)
+proc collectChecks(root: Container, issues: var seq[PreviewIssue]) =
+  var claimants: seq[PreviewItem]
+  proc visit(parent: Container, issues: var seq[PreviewIssue]) =
+    var siblings: seq[PreviewItem]
+    for c in parent.visualChildren:
+      let item = snapshot(c)
+      siblings.add item
+      # Match activateMnemonic without invoking it. Inactive page bodies
+      # still get layout checks, but only the active body gets key events.
+      if c.isVisible and c.isEnabled:
+        if c of TabBase and TabBase(c).showTabs:
+          if c of PageControl:
+            for sheet in PageControl(c).sheets:
+              if sheet.tabVisible and sheet.enabled:
+                claimants.add PreviewItem(name: sheet.name, mnemonic: mnemonicOf(sheet.caption))
+          elif c of TabControl:
+            for text in TabControl(c).tabs:
+              claimants.add PreviewItem(name: c.name, mnemonic: mnemonicOf(text))
+        elif c of ClickableControl:
+          claimants.add PreviewItem(name: c.name, mnemonic: mnemonicOf(c.caption))
+        elif c of Label:
+          let dest = Label(c).focusControl
+          if dest != nil and dest.isVisible and dest.isEnabled: claimants.add item
+        elif c of GroupBox and item.mnemonic != Rune(0) and tabStops(GroupBox(c)).len > 0:
+          claimants.add item
+      if c of Container: visit(Container(c), issues)
+    issues.add checkSiblings(siblings)
+  visit(root, issues)
+  issues.add checkMnemonics(claimants)
 
 proc indexControls*(root: Container): Table[string, Control] =
   ## NIF also permits unnamed controls. Give these a stable display key by

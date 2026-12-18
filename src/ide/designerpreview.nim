@@ -1,6 +1,6 @@
 ## Value-only checks for a laid-out preview. Geometry and text extents are in
 ## the same logical units, measured at the preview's render scale.
-import std/unicode
+import std/[tables, unicode]
 import nimvcl/graphics/geometry
 
 type
@@ -35,6 +35,24 @@ func expandedCaption*(caption, displayed: string, extraPercent: int): string =
     result.add ["á", "ë", "õ", "ñ"][i mod 4]
   result.add caption[last ..< caption.len]
 
+func checkMnemonics*(items: openArray[PreviewItem]): seq[PreviewIssue] =
+  ## Input order matches nimvcl's depth-first search. Keep a jump row for
+  ## the winner as well as every control that loses the shortcut.
+  var first: Table[int, tuple[name: string, reported: bool]]
+  for item in items:
+    let key = int(item.mnemonic)
+    if key == 0 or item.hidden or item.disabled: continue
+    if key notin first:
+      first[key] = (item.name, false)
+      continue
+    let winner = first[key].name
+    let why = "Alt+" & $item.mnemonic & " goes to " & winner & " first"
+    if not first[key].reported:
+      result.add PreviewIssue(component: winner, check: pcMnemonic,
+                              message: why & ", also used by " & item.name)
+      first[key].reported = true
+    result.add PreviewIssue(component: item.name, check: pcMnemonic, message: why)
+
 func checkSiblings*(items: openArray[PreviewItem]): seq[PreviewIssue] =
   ## Each member of a conflict gets a jump destination. Report one example
   ## per member even when many controls share a key or overlap each other.
@@ -66,16 +84,12 @@ func checkSiblings*(items: openArray[PreviewItem]): seq[PreviewIssue] =
     let area = item.client
     if r.x < area.x or r.y < area.y or r.right > area.right or r.bottom > area.bottom:
       report(pcOutside, "Outside parent client area")
-    var overlap, duplicate, tied = false
+    var overlap, tied = false
     for j, other in items:
       if i == j or other.hidden: continue
       if not overlap and r.intersects(other.bounds):
         report(pcOverlap, "Overlaps " & other.name)
         overlap = true
-      if not duplicate and not item.disabled and not other.disabled and
-          item.mnemonic != Rune(0) and item.mnemonic == other.mnemonic:
-        report(pcMnemonic, "Alt+" & $item.mnemonic & " also used by " & other.name)
-        duplicate = true
       # All-zero is nimvcl's normal default, resolved in child order.
       if explicitOrder and not tied and item.focusable and item.tabStop and
           other.focusable and other.tabStop and item.tabOrder >= 0 and

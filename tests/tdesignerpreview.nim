@@ -57,12 +57,12 @@ block captions:
   a.mnemonic = Rune(0xe9)
   b.mnemonic = a.mnemonic
   a.disabled = true
-  doAssert checkSiblings([a, b]).hits(pcMnemonic).len == 0
-  doAssert checkSiblings([b, a]).hits(pcMnemonic).len == 0
+  doAssert checkMnemonics([a, b]).hits(pcMnemonic).len == 0
+  doAssert checkMnemonics([b, a]).hits(pcMnemonic).len == 0
   a.disabled = false
   a.label = true
-  doAssert checkSiblings([a, b]).hits(pcMnemonic) == @["A", "B"]
-  doAssert checkSiblings([a]).hits(pcMnemonic).len == 0
+  doAssert checkMnemonics([a, b]).hits(pcMnemonic) == @["A", "B"]
+  doAssert checkMnemonics([a]).hits(pcMnemonic).len == 0
   doAssert checkSiblings([a]).hits(pcLabelTarget) == @["A"]
   a.mnemonic = Rune(0)
   b.button = true

@@ -146,7 +146,10 @@ the text of the form file (see "Form files").
     **+30%** or **+50%** to add accented characters and see how longer text
     affects wrapping, automatic sizing and nearby controls.
   * The list flags clipped captions, overlapping siblings, controls outside
-    their parent, blank buttons, and duplicate `&` shortcuts in one container.
+    their parent, blank buttons, and duplicate `&` shortcuts across the form.
+    The list names the first visible, enabled control to claim the shortcut
+    in depth-first order. Inactive pages contribute their selectable tab
+    headers, but their contents only claim shortcuts while active.
     Write `&&` for a literal ampersand. Give a label with a shortcut a usable
     `focusControl`.
   * Review hidden or disabled controls and parents, missing Tab stops,

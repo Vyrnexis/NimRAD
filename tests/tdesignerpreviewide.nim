@@ -30,14 +30,24 @@ proc run() =
   (object :NameEdit Edit (left 130) (top 64) (width 160) (height 36))
   (object :NoTarget Label (left 20) (top 120) (caption "&Missing"))
   (object :Hidden Panel (top 180) (visible (false))
-    (object :HiddenButton Button (caption "Test")))
-  (object :Group Panel (left 1260) (top 960) (width 260) (height 180)
-    (object :CancelButton Button (left 12) (top 12) (width 120) (height 44) (caption "&Save") (tabStop (false)))
+    (object :HiddenButton Button (caption "&Save")))
+  (object :Group GroupBox (left 1260) (top 960) (width 260) (height 180)
+    (object :CancelButton Button (left 12) (top 12) (width 120) (height 44) (caption "&save") (tabStop (false)))
     (object :Blank Button (left 80) (top 20) (width 40) (height 42) (caption " ")))
   (object :Escaped Label (left 20) (top 340) (caption "A && S"))
   (object :Sample Label (left 20) (top 390) (autoSize (false)) (width 100) (height 40) (caption "Sample text"))
   (object :Disabled Edit (left 20) (top 480) (enabled (false)))
-  (object . Button (left 20) (top 540) (caption "")))
+  (object . Button (left 20) (top 540) (caption ""))
+  (object :DisabledGroup Panel (enabled (false))
+    (object :DisabledChild Button (caption "&Save")))
+  (object :Pages PageControl (left 380) (width 320) (height 200)
+    (object :First TabSheet (caption "First")
+      (object :ActiveButton Button (caption "&Save")))
+    (object :Second TabSheet (caption "&Second")
+      (object :InactiveButton Button (caption "&Save"))))
+  (object :DisabledButton Button (enabled (false)) (caption "&Save"))
+  (object :Nested Panel (object :Inside Button (caption "&Next")))
+  (object :Outside Button (caption "&next")))
 """
   writeFile(path, disk)
   doAssert ed.reloadFromDisk(nim = false, nfm = true)
@@ -82,7 +92,12 @@ proc run() =
     doAssert rows.find("Control #13", "caption") >= 0
     doAssert rows.find("Blank", "caption") >= 0
     doAssert rows.find("Blank", "Overlaps") >= 0
-    doAssert rows.find("CancelButton", "Alt+") == -1
+    for name in ["CancelButton", "ActiveButton", "Second", "NameLabel"]:
+      doAssert rows.find(name, "Alt+s goes to SaveButton first") >= 0, name
+    for name in ["HiddenButton", "DisabledChild", "DisabledButton", "InactiveButton"]:
+      doAssert rows.find(name, "Alt+") == -1, name
+    doAssert rows.find("DisabledChild", "disabled") >= 0
+    doAssert rows.find("Outside", "Alt+n goes to Inside first") >= 0
     doAssert rows.find("Sample", "fit") == -1
     combos[1].itemIndex = 2
     doAssert rows.find("Sample", "fit") >= 0
