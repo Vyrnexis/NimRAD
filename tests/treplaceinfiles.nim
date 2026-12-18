@@ -750,6 +750,84 @@ block reviewDeferredWhileHistoryDialogOpen:
   ide.changeHistory.setLen 0
   errors.setLen 0
 
+block sharedStepWaitsForPeerBoundary:
+  # A shared step undone (redone) from one participant must not cross a
+  # disk-only step anchored in another participant.
+  ide.changeHistory.setLen 0
+  let a = ide.openUnit("unit1")
+  a.showCode()
+  a.code.text = src
+  a.code.modified = true
+  let b = ide.openUnit("second")
+  b.showCode()
+  let bText = b.code.text
+  proc focus(e: UnitEditor) =
+    discard ide.openUnit(e.unitName)
+    e.showCode()
+    ide.activeControl = e.code
+  let shared = proc(review: ChangeReview): bool =
+    for f in review.files:     # editors only, like a rename of open units
+      if f.onDisk: f.setChecked(-1, false)
+    true
+  let diskOnlyFirst = proc(review: ChangeReview): bool =
+    for f in review.files:
+      if not f.path.endsWith("first.nim"): f.setChecked(-1, false)
+    true
+  let echoQuery = FindOptions(text: "echo", caseSensitive: true)
+  # Shared step, then a disk-only step anchored in A: Undo from B is blocked.
+  focus(a)
+  ide.reviewChanges = shared
+  run()
+  doAssert b.code.text == bText.replace("token", "item") and a.code.text == "echo item item\n"
+  ide.reviewChanges = diskOnlyFirst
+  run(echoQuery, "print")
+  doAssert ide.changeHistory.len == 2 and ide.changeHistory[1].diskOnly
+  let replaced = raw
+  doAssert readFile(first) == replaced.replace("echo", "print")
+  focus(b)
+  ide.editUndo()
+  doAssert "undo the later change to 1 file" in errors[^1], $errors
+  doAssert b.code.text == bText.replace("token", "item") and a.code.text == "echo item item\n"
+  doAssert readFile(first) == replaced.replace("echo", "print")
+  focus(a)
+  ide.editUndo()
+  doAssert readFile(first) == replaced
+  focus(b)
+  ide.editUndo()
+  doAssert b.code.text == bText and a.code.text == src and readFile(first) == raw
+  ide.changeHistory.setLen 0
+  # Disk-only step anchored in A, then a shared step: Redo from B is blocked.
+  focus(a)
+  ide.reviewChanges = diskOnlyFirst
+  run(echoQuery, "print")
+  ide.reviewChanges = shared
+  run()
+  doAssert ide.changeHistory.len == 2 and ide.changeHistory[0].diskOnly
+  focus(b)
+  ide.editUndo()
+  focus(a)
+  ide.editUndo()
+  doAssert readFile(first) == raw and a.code.text == src and b.code.text == bText
+  errors.setLen 0
+  focus(b)
+  ide.editRedo()
+  doAssert "redo the earlier change to 1 file" in errors[^1], $errors
+  doAssert readFile(first) == raw and a.code.text == src and b.code.text == bText
+  focus(a)
+  ide.editRedo()
+  doAssert readFile(first) == raw.replace("echo", "print")
+  focus(b)
+  ide.editRedo()
+  doAssert readFile(first) == replaced.replace("echo", "print") and b.code.text != bText
+  focus(a)
+  ide.editUndo()
+  ide.editUndo()
+  doAssert readFile(first) == raw and a.code.text == src and b.code.text == bText
+  doAssert ide.closeEditor(b, promptSave = false)
+  doAssert ide.closeEditor(a, promptSave = false)
+  ide.changeHistory.setLen 0
+  errors.setLen 0
+
 doAssert errors.len == 0
 ide.startReplaceInFiles(query, "item")
 doAssert ide.closeProject()

@@ -348,10 +348,10 @@ proc runBatch(ide: IdeForm, batch: ChangeBatch, action: BatchAction, failure: va
     for t in written:
       if t.editor != nil: ide.detachHistory(t.editor, formText = t.formText)
 
-proc participant(batch: ChangeBatch, ed: UnitEditor): ChangeTarget =
-  if ed == nil: return nil
+proc participant(batch: ChangeBatch, code: CodeEdit): ChangeTarget =
+  if code == nil: return nil
   for t in batch.targets:
-    if t.editor == ed and t.buffer == ed.activeCode: return t
+    if t.editor != nil and t.buffer == code: return t
 
 proc applyBatch*(ide: IdeForm, batch: ChangeBatch, writeClosed: ChangeWriter = nil): bool =
   var failure = ""
@@ -387,19 +387,19 @@ type Place = enum
   plNext     ## the next step of this history
   plLost     ## this history no longer holds the step where it was recorded
 
-proc place(batch: ChangeBatch, ed: UnitEditor, redo: bool): Place =
-  ## Where `batch` sits in the history that Undo (Redo) of `ed` walks. Step ids
-  ## of a CodeModel only grow, so they order native and coordinated steps.
-  ## `ed` is nil for disk-only steps applied while no editor was active.
+proc place(batch: ChangeBatch, code: CodeEdit, redo: bool): Place =
+  ## Where `batch` sits in the history that Undo (Redo) of buffer `code` walks.
+  ## Step ids of a CodeModel only grow, so they order native and coordinated
+  ## steps. `code` is nil for disk-only steps applied while no editor was active.
   if batch.diskOnly:
     # The step sits right after native step `anchorId` of the anchor buffer.
-    if batch.anchor == nil: return (if ed == nil: plNext else: plNone)
-    if ed == nil or ed.activeCode.model != batch.anchor: return plNone
+    if batch.anchor == nil: return (if code == nil: plNext else: plNone)
+    if code == nil or code.model != batch.anchor: return plNone
     let top = batch.anchor.undoTopId
     if top == batch.anchorId: return plNext
     if not redo: return (if top > batch.anchorId: plNative else: plLost)
     return (if top < batch.anchorId and batch.anchor.canRedo: plNative else: plLost)
-  let t = batch.participant(ed)
+  let t = batch.participant(code)
   if t == nil: return plNone
   if t.model != t.buffer.model: return plLost
   if not redo:
@@ -409,17 +409,31 @@ proc place(batch: ChangeBatch, ed: UnitEditor, redo: bool): Place =
     let top = t.model.redoTopId
     if top == t.stepId: plNext elif top != 0 and top < t.stepId: plNative else: plLost
 
-proc boundary(ide: IdeForm, ed: UnitEditor, redo: bool): tuple[batch: ChangeBatch, lost: bool] =
-  ## The coordinated step that Undo (Redo) in `ed` reaches before any native
-  ## step, or nil when native steps are newer than every coordinated one here.
-  ## Native history never crosses a coordinated step. Edits in other tabs have
-  ## their own history.
+proc boundaryIn(ide: IdeForm, code: CodeEdit, redo: bool): tuple[batch: ChangeBatch, lost: bool] =
+  ## The coordinated step that Undo (Redo) in buffer `code` reaches before any
+  ## native step, or nil when native steps are newer than every coordinated one
+  ## here. Native history never crosses a coordinated step. Edits in other tabs
+  ## have their own history.
   for batch in ide.changeHistory:
     if batch.undone != redo: continue
-    let p = batch.place(ed, redo)
+    let p = batch.place(code, redo)
     if p in {plNext, plLost}:
       result = (batch, p == plLost)
       if redo: break        # Redo: the oldest undone step; Undo: the newest applied one
+
+proc boundary(ide: IdeForm, ed: UnitEditor, redo: bool): tuple[batch: ChangeBatch, lost: bool] =
+  ide.boundaryIn(if ed == nil: nil else: ed.activeCode, redo)
+
+proc blockedBy(ide: IdeForm, batch: ChangeBatch, redo: bool): tuple[at: ChangeTarget, step: ChangeBatch] =
+  ## A shared step reached from one editor must be the next coordinated step in
+  ## every participating buffer too, or it would cross another step there (for
+  ## example a disk-only step anchored in that buffer).
+  for t in batch.targets:
+    if t.editor == nil or t.editor notin ide.editors: continue
+    let other = ide.boundaryIn(t.buffer, redo).batch
+    if other != nil and other != batch: return (t, other)
+
+func files(n: int): string = $n & (if n == 1: " file" else: " files")
 
 proc clearBatchPayload(batch: ChangeBatch) =
   for t in batch.targets:
@@ -458,6 +472,15 @@ proc stepHistory*(ide: IdeForm, ed: UnitEditor, redo: bool) =
     ed.nativeStep(redo)
     return
   var failure = ""
+  if not (batch.detached or lost):
+    let (at, other) = ide.blockedBy(batch, redo)
+    if other != nil:
+      # Not a conflict to resolve here: the other step must go first.
+      ide.fail (if redo: "Cannot redo changes: " else: "Cannot undo changes: ") &
+               extractFilename(at.path) & ": " &
+               (if redo: "redo the earlier change to " else: "undo the later change to ") &
+               files(other.targets.len) & " in that editor first"
+      return
   if batch.detached or lost:
     failure = (if redo: "Cannot redo changes: " else: "Cannot undo changes: ") &
               "a participating editor closed or lost its history"

@@ -41,6 +41,10 @@ history. Native step ids only grow, so they order native and shared steps.
 - Undo and Redo in an editor take native steps only while those are newer than
   every shared step in that editor. The nearest shared step is a boundary that
   native history never crosses, whatever happens to it.
+- A shared step reached from one editor must also be the next shared step in
+  every other open editor that takes part (a disk-only step counts in its
+  anchor editor). Otherwise nothing changes and the step that must go first is
+  reported; it is not offered to be forgotten.
 - A shared step runs only for all of its files or not at all. Each target is
   checked against what the step recorded: closed files must still be closed and
   hold the exact bytes, open files must still be the same editor and buffer.
