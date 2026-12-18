@@ -57,6 +57,22 @@ proc run() =
   doAssert ed.hasDesigner, ed.loadError
   ed.showDesigner()
   discard ide.paintIfDirty()
+  let oldLoop = modalLoopProc
+  defer: modalLoopProc = oldLoop
+  block pristine:
+    let key = ed.changeKey
+    let nif = ed.designNfmText
+    doAssert not ed.designModified and not ed.designer.canUndo
+    var shown = false
+    modalLoopProc = proc(f: Form) =
+      shown = true
+      discard f.paintIfDirty()
+      f.modalResult = mrCancel
+    ide.refreshActions()
+    doAssert ide.acts[aDesignerPreview].execute() and shown
+    doAssert not ed.designModified and not ed.designer.canUndo
+    doAssert ed.changeKey == key and ed.designNfmText == nif
+    doAssert readFile(path) == disk
   let save = ed.designedForm[0]
   let target = Container(ed.designedForm[5])[0]
   doAssert target.name == "CancelButton"
@@ -68,8 +84,6 @@ proc run() =
   doAssert ed.designer.undo()
   doAssert ed.designer.canUndo and ed.designer.canRedo and ed.designModified
   let before = ed.designNfmText
-  let oldLoop = modalLoopProc
-  defer: modalLoopProc = oldLoop
   var opened = 0
   modalLoopProc = proc(f: Form) =
     inc opened
