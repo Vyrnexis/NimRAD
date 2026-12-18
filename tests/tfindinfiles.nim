@@ -98,6 +98,16 @@ suite "find in files":
       removeFile dir / "lnk"
       removeDir ext
 
+  test "an edited unit whose file is gone is still searched":
+    let gone = Project(filePath: dir / "gone.nimproj", name: "gone", mainFile: "gone.nim")
+    for scope in [fsUnits, fsFolder]:
+      var input = searchInput(gone, FindOptions(text: "token", scope: scope))
+      input.addBuffer(gone.mainPath, "token", skCode)
+      input.replaceWith("item")
+      let r = searchProject(input)
+      check r.sources.len == 1 and r.sources[0].file == gone.mainPath
+      check r.skipped == 0 and not r.incomplete
+
   test "symbolic links are followed once, unreadable folders are skipped":
     when defined(posix):
       let ext = root / "outside"

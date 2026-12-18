@@ -152,14 +152,23 @@ proc editedText*(input: SearchInput): TextOf =
     text = if input.buffers[i].oversized: newString(MaxFileSize + 1) else: input.buffers[i].text
     true
 
+proc missingEdited(input: SearchInput): Table[string, string] =
+  ## Edited buffers whose file is not on disk (deleted or not saved yet), by
+  ## `fileKey`: the disk enumeration cannot find them, yet their text counts.
+  for buf in input.buffers:
+    if not buf.onDisk and not fileExists(buf.path):
+      result[fileKey(buf.path)] = buf.path
+
 proc enumerate(input: SearchInput, status: var FindResult, cancel: CancelFlag): seq[string] =
+  let missing = input.missingEdited
   case input.options.scope
   of fsUnits:
     var seen: HashSet[string]
     for f in input.units:
       if cancel.stopped: break
-      if seen.containsOrIncl(fileKey(f)): continue
-      if fileExists(f): result.add f
+      let key = fileKey(f)
+      if seen.containsOrIncl(key): continue
+      if fileExists(f) or key in missing: result.add f
       else: inc status.skipped
   of fsFolder:
     var visited: HashSet[string]
@@ -230,6 +239,15 @@ proc enumerate(input: SearchInput, status: var FindResult, cancel: CancelFlag): 
           acc.add path
       pending -= entries.len
     walk(root, top, "", rootIgn, 0, result, status)
+    for path in missing.values:
+      if cancel.stopped or status.fileLimit or status.walkLimit: break
+      # The output folder is skipped as in the walk (never the top itself).
+      if isSourceExt(extractFilename(path)) and path.isInside(top) and
+         (outKey.len == 0 or outKey == fileKey(top) or not path.isInside(input.outputDir)):
+        if result.len >= MaxFiles:
+          status.fileLimit = true
+          break
+        result.add path
 
 proc projectFiles*(p: Project, scope: FindScope): seq[string] =
   ## The files `findInFiles` reads, in a stable order.
