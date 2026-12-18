@@ -15,7 +15,7 @@
 ## Everything here is single threaded UI code; build the editor after
 ## `Application.init()`.
 
-import std/[os, strutils, tables, sets, times, algorithm]
+import std/[os, strutils, tables, sets, times, algorithm, math]
 import nimvcl
 import nimvcl/dsl/[props, props_std, nfm, nifform]
 import nimvcl/controls/[inspector, propeditors]
@@ -76,6 +76,7 @@ type
     fPendingVal: bool              ## `textPending` then
     fTextProblem: string           ## why the last `applyText` could not build the form
     fSplit: bool                   ## form and code are shown side by side (see `showSplitView`)
+    fSplitCodeLeft: bool           ## false: designer left / code right (default); true: code left / designer right
     fSplitter: Splitter            ## the divider between them, made on first use
     fInsp: ObjectInspector
     fHost: PropEditorHost          ## where the "..." editors find pictures (see `propHost`)
@@ -190,6 +191,12 @@ proc setDesignerMenu*(e: UnitEditor, pm: PopupMenu) =
   if e.fBody != nil: e.fBody.popupMenu = pm
 func splitView*(e: UnitEditor): bool = e.fSplit
   ## The form and the code are shown side by side (see `showSplitView`).
+func splitCodeLeft*(e: UnitEditor): bool = e.fSplitCodeLeft
+  ## True when split view places code on the left and the form designer on the right.
+proc designerView*(e: UnitEditor): ScrollBox = e.fScroll
+  ## The scroll container holding the form designer surface (nil for non-form units).
+proc splitter*(e: UnitEditor): Splitter = e.fSplitter
+  ## The divider between the form designer and code panes (nil until split view is used).
 proc designerVisible*(e: UnitEditor): bool =
   ## The designer is the active view. In split view both are on screen and the
   ## one that has the keyboard focus is the active one: the code when its
@@ -494,27 +501,59 @@ proc focusDesigner*(e: UnitEditor) =
   if e.fScroll != nil: e.fScroll.setFocus()
 
 proc showSplitView*(e: UnitEditor): bool {.discardable.} =
-  ## Shows the form (left) and the code (right) side by side with a splitter
-  ## between them. Only a form unit with a loaded designer has both: false
-  ## (nothing changes) for any other unit.
+  ## Shows the form and the code side by side with a splitter between them
+  ## (default: form on the left, code on the right; reversed when
+  ## `splitCodeLeft` is set). Only a form unit with a loaded designer has both:
+  ## false (nothing changes) for any other unit.
   if e.isExternal or not (e.fUnit.isForm and e.fDesigner != nil and e.fScroll != nil):
     return false
   if not e.applyPendingText(): return false    # the text view's edits show in the form
   e.hideFormText()
+  let side = if e.fSplitCodeLeft: alRight else: alLeft
   if e.fSplitter == nil:
-    e.fSplitter = newSplitter(e.fView, alLeft)
-  e.fScroll.align = alLeft
-  let half = e.fView.width * 0.5'f32
-  e.fScroll.width = if e.fView.width > 320'f32: clamp(half, 160'f32, e.fView.width - 160'f32)
-                    else: max(half, 120'f32)
+    e.fSplitter = newSplitter(e.fView, side)
+  e.fScroll.align = side
+  let availW = max(e.fView.width - e.fView.padding.horizontal, 0'f32)
+  let splitW = e.fSplitter.width
+  let half = max(availW - splitW, 0'f32) * 0.5'f32
+  e.fScroll.width = if availW > 320'f32 + splitW: clamp(half, 160'f32, availW - splitW - 160'f32)
+                    else: max(availW * 0.5'f32, 120'f32)
   e.fScroll.visible = true
-  e.fSplitter.align = alLeft
+  e.fSplitter.align = side
   e.fSplitter.visible = true
+  e.fSplitter.bringToFront()
   e.fCode.align = alClient
   e.fCode.visible = true
   e.fSplit = true
+  e.fView.layout()
   e.fView.invalidate()
   true
+
+proc setSplitCodeLeft*(e: UnitEditor, codeLeft: bool) =
+  ## Sets the split-view pane orientation for this editor: false (default) puts
+  ## the form designer on the left and code on the right; true puts code on the
+  ## left and the form designer on the right. When currently in split view,
+  ## swaps the panes immediately while preserving the divider's physical x
+  ## position, keyboard focus, and unsaved state.
+  if e.fSplitCodeLeft == codeLeft: return
+  e.fSplitCodeLeft = codeLeft
+  if not e.fSplit or e.fScroll == nil or e.fSplitter == nil: return
+  let pad = e.fView.padding
+  let availW = max(e.fView.width - pad.horizontal, 0'f32)
+  let splitW = e.fSplitter.width
+  let minSz = e.fSplitter.minSize
+  if availW > splitW + minSz * 2'f32:
+    e.fScroll.width = clamp(round(availW - e.fScroll.width - splitW),
+                            minSz, availW - splitW - minSz)
+  elif availW > splitW:
+    e.fScroll.width = max(round(availW - e.fScroll.width - splitW), 0'f32)
+  let side = if codeLeft: alRight else: alLeft
+  e.fScroll.align = side
+  e.fSplitter.align = side
+  e.fCode.align = alClient
+  e.fSplitter.bringToFront()
+  e.fView.layout()
+  e.fView.invalidate()
 
 proc toggleSplitView*(e: UnitEditor): bool {.discardable.} =
   ## Enters split view, or leaves it for the view that had the focus.
