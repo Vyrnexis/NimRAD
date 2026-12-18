@@ -6,7 +6,8 @@
 ## * Opens side-by-side diffs via NimRAD's `DiffView` (`showDiffPair`) for
 ##   HEAD vs Index, Index vs Disk, and Disk vs Editor.
 ## * Executes non-destructive Stage (`git add --`) and Unstage
-##   (`git reset HEAD --` / `git rm --cached -f --` on unborn HEAD) operations
+##   (`git reset -q HEAD --` / `git rm --cached -q --` on unborn HEAD; no `-f`,
+##   so Git itself refuses staged content that differs from the file) operations
 ##   with explicit on-disk semantics and explicit unsaved-editor warnings.
 ##
 ## Every Git invocation runs on the serialized `gitchangesworker` thread; the
