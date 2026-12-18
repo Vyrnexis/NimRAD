@@ -6,7 +6,7 @@
 import std/[unittest, os, strutils, times, random, algorithm, sequtils]
 import nimvcl
 import ide/[mainform, project, uniteditor, session, bookmarks, ideform, codecmds, occurrences,
-            changebatch, reloaddiff, recovery, fileio]
+            changebatch, reloaddiff, recovery, fileio, lspsync, lspproto]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -1060,3 +1060,55 @@ suite "recovery and local history stay independent":
     check readFile(path) == "#a\nb\nc\n"
     check ed.code.redo()
     check not ed.modified
+
+# ------------------------------------------------------- language server sync
+
+proc byteAt(doc: string, pos: LspPos): int =
+  ## What a server does with a position: 0-based lines (\r\n, \n), UTF-16 columns.
+  var line = 0
+  var i = 0
+  while line < pos.line and i < doc.len:
+    if doc[i] == '\n': inc line
+    inc i
+  var stop = i
+  while stop < doc.len and doc[stop] notin {'\r', '\n'}: inc stop
+  i + utf16ColToUtf8(doc[i ..< stop], pos.character)
+
+proc serverApplies(doc: string, ch: LspIncrementalChange): string =
+  let a = byteAt(doc, ch.range.startPos)
+  let b = byteAt(doc, ch.range.endPos)
+  doc[0 ..< a] & ch.text & doc[b .. ^1]
+
+suite "the language server follows a reload":
+  proc follows(ed: UnitEditor, server: var string, version: var int): bool =
+    ## The editor's version moved, and the change `syncDoc` sends (one incremental
+    ## range from the text the server holds) rebuilds the editor's text.
+    result = ed.code.model.version != version
+    server = serverApplies(server, computeIncrementalChange(server, ed.code.text))
+    version = ed.code.model.version
+    result = result and server == ed.code.text
+
+  test "a multi-hunk reload, its undo and its redo reach the server as the buffer":
+    for crlf in [false, true]:
+      let eol = if crlf: "\r\n" else: "\n"
+      let before = ["proc a() =", "  echo \"😀 café\"", "  let x = 1", "", "proc b() = discard",
+                    "proc c() = discard", "# tail"].join(eol) & eol
+      let after = ["# new header", "proc a() =", "  echo \"😁 café\"", "  let x = 1", "",
+                   "proc c() = discard", "# 🚀 tail", "# more"].join(eol) & eol
+      let (ed, path) = addUnit("")
+      ed.code.text = before                          # a text with the line ending of the file
+      writeFile(path, before)
+      check not ed.modified
+      var server = ed.code.text
+      var version = ed.code.model.version
+      check reload(path, after) == 1
+      check ed.lastReload.kind == rkDiff
+      check ed.code.model.toText == after
+      check ed.follows(server, version)              # the reload
+      check ed.code.undo()
+      check ed.code.model.toText == before
+      check ed.follows(server, version)              # its undo
+      check ed.code.redo()
+      check ed.code.model.toText == after
+      check ed.follows(server, version)              # its redo
+      check server == ed.code.text
