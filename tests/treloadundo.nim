@@ -146,6 +146,13 @@ suite "bounded line diff":
     check p.mapPos((1, 1)) == (1, 1)
     check p.mapPos((7, 9)) == (2, 1)             # clamped to the document
 
+  test "without a diff a position maps to itself":
+    check plan("a\nb", "a\nb").kind == rkNoChange
+    check plan("a\nb", "a\nb").mapPos((1, 2)) == (1, 2)
+    check plan("a\nb", "a\nb").mapPos((7, 9)) == (7, 9)
+    check plan("a\nb", "a\r\nb").kind == rkFallback
+    check plan("a\nb", "a\r\nb").mapPos((1, 1)) == (1, 1)
+
   test "a column inside a multibyte character snaps to its start":
     let p = plan("a\nxxxxxx\nb", "a\né😃\nb")     # é is 2 bytes, 😃 is 4
     check p.hunks == @[hunk(1, 1, 1, 1)]

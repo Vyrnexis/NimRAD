@@ -341,4 +341,6 @@ func mapPos*(hunks: openArray[LineHunk], oldPos: tuple[line, col: int],
   (line, snapBack(newLines[line], oldPos.col))
 
 func mapPos*(p: ReloadPlan, oldPos: tuple[line, col: int]): tuple[line, col: int] =
+  ## Without a diff (`rkNoChange`, a fallback) the position stays as it is.
+  if p.kind != rkDiff: return oldPos
   mapPos(p.hunks, oldPos, p.newLines)
