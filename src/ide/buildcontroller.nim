@@ -131,10 +131,15 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
   ## `phase` is where the controller goes when it started.
   if ide.project == nil or ide.busy: return false
   if saveFirst and not ide.saveAll(): return false
-  let resolved = ide.resolveTargetProfile(profileId)
+  let retrying = phase in {bpRetrying, bpRetryingForRun}
+  # the automatic import retry belongs to the build that failed: it keeps that
+  # build's profile snapshot and launch configuration, whatever was edited since
+  let resolved =
+    if retrying and profileId.len > 0 and ide.buildProfileConfig.id == profileId:
+      (ok: true, prof: ide.buildProfileConfig)
+    else: ide.resolveTargetProfile(profileId)
   if not resolved.ok: return false
   let prof = resolved.prof
-  let retrying = phase in {bpRetrying, bpRetryingForRun}
   let beforePhase = ide.buildPhase
   let beforeForce = ide.buildForce
   ide.buildPhase = phase
@@ -166,11 +171,13 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
     ide.say "nimvcl was not found"
     ide.refreshActions()
     return false
-  ide.buildProfileId = prof.id
-  ide.buildProfileName = prof.name
-  ide.buildProfileFingerprint = prof.profileFingerprint
-  ide.buildProfileRunArgs = ide.project.profileRunArgs(prof)
-  ide.buildProfileWorkDir = ide.project.profileWorkingDir(prof)
+  if not retrying:
+    ide.buildProfileConfig = prof
+    ide.buildProfileId = prof.id
+    ide.buildProfileName = prof.name
+    ide.buildProfileFingerprint = prof.profileFingerprint
+    ide.buildProfileRunArgs = ide.project.profileRunArgs(prof)
+    ide.buildProfileWorkDir = ide.project.profileWorkingDir(prof)
   var cleared = not retrying
   let clearForRetry = proc() =
     if not cleared:
@@ -217,7 +224,7 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
     ide.setPart(spState, "Ready")
     ide.refreshActions()
     return false
-  if phase.forRun:
+  if phase.forRun and not retrying:      # a retry is the same run: its snapshot stays the first one
     ide.recordLastRunProfile(prof, ide.project.profileExePath(prof))
   ide.checkOnSavePending = false       # this build reports on the saved files already
   if not retrying:

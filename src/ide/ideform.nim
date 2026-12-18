@@ -305,6 +305,7 @@ type
     failedPhase*: BuildPhase    ## the phase of the last build that failed (what a fix repeats)
     buildForce*: bool           ## the build in progress ignores the up-to-date state (`-f`)
     buildStart*: float
+    buildProfileConfig*: BuildProfile ## profile as it was when the build started (the automatic import retry builds this, not a later edit)
     buildProfileId*: string     ## profile ID captured when the active build started
     buildProfileName*: string   ## profile display name captured at build start
     buildProfileFingerprint*: string  ## profile config fingerprint captured at build start

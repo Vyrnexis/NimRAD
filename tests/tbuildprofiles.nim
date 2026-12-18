@@ -791,6 +791,29 @@ suite "IDE build profiles UI, favourites, Quick Open, and Rerun Last":
     check ide.selectBuildProfile(ReleaseProfileId)
     check ide.closeProject()
 
+  test "the automatic import retry keeps the profile snapshot of the build that failed":
+    let p = mkProbeProject("retrysnap")
+    writeFile(p.dir / "retrysnap.nim", probeSrc & "\nif false: discard newProgressBar()\n")
+    let prof = p.addBuildProfile("Snap", runArgs = @["before"])
+    p.autoImports = true
+    p.save()
+    check ide.openProject(p.filePath)
+    check ide.selectBuildProfile(prof.id)
+    ide.messages.output.text = ""
+    check ide.run()
+    check ide.buildPhase == bpCompilingForRun
+    # edited while the first (failing) build is still running
+    var edited = ide.project.profileById(prof.id).prof
+    edited.runArgs = @["after"]
+    check ide.project.updateBuildProfile(edited)
+    check ide.waitIdle(240)
+    check ide.noteCaptions().anyIt("Added import nimvcl/controls/progressbar" in it)
+    check ide.lastBuildOk                             # the retry built
+    # ... but it is still the first run: the edit is reported, nothing outdated is launched
+    check ide.noteCaptions().anyIt("changed during build" in it and "launch skipped" in it)
+    check "arg1=" notin ide.messages.output.text
+    check ide.closeProject()
+
   test "removing the active profile in the dialog says so and names the new active profile":
     let p = mkProbeProject("dlgfallback")
     let keep = p.addBuildProfile("Keeper")
