@@ -205,6 +205,28 @@ suite "profile model and backwards-compatible persistence":
     # an isolated one still passes
     check p.addBuildProfile("Fine", outputDir = "out/fine", nimcacheDir = "cache/fine").id == "fine"
 
+  when defined(posix):
+    test "validation and compilation resolve the same destination, also after `..` and missing folders":
+      let p = mkProbeProject("onedest")
+      createDir p.dir / "sub" / "nested"
+      createSymlink(p.dir / "sub" / "nested", p.dir / "link")
+      let via = p.addBuildProfile("Via", outputDir = "link/../build/debug")
+      # validated as sub/build/debug, and that is what the compiler is told too
+      check p.profileOutputPath(via) == p.dir / "sub" / "build" / "debug"
+      check p.profileExePath(via).startsWith(p.dir / "sub" / "build" / "debug")
+      let args = p.compileArgs(via)
+      check ("--outdir:" & p.dir / "sub" / "build" / "debug") in args
+      check ("--nimcache:" & p.dir / "sub" / "build" / "debug" / "nimcache") in args
+      # a link met after a missing folder and `..` is still followed
+      createDir root / "onedest-outside"
+      createSymlink(root / "onedest-outside", p.dir / "escape")
+      expect ProjectError:
+        discard p.addBuildProfile("Missing", outputDir = "missing/../escape/out")
+      createDir p.dir / "build" / "debug"
+      createSymlink(p.dir / "build" / "debug", p.dir / "toDebug")
+      expect ProjectError:
+        discard p.addBuildProfile("Missing2", outputDir = "missing/../toDebug")
+
 suite "isolated outputs, nimcaches, and structured arguments":
   test "Debug, Release, and Custom profiles build to separate executables and caches without clobbering":
     let p = mkProbeProject("isolated")

@@ -226,15 +226,31 @@ proc baseOutputPath*(p: Project): string =
   ## The project's base output directory (`p.outputDir`).
   p.resolve(p.outputDir)
 
+proc rawDestination(p: Project, rel: string): string =
+  ## A stored path made absolute without `..` being folded away (a symlink in
+  ## front of it would make that wrong); see `fileio.resolveDestination`.
+  if rel.isAbsolute or p.dir.len == 0: rel
+  else: p.dir & "/" & rel      # `/` would fold `link/..` lexically
+
+proc destinationOutput(p: Project, prof: BuildProfile): string =
+  resolveDestination(
+    if prof.outputDir.len > 0: p.rawDestination(prof.outputDir)
+    else: p.rawDestination(p.outputDir) & "/" & prof.id)
+
+proc destinationNimcache(p: Project, prof: BuildProfile): string =
+  resolveDestination(
+    if prof.nimcacheDir.len > 0: p.rawDestination(prof.nimcacheDir)
+    else: p.destinationOutput(prof) / "nimcache")
+
 proc profileOutputPath*(p: Project, prof: BuildProfile): string =
-  ## Isolated output directory for `prof`.
-  if prof.outputDir.len > 0: p.resolve(prof.outputDir)
-  else: normalizedPath(p.baseOutputPath / prof.id)
+  ## Isolated output directory for `prof`: the one resolved destination (links
+  ## followed) that validation checks and the compiler is told to use.
+  p.destinationOutput(prof)
 
 proc profileNimcachePath*(p: Project, prof: BuildProfile): string =
-  ## Isolated nimcache directory for `prof`.
-  if prof.nimcacheDir.len > 0: p.resolve(prof.nimcacheDir)
-  else: normalizedPath(p.profileOutputPath(prof) / "nimcache")
+  ## Isolated nimcache directory for `prof` (the same resolved destination
+  ## that validation checks).
+  p.destinationNimcache(prof)
 
 proc profileExePath*(p: Project, prof: BuildProfile): string =
   ## Exact target executable path for `prof`.
@@ -277,22 +293,6 @@ proc allProfileIgnoredDirs*(p: Project): seq[string] =
   for prof in p.profiles:
     addUnique(result, p.profileOutputPath(prof))
     addUnique(result, p.profileNimcachePath(prof))
-
-proc rawDestination(p: Project, rel: string): string =
-  ## A stored path made absolute without `..` being folded away (a symlink in
-  ## front of it would make that wrong); see `fileio.resolveDestination`.
-  if rel.isAbsolute or p.dir.len == 0: rel
-  else: p.dir & "/" & rel      # `/` would fold `link/..` lexically
-
-proc destinationOutput(p: Project, prof: BuildProfile): string =
-  resolveDestination(
-    if prof.outputDir.len > 0: p.rawDestination(prof.outputDir)
-    else: p.rawDestination(p.outputDir) & "/" & prof.id)
-
-proc destinationNimcache(p: Project, prof: BuildProfile): string =
-  resolveDestination(
-    if prof.nimcacheDir.len > 0: p.rawDestination(prof.nimcacheDir)
-    else: p.destinationOutput(prof) / "nimcache")
 
 proc insideDir(path, dir: string): bool =
   let rel = relativePath(path, dir)
