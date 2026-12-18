@@ -18,7 +18,7 @@ import ./[gitchanges, gitdiff]
 const
   DefaultGitChangesStatusTimeoutMs* = 5_000
   DefaultGitChangesDiffTimeoutMs* = 5_000
-  DefaultGitChangesOpTimeoutMs* = 10_000
+  DefaultGitChangesOpTimeoutMs* = 60_000
 
 type
   GitChangesJobKind* = enum

@@ -720,9 +720,19 @@ proc pinnedRepoArgs(root, gitDir: string): seq[string] =
   let dir = if gitDir.len > 0: gitDir else: gitIndexPath(root).parentDir
   @["--git-dir=" & dir, "--work-tree=" & root]
 
+const MutationTimeoutMs* = 60_000
+  ## Index mutations get a generous limit: killing `git` mid-write (notably
+  ## `TerminateJobObject` on Windows) can leave a stale `.git/index.lock`.
+
+proc mutationFailure(prefix, detail: string): string =
+  if "index.lock" in detail:
+    prefix & detail & "\nA stale .git/index.lock may be left by an interrupted Git " &
+      "command. If no other Git process is running, delete that file and retry."
+  else: prefix & detail
+
 proc stagePathsSync*(repoRoot: string, repoPaths: openArray[string],
                      unsavedKeys: HashSet[string] = initHashSet[string](),
-                     timeoutMs = 10_000, gitExe = "git",
+                     timeoutMs = MutationTimeoutMs, gitExe = "git",
                      cancel: ptr Atomic[bool] = nil, gitDir = ""): GitOpResult =
   ## Stages the on-disk copies of `repoPaths` using `git add -- <paths>`.
   ## Never saves open editors; if any path is in `unsavedKeys`, returns an
@@ -764,7 +774,7 @@ proc stagePathsSync*(repoRoot: string, repoPaths: openArray[string],
       return
     if not r.ok or r.exitCode != 0:
       let detail = r.output.strip()
-      result.message = if detail.len > 0: "Stage failed: " & detail else: "Stage failed"
+      result.message = if detail.len > 0: mutationFailure("Stage failed: ", detail) else: "Stage failed"
       return
   except CatchableError as e:
     result.message = "Stage failed: " & e.msg
@@ -782,7 +792,7 @@ proc stagePathsSync*(repoRoot: string, repoPaths: openArray[string],
     result.message = "Staged " & $paths.len & noun & " from disk"
 
 proc unstagePathsSync*(repoRoot: string, hasHead: bool, repoPaths: openArray[string],
-                       timeoutMs = 10_000, gitExe = "git",
+                       timeoutMs = MutationTimeoutMs, gitExe = "git",
                        cancel: ptr Atomic[bool] = nil, gitDir = ""): GitOpResult =
   ## Unstages `repoPaths` from the index only (never touches working tree files
   ## or open editors). Uses `git reset -q HEAD -- <paths>` when HEAD exists, and
@@ -852,7 +862,7 @@ proc unstagePathsSync*(repoRoot: string, hasHead: bool, repoPaths: openArray[str
       return
     if not r.ok or r.exitCode != 0:
       let detail = r.output.strip()
-      result.message = if detail.len > 0: "Unstage failed: " & detail else: "Unstage failed"
+      result.message = if detail.len > 0: mutationFailure("Unstage failed: ", detail) else: "Unstage failed"
       return
   except CatchableError as e:
     result.message = "Unstage failed: " & e.msg
@@ -893,7 +903,7 @@ proc unstagePathsForEntries*(entries: openArray[GitChangeEntry]):
 
 proc stageEntriesSync*(snap: GitStatusSnapshot, entries: openArray[GitChangeEntry],
                        unsavedKeys: HashSet[string] = initHashSet[string](),
-                       timeoutMs = 10_000, gitExe = "git",
+                       timeoutMs = MutationTimeoutMs, gitExe = "git",
                        cancel: ptr Atomic[bool] = nil): GitOpResult =
   ## Stages selected unstaged entries using their repo-relative paths.
   if snap.state != grsReady:
@@ -908,7 +918,7 @@ proc stageEntriesSync*(snap: GitStatusSnapshot, entries: openArray[GitChangeEntr
                  gitDir = snap.gitDir)
 
 proc unstageEntriesSync*(snap: GitStatusSnapshot, entries: openArray[GitChangeEntry],
-                         timeoutMs = 10_000, gitExe = "git",
+                         timeoutMs = MutationTimeoutMs, gitExe = "git",
                          cancel: ptr Atomic[bool] = nil): GitOpResult =
   ## Unstages selected staged entries (including both original and destination
   ## paths for staged renames).

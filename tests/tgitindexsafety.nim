@@ -164,6 +164,13 @@ proc exerciseMissingNewFile() =
   removeFile(root / "base")
   doAssert unstagePathsSync(root, true, ["base"]).ok
 
+  # A leftover index.lock explains itself and is never deleted automatically.
+  writeFile(root / "locked", "x")
+  writeFile(root / ".git" / "index.lock", "")
+  let locked = stagePathsSync(root, ["locked"])
+  doAssert not locked.ok and "stale .git/index.lock" in locked.message, locked.message
+  doAssert fileExists(root / ".git" / "index.lock")
+
 proc exerciseSubmodule() =
   ## A submodule pointer change is a directory on disk: refused, and says why.
   let base = createTempDir("nimrad-submodule-", "")
