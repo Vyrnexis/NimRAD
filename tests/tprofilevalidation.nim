@@ -206,4 +206,18 @@ block bareArgumentIsNotAnOption:
     prof.compilerArgs = ok
     doAssert "not an option" notin p.validateProjectProfiles(@[prof, defaultReleaseProfile()]), $ok
 
+block destinationMayNotHoldTheSources:
+  let d = root / "dest"
+  createDir d / "src"
+  let p = Project(filePath: d / "app.nimproj", name: "app", mainFile: "src/app.nim", outputDir: "build")
+  discard p.addUnit("u1", d / "lib" / "u1.nim")
+  for (what, dir) in [("output", "."), ("output", "src"), ("nimcache", "src"), ("nimcache", "lib"),
+                      ("output", "lib/"), ("nimcache", "src/../")]:
+    var prof = BuildProfile(id: "x", name: "X", buildMode: bmCustom)
+    if what == "output": prof.outputDir = dir else: prof.nimcacheDir = dir
+    let err = p.validateProjectProfiles(@[defaultDebugProfile(), defaultReleaseProfile(), prof])
+    doAssert "holds the project's sources" in err, what & " " & dir & ": " & err
+  var ok = BuildProfile(id: "x", name: "X", buildMode: bmCustom, outputDir: "out/x", nimcacheDir: "cache/x")
+  doAssert p.validateProjectProfiles(@[defaultDebugProfile(), defaultReleaseProfile(), ok]) == ""
+
 removeDir(root)

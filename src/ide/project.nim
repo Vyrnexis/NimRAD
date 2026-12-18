@@ -364,6 +364,9 @@ proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile],
   type Dest = tuple[path, profile, what: string]
   var dests: seq[Dest]
   let projDir = resolveDestination(p.dir)
+  var sources = @[resolveDestination(p.mainPath)]      # a destination may not hold these
+  for u in p.units:
+    if u.nimPath.len > 0: sources.add resolveDestination(p.resolve(u.nimPath))
   for raw in list:
     let prof = sanitizeProfilePaths(raw)
     if not isValidProfileId(prof.id):
@@ -402,6 +405,10 @@ proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile],
                "' compiler flags. Set the profile's Nimcache folder instead."
     for (path, what) in [(p.destinationOutput(prof), "output folder"),
                          (p.destinationNimcache(prof), "nimcache folder")]:
+      if sameDestination(path, projDir) or sources.anyIt(insideDestination(it, path)):
+        return "The " & what & " of profile '" & prof.name & "' (" & toPosixPath(path) &
+               ") is the project folder or holds the project's sources. Use a folder of " &
+               "its own, such as build/" & prof.id & "."
       if not insideDestination(path, projDir) and not p.isApprovedDestination(path, extraApproved):
         let derived = (what == "output folder" and prof.outputDir.len == 0) or
                       (what == "nimcache folder" and prof.nimcacheDir.len == 0)
