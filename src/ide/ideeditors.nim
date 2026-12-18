@@ -4,7 +4,7 @@
 
 import nimvcl
 import nimvcl/controls/inspector
-import std/[os, strutils, algorithm, times, tables, monotimes, sequtils, math]
+import std/[os, strutils, algorithm, times, tables, monotimes, sequtils, math, unicode]
 import nimvcl/dsl/[props, props_std]
 import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
           projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker,
@@ -713,6 +713,8 @@ proc selectBuildProfile*(ide: IdeForm, id: string): bool {.discardable.}
 proc profileClickHandler(ide: IdeForm, id: string): MenuItemEvent =
   result = proc(s: MenuItem) = discard ide.selectBuildProfile(id)
 
+const MaxTargetChars = 32   ## longest target path shown beside Run (the hint has all of it)
+
 proc refreshBuildProfiles*(ide: IdeForm) =
   ## Syncs the toolbar profile selector, exact target executable display,
   ## Run > Build Profile submenu, and Run / Rerun Last hints with `ide.project`.
@@ -743,8 +745,12 @@ proc refreshBuildProfiles*(ide: IdeForm) =
     if hasProject:
       let prof = p.activeBuildProfile
       let relExe = p.profileDisplayExe(prof)
-      ide.profileTargetLabel.caption = relExe
-      ide.profileTargetLabel.width = clamp(float32(relExe.len * 7 + 14), 96'f32, 240'f32)
+      # a long path keeps its end (the file name decides), and `&` is text, not a mnemonic
+      let shown = if relExe.runeLen > MaxTargetChars:
+                    "\u2026" & relExe.runeSubStr(relExe.runeLen - MaxTargetChars + 1)
+                  else: relExe
+      ide.profileTargetLabel.caption = shown.replace("&", "&&")
+      ide.profileTargetLabel.width = clamp(float32(shown.runeLen * 7 + 14), 96'f32, 240'f32)
       if ide.profileTargetLabel.parent != nil:
         ide.profileTargetLabel.parent.requestLayout()
       ide.profileTargetLabel.hint =

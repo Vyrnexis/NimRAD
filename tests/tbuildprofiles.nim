@@ -1,5 +1,5 @@
 ## Headless unit and IDE integration tests for Named Build & Run Profiles + Rerun Last.
-import std/[unittest, os, strutils, json, sequtils]
+import std/[unittest, os, strutils, json, sequtils, unicode]
 import nimvcl
 import ide/[project, builder, buildprofiles, mainform, ideform,
             idedialogs, ideeditors, projectcommands, buildcontroller, actions,
@@ -843,6 +843,26 @@ suite "IDE build profiles UI, favourites, Quick Open, and Rerun Last":
     ide.messages.clear()
     check ide.applyBuildProfiles(res2.profiles, res2.activeProfileId)
     check ide.noteCaptions().anyIt("'Keeper' was removed" in it and "switched to Release" in it)
+    check ide.closeProject()
+
+  test "the target label shows `&` as text and keeps the end of a long path":
+    let p = mkProbeProject("targetlabel")
+    let amp = p.addBuildProfile("Amp", outputDir = "out/Tom&Jerry/a-long-folder-name/and-another-one/x")
+    p.save()
+    check ide.openProject(p.filePath)
+    check ide.selectBuildProfile(amp.id)
+    let caption = ide.profileTargetLabel.caption
+    check mnemonicOf(caption) == Rune(0)             # no letter is underlined
+    let shown = ide.displayedTargetExe()
+    check shown.runeLen <= 32 and shown.startsWith("\u2026")
+    check shown.endsWith("x/" & "targetlabel".addFileExt(ExeExt))
+    check "Tom&Jerry" in ide.profileTargetLabel.hint   # the hint has the whole path
+    check ide.selectBuildProfile(DefaultProfileId)
+    check ide.displayedTargetExe() == "build/debug/" & "targetlabel".addFileExt(ExeExt)
+    check ide.closeProject()
+    let q = mkProbeProject("a&b")
+    check ide.openProject(q.filePath)
+    check "&&" in ide.profileTargetLabel.caption and ide.displayedTargetExe() == "build/debug/a&b".addFileExt(ExeExt)
     check ide.closeProject()
 
   ide.close()

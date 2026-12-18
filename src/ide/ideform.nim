@@ -598,7 +598,7 @@ proc updateStatus*(ide: IdeForm) =
 
 proc displayedTargetExe*(ide: IdeForm): string =
   ## Exact target executable currently shown beside Run in the toolbar.
-  if ide.profileTargetLabel != nil: ide.profileTargetLabel.caption else: ""
+  if ide.profileTargetLabel != nil: parseMnemonic(ide.profileTargetLabel.caption).text else: ""
 
 proc displayedProfileLabel*(ide: IdeForm): string =
   ## Active profile label currently shown in the toolbar selector.
