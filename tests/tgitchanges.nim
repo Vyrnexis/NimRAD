@@ -738,3 +738,28 @@ suite "Git Changes panel selection and state":
     other.repoRoot = "/other"
     panel.setSnapshot(other)
     check panel.selectedEntries().len == 0
+
+suite "Git Changes automatic refresh keeps warnings":
+  test "an automatic refresh keeps a warning banner; the Refresh command clears it":
+    let root = createTempDir("nimrad-tgitchanges-warn-", "")
+    defer: removeDir(root)
+    Application.init()
+    let ide = newIdeForm(settingsFile = root / "settings.json", diskCheckDelay = 3600)
+    ide.showWindow(1200, 800)
+    defer: ide.close()
+    ide.gitChanges.setNotice("Staged the on-disk copy of a.nim", isWarning = true)
+    ide.refreshGitChanges()                       # idle / panel-show refresh
+    ide.waitGit()
+    check ide.gitChanges.noticeBar.visible
+    check ide.gitChanges.noticeIsWarning
+    check "on-disk copy" in ide.gitChanges.noticeLabel.caption
+    # A plain informational banner is replaced by an automatic refresh.
+    ide.gitChanges.setNotice("Staged 1 path from disk", isWarning = false)
+    ide.refreshGitChanges()
+    ide.waitGit()
+    check not ide.gitChanges.noticeBar.visible
+    # The Refresh button (manual) clears a warning.
+    ide.gitChanges.setNotice("Cannot load Git diff", isWarning = true)
+    ide.gitChanges.refreshButton.click()
+    ide.waitGit()
+    check not ide.gitChanges.noticeBar.visible

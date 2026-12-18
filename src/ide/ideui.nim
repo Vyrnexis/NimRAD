@@ -744,7 +744,7 @@ proc buildDocking*(ide: IdeForm) =
   ide.todo.onRefresh = proc() = ide.refreshTodos()
 
   ide.gitChanges = newGitChangesPanel(nil, ide.ideIcons)
-  ide.gitChanges.onRefresh = proc() = ide.refreshGitChanges()
+  ide.gitChanges.onRefresh = proc() = ide.refreshGitChanges(manual = true)
   ide.gitChanges.onStage = proc(entries: seq[GitChangeEntry]) = discard ide.stageGitChanges(entries)
   ide.gitChanges.onUnstage = proc(entries: seq[GitChangeEntry]) = discard ide.unstageGitChanges(entries)
   ide.gitChanges.onDiff = proc(entry: GitChangeEntry) = discard ide.compareGitChange(entry)

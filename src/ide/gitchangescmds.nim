@@ -72,11 +72,17 @@ proc applyGitStatus(ide: IdeForm, dir: string, snap: sink GitStatusSnapshot,
     ide.gitBranch = branch
     ide.setPart(spGit, if branch.len > 0: "git: " & branch else: "")
 
-proc refreshGitChanges*(ide: IdeForm, gitExe = "", keepNotice = false) =
+proc refreshGitChanges*(ide: IdeForm, gitExe = "", keepNotice = false,
+                        manual = false) =
   ## Re-queries Git status on the worker thread and open unsaved buffers, then
-  ## updates the panel when the reply arrives (latest request wins).
+  ## updates the panel when the reply arrives (latest request wins). An
+  ## automatic refresh (`manual = false`) never drops a warning banner such as
+  ## the unsaved-editor staging warning; only the Refresh command or a newer
+  ## operation replaces it.
   if ide == nil or ide.gitChanges == nil or ide.gitChangesClosed: return
   ide.gitChangesDirty = false
+  let keepNotice = keepNotice or
+    (not manual and ide.gitChanges.noticeIsWarning and ide.gitChanges.noticeText.len > 0)
   let dir = ide.gitChangesDir()
   let exe = ide.gitExeFor(gitExe)
   let gen = ide.gitChangesGen
