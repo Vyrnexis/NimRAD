@@ -311,18 +311,29 @@ proc stepHistory*(ide: IdeForm, ed: UnitEditor, redo: bool) =
       return  # never fall through to a partial undo on failure
   if redo: discard ed.code.redo() else: discard ed.code.undo()
 
+proc clearBatchPayload(batch: ChangeBatch) =
+  for t in batch.targets:
+    t.before = ""
+    t.after = ""
+    t.edits.setLen 0
+
 proc detachHistory*(ide: IdeForm, ed: UnitEditor, closing = false) =
-  # Closing a tab or branching after Undo discards its native step. Keep
-  # the guard in any other participants so they cannot redo only their part.
+  # Closing a tab, reloading, or branching after Undo discards its native step.
+  # Keep the guard in any other participants so they cannot undo/redo only their part.
   if ide.steppingHistory or (not closing and ed.code.canRedo): return
+  let lostUndo = closing or not ed.code.canUndo
   for i in countdown(ide.changeHistory.high, 0):
     let batch = ide.changeHistory[i]
-    if not closing and not batch.undone: continue
+    if not lostUndo and not batch.undone: continue
+    var hit = false
     var retained = false
     for t in batch.targets:
       if t.editor == ed:
-        batch.detached = true
+        hit = true
         t.editor = nil
         t.model = nil
       elif t.editor != nil: retained = true
+    if hit:
+      batch.detached = true
+      clearBatchPayload(batch)
     if not retained: ide.changeHistory.delete i

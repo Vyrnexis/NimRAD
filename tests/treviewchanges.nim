@@ -457,6 +457,45 @@ block batchedEditSingleNotificationAndCaretPreserved:
   doAssert ed.code.caretPos == (49, 7)
   ed.code.text = src
 
+block detachOnReloadAndClearPayload:
+  # Single open editor + closed files: reload detaches and drops active batch
+  ide.changeHistory.setLen 0
+  doAssert apply() == (3, 4)
+  doAssert ide.changeHistory.len == 1
+  let soleBatch = ide.changeHistory[0]
+  doAssert ed.reloadFromDisk()
+  doAssert soleBatch.detached
+  for t in soleBatch.targets:
+    doAssert t.before.len == 0 and t.after.len == 0 and t.edits.len == 0
+  doAssert ide.changeHistory.len == 0
+  writeFile(first, raw)
+  writeFile(second, other)
+  ed.code.text = src
+
+  # Two open editors + closed file: reloading one detaches batch, clears payload,
+  # and keeps the guard in the peer so peer cannot partially undo it.
+  let peer = ide.openUnit("second")
+  let peerBefore = peer.code.text
+  peer.showCode()
+  doAssert apply() == (3, 4)
+  doAssert ide.changeHistory.len == 1
+  let sharedBatch = ide.changeHistory[0]
+  doAssert ed.reloadFromDisk()
+  doAssert sharedBatch.detached
+  for t in sharedBatch.targets:
+    doAssert t.before.len == 0 and t.after.len == 0 and t.edits.len == 0
+  doAssert ide.changeHistory.len == 1
+  let errsBefore = errors.len
+  ide.editUndo()  # peer tries to undo detached batch -> blocked!
+  doAssert errors.len == errsBefore + 1 and "lost its history" in errors[^1]
+  doAssert peer.code.text == peerBefore.replace("token", "item")
+  doAssert ide.closeEditor(peer, promptSave = false)
+  doAssert ide.changeHistory.len == 0
+  writeFile(first, raw)
+  writeFile(second, other)
+  ed.code.text = src
+  ide.openUnit("unit1").showCode()
+
 shutdownGitDiff()
 ide.close()
 removeDir root
