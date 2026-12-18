@@ -1,0 +1,83 @@
+## Value-only checks for a laid-out preview. Geometry and text extents are in
+## the same logical units, measured at the preview's render scale.
+import std/unicode
+import nimvcl/graphics/geometry
+
+type
+  PreviewItem* = object
+    name*: string
+    bounds*, client*: RectF          ## both in parent coordinates
+    textSize*, textArea*: SizeF
+    mnemonic*: Rune                 ## lowercased, zero for no mnemonic
+    caption*: string                ## visible text, without mnemonic markers
+    button*, label*, hasFocusTarget*, wordWrap*: bool
+    hidden*, disabled*: bool         ## include ancestors
+    focusable*, tabStop*: bool
+    tabOrder*: int
+
+  PreviewCheck* = enum
+    pcClipped, pcOutside, pcOverlap, pcKeyboard, pcTabOrder, pcMnemonic,
+    pcLabelTarget, pcCaption
+
+  PreviewIssue* = object
+    component*, message*: string
+    check*: PreviewCheck
+
+func expandedCaption*(caption, displayed: string, extraPercent: int): string =
+  ## Pad by visible Unicode characters. Keep mnemonic markers and escapes
+  ## intact, including a final unmatched '&' (which must stay unmatched).
+  if extraPercent <= 0 or displayed.strip.len == 0: return caption
+  var last = caption.len
+  while last > 0 and caption[last - 1] == '&': dec last
+  result = caption[0 ..< last]
+  let count = (displayed.runeLen * extraPercent + 99) div 100
+  for i in 0 ..< count:
+    result.add ["á", "ë", "õ", "ñ"][i mod 4]
+  result.add caption[last ..< caption.len]
+
+func checkSiblings*(items: openArray[PreviewItem]): seq[PreviewIssue] =
+  ## Each member of a conflict gets a jump destination. Report one example
+  ## per member even when many controls share a key or overlap each other.
+  var explicitOrder = false
+  for item in items:
+    if item.focusable and item.tabStop and item.tabOrder != 0:
+      explicitOrder = true
+  for i, item in items:
+    template report(kind: PreviewCheck, reason: string) =
+      result.add PreviewIssue(component: item.name, check: kind, message: reason)
+    if item.button and item.caption.strip.len == 0:
+      report(pcCaption, "Button needs a caption")
+    if item.label and not item.hasFocusTarget and item.mnemonic != Rune(0):
+      report(pcLabelTarget, "Label mnemonic needs a usable FocusControl")
+    if item.focusable:
+      if item.hidden:
+        report(pcKeyboard, "Tab cannot reach this control while it or its parent is hidden")
+      elif item.disabled:
+        report(pcKeyboard, "Tab cannot reach this control while it or its parent is disabled")
+      elif not item.tabStop:
+        report(pcKeyboard, "TabStop is off")
+      if item.tabStop and item.tabOrder < 0:
+        report(pcTabOrder, "Negative TabOrder")
+    if item.hidden: continue
+    if item.textSize.w > item.textArea.w or item.textSize.h > item.textArea.h or
+        (not item.wordWrap and ('\n' in item.caption or '\r' in item.caption)):
+      report(pcClipped, "Caption does not fit")
+    let r = item.bounds
+    let area = item.client
+    if r.x < area.x or r.y < area.y or r.right > area.right or r.bottom > area.bottom:
+      report(pcOutside, "Outside parent client area")
+    var overlap, duplicate, tied = false
+    for j, other in items:
+      if i == j or other.hidden: continue
+      if not overlap and r.intersects(other.bounds):
+        report(pcOverlap, "Overlaps " & other.name)
+        overlap = true
+      if not duplicate and item.mnemonic != Rune(0) and item.mnemonic == other.mnemonic:
+        report(pcMnemonic, "Alt+" & $item.mnemonic & " also used by " & other.name)
+        duplicate = true
+      # All-zero is nimvcl's normal default, resolved in child order.
+      if explicitOrder and not tied and item.focusable and item.tabStop and
+          other.focusable and other.tabStop and item.tabOrder >= 0 and
+          item.tabOrder == other.tabOrder:
+        report(pcTabOrder, "TabOrder " & $item.tabOrder & " also used by " & other.name)
+        tied = true

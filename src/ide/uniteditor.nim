@@ -918,8 +918,7 @@ proc findNamed(root: Obj, name: string): Obj =
   var seen: HashSet[Obj]
   findNamed(root, name, seen)
 
-proc releaseCopy(o: Obj) =
-  ## Frees a form that was only built to be read (its timers must not run).
+proc stopCopyTimers(o: Obj) =
   var seen: HashSet[Obj]
   proc stop(x: Obj) =
     if x == nil or seen.containsOrIncl(x): return
@@ -928,6 +927,10 @@ proc releaseCopy(o: Obj) =
     if x of Component:
       for c in Component(x).components: stop(Obj(c))
   stop(o)
+
+proc releaseCopy(o: Obj) =
+  ## Frees a form that was only built to be read (its timers must not run).
+  stopCopyTimers(o)
   if o of Control:
     try: Control(o).free()
     except CatchableError: discard
@@ -1402,18 +1405,28 @@ proc redo*(e: UnitEditor): bool {.discardable.} =
 
 # ---------------------------------------------------------------- save / load
 
-proc designNfm(e: UnitEditor): string =
-  ## The form file text of the designed form. An inherited form is written as the
+proc designNode(e: UnitEditor): NfmNode =
+  ## The form file tree of the designed form. An inherited form is written as the
   ## difference from its ancestor's file (read afresh).
   ## The references between the form's objects (`images`, `popupMenu`...) are
   ## written only when the target is in the saved tree, so every child is saved
   ## through one call that sees the whole tree.
-  if e.fForm == nil or e.fBody == nil: return ""
   var kids: seq[Obj]
   for c in e.fBody.children: kids.add Obj(c)
   for t in e.tiles: kids.add Obj(t.component)
-  let root = formToNfmNode(e.fForm, kids)
-  result = writeNifForm(root)
+  formToNfmNode(e.fForm, kids)
+
+proc newPreviewForm*(e: UnitEditor): Form =
+  ## A detached copy with no event bindings, window or running timers.
+  ## Use an owner so buildNfm also frees a partially built tree on failure.
+  let copy = buildNfm(e.designNode(), newComponent(), newNfmOptions(),
+                      e.project.nfmPathOf(e.fUnit))
+  stopCopyTimers(copy)
+  Form(copy)
+
+proc designNfm(e: UnitEditor): string =
+  if e.fForm == nil or e.fBody == nil: return ""
+  result = writeNifForm(e.designNode())
   if e.fNfmEol == "\r\n": result = result.replace("\n", "\r\n")
 
 proc designNfmText*(e: UnitEditor): string =
