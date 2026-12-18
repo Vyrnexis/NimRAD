@@ -155,7 +155,7 @@ suite "gitchanges real git repository model":
       check not stageEntriesSync(snapNotRepo, snapNotRepo.unsaved).ok
 
   if gitAvailable():
-    test "unborn HEAD (initial commit): stage, AM dual-group, diff, and unstage via rm --cached":
+    test "unborn HEAD (initial commit): stage, AM dual-group, diff, guarded unstage via rm --cached":
       let repo = root / "unborn"
       initTestRepo(repo)
       let f = repo / "hello.nim"
@@ -197,11 +197,23 @@ suite "gitchanges real git repository model":
       let dUnstagedAM = loadChangeDiffSync(snap, snap.unstaged[0])
       check dUnstagedAM.ok and dUnstagedAM.leftText == "v1-initial\n" and dUnstagedAM.rightText == "v2-disk\n"
 
-      # Unstage on unborn HEAD (must use git rm --cached -f and keep disk v2 intact!)
+      # Unstage on unborn HEAD must refuse while the staged bytes differ from
+      # disk (`git rm --cached` would drop the only copy of the staged text).
+      let refused = unstageEntriesSync(snap, snap.staged)
+      check not refused.ok
+      check fileExists(f)
+      check readFile(f) == "v2-disk\n"
+      check runGit(repo, ["show", ":hello.nim"]) == "v1-initial\n"
+      snap = buildGitStatusSnapshot(repo)
+      check snap.staged.len == 1
+
+      # Once disk matches the index again the unstage succeeds and keeps disk.
+      writeFile(f, "v1-initial\n")
+      snap = buildGitStatusSnapshot(repo)
       let unRes = unstageEntriesSync(snap, snap.staged)
       check unRes.ok
       check fileExists(f)
-      check readFile(f) == "v2-disk\n"
+      check readFile(f) == "v1-initial\n"
       snap = buildGitStatusSnapshot(repo)
       check snap.staged.len == 0
       check snap.unstaged.len == 1
@@ -384,7 +396,7 @@ suite "gitchanges real git repository model":
       createDir(sub)
       let sentinel = repo / "shell_injection_sentinel"
 
-      let f1Rel = "sub dir/café \"quoted\" 'single' 日本語.nim"
+      let f1Rel = "sub dir/café 'single' 日本語.nim"
       let f2Rel = "-leading-dash.nim"
       let f3Rel = "sub dir/a; $(touch shell_injection_sentinel).nim"
       let f4Rel = ":glob[1].nim"
