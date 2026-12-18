@@ -1187,6 +1187,28 @@ suite "bookmarks through multi-hunk reloads, undo and redo":
     check not ed.code.hasMarker(3, MarkerKind.mkBookmark)   # no marker left behind on c
     check ed.orphanFree
 
+  test "a slot taken in another editor is not brought back by an undo here":
+    # slots are one for the whole IDE: an undo must never give a slot to a second editor
+    let (a, _) = addUnit("a\nb\nc\n")
+    let (b, _) = addUnit("x\ny\n")
+    check ide.openUnit(a.unitName) == a
+    ide.activeControl = a.code
+    a.code.caretPos = (1, 0)
+    check ide.toggleBookmark(4)                      # on b
+    check a.code.model.replace((1, 0), (2, 0), "")   # b deleted: the slot is free here
+    check a.bookmarks.lineOf(4) == -1
+    check ide.openUnit(b.unitName) == b
+    ide.activeControl = b.code
+    b.code.caretPos = (1, 0)
+    check ide.toggleBookmark(4)                      # taken by the other editor
+    check a.code.undo()
+    check a.code.text == "a\nb\nc\n"
+    check a.bookmarks.lineOf(4) == -1                # still only in the other editor
+    check b.bookmarks.lineOf(4) == 1
+    check a.orphanFree and not a.code.hasMarker(1, MarkerKind.mkBookmark)
+    check a.code.redo() and a.code.undo()
+    check a.bookmarks.lineOf(4) == -1 and b.bookmarks.lineOf(4) == 1
+
   test "a dropped slot comes back however many edits came after the reload":
     let (ed, path) = addUnit("a\nb\nc\nd\n")
     ed.bookmarks.set(4, 2)                           # on c

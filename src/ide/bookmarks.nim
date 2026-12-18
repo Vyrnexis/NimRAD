@@ -15,6 +15,8 @@
 ## same (the same text removed at the same place) are two steps, never taken
 ## for an undo or redo of each other. Setting or clearing a slot by hand takes
 ## it out of every record: an undo or redo then moves it with its line only.
+## Clearing a free slot does too (the IDE does that when another editor takes
+## the slot), so an undo never gives a slot to a second editor.
 ## Records are kept as long as the model can still undo or redo their step.
 ##
 ## The slots are the truth for the bookmark markers: after every change the
@@ -201,10 +203,14 @@ proc shared(b: Bookmarks, line, skip: int): bool =
 
 proc clear*(b: Bookmarks, slot: int) =
   ## Frees the slot and removes its marker (when no other slot is on that line).
+  ## A free slot is forgotten too: a slot is one for the whole IDE, and the
+  ## IDE clears it here when another editor takes it, so an undo here must not
+  ## bring it back (two editors would hold it).
+  if slot notin 0 ..< BookmarkSlots: return
+  b.forget slot
   let l = b.lineOf(slot)
   if l < 0: return
   b.lines[slot] = -1
-  b.forget slot
   if not b.shared(l, slot): b.code.removeMarker(l, MarkerKind.mkBookmark)
 
 proc set*(b: Bookmarks, slot, line: int) =
