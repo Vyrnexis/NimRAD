@@ -1762,15 +1762,28 @@ proc applyReloadPlan(e: UnitEditor, plan: ReloadPlan): bool =
   ## Turns the code into the file's lines with the plan's hunks as ONE undo
   ## step (an earlier history stays; undo leaves the old text unsaved) and
   ## marks the result saved. The caret and the selections move to the lines
-  ## that survive, the markers and numbered bookmarks follow their lines with
+  ## that survive (the secondary carets too, which undo and redo bring back with
+  ## the step), the markers and numbered bookmarks follow their lines with
   ## the edit. False (nothing left changed) if the text did not come out as
   ## planned.
   let m = e.fCode.model
   let total = m.lineCount
   let hunks = plan.hunks
-  var sels = m.selections
+  # the primary selection first, then the secondary carets (the model holds only the
+  # primary one unless an edit with several carets is the latest thing that happened)
+  var sels = @[m.selection]
+  for x in e.fCode.extraCarets: sels.add sel(x.anchor, x.pos)
+  let multi = sels.len > 1
+  if multi: m.setSelections(sels)             # what undo brings back
   for s in sels.mitems:
     s = sel(plan.mapPos(s.anchor), plan.mapPos(s.caret))
+  var i = 1                                    # carets that now coincide are one
+  while i < sels.len:
+    var dup = false
+    for j in 0 ..< i:
+      if sels[j] == sels[i] or sels[j].caret == sels[i].caret: dup = true
+    if dup: sels.delete i
+    else: inc i
   var edited = 0
   var failed = false
   proc newText(h: LineHunk, first, count: int): string =
@@ -1816,6 +1829,8 @@ proc applyReloadPlan(e: UnitEditor, plan: ReloadPlan): bool =
   if not ok:
     if edited > 0: discard m.undo()           # the step the group made
     return false
+  if multi:                                    # the edit dropped the extras: put them back
+    for i in 1 ..< sels.len: e.fCode.addCaret(sels[i].caret, sels[i].anchor)
   m.markSaved()
   true
 

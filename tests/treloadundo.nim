@@ -478,6 +478,40 @@ suite "reloading clean code as one undo step":
     check ed.code.undo()
     check ed.code.model.selection == sel((1, 0), (3, 1))
 
+  test "secondary carets follow their lines, and undo and redo bring them back":
+    let (ed, path) = addUnit("a\nb\nc\nd\ne\n")
+    ed.code.caretPos = (4, 1)
+    ed.code.addCaret((2, 1))
+    ed.code.addCaret((3, 1), (3, 0))                 # with a selection
+    check ed.code.extraCaretCount == 2
+    check reload(path, "x\ny\na\nc\nd\ne\n") == 1  # two above, b deleted
+    check ed.code.text == "x\ny\na\nc\nd\ne\n"
+    check ed.code.caretPos == (5, 1)
+    check ed.code.extraCaretCount == 2
+    let extra = ed.code.extraCarets
+    check extra[0].pos == (3, 1) and extra[0].anchor == (3, 1)   # c
+    check extra[1].pos == (4, 1) and extra[1].anchor == (4, 0)   # d
+    check ed.code.undo()
+    check ed.code.caretPos == (4, 1)
+    check ed.code.extraCaretCount == 2
+    check ed.code.extraCarets[0].pos == (2, 1) and ed.code.extraCarets[1].pos == (3, 1)
+    check ed.code.extraCarets[1].anchor == (3, 0)
+    check ed.code.redo()
+    check ed.code.caretPos == (5, 1)
+    check ed.code.extraCarets == extra
+    check not ed.modified
+
+  test "secondary carets on lines that merge are one caret":
+    let (ed, path) = addUnit("a\nb\nc\nd\n")
+    ed.code.caretPos = (3, 0)
+    ed.code.addCaret((1, 1))
+    ed.code.addCaret((2, 1))                         # b and c both go
+    check reload(path, "a\nd\n") == 1
+    check ed.code.caretPos == (1, 0)
+    check ed.code.extraCaretCount == 0               # both land on the start of d: the primary's place
+    check ed.code.undo()
+    check ed.code.extraCaretCount == 2
+
   test "a bookmark on a line the file shortened is dropped and comes back with undo":
     let (ed, path) = addUnit("a\nb\nc\nd\ne\n")
     ed.bookmarks.set(7, 4)
