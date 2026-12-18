@@ -616,19 +616,19 @@ block loneCrAndOpenEditorBom:
 
 block lazyClosedFileSnapshots:
   let sources = ide.renameSources()
-  doAssert sources[active].loaded and sources[active].target.before == src
-  doAssert not sources[first].loaded and sources[first].target.before.len == 0
-  doAssert not sources[second].loaded and sources[second].target.before.len == 0
+  doAssert sources[fileKey(active)].loaded and sources[fileKey(active)].target.before == src
+  doAssert not sources[fileKey(first)].loaded and sources[fileKey(first)].target.before.len == 0
+  doAssert not sources[fileKey(second)].loaded and sources[fileKey(second)].target.before.len == 0
   # Server edit touching active + first lazily loads first, leaving second unloaded.
   let partial = LspWorkspaceEdit(files: @[edits.files[0], edits.files[1]])
   let batch = ide.serverRename(sources, partial, "token", "item", ed,
                                IdentSpan(line: 0, col: 5, endCol: 10))
   doAssert batch.targets.len == 2
-  doAssert sources[first].loaded and sources[first].target.before == raw
-  doAssert not sources[second].loaded and sources[second].target.before.len == 0
+  doAssert sources[fileKey(first)].loaded and sources[fileKey(first)].target.before == raw
+  doAssert not sources[fileKey(second)].loaded and sources[fileKey(second)].target.before.len == 0
   # Stale disk detection catches same-size mtime change on a lazily loaded closed file.
   let sources2 = ide.renameSources()
-  doAssert not sources2[second].loaded
+  doAssert not sources2[fileKey(second)].loaded
   let modifiedSameSize = other.replace("echo", "ECHO")
   doAssert modifiedSameSize.len == other.len
   writeFile(second, modifiedSameSize)

@@ -104,9 +104,9 @@ proc prepareReplacements*(p: Project, r: FindResult, snapshot: ReplaceSnapshot,
   let root = canonicalPath(p.dir)
   for src in r.sources:
     let path = if src.kind == skDisk: src.sourcePath else: canonicalPath(src.sourcePath)
-    let key = pathKey(path)
+    let key = fileKey(path)
     if seen.containsOrIncl(key): continue
-    if not path.isRelativeTo(root):
+    if not path.isInside(root):
       inc outside
       continue
     if src.kind == skDesign or key in snapshot.designs:

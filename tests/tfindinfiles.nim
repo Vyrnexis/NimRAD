@@ -104,6 +104,17 @@ suite "find in files":
       removeFile dir / "other" / "loop"
       removeDir dir / "locked"
 
+  test "the output folder is skipped however its path is spelled":
+    when defined(posix):
+      let alias = root / "app-alias"
+      createSymlink(dir, alias)
+      let q = Project(filePath: p.filePath, name: p.name, mainFile: p.mainFile, units: p.units,
+                      outputDir: alias / "sub" / ".." / "build")  # the same folder through a link
+      let files = q.projectFiles(fsFolder).map(rel)
+      removeFile alias
+      check not files.anyIt(it.startsWith("build/"))
+      check "other/extra.nim" in files
+
   test "folder scope respects .gitignore":
     put ".gitignore", "ignored/\n*.gen.nim\n!keep.gen.nim\n"
     put "ignored/skip.nim", "var needle = 9\n"

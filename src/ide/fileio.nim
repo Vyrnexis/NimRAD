@@ -3,6 +3,7 @@
 
 import std/[os, strutils, times]
 from std/unicode import nil
+import ./unicodenorm
 when defined(posix): import std/posix
 
 proc toPosixPath*(path: string): string =
@@ -33,15 +34,62 @@ proc canonicalPath*(path: string): string =
     except OSError: discard
   normalizedPath(absolutePath(path))
 
-func pathKey*(path: string, foldCase = not FileSystemCaseSensitive): string =
-  ## How the file system compares two canonical paths: Windows and macOS
-  ## usually ignore case, so `Forms/a.nim` and `forms/A.nim` are one file there.
-  ## Use it wherever paths decide identity (exclusions, editors, edit targets).
-  if foldCase: unicode.toLower(path) else: path
+type PathFold* = enum
+  pfExact   ## names are compared byte for byte (Linux and most Unix file systems)
+  pfUpper   ## normalised, simple uppercase (NTFS compares through an uppercase table)
+  pfFold    ## normalised, case-folded (APFS and HFS+ by default)
+
+const DefaultPathFold* =
+  when defined(windows): pfUpper
+  elif defined(macosx): pfFold
+  elif FileSystemCaseSensitive: pfExact
+  else: pfFold
+
+func nfd(s: string): string =
+  var runes: seq[int32]
+  for r in unicode.runes(s): decompose(r.int32, runes)
+  canonicalOrder(runes)
+  for r in runes: result.add unicode.toUTF8(unicode.Rune(r))
+
+func pathKey*(path: string, fold = DefaultPathFold): string =
+  ## The fallback identity of a canonical path that does not name an existing
+  ## file: how the file system compares names. Accents typed composed and
+  ## decomposed are one name, and case is folded where the system ignores it
+  ## (so `Forms/a.nim` and `forms/A.nim` are one file there). Prefer `fileKey`.
+  if fold == pfExact: return path
+  var ascii = true
+  for c in path:
+    if c.ord >= 0x80:
+      ascii = false
+      break
+  if ascii:
+    return if fold == pfUpper: path.toUpperAscii else: path.toLowerAscii
+  let upper = unicode.toUpper(nfd(path))
+  nfd(if fold == pfUpper: upper else: unicode.toLower(upper))
+
+proc canonicalKey(canonical: string): string =
+  try:
+    let id = getFileInfo(canonical).id
+    "\0" & $id.device & ":" & $id.file
+  except OSError:
+    pathKey(canonical)
 
 proc fileKey*(path: string): string =
-  ## `pathKey` of the canonical form of `path`.
-  pathKey(canonicalPath(path))
+  ## The identity of the file `path` names, for everything that decides whether
+  ## two paths are one file (exclusions, editors, edit targets, membership):
+  ## device and file id (inode, or the volume and file index on Windows) when it
+  ## exists, otherwise `pathKey` of its canonical form.
+  canonicalKey(canonicalPath(path))
+
+proc isInside*(path, dir: string): bool =
+  ## Whether `path` is `dir` or lies inside it, comparing folders by `fileKey`.
+  let target = fileKey(dir)
+  var cur = canonicalPath(path)
+  while true:
+    if canonicalKey(cur) == target: return true
+    let parent = parentDir(cur)
+    if parent.len == 0 or parent == cur: return false
+    cur = parent
 
 proc osPath*(path: string): string =
   ## The file the system opens for `path`: its folder resolved the way the

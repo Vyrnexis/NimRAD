@@ -12,15 +12,15 @@ type
     diskSize*: BiggestInt
     diskMtime*: Time
     diskId*: tuple[device: DeviceId, file: FileId]
-  RenameSources* = Table[string, RenameSource]  ## by `pathKey`
+  RenameSources* = Table[string, RenameSource]  ## by `fileKey`
   BatchAction = enum baApply, baUndo, baRedo
   ChangeWriter* = proc(path, text: string)
 
 proc projectEditor(ide: IdeForm, path: string, folderTarget = false): UnitEditor =
   if ide.project == nil or (not folderTarget and ide.unitOfFile(path).len == 0) or
-     canonicalPath(path) != path or not path.isRelativeTo(canonicalPath(ide.project.dir)):
+     canonicalPath(path) != path or not path.isInside(ide.project.dir):
     raise newException(IOError, "not a unit inside the project")
-  let key = pathKey(path)
+  let key = fileKey(path)
   for ed in ide.editors:
     if folderTarget and ed.isForm and not ed.isExternal:
       let idx = ide.project.findUnit(ed.unitName)
@@ -99,7 +99,7 @@ proc prepareRename*(ide: IdeForm, plans: seq[FileRenamePlan], oldName, newName: 
                     sources = initTable[string, RenameSource]()): ChangeBatch =
   ## Merge duplicate file entries and validate every span before any writes.
   result = ChangeBatch(project: ide.project)
-  var known: Table[string, int]   # editor versions by `pathKey`
+  var known: Table[string, int]   # editor versions by `fileKey`
   for file, v in versions: known[fileKey(file)] = v
   var order: seq[string]   # canonical paths, one per file
   var merged: Table[string, seq[TextEditSpan]]
@@ -107,11 +107,11 @@ proc prepareRename*(ide: IdeForm, plans: seq[FileRenamePlan], oldName, newName: 
     if plan.edits.len == 0: continue
     if plan.file.len == 0 or '\0' in plan.file: raise newException(IOError, "missing file name")
     let path = canonicalPath(plan.file)
-    let key = pathKey(path)
+    let key = fileKey(path)
     if key notin merged: order.add path
     merged.mgetOrPut(key, @[]).add plan.edits
   for path in order:
-    let key = pathKey(path)
+    let key = fileKey(path)
     try:
       var t: ChangeTarget
       if sources.len > 0:
@@ -147,7 +147,6 @@ proc renameSources*(ide: IdeForm): RenameSources =
   ## and capture lightweight disk metadata for closed files; full disk bytes
   ## are read lazily only for closed files returned by the server.
   let p = ide.project
-  let root = canonicalPath(p.dir)
   var editors: Table[string, UnitEditor]
   for ed in ide.editors:
     let file = lspFileOf(ed)
@@ -156,8 +155,8 @@ proc renameSources*(ide: IdeForm): RenameSources =
   for unit in p.units: paths.add p.nimPathOf(unit)
   for file in paths:
     let path = canonicalPath(file)
-    if not path.isRelativeTo(root): continue
-    let key = pathKey(path)
+    if not path.isInside(p.dir): continue
+    let key = fileKey(path)
     if key in result: continue
     let ed = editors.getOrDefault(key)
     if ed != nil:
@@ -182,7 +181,7 @@ proc serverRename*(ide: IdeForm, sources: RenameSources, we: LspWorkspaceEdit,
     if not fe.file.isAbsolute or '\0' in fe.file:
       raise newException(IOError, "invalid target path")
     let path = canonicalPath(fe.file)
-    let entry = sources.getOrDefault(pathKey(path))
+    let entry = sources.getOrDefault(fileKey(path))
     if entry == nil: raise newException(IOError, "unavailable project file: " & path)
     if fe.versioned and (entry.target.editor == nil or fe.version != entry.target.version):
       raise newException(IOError, "stale document version for " & path)

@@ -134,13 +134,13 @@ proc bufferIndex(input: SearchInput, cancel: CancelFlag): Table[string, int] =
   for i, buf in input.buffers:
     if cancel.stopped: break
     result[pathKey(normalizedPath(absolutePath(buf.path)))] = i
-    let real = pathKey(canonical(buf.path))
+    let real = fileKey(buf.path)
     if real notin result: result[real] = i
 
 proc lookup(index: Table[string, int], file: string): int =
   if index.len == 0 or file.len == 0: return -1
   result = index.getOrDefault(pathKey(normalizedPath(absolutePath(file))), -1)
-  if result < 0: result = index.getOrDefault(pathKey(canonical(file)), -1)
+  if result < 0: result = index.getOrDefault(fileKey(file), -1)
 
 proc editedText*(input: SearchInput): TextOf =
   ## Compatibility adapter for synchronous file-list callers.
@@ -158,7 +158,7 @@ proc enumerate(input: SearchInput, status: var FindResult, cancel: CancelFlag): 
     var seen: HashSet[string]
     for f in input.units:
       if cancel.stopped: break
-      if seen.containsOrIncl(pathKey(f)): continue
+      if seen.containsOrIncl(fileKey(f)): continue
       if fileExists(f): result.add f
       else: inc status.skipped
   of fsFolder:
@@ -167,6 +167,7 @@ proc enumerate(input: SearchInput, status: var FindResult, cancel: CancelFlag): 
     let root = if input.dir.len == 0: "." else: input.dir
     let top = canonical(root)
     let (rootIgn, lead) = workspaceIgnores(top)
+    let outKey = if input.outputDir.len > 0: fileKey(input.outputDir) else: ""
     proc keyOf(rel: string): string =
       if lead.len == 0: rel elif rel.len == 0: lead else: lead & "/" & rel
     type Entry = tuple[kind: PathComponent, name: string]
@@ -212,7 +213,7 @@ proc enumerate(input: SearchInput, status: var FindResult, cancel: CancelFlag): 
         if ign.len > 0 and isIgnored(ign, keyOf(childRel), isDir): continue
         let path = dir / name
         if isDir:
-          if cmpPaths(path, input.outputDir) == 0: continue
+          if outKey.len > 0 and fileKey(path) == outKey: continue
           let nextReal = if kind == pcDir: realDir / name else: canonical(path)
           walk(path, nextReal, childRel, ign, depth + 1, acc, info)
         elif acc.len >= MaxFiles:

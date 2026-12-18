@@ -67,8 +67,14 @@ order native and shared steps.
   its review opens after the answer, and a rename reply is dropped. The answer
   applies only if the step is still in the history and still next in this
   editor; otherwise nothing is forgotten.
-- Paths are compared the way the file system does (case-folded on Windows and
-  macOS), for exclusions, editor lookup and step participants alike.
+- Two paths are one file when the file system says so: an existing file is
+  identified by device and file id (inode, or volume and file index on
+  Windows), so links and differently spelled names agree. A path that does not
+  exist yet falls back to its canonical text, Unicode-normalised and case-folded
+  where the system ignores case (uppercase on Windows, folded on macOS, exact
+  elsewhere). One helper (`fileKey`, and `isInside` for folders) decides this
+  for exclusions, the output folder, project membership, editor lookup and step
+  participants alike.
 
 ## Verification
 
