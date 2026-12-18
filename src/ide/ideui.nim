@@ -227,6 +227,7 @@ proc connectActions*(ide: IdeForm) =
   on aQuickFix: ide.quickFix()
   on aFindNext: ide.findNext()
   on aFindInFiles: ide.findInFilesCommand()
+  on aReplaceInFiles: ide.replaceInFilesCommand()
   on aQuickOpen: discard ide.openQuickOpen()
   on aFileSymbols: discard ide.openQuickOpen("#")
   on aRecentFiles: discard ide.openRecentFiles()
@@ -368,7 +369,7 @@ proc buildMenu*(ide: IdeForm) =
   edit.addSeparator()
   for id in [aAlignDlg, aSizeDlg, aTabOrder]: edit.addAct a[id]
   let search = m.addItem("&Search")
-  for id in [aFind, aReplace, aFindNext, aFindInFiles]: search.addAct a[id]
+  for id in [aFind, aReplace, aFindNext, aFindInFiles, aReplaceInFiles]: search.addAct a[id]
   search.addSeparator()
   search.addAct a[aQuickOpen]
   search.addAct a[aFileSymbols]

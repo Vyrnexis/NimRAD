@@ -758,6 +758,7 @@ proc refreshActions*(ide: IdeForm) =
   for id in [aCodeComplete, aCodeTemplate]: a[id].enabled = writable and nimView
   a[aFindUnit].enabled = writable
   a[aFindInFiles].enabled = hasProject
+  a[aReplaceInFiles].enabled = hasProject
   a[aQuickOpen].enabled = hasProject
   a[aCommandPalette].enabled = true
   a[aHealthCheck].enabled = true
@@ -936,7 +937,11 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
   ed.code.onHoverEnd = proc(e: CodeEdit) = ide.lspHoverEnd(ed)
   ed.code.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
     # CodeEdit handles these before menu shortcuts.
-    if ide.changeHistory.len > 0 and not CodeEdit(s).inChord and
+    if CodeEdit(s).inChord: return
+    if key == 'h'.key and shift == {ssCtrl, ssShift} and ide.project != nil:
+      ide.acts[aReplaceInFiles].execute()
+      key = Key(0)
+    elif ide.changeHistory.len > 0 and
        ssCtrl in shift and ssAlt notin shift and
        ssSuper notin shift and key in ['z'.key, 'y'.key]:
       ide.stepHistory(ed, redo = ssShift in shift or key == 'y'.key)

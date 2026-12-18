@@ -225,7 +225,9 @@ proc askRecoverDefault*(owner: Form, rows: seq[RecoverRow],
     discard
 
 proc reviewChangesDefault*(review: ChangeReview): bool =
-  ## Select a file to inspect it. Approval always covers the whole batch.
+  ## Only replacements offer checkboxes. Rename remains all-or-nothing.
+  let selectable = review.files.len > 0 and review.files[0].rebuild != nil
+  let message = if review.warning.len > 0: review.warning else: review.notice
   let d = newForm(nil, 1160, 700)
   d.caption = "Review Changes - " & review.title
   d.borderStyle = bsSizeable
@@ -235,24 +237,12 @@ proc reviewChangesDefault*(review: ChangeReview): bool =
   header.align = alTop
   header.borderStyle = pbNone
   header.padding = spacing(12, 8, 12, 6)
-  header.height = if review.warning.len > 0: 86 else: 40
-  let count = review.totalChanges
-  var summary = $count & (if count == 1: " change in " else: " changes in ") &
-                $review.files.len & (if review.files.len == 1: " file" else: " files")
-  if review.canApply:
-    var saved = 0
-    for file in review.files:
-      if file.onDisk: inc saved
-    if saved > 0:
-      summary.add "    Apply saves " & $saved &
-        (if saved == 1: " closed file" else: " closed files") & " to disk."
-    if saved < review.files.len:
-      summary.add "    Open files stay unsaved."
-  let title = newLabel(header, summary, 0, 0, 600, 24)
+  header.height = if message.len > 0: 86 else: 40
+  let title = newLabel(header, "", 0, 0, 600, 24)
   title.align = alTop
   var warning: Label
-  if review.warning.len > 0:
-    warning = newLabel(header, "Warning: " & review.warning, 0, 0, 600, 44)
+  if message.len > 0:
+    warning = newLabel(header, "Warning: " & message, 0, 0, 600, 44)
     warning.wordWrap = true
     warning.align = alClient
   proc syncHeaderHeight() =
@@ -277,30 +267,45 @@ proc reviewChangesDefault*(review: ChangeReview): bool =
   cancel.modalResult = mrCancel
   cancel.isCancel = true
   cancel.align = alRight
-  let apply = newButton(footer, "Apply " & $count &
-                        (if count == 1: " Change" else: " Changes"), 0, 0, 190, 34)
+  let apply = newButton(footer, "", 0, 0, 190, 34)
   apply.align = alRight
   apply.margins = spacing(0, 0, 8, 0)
-  apply.enabled = review.canApply
   apply.modalResult = mrOk
-  apply.isDefault = review.canApply
+  proc updateCounts() =
+    let count = review.totalChanges
+    var selected, saved = 0
+    for f in review.files:
+      if f.changes > 0:
+        inc selected
+        if f.onDisk: inc saved
+    var summary = $count & (if count == 1: " change in " else: " changes in ") &
+                  $selected & (if selected == 1: " file" else: " files")
+    if review.canApply or selectable:
+      if saved > 0 or selectable:
+        summary.add "    Apply saves " & $saved &
+          (if saved == 1: " closed file" else: " closed files") & " to disk."
+      if saved < selected: summary.add "    Open files stay unsaved."
+    title.caption = summary
+    apply.caption = "Apply " & $count & (if count == 1: " Change" else: " Changes")
+    apply.enabled = review.canApply
+    apply.isDefault = review.canApply
+  updateCounts()
   let hint = newLabel(footer, "F7   Next change      Shift+F7   Previous change", 0, 0, 390)
   hint.align = alClient
   hint.muted = true
-  let files = newListBox(d)
-  files.align = alLeft
-  files.width = 248
+  let tree = if selectable: newTreeView(d) else: nil
+  let files = if selectable: nil else: newListBox(d)
+  let navigator = if selectable: Control(tree) else: Control(files)
+  navigator.align = alLeft
+  navigator.width = if selectable: 320 else: 248
   let split = newSplitter(d, alLeft)
   split.minSize = 140
-  for f in review.files:
-    files.items.add $f.changes & "    " & f.path
   let view = newDiffView(d)
   view.align = alClient
   let nimLexer = newNimHighlighter()
   var diffs = newSeq[LineDiff](review.files.len)
   var diffed = newSeq[bool](review.files.len)
-  files.onChange = proc(s: Control) =
-    let i = files.itemIndex
+  proc preview(i: int) =
     if i notin 0 ..< review.files.len: return
     let f = review.files[i]
     if not diffed[i]:
@@ -311,10 +316,44 @@ proc reviewChangesDefault*(review: ChangeReview): bool =
                 else: nil
     view.setComparison(diffs[i], "Current (" & source & ") - " & f.path,
                        "Proposed - " & f.path, lexer)
-  if review.files.len > 0: files.itemIndex = 0
+  if selectable:
+    proc fileNode(node: TreeNode): TreeNode =
+      if node.parent == nil: node else: node.parent
+    proc caption(f: ReviewFile): string =
+      $f.changes & "/" & $f.matches.len & "    " & f.path
+    tree.checkboxes = true
+    tree.beginUpdate()
+    for f in review.files:
+      let root = tree.items.add(nil, caption(f))
+      var checked = 0
+      for m in f.matches:
+        root.addChild(m.label).checked = m.checked
+        if m.checked: inc checked
+      root.checked = if checked == 0: cbUnchecked
+                     elif checked == f.matches.len: cbChecked else: cbGrayed
+    tree.propagateChecks = true
+    tree.items[0].expand()
+    tree.endUpdate()
+    tree.onChange = proc(s: Control, node: TreeNode) =
+      if node != nil: preview(node.fileNode.index)
+    tree.onChecked = proc(s: Control, node: TreeNode) =
+      let root = node.fileNode
+      let i = root.index
+      let file = review.files[i]
+      file.setChecked(if root == node: -1 else: node.index, node.checked == cbChecked)
+      root.text = caption(file)
+      diffed[i] = false
+      updateCounts()
+      if tree.selected == node: preview(i)
+      else: tree.selected = node
+    tree.selected = tree.items[0]
+  else:
+    for f in review.files: files.items.add $f.changes & "    " & f.path
+    files.onChange = proc(s: Control) = preview(files.itemIndex)
+    if review.files.len > 0: files.itemIndex = 0
   d.onShow = proc(s: Control) =
     syncHeaderHeight()
-    d.activeControl = files
+    d.activeControl = navigator
   d.onResize = proc(s: Control) =
     syncHeaderHeight()
   d.keyPreview = true
@@ -833,28 +872,44 @@ proc askEditorOptionsDefault*(o: var EditorOptions, initialPage = 0,
       o = d.collect()
       result = true
 
-proc askFindInFilesDefault*(o: var FindOptions): bool =
-  let d = newForm(nil, 460, 290)
-  d.caption = "Find in Files"
+proc askProjectSearch(o: var FindOptions, replacement: var string, replacing: bool): bool =
+  let extra = if replacing: 42'f32 else: 0'f32
+  let d = newForm(nil, 460, 290 + extra)
+  d.caption = if replacing: "Replace in Files" else: "Find in Files"
   d.borderStyle = bsSingle
   d.position = poScreenCenter
   newLabel(d, "Text to find:", 20, 24, 100)
   let text = newEdit(d, o.text, 130, 20, 310)
-  let cs = newCheckBox(d, "Case sensitive", o.caseSensitive, 20, 62, 200)
-  let ww = newCheckBox(d, "Whole words only", o.wholeWord, 20, 92, 200)
-  let rx = newCheckBox(d, "Regular expression", o.regex, 20, 122, 200)
+  var repl: Edit
+  if replacing:
+    newLabel(d, "Replace with:", 20, 66, 108)
+    repl = newEdit(d, replacement, 130, 62, 310)
+  let cs = newCheckBox(d, "Case sensitive", o.caseSensitive, 20, 62 + extra, 200)
+  let ww = newCheckBox(d, "Whole words only", o.wholeWord, 20, 92 + extra, 200)
+  let rx = newCheckBox(d, "Regular expression", o.regex, 20, 122 + extra, 200)
   let scope = radioColumn(d, "Where", ["All units of the project", "The project folder"],
-                          236, 56, 204, ord o.scope)
-  addOkCancel(d, 264, 232)
+                          236, 56 + extra, 204, ord o.scope)
+  if replacing:
+    newLabel(d, "Review each change before applying. Leave replacement", 20, 205, 425)
+    newLabel(d, "empty to delete. In regex mode, use $1 for a capture.", 20, 227, 425)
+  addOkCancel(d, 264, 232 + extra)
   d.onShow = proc(s: Control) = d.activeControl = text
   withModal(d):
     if dlgResult == mrOk:
       o.text = text.text
+      if replacing: replacement = repl.text
       o.caseSensitive = cs.checked
       o.wholeWord = ww.checked
       o.regex = rx.checked
       o.scope = if scope[1].checked: fsFolder else: fsUnits
       result = o.text.len > 0
+
+proc askFindInFilesDefault*(o: var FindOptions): bool =
+  var unused: string
+  askProjectSearch(o, unused, false)
+
+proc askReplaceInFilesDefault*(o: var FindOptions, replacement: var string): bool =
+  askProjectSearch(o, replacement, true)
 
 type
   QuickOpenBufferLookup* = proc(path: string): tuple[found: bool, text: string, unsaved: bool]
