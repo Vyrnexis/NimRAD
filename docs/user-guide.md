@@ -379,6 +379,11 @@ and paste of controls in the designer uses NIF text too.
     (onClick Button1Click)))
 ```
 
+**View > Split Form & Code** (`Ctrl+\`) shows the designer on the left and
+the code editor on the right by default. Choose **View > Swap Split Panes**
+to put the code on the left. Each split tab keeps its divider position.
+NimRAD remembers your choice for new tabs and future sessions.
+
 **View > Toggle Form/Text** (`Alt+F12`, also in the designer's right-click menu)
 shows the text of the form file in an editor, like Delphi's *View Form as Text*.
 Edit it and press `Alt+F12` again: the form is rebuilt from the text and marked
@@ -684,6 +689,10 @@ paths.
 **Quick Open** (`Ctrl+P`, Search menu), **Go to Symbol in File** (`Shift+Ctrl+O`, Search menu), and **Command Palette** (`Shift+Ctrl+P`, Tools menu).
 Type a file name or path fragment to jump straight to any project file, add `:line` (for example `unit1.nim:42`) to open at a specific line, prefix with `@` to jump to any top-level symbol across project units, prefix with `#` (what `Shift+Ctrl+O` opens with) to jump to symbols in the active file, or prefix with `>` (what `Shift+Ctrl+P` opens with) to search and run any enabled IDE command by caption, hint, or shortcut. `Up`/`Down` move the selection, `Enter` opens or runs the item, and `Esc` closes the dialog.
 
+Pause on a file or symbol in Quick Open to preview the destination without
+opening a tab. The preview uses unsaved editor text when available. Press
+`Esc` to return to your original position or `Enter` to go there.
+
 **Find in Files** (`Shift+Ctrl+F`, Search menu) searches every unit of the project or the
 whole project folder (`.nim` and `.nif` files; hidden folders, `nimcache`, the output
 folder, and anything ignored by `.gitignore` or `.git/info/exclude` are left out). The text starts as the selection or the word at the caret. Options:
@@ -693,7 +702,10 @@ touched) with its file and line; double click it, or press `F8` for the next one
 page is shown, to open the place (a hit in a `.nif` opens the form of that unit). Units you have edited but
 not saved are searched as they are in the editor, and so is the text of a form that is
 not saved yet (edits in the form text view, `Alt+F12`, or the unsaved design). The list stops at 1000 lines and files
-over 2 MB are skipped.
+over 2 MB are skipped. Folder searches cover up to 5,000 files. Search runs in
+the background using NimRAD’s built-in matcher. Use **Cancel** on the Search
+page to stop it. If you edit a file during a search, run the search again to
+include the latest edits.
 
 **Code completion** (`Ctrl+Space`, Edit menu, in the code view). The word before the caret is
 completed from a list under it: after `self.` (or the form's own name, e.g. `Form1.`) the
@@ -754,9 +766,16 @@ when idle, past 500 MB RSS, or when the project closes), alongside the built-in 
   at the caret across the project via `nimlangserver` (`textDocument/references`), `nimsuggest use`,
   or a fast lexer-aware local fallback on the **Search** page of **Messages** for one-click / `F8` jumping.
 * **Rename Symbol** (`F2`, Edit menu) uses `nimlangserver` to rename symbols across
-  the project. Undo works separately in each open editor. Closed files are saved to disk
-  and editor Undo cannot restore them. Without a server result, NimRAD only renames
-  unambiguous locals and parameters. For other names it lists possible usages for review.
+  the project. In **Review Changes**, select a file to compare its current and
+  proposed text. Use `F7` and `Shift+F7` to move between changes. Apply covers
+  the whole rename. `Esc` cancels it. A proven local rename can skip the preview.
+  Unresolved matches are available for inspection with Apply disabled.
+
+  Open editors stay unsaved. Apply writes closed files to disk immediately.
+  Use **Edit > Undo** or **Redo** from a participating code editor to reverse
+  or repeat a multi-file rename, including those disk writes. Keep the affected
+  tabs open. If a participating tab closes, its history is lost, or another
+  file has newer edits, NimRAD can block the operation to protect your work.
 * **Navigate Back / Forward** (`Alt+Left` / `Alt+Right`, Search menu): steps through your
   recent cursor jump history across Go to Definition, Quick Open, Bookmarks, Messages, Code
   Explorer, and tab switches.
