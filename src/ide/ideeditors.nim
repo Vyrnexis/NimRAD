@@ -10,6 +10,7 @@ import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
           projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker,
           lspcmds, osshell, formatter, formatjob, navhistory, colorswatch, occurrences, gitdiff,
           recentfiles, breadcrumbs, fuzzy, formfile, filewatch, recoverycmds, changebatch]
+from ./gitchangespanel import resetPanel
 from ./quickopen import QuickOpenItem, QuickOpenKind
 from ./lspclient import lspReady
 from ./toolchain import toolchainWarming
@@ -615,6 +616,14 @@ proc clearGitState*(ide: IdeForm) =
   ide.setPart(spGit, "")
   ide.gitDiffs.clear()
   ide.gitChangesDirty = true
+  # Outstanding Git Changes replies belong to the closed project: drop them.
+  inc ide.gitChangesGen
+  ide.gitChangesStatusInFlight = false
+  ide.gitChangesDiffInFlight = false
+  ide.gitChangesOpsInFlight = 0
+  ide.gitChangesPendingOps.setLen(0)
+  ide.gitChangesBatchUnsaved.setLen(0)
+  if ide.gitChanges != nil: ide.gitChanges.resetPanel()
   for ed in ide.editors:
     ed.code.clearMarkers(MarkerKind.mkUser2)
 

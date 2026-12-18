@@ -28,6 +28,8 @@ from ./nimsuggest import stopSuggest
 from ./terminalpanel import shutdown
 from ./gitdiff import GitHeadReply, deliverGitHead, GitDiffReply, GitBranchReply, setGitPosters, deliverGitDiff,
                       deliverGitBranch, shutdownGitDiff
+from ./gitchangesworker import GitChangesReply, setGitChangesPoster, deliverGitChangesReply,
+                               shutdownGitChangesWorker
 from ./filewatch import setWatchPoster, deliverWatchSignal
 import ./[ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, quickopen, ideui,
           recoverycmds, restorecmds, comparecmds, gitchanges, gitchangespanel, gitchangescmds]
@@ -45,6 +47,9 @@ proc postGitDiffReply(r: sink GitDiffReply) {.nimcall, gcsafe.} =
 proc postGitBranchReply(r: sink GitBranchReply) {.nimcall, gcsafe.} =
   runOnUi(r, deliverGitBranch)
 
+proc postGitChangesReply(r: sink GitChangesReply) {.nimcall, gcsafe.} =
+  runOnUi(r, deliverGitChangesReply)
+
 proc postWatchSignal() {.nimcall, gcsafe, raises: [].} =
   try:
     runOnUi(deliverWatchSignal)
@@ -53,6 +58,7 @@ proc postWatchSignal() {.nimcall, gcsafe, raises: [].} =
 
 setGitPosters(postGitDiffReply, postGitBranchReply, postGitHeadReply)
 setWatchPoster(postWatchSignal)
+setGitChangesPoster(postGitChangesReply)
 
 proc rememberWindow*(ide: IdeForm) =
   ## Puts the window's position and size (and whether it is maximized) into the
@@ -338,6 +344,8 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
     shutdownQuickPreview()               # stop quick-open preview worker cleanly
     shutdownFormatJob()                  # kills a running formatter before proctree's escalator stops
     shutdownGitDiff()                    # stop git worker before proctree's escalator
+    ide.gitChangesClosed = true          # late Git Changes replies are dropped
+    shutdownGitChangesWorker()           # likewise, before proctree's escalator
     stopSuggest()                        # before the builder stops proctree's escalator
     shutdownBuilder()
     resetAutoComplete()

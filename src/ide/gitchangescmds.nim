@@ -8,10 +8,16 @@
 ## * Executes non-destructive Stage (`git add --`) and Unstage
 ##   (`git reset HEAD --` / `git rm --cached -f --` on unborn HEAD) operations
 ##   with explicit on-disk semantics and explicit unsaved-editor warnings.
+##
+## Every Git invocation runs on the serialized `gitchangesworker` thread; the
+## UI thread only snapshots value inputs and applies replies. Replies belonging
+## to an older request, an earlier project (`gitChangesGen`) or a closed IDE
+## are discarded.
 
 import std/[os, sets]
 import nimvcl
-import ./[gitchanges, gitchangespanel, project, uniteditor, ideform, ideeditors]
+import ./[gitchanges, gitchangespanel, gitchangesworker, project, uniteditor,
+          ideform, ideeditors]
 
 proc collectUnsavedBuffers*(ide: IdeForm): seq[UnsavedBuffer] =
   ## Snapshots all open dirty editor buffers (both `.nim` code and `.nif`/`.nfm`
@@ -36,16 +42,58 @@ proc gitChangesDir*(ide: IdeForm): string =
     if f.len > 0: return parentDir(f)
   ""
 
-proc refreshGitChanges*(ide: IdeForm, gitExe = "git", keepNotice = false) =
-  ## Re-queries Git status and open unsaved buffers and updates the panel.
-  if ide == nil or ide.gitChanges == nil: return
-  ide.gitChangesDirty = false
-  let snap = buildGitStatusSnapshot(ide.gitChangesDir(), ide.collectUnsavedBuffers(),
-                                    gitExe = gitExe)
+proc gitExeFor(ide: IdeForm, gitExe: string): string =
+  if gitExe.len > 0: gitExe
+  elif ide.gitChangesExe.len > 0: ide.gitChangesExe
+  else: "git"
+
+proc pendingPaths(ide: IdeForm, isStage: bool): HashSet[string] =
+  for op in ide.gitChangesPendingOps:
+    if op.isStage == isStage:
+      for p in op.paths: result.incl p
+
+proc syncGitBusy(ide: IdeForm) =
+  ide.gitChanges.setBusyState(ide.gitChangesStatusInFlight,
+                              ide.pendingPaths(true), ide.pendingPaths(false),
+                              ide.gitChangesOpsInFlight)
+
+proc gitChangesIdle*(ide: IdeForm): bool =
+  ## True when no asynchronous Git Changes request of `ide` is outstanding.
+  ide == nil or not (ide.gitChangesStatusInFlight or ide.gitChangesDiffInFlight or
+                     ide.gitChangesOpsInFlight > 0)
+
+proc applyGitStatus(ide: IdeForm, dir: string, snap: sink GitStatusSnapshot,
+                    keepNotice: bool) =
+  mergeUnsaved(snap, dir, ide.collectUnsavedBuffers())
+  let branchKnown = snap.state == grsReady
+  let branch = snap.branch
   ide.gitChanges.setSnapshot(snap, keepNotice = keepNotice)
-  if snap.state == grsReady:
-    ide.gitBranch = snap.branch
-    ide.setPart(spGit, if snap.branch.len > 0: "git: " & snap.branch else: "")
+  if branchKnown:
+    ide.gitBranch = branch
+    ide.setPart(spGit, if branch.len > 0: "git: " & branch else: "")
+
+proc refreshGitChanges*(ide: IdeForm, gitExe = "", keepNotice = false) =
+  ## Re-queries Git status on the worker thread and open unsaved buffers, then
+  ## updates the panel when the reply arrives (latest request wins).
+  if ide == nil or ide.gitChanges == nil or ide.gitChangesClosed: return
+  ide.gitChangesDirty = false
+  let dir = ide.gitChangesDir()
+  let exe = ide.gitExeFor(gitExe)
+  let gen = ide.gitChangesGen
+  let id = requestGitChangesStatus(dir, proc(reqId: int, d: string, snap: GitStatusSnapshot) =
+      if ide.gitChangesClosed or gen != ide.gitChangesGen or
+          reqId != ide.gitChangesStatusReqId: return
+      ide.gitChangesStatusInFlight = false
+      ide.applyGitStatus(dir, snap, keepNotice)
+      ide.syncGitBusy(),
+    timeoutMs = ide.gitChangesTimeoutMs, gitExe = exe)
+  if id == 0:
+    # No worker available (no poster installed): fall back to a direct query.
+    ide.applyGitStatus(dir, buildGitStatusSnapshot(dir, @[], gitExe = exe), keepNotice)
+    return
+  ide.gitChangesStatusReqId = id
+  ide.gitChangesStatusInFlight = true
+  ide.syncGitBusy()
 
 proc toggleGitChanges*(ide: IdeForm) =
   ## View > Git Changes: shows the panel with a fresh snapshot, or hides it.
@@ -75,21 +123,11 @@ proc liveEntryForDiff(ide: IdeForm, entry: GitChangeEntry): GitChangeEntry =
       result.editorText = ub.text
       return
 
-proc compareGitChange*(ide: IdeForm, entry: GitChangeEntry,
-                       gitExe = "git"): ActResult {.discardable.} =
-  ## Opens NimRAD's `DiffView` modal for `entry`:
-  ## * Staged -> HEAD vs Index
-  ## * Unstaged -> Index vs Disk
-  ## * Unsaved -> Disk vs Editor
-  if ide == nil or ide.gitChanges == nil:
-    return (false, "Git Changes panel is unavailable")
-  inc ide.compareGeneration
-  let live = ide.liveEntryForDiff(entry)
-  let sides = loadChangeDiffSync(ide.gitChanges.snapshot, live, gitExe = gitExe)
+proc showGitSides(ide: IdeForm, entry: GitChangeEntry, sides: GitDiffSides) =
   if not sides.ok:
     ide.gitChanges.setNotice(sides.error, isWarning = true)
     ide.say sides.error
-    return (false, sides.error)
+    return
   if sides.noChanges:
     let msg =
       if entry.kind == gckRenamed:
@@ -98,65 +136,167 @@ proc compareGitChange*(ide: IdeForm, entry: GitChangeEntry,
         "No changes"
     ide.gitChanges.setNotice(msg, isWarning = false)
     ide.say msg
-    return (false, msg)
+    return
   var diff = lineDiff(sides.leftText, sides.rightText)
   if diff.changes.len == 0:
     ide.gitChanges.setNotice("No changes", isWarning = false)
     ide.say "No changes"
-    return (false, "No changes")
+    return
   if ide.showDiffPair != nil:
     ide.showDiffPair(sides.title, sides.leftCaption, sides.rightCaption,
                      sides.fileName, move(diff))
   elif ide.showDiff != nil:
     ide.showDiff(sides.fileName, sides.leftCaption, move(diff))
-  result = (true, "Compared " & sides.title)
-  ide.say result.msg
+  ide.say "Compared " & sides.title
+
+proc compareGitChange*(ide: IdeForm, entry: GitChangeEntry,
+                       gitExe = ""): ActResult {.discardable.} =
+  ## Loads `entry`'s two sides on the worker thread and then opens NimRAD's
+  ## `DiffView` modal (the latest request wins):
+  ## * Staged -> HEAD vs Index
+  ## * Unstaged -> Index vs Disk
+  ## * Unsaved -> Disk vs Editor
+  if ide == nil or ide.gitChanges == nil or ide.gitChangesClosed:
+    return (false, "Git Changes panel is unavailable")
+  inc ide.compareGeneration
+  let compareGen = ide.compareGeneration
+  let gen = ide.gitChangesGen
+  let live = ide.liveEntryForDiff(entry)
+  let exe = ide.gitExeFor(gitExe)
+  let dir = ide.gitChangesDir()
+  let id = requestGitChangesDiff(dir, ide.gitChanges.snapshot, live,
+    proc(reqId: int, d: string, e: GitChangeEntry, sides: GitDiffSides) =
+      if ide.gitChangesClosed or gen != ide.gitChangesGen or
+          reqId != ide.gitChangesDiffReqId: return
+      ide.gitChangesDiffInFlight = false
+      if compareGen != ide.compareGeneration or modalForm() != nil: return
+      ide.showGitSides(entry, sides),
+    timeoutMs = ide.gitChangesTimeoutMs, gitExe = exe)
+  if id == 0:
+    let sides = loadChangeDiffSync(ide.gitChanges.snapshot, live, gitExe = exe)
+    ide.showGitSides(entry, sides)
+    return (sides.ok, if sides.ok: "Compared " & sides.title else: sides.error)
+  ide.gitChangesDiffReqId = id
+  ide.gitChangesDiffInFlight = true
+  (true, "Loading " & entry.displayPath & "...")
+
+proc finishMutation(ide: IdeForm, isStage: bool, reqId: int, res: GitOpResult) =
+  var idx = -1
+  for i, op in ide.gitChangesPendingOps:
+    if op.opId == reqId: idx = i
+  if idx >= 0: ide.gitChangesPendingOps.delete(idx)
+  ide.gitChangesOpsInFlight = max(ide.gitChangesOpsInFlight - 1, 0)
+  if ide.gitChangesOpsInFlight == 0:
+    ide.gitChangesBatchUnsaved.setLen(0)
+  if res.ok:
+    var warning = ""
+    if isStage and res.warning.len > 0:
+      var fresh: seq[string]
+      for p in res.unsavedPaths:
+        if p notin ide.gitChangesBatchUnsaved:
+          fresh.add p
+      if fresh.len > 0:
+        warning = res.warning
+        ide.gitChangesBatchUnsaved.add fresh
+    if warning.len > 0:
+      ide.gitChanges.setNotice(warning, isWarning = true)
+      ide.say warning
+    else:
+      ide.gitChanges.setNotice(res.message, isWarning = false)
+      ide.say res.message
+  else:
+    ide.gitChanges.setNotice(res.message, isWarning = true)
+    ide.say res.message
+  ide.syncGitBusy()
+  # Re-read status after every mutation, success or not: the index may have
+  # changed even when Git reported a late failure.
+  ide.refreshGitChanges(keepNotice = true)
+  if res.ok:
+    for ed in ide.editors:
+      ide.refreshGitDiff(ed)
+
+proc entryAllPathsPending(e: GitChangeEntry, pending: HashSet[string]): bool =
+  var any = false
+  if e.repoPath.len > 0:
+    any = true
+    if e.repoPath notin pending: return false
+  if e.kind == gckRenamed and e.origPath.len > 0:
+    any = true
+    if e.origPath notin pending: return false
+  any
+
+proc queueGitMutation(ide: IdeForm, isStage: bool, entries: openArray[GitChangeEntry],
+                      gitExe: string): GitOpResult =
+  if ide == nil or ide.gitChanges == nil or ide.gitChangesClosed:
+    result.message = "Git Changes panel is unavailable"
+    return
+  let snap = ide.gitChanges.snapshot
+  if not ide.gitChanges.hasSnapshot or snap.state != grsReady:
+    result.message =
+      if ide.gitChanges.hasSnapshot and snap.error.len > 0: snap.error
+      elif ide.gitChanges.hasSnapshot: "Git repository is unavailable"
+      else: "Git status is still loading"
+  else:
+    let sel = if isStage: stagePathsForEntries(entries) else: unstagePathsForEntries(entries)
+    if sel.paths.len == 0:
+      result.message = sel.message
+    else:
+      let pending = ide.pendingPaths(isStage)
+      var todo: seq[GitChangeEntry]
+      for e in entries:
+        if not entryAllPathsPending(e, pending): todo.add e
+      if todo.len == 0:
+        result.message = if isStage: "Staging of the selected files is already in progress"
+                         else: "Unstaging of the selected files is already in progress"
+      else:
+        let todoSel = if isStage: stagePathsForEntries(todo) else: unstagePathsForEntries(todo)
+        if todoSel.paths.len == 0:
+          result.message = todoSel.message
+        else:
+          let exe = ide.gitExeFor(gitExe)
+          let gen = ide.gitChangesGen
+          let cb = proc(reqId: int, kind: GitChangesJobKind, d: string, res: GitOpResult) =
+            if ide.gitChangesClosed or gen != ide.gitChangesGen: return
+            ide.finishMutation(kind == gcjStage, reqId, res)
+          var id = 0
+          if isStage:
+            var unsavedKeys = initHashSet[string]()
+            for ub in ide.collectUnsavedBuffers():
+              unsavedKeys.incl pathKey(ub.absPath)
+            id = requestGitChangesStage(snap.repoRoot, snap, todo, unsavedKeys, cb,
+                                        timeoutMs = ide.gitChangesTimeoutMs, gitExe = exe)
+          else:
+            id = requestGitChangesUnstage(snap.repoRoot, snap, todo, cb,
+                                          timeoutMs = ide.gitChangesTimeoutMs, gitExe = exe)
+          if id == 0:
+            result.message = "Git worker is unavailable"
+          else:
+            ide.gitChangesPendingOps.add GitChangesPendingOp(
+              opId: id, isStage: isStage, repoRoot: snap.repoRoot, paths: todoSel.paths)
+            inc ide.gitChangesOpsInFlight
+            ide.syncGitBusy()
+            let noun = if todoSel.paths.len == 1: " path" else: " paths"
+            result.ok = true
+            result.message = (if isStage: "Staging " else: "Unstaging ") &
+                             $todoSel.paths.len & noun & "..."
+            result.affectedPaths = todoSel.paths
+            return
+  ide.gitChanges.setNotice(result.message, isWarning = true)
+  ide.say result.message
 
 proc stageGitChanges*(ide: IdeForm, entries: openArray[GitChangeEntry],
-                      gitExe = "git"): GitOpResult {.discardable.} =
-  ## Stages selected unstaged entries from disk (`git add -- <paths>`).
-  ## Never silently saves open editors; surfaces an explicit warning when any
-  ## staged file has unsaved changes in an open editor.
-  if ide == nil or ide.gitChanges == nil:
-    result.message = "Git Changes panel is unavailable"
-    return
-  var unsavedKeys = initHashSet[string]()
-  for ub in ide.collectUnsavedBuffers():
-    unsavedKeys.incl pathKey(ub.absPath)
-
-  result = stageEntriesSync(ide.gitChanges.snapshot, entries,
-                            unsavedKeys = unsavedKeys, gitExe = gitExe)
-  if result.ok:
-    ide.refreshGitChanges(gitExe = gitExe, keepNotice = true)
-    for ed in ide.editors:
-      ide.refreshGitDiff(ed)
-    if result.warning.len > 0:
-      ide.gitChanges.setNotice(result.warning, isWarning = true)
-      ide.say result.warning
-    else:
-      ide.gitChanges.setNotice(result.message, isWarning = false)
-      ide.say result.message
-  else:
-    ide.gitChanges.setNotice(result.message, isWarning = true)
-    ide.say result.message
+                      gitExe = ""): GitOpResult {.discardable.} =
+  ## Queues staging of the selected unstaged entries from disk (`git add --`) on
+  ## the worker thread. Never silently saves open editors; the completion
+  ## notice warns explicitly when a staged file has unsaved editor changes.
+  ## The result reports whether the request was accepted (`ok`) or why not.
+  ide.queueGitMutation(true, entries, gitExe)
 
 proc unstageGitChanges*(ide: IdeForm, entries: openArray[GitChangeEntry],
-                        gitExe = "git"): GitOpResult {.discardable.} =
-  ## Unstages selected staged entries from the index only (never touches disk
-  ## or open editors).
-  if ide == nil or ide.gitChanges == nil:
-    result.message = "Git Changes panel is unavailable"
-    return
-  result = unstageEntriesSync(ide.gitChanges.snapshot, entries, gitExe = gitExe)
-  if result.ok:
-    ide.refreshGitChanges(gitExe = gitExe, keepNotice = true)
-    for ed in ide.editors:
-      ide.refreshGitDiff(ed)
-    ide.gitChanges.setNotice(result.message, isWarning = false)
-    ide.say result.message
-  else:
-    ide.gitChanges.setNotice(result.message, isWarning = true)
-    ide.say result.message
+                        gitExe = ""): GitOpResult {.discardable.} =
+  ## Queues unstaging of the selected staged entries from the index only (never
+  ## touches disk or open editors) on the worker thread.
+  ide.queueGitMutation(false, entries, gitExe)
 
 proc openGitChangeFile*(ide: IdeForm, entry: GitChangeEntry): bool {.discardable.} =
   ## Opens the file backing `entry` in an editor tab when available.

@@ -221,6 +221,14 @@ type
     ## after the automatic import fix (it never runs a third time).
     bpIdle, bpCompiling, bpCompilingForRun, bpRetrying, bpRetryingForRun, bpChecking, bpRunning
 
+  GitChangesPendingOp* = object
+    ## Active or queued stage/unstage mutation tracked on the UI thread for
+    ## per-path deduplication and toolbar/menu state.
+    opId*: int
+    isStage*: bool
+    repoRoot*: string
+    paths*: seq[string]
+
   IdeForm* = ref object of Form
     settings*: Settings
     settingsFile*: string
@@ -275,6 +283,17 @@ type
     diskCheckRuns*: int         ## total disk-check passes executed (for tests/diagnostics)
     todoDirty*: bool            ## the To-Do List is out of date (shown again at the next idle)
     gitChangesDirty*: bool      ## the Git Changes panel is out of date (refreshed at next idle when visible)
+    gitChangesGen*: int         ## monotonic generation invalidating stale Git Changes worker replies
+    gitChangesClosed*: bool     ## true once the IDE window is closing/closed; suppresses late updates
+    gitChangesStatusInFlight*: bool   ## true while an async Git Changes status refresh is in flight
+    gitChangesStatusReqId*: int       ## worker reqId of the latest status refresh for this IDE
+    gitChangesDiffInFlight*: bool     ## true while an async Git Changes diff load is in flight
+    gitChangesDiffReqId*: int         ## worker reqId of the latest diff load for this IDE
+    gitChangesOpsInFlight*: int       ## count of active/queued stage or unstage mutations
+    gitChangesPendingOps*: seq[GitChangesPendingOp] ## active/queued mutations for per-path dedup
+    gitChangesBatchUnsaved*: seq[string] ## unsaved paths warned during current uninterrupted stage burst
+    gitChangesExe*: string      ## optional Git executable override ("" = "git"; used by tests)
+    gitChangesTimeoutMs*: int   ## optional Git timeout override in ms (<= 0 = default; used by tests)
     pages*: PageControl
     status*: StatusBar
     lastCaretEd: UnitEditor

@@ -30,6 +30,11 @@ type
     menu*: PopupMenu
     stagedNode*, unstagedNode*, unsavedNode*: TreeNode
     snapshot*: GitStatusSnapshot
+    hasSnapshot*: bool
+    refreshing*: bool
+    opsInFlight*: int
+    pendingStagePaths*: HashSet[string]
+    pendingUnstagePaths*: HashSet[string]
     entries*: seq[GitChangeEntry]     ## flat entries backing `tree` (`node.tag = index`)
     onRefresh*: proc()
     onStage*: proc(entries: seq[GitChangeEntry])
@@ -106,16 +111,37 @@ proc selectedForGroup*(p: GitChangesPanel, group: GitChangeGroup): seq[GitChange
     if e.group == group:
       result.add e
 
+proc isEntryPendingStage(p: GitChangesPanel, e: GitChangeEntry): bool =
+  e.repoPath.len > 0 and e.repoPath in p.pendingStagePaths
+
+proc isEntryPendingUnstage(p: GitChangesPanel, e: GitChangeEntry): bool =
+  var hasPath = false
+  if e.repoPath.len > 0:
+    hasPath = true
+    if e.repoPath notin p.pendingUnstagePaths: return false
+  if e.origPath.len > 0:
+    hasPath = true
+    if e.origPath notin p.pendingUnstagePaths: return false
+  hasPath
+
+proc hasStageableSelection(p: GitChangesPanel): bool =
+  for e in p.selectedEntries():
+    if e.group == gcgUnstaged and e.repoPath.len > 0 and not p.isEntryPendingStage(e):
+      return true
+  false
+
+proc hasUnstageableSelection(p: GitChangesPanel): bool =
+  for e in p.selectedEntries():
+    if e.group == gcgStaged and (e.repoPath.len > 0 or e.origPath.len > 0) and
+       not p.isEntryPendingUnstage(e):
+      return true
+  false
+
 proc syncButtons*(p: GitChangesPanel) =
-  let ready = p.snapshot.state == grsReady
-  let sel = p.selectedEntries()
-  var hasUnstaged, hasStaged = false
-  for e in sel:
-    if e.group == gcgUnstaged: hasUnstaged = true
-    elif e.group == gcgStaged: hasStaged = true
+  let ready = p.hasSnapshot and p.snapshot.state == grsReady
   p.refreshButton.enabled = p.onRefresh != nil
-  p.stageButton.enabled = ready and hasUnstaged and p.onStage != nil
-  p.unstageButton.enabled = ready and hasStaged and p.onUnstage != nil
+  p.stageButton.enabled = ready and p.hasStageableSelection() and p.onStage != nil
+  p.unstageButton.enabled = ready and p.hasUnstageableSelection() and p.onUnstage != nil
   p.diffButton.enabled = p.primaryEntry().ok and p.onDiff != nil
 
 proc setNotice*(p: GitChangesPanel, text: string, isWarning = false) =
@@ -159,6 +185,29 @@ proc buildSummaryText(snap: GitStatusSnapshot): string =
     let msg = if snap.error.len > 0: snap.error else: "Git status unavailable"
     msg & "  -  Unsaved: " & $snap.unsaved.len
 
+proc buildSummaryCaption(p: GitChangesPanel): string =
+  let opSuffix =
+    if p.opsInFlight > 0:
+      if p.pendingStagePaths.len > 0 and p.pendingUnstagePaths.len > 0:
+        "  -  Updating index..."
+      elif p.pendingUnstagePaths.len > 0:
+        "  -  Unstaging..."
+      else:
+        "  -  Staging..."
+    elif p.refreshing:
+      "  (Updating...)"
+    else:
+      ""
+
+  if not p.hasSnapshot:
+    if p.refreshing:
+      return "Updating Git status...  -  Unsaved: " & $p.snapshot.unsaved.len
+    if p.snapshot.unsaved.len > 0:
+      return "Git Changes  -  Unsaved: " & $p.snapshot.unsaved.len
+    return "Git Changes"
+
+  buildSummaryText(p.snapshot) & opSuffix
+
 proc nodeFor*(p: GitChangesPanel, group: GitChangeGroup, displayPath: string): TreeNode =
   ## Finds the TreeNode for `(group, displayPath)` (matching either `displayPath`
   ## or `repoPath`), or nil if not present.
@@ -199,8 +248,8 @@ proc selectEntries*(p: GitChangesPanel, targets: openArray[(GitChangeGroup, stri
       inc result
   p.syncButtons()
 
-proc setSnapshot*(p: GitChangesPanel, snap: GitStatusSnapshot, keepNotice = false) =
-  ## Replaces the displayed snapshot while preserving group expand/collapse state
+proc rebuildTree(p: GitChangesPanel) =
+  ## Rebuilds tree nodes from `p.snapshot` while preserving group collapse state
   ## and matching selected rows.
   for n in p.tree.items.topNodes:
     let g = groupOfTag(n.tag)
@@ -212,7 +261,6 @@ proc setSnapshot*(p: GitChangesPanel, snap: GitStatusSnapshot, keepNotice = fals
   for e in p.selectedEntries():
     keepSel.add (e.group, e.displayPath)
 
-  p.snapshot = snap
   p.entries.setLen(0)
   p.stagedNode = nil
   p.unstagedNode = nil
@@ -238,18 +286,66 @@ proc setSnapshot*(p: GitChangesPanel, snap: GitStatusSnapshot, keepNotice = fals
         root.expand()
       root
 
-    p.stagedNode = addGroup(gcgStaged, snap.staged)
-    p.unstagedNode = addGroup(gcgUnstaged, snap.unstaged)
-    p.unsavedNode = addGroup(gcgUnsaved, snap.unsaved)
+    p.stagedNode = addGroup(gcgStaged, p.snapshot.staged)
+    p.unstagedNode = addGroup(gcgUnstaged, p.snapshot.unstaged)
+    p.unsavedNode = addGroup(gcgUnsaved, p.snapshot.unsaved)
   finally:
     p.tree.endUpdate()
 
   if keepSel.len > 0:
     discard p.selectEntries(keepSel)
 
-  p.summaryLabel.caption = buildSummaryText(snap)
+proc setSnapshot*(p: GitChangesPanel, snap: GitStatusSnapshot, keepNotice = false) =
+  ## Replaces the displayed snapshot while preserving group expand/collapse state
+  ## and matching selected rows.
+  p.hasSnapshot = true
+  p.snapshot = snap
+  p.rebuildTree()
+  p.summaryLabel.caption = p.buildSummaryCaption()
   if not keepNotice:
     p.clearNotice()
+  p.syncButtons()
+
+proc updateUnsavedOnly*(p: GitChangesPanel, baseDir: string,
+                        unsavedBuffers: openArray[UnsavedBuffer]) =
+  ## Updates only the in-memory unsaved buffer group and `hasUnsaved` markers
+  ## without touching `hasSnapshot` or active notices.
+  mergeUnsaved(p.snapshot, baseDir, unsavedBuffers)
+  p.rebuildTree()
+  p.summaryLabel.caption = p.buildSummaryCaption()
+  p.syncButtons()
+
+proc setBusyState*(p: GitChangesPanel, refreshing: bool,
+                   pendingStagePaths: HashSet[string],
+                   pendingUnstagePaths: HashSet[string],
+                   opsInFlight: int) =
+  ## Updates live refreshing / staging / unstaging indicators and button states.
+  p.refreshing = refreshing
+  p.pendingStagePaths = pendingStagePaths
+  p.pendingUnstagePaths = pendingUnstagePaths
+  p.opsInFlight = opsInFlight
+  p.summaryLabel.caption = p.buildSummaryCaption()
+  p.syncButtons()
+
+proc resetPanel*(p: GitChangesPanel) =
+  ## Clears project-specific Git state, busy indicators, and notices.
+  p.hasSnapshot = false
+  p.refreshing = false
+  p.opsInFlight = 0
+  p.pendingStagePaths.clear()
+  p.pendingUnstagePaths.clear()
+  p.snapshot = GitStatusSnapshot()
+  p.entries.setLen(0)
+  p.stagedNode = nil
+  p.unstagedNode = nil
+  p.unsavedNode = nil
+  p.tree.beginUpdate()
+  try:
+    p.tree.items.clear()
+  finally:
+    p.tree.endUpdate()
+  p.summaryLabel.caption = p.buildSummaryCaption()
+  p.clearNotice()
   p.syncButtons()
 
 proc newGitChangesPanel*(parent: Container, images: ImageList): GitChangesPanel =
@@ -345,11 +441,11 @@ proc newGitChangesPanel*(parent: Container, images: ImageList): GitChangesPanel 
 
   pm.onPopup = proc(m: PopupMenu) =
     let prim = p.primaryEntry()
-    let ready = p.snapshot.state == grsReady
+    let ready = p.hasSnapshot and p.snapshot.state == grsReady
     diffItem.enabled = prim.ok and p.onDiff != nil
     openItem.enabled = prim.ok and p.onOpenFile != nil and prim.entry.kind != gckDeleted
-    stageItem.enabled = ready and p.selectedForGroup(gcgUnstaged).len > 0 and p.onStage != nil
-    unstageItem.enabled = ready and p.selectedForGroup(gcgStaged).len > 0 and p.onUnstage != nil
+    stageItem.enabled = ready and p.hasStageableSelection() and p.onStage != nil
+    unstageItem.enabled = ready and p.hasUnstageableSelection() and p.onUnstage != nil
     refreshItem.enabled = p.onRefresh != nil
 
   p.tree.popupMenu = pm

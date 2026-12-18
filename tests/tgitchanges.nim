@@ -13,7 +13,7 @@
 ##   never silently saving dirty editors with explicit warning banner, and
 ##   complete absence of destructive commands.
 
-import std/[unittest, os, strutils, sets, tempfiles]
+import std/[unittest, os, strutils, sets, tempfiles, times]
 import nimvcl
 import ide/[mainform, uniteditor, session, actions, gitchanges, gitchangespanel,
             gitchangescmds, gitdiff, proctree, quickopen, fileio]
@@ -44,6 +44,16 @@ proc menuHasCaption(menu: MenuItem, needle: string): bool =
     if lowNeedle in menu[i].caption.replace("&", "").toLowerAscii:
       return true
   false
+
+proc waitGit(ide: IdeForm, seconds = 20.0) =
+  ## Pumps the UI loop until every asynchronous Git Changes request of `ide`
+  ## has delivered its reply.
+  let t0 = epochTime()
+  Application.processMessages(1)
+  while not ide.gitChangesIdle():
+    doAssert epochTime() - t0 < seconds, "Git Changes worker did not become idle"
+    Application.processMessages(5)
+  Application.processMessages(1)
 
 # ------------------------------------------------------------------ pure tests
 
@@ -494,6 +504,7 @@ suite "Git Changes panel & IDE UI integration":
     # Outside Git: Unsaved edits still appear and are diffable, Stage/Unstage disabled
     ed.code.insertAt((0, 0), "# unsaved-outside-git\n")
     ide.refreshGitChanges()
+    ide.waitGit()
     check ide.gitChanges.snapshot.state == grsNotARepo
     check "Outside a Git repository" in ide.gitChanges.summaryLabel.caption
     check ide.gitChanges.snapshot.unsaved.len == 1
@@ -522,6 +533,7 @@ suite "Git Changes panel & IDE UI integration":
       writeFile(extraPath, "let x = 1\n")
 
       ide.refreshGitChanges()
+      ide.waitGit()
       check ide.gitChanges.snapshot.state == grsReady
       check ide.gitChanges.stagedNode.text.startsWith("Staged (1)")
       check ide.gitChanges.unstagedNode.text.startsWith("Unstaged (2)")
@@ -555,6 +567,7 @@ suite "Git Changes panel & IDE UI integration":
       check ide.gitChanges.unstageButton.enabled
       check not ide.gitChanges.stageButton.enabled
       ide.gitChanges.diffButton.click()
+      ide.waitGit()
       check opened == 1
       check "Git HEAD" in gotLeftCap and "Index (Staged)" in gotRightCap
       check gotLeft == origCode and gotRight == stagedCode
@@ -564,6 +577,7 @@ suite "Git Changes panel & IDE UI integration":
       check ide.gitChanges.stageButton.enabled
       check not ide.gitChanges.unstageButton.enabled
       ide.gitChanges.diffButton.click()
+      ide.waitGit()
       check opened == 2
       check "Index" in gotLeftCap and "Working Tree (Disk)" in gotRightCap
       check gotLeft == stagedCode and gotRight == diskCode
@@ -574,12 +588,14 @@ suite "Git Changes panel & IDE UI integration":
       check not ide.gitChanges.stageButton.enabled
       check not ide.gitChanges.unstageButton.enabled
       ide.gitChanges.diffButton.click()
+      ide.waitGit()
       check opened == 3
       check "Saved (Disk)" in gotLeftCap and "Editor (Unsaved)" in gotRightCap
       check gotLeft == diskCode and gotRight == ed.code.text
 
       # Staging Unsaved-only entry via command refuses and never saves
       let refused = ide.stageGitChanges(ide.gitChanges.selectedEntries())
+      ide.waitGit()
       check not refused.ok
       check "on-disk copy" in refused.message
       check ed.modified and readFile(u1Path) == diskCode
@@ -591,6 +607,7 @@ suite "Git Changes panel & IDE UI integration":
       ]) == 2
       check ide.gitChanges.stageButton.enabled
       ide.gitChanges.stageButton.click()
+      ide.waitGit()
 
       # CRITICAL: Editor was NEVER silently saved, disk untouched, index got disk copy, warning shown!
       check ed.modified
@@ -608,6 +625,7 @@ suite "Git Changes panel & IDE UI integration":
       # Confirm staged diff now reflects HEAD (origCode) vs Index (diskCode, NOT editor!)
       check ide.gitChanges.selectEntry(gcgStaged, "unit1.nim")
       ide.gitChanges.diffButton.click()
+      ide.waitGit()
       check opened == 4
       check gotLeft == origCode and gotRight == diskCode
 
@@ -618,6 +636,7 @@ suite "Git Changes panel & IDE UI integration":
       ]) == 2
       check ide.gitChanges.unstageButton.enabled
       ide.gitChanges.unstageButton.click()
+      ide.waitGit()
       check ide.gitChanges.snapshot.staged.len == 0
       check ide.gitChanges.snapshot.unstaged.len == 2
       check ide.gitChanges.snapshot.unsaved.len == 1
@@ -629,11 +648,13 @@ suite "Git Changes panel & IDE UI integration":
       let origForm = readFile(formPath)
       ed.formText.insertAt((0, 0), "# unsaved-form\n")
       ide.refreshGitChanges()
+      ide.waitGit()
       let fEntry = findEntry(ide.gitChanges.snapshot.unsaved, "unit1.nif")
       check fEntry.found
       check fEntry.entry.isForm
       check ide.gitChanges.selectEntry(gcgUnsaved, "unit1.nif")
       ide.gitChanges.diffButton.click()
+      ide.waitGit()
       check opened == 5
       check gotLeft == origForm.replace("\r\n", "\n")
       check gotRight.startsWith("# unsaved-form\n")

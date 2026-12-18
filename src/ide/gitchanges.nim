@@ -711,6 +711,34 @@ proc unstagePathsSync*(repoRoot: string, hasHead: bool, repoPaths: openArray[str
   let noun = if paths.len == 1: " path" else: " paths"
   result.message = "Unstaged " & $paths.len & noun
 
+proc stagePathsForEntries*(entries: openArray[GitChangeEntry]):
+    tuple[paths: seq[string], message: string] =
+  ## Repo-relative paths a Stage command would touch (both sides of a rename),
+  ## or the refusal message when nothing stageable is selected. Pure; no Git.
+  var sawUnsavedOnly = false
+  for e in entries:
+    if e.group == gcgUnstaged and e.repoPath.len > 0:
+      if e.kind == gckRenamed and e.origPath.len > 0: result.paths.add e.origPath
+      result.paths.add e.repoPath
+    elif e.group == gcgUnsaved:
+      sawUnsavedOnly = true
+  if result.paths.len == 0:
+    result.message =
+      if sawUnsavedOnly:
+        "Save unsaved editor changes before staging; Git staging operates on the on-disk copy"
+      else:
+        "Select one or more unstaged files to stage"
+
+proc unstagePathsForEntries*(entries: openArray[GitChangeEntry]):
+    tuple[paths: seq[string], message: string] =
+  ## Repo-relative paths an Unstage command would touch, or the refusal message.
+  for e in entries:
+    if e.group == gcgStaged:
+      if e.kind == gckRenamed and e.origPath.len > 0: result.paths.add e.origPath
+      if e.repoPath.len > 0: result.paths.add e.repoPath
+  if result.paths.len == 0:
+    result.message = "Select one or more staged files to unstage"
+
 proc stageEntriesSync*(snap: GitStatusSnapshot, entries: openArray[GitChangeEntry],
                        unsavedKeys: HashSet[string] = initHashSet[string](),
                        timeoutMs = 10_000, gitExe = "git"): GitOpResult =
@@ -718,22 +746,11 @@ proc stageEntriesSync*(snap: GitStatusSnapshot, entries: openArray[GitChangeEntr
   if snap.state != grsReady:
     result.message = if snap.error.len > 0: snap.error else: "Git repository is unavailable"
     return
-  var paths: seq[string]
-  var sawUnsavedOnly = false
-  for e in entries:
-    if e.group == gcgUnstaged and e.repoPath.len > 0:
-      if e.kind == gckRenamed and e.origPath.len > 0: paths.add e.origPath
-      paths.add e.repoPath
-    elif e.group == gcgUnsaved:
-      sawUnsavedOnly = true
-  if paths.len == 0:
-    result.message =
-      if sawUnsavedOnly:
-        "Save unsaved editor changes before staging; Git staging operates on the on-disk copy"
-      else:
-        "Select one or more unstaged files to stage"
+  let sel = stagePathsForEntries(entries)
+  if sel.paths.len == 0:
+    result.message = sel.message
     return
-  stagePathsSync(snap.repoRoot, paths, unsavedKeys = unsavedKeys,
+  stagePathsSync(snap.repoRoot, sel.paths, unsavedKeys = unsavedKeys,
                  timeoutMs = timeoutMs, gitExe = gitExe)
 
 proc unstageEntriesSync*(snap: GitStatusSnapshot, entries: openArray[GitChangeEntry],
@@ -743,13 +760,9 @@ proc unstageEntriesSync*(snap: GitStatusSnapshot, entries: openArray[GitChangeEn
   if snap.state != grsReady:
     result.message = if snap.error.len > 0: snap.error else: "Git repository is unavailable"
     return
-  var paths: seq[string]
-  for e in entries:
-    if e.group == gcgStaged:
-      if e.kind == gckRenamed and e.origPath.len > 0: paths.add e.origPath
-      if e.repoPath.len > 0: paths.add e.repoPath
-  if paths.len == 0:
-    result.message = "Select one or more staged files to unstage"
+  let sel = unstagePathsForEntries(entries)
+  if sel.paths.len == 0:
+    result.message = sel.message
     return
-  unstagePathsSync(snap.repoRoot, snap.hasHead, paths,
+  unstagePathsSync(snap.repoRoot, snap.hasHead, sel.paths,
                    timeoutMs = timeoutMs, gitExe = gitExe)
