@@ -1,0 +1,334 @@
+## Project replacement from worker snapshot to modal review and shared history.
+import std/[assertions, monotimes, os, sequtils, strutils, times]
+import nimvcl
+import ide/[actions, fileio, findinfiles, findjob, mainform, messagespanel,
+            project, replaceinfiles, session, uniteditor]
+
+let root = canonicalPath(getTempDir()) / ("nimrad-replace-" & $getCurrentProcessId())
+removeDir root
+createDir root
+let scratch = root / "sample.nim"
+let sample = Project(name: "sample", filePath: root / "sample.nimproj", mainFile: "sample.nim")
+
+proc scan(text, pattern, replacement: string, regex = true): FindResult =
+  writeFile(scratch, text)
+  var input = searchInput(sample, FindOptions(text: pattern, regex: regex), keepMatches = true)
+  input.replaceWith(replacement)
+  searchProject(input)
+
+proc plan(r: FindResult): ReplacementPlan =
+  prepareReplacements(sample, r, ReplaceSnapshot(), fsUnits)
+
+block rawSpans:
+  let raw = "\xEF\xBB\xBFé🐱éé\r\né\rtest\né"
+  let r = scan(raw, "(é)", "[$1]")
+  doAssert not r.incomplete and r.hits.len == 3 and r.sources.len == 1
+  doAssert r.sources[0].spans.len == 5 and r.sources[0].spans[0].first == 3
+  let p = plan(r)
+  let f = p.review.files[0]
+  doAssert f.changes == 5 and f.proposed == decodeFileText(raw.replace("é", "[é]"))
+  f.setChecked(1, false)
+  doAssert f.changes == 4 and f.proposed.startsWith("[é]🐱é[é]")
+  let selected = p.selectedBatch()
+  doAssert selected.count == 4
+  doAssert selected.targets[0].after == "\xEF\xBB\xBF[é]🐱é[é]\r\n[é]\rtest\n[é]"
+  f.setChecked(-1, false)
+  doAssert not p.review.canApply and p.selectedBatch().targets.len == 0
+  doAssert selected.targets[0].after != raw
+  f.setChecked(-1, true)
+  doAssert p.review.totalChanges == 5
+  doAssert readFile(scratch) == raw
+
+block nativeMatching:
+  doAssert plan(scan("ababa", "aba", "$1", false)).review.files[0].proposed == "$1ba"
+  doAssert plan(scan("abab", "(a)(b)", r"\2$1")).review.files[0].proposed == "baba"
+  doAssert plan(scan("abab", "ab", "")).review.files[0].proposed == ""
+  doAssert plan(scan("abab", "ab", "$&")).review.files.len == 0
+  let zeros = plan(scan("é🐱", "x*", "+"))
+  doAssert zeros.review.totalChanges == 3
+  doAssert zeros.review.files[0].proposed == "+é+🐱+"
+  let mixed = plan(scan("aa\r\nb\r", "a|$", r"X\n"))
+  doAssert mixed.selectedBatch().targets[0].after == "X\r\nX\r\nX\r\n\r\nbX\r\n\rX\r\n"
+  var conflict = scan("abab", "ab", "x")
+  dec conflict.sources[0].spans[1].first
+  doAssertRaises(ValueError): discard plan(conflict)
+
+block limits:
+  for r in [scan("x\n".repeat(MaxHits + 1), "x", "y"),
+            scan("x".repeat(MaxSearchSpans + 1), "x", "y"),
+            scan("\xffx", "x", "y"), scan("x".repeat(MaxFileSize + 1), "x", "y"),
+            FindResult(walkLimit: true), FindResult(skippedDirs: 1), FindResult(fileLimit: true)]:
+    doAssert r.incomplete and "Incomplete scan" in plan(r).review.notice
+    doAssert r.sources.len == 0 and not plan(r).review.canApply
+
+Application.init()
+let ide = newIdeForm(settingsFile = root / "settings.json")
+ide.showWindow(1200, 760)
+var errors: seq[string]
+ide.showError = proc(msg: string) = errors.add msg
+ide.askSave = proc(name: string): SaveChoice = scDiscard
+let dir = root / "Demo"
+doAssert ide.newApplication(dir, "Demo")
+let
+  first = dir / "first.nim"
+  second = dir / "second.nim"
+  active = dir / "unit1.nim"
+  raw = "\xEF\xBB\xBFtoken token\r\necho token\r\n"
+  other = "é🐱token\rtoken"
+  src = "echo token token\n"
+  query = FindOptions(text: "token", caseSensitive: true)
+for (path, content) in [(first, raw), (second, other)]:
+  writeFile(path, content)
+  doAssert ide.addToProject(path)
+  let tab = ide.editorOf(path.splitFile.name)
+  if tab != nil: doAssert ide.closeEditor(tab, promptSave = false)
+let ed = ide.openUnit("unit1")
+ed.showCode()
+ed.code.text = src
+ed.code.modified = true
+let saved = readFile(active)
+
+proc waitForSearch() =
+  let deadline = getMonoTime() + initDuration(seconds = 10)
+  while findJobRunning() and getMonoTime() < deadline:
+    Application.processMessages(5)
+  doAssert not findJobRunning() and not ide.messages.cancelSearchButton.visible
+
+proc run(o = query, replacement = "item") =
+  ide.startReplaceInFiles(o, replacement)
+  doAssert findJobRunning()
+  waitForSearch()
+
+proc unchanged() =
+  doAssert readFile(first) == raw and readFile(second) == other
+  doAssert ed.code.text == src and readFile(active) == saved
+
+block menuAndReview:
+  ide.refreshActions()
+  doAssert ide.acts[aReplaceInFiles].enabled
+  ide.askQuickOpen = proc(initial: string, search: proc(q: string): seq[QuickOpenItem]):
+      tuple[ok: bool, item: QuickOpenItem] =
+    doAssert search(">Replace in Files").anyIt(it.kind == qkAction and it.actId == ord(aReplaceInFiles))
+    (false, QuickOpenItem())
+  discard ide.openQuickOpen(">")
+  let oldLoop = modalLoopProc
+  defer: modalLoopProc = oldLoop
+  var prompts, reviews = 0
+  let version = ed.code.model.version
+  let step = ed.code.model.undoTopId
+  modalLoopProc = proc(d: Form) =
+    d.syncMetrics()
+    discard d.paintIfDirty()
+    if d.caption == "Replace in Files":
+      inc prompts
+      var fields: seq[Edit]
+      for c in d.children:
+        if c of Edit: fields.add Edit(c)
+      doAssert fields.len == 2
+      fields[0].text = "token"
+      fields[1].text = "item"
+      d.modalResult = mrOk
+      return
+    inc reviews
+    doAssert d.caption == "Review Changes - Replace in Files"
+    var tree: TreeView
+    var view: DiffView
+    var apply: Button
+    var summary: Label
+    for c in d.children:
+      if c of TreeView: tree = TreeView(c)
+      if c of DiffView: view = DiffView(c)
+      if c of Panel:
+        for sub in Panel(c).children:
+          if sub of Button and sub.caption.startsWith("Apply"): apply = Button(sub)
+          if sub of Label and sub.caption.startsWith("7 changes"): summary = Label(sub)
+    doAssert tree != nil and tree.checkboxes and tree.items.topCount == 3
+    doAssert apply.enabled and apply.caption == "Apply 7 Changes"
+    doAssert "saves 2 closed files to disk" in summary.caption
+    let unit = tree.items[0]
+    let disk = tree.items[1]
+    doAssert unit.childCount == 2 and "unit1.nim" in unit.text
+    doAssert "first.nim" in disk.text and disk.childCount == 3
+    tree.toggleCheck(unit.child(0))
+    doAssert unit.checked == cbGrayed and view.comparison.right[0] == "echo token item"
+    doAssert apply.caption == "Apply 6 Changes"
+    tree.toggleCheck(disk)
+    doAssert disk.child(1).checked == cbUnchecked and view.changeCount == 0
+    doAssert "saves 1 closed file to disk" in summary.caption
+    tree.toggleCheck(tree.items[2])
+    doAssert apply.caption == "Apply 1 Change" and "saves 0 closed files" in summary.caption
+    tree.toggleCheck(unit.child(1))
+    doAssert not apply.enabled and apply.caption == "Apply 0 Changes"
+    tree.toggleCheck(unit)
+    tree.toggleCheck(disk.child(1))
+    doAssert apply.enabled and apply.caption == "Apply 3 Changes"
+    doAssert view.comparison.right[0] == "token item"
+    unchanged()
+    if reviews == 1:
+      var key = keyEscape
+      d.onKeyDown(d, key, {})
+      doAssert d.modalResult == mrCancel
+    else:
+      d.modalResult = mrOk
+  ide.activeControl = ed.code
+  ide.pressKey('h'.key, {ssCtrl, ssShift})
+  doAssert prompts == 1 and not ed.code.findBarVisible
+  waitForSearch()
+  doAssert reviews == 1 and ed.code.model.version == version
+  doAssert ed.code.modified and ed.code.model.undoTopId == step
+  unchanged()
+  doAssert ide.replaceInFilesCommand()
+  waitForSearch()
+  doAssert reviews == 2 and ed.code.modified
+  doAssert ed.code.text == "echo item item\n" and readFile(active) == saved
+  doAssert readFile(first) == "\xEF\xBB\xBFtoken item\r\necho token\r\n" and readFile(second) == other
+  ide.editUndo()
+  unchanged()
+  ide.editRedo()
+  doAssert ed.code.text == "echo item item\n" and "token item" in readFile(first)
+  ide.editUndo()
+  unchanged()
+
+block cancelAndSupersede:
+  var seen = 0
+  ide.reviewChanges = proc(review: ChangeReview): bool =
+    inc seen
+    false
+  ide.startReplaceInFiles(query, "item")
+  ide.messages.cancelSearch()
+  waitForSearch()
+  ide.startReplaceInFiles(query, "item")
+  ide.startFindInFiles(query)
+  waitForSearch()
+  doAssert seen == 0
+  unchanged()
+
+block staleReview:
+  ide.reviewChanges = proc(review: ChangeReview): bool =
+    writeFile(second, "someone else")
+    true
+  run()
+  doAssert readFile(first) == raw and readFile(second) == "someone else" and ed.code.text == src
+  doAssert "file changed on disk" in errors[^1]
+  writeFile(second, other)
+  errors.setLen 0
+  ide.reviewChanges = proc(review: ChangeReview): bool =
+    ed.code.insertAt((0, 0), "#")
+    ed.code.undo()  # same text but the request-time version is stale
+    true
+  run()
+  doAssert "editor changed" in errors[^1]
+  unchanged()
+  errors.setLen 0
+  ide.reviewChanges = proc(review: ChangeReview): bool = true
+  ide.startReplaceInFiles(query, "item")
+  ed.code.insertAt((0, 0), "#")
+  ed.code.undo()
+  waitForSearch()
+  doAssert "editor changed" in errors[^1]
+  unchanged()
+  errors.setLen 0
+
+block rollback:
+  let step = ed.code.model.undoTopId
+  var writes: seq[string]
+  atomicWriteHook = proc(path: string) =
+    writes.add path
+    if path == second: raise newException(IOError, "disk full")
+  run()
+  atomicWriteHook = nil
+  doAssert writes == @[first, second, first]
+  doAssert "restored" in errors[^1] and "Replace in Files" in errors[^1]
+  doAssert ed.code.model.undoTopId == step
+  unchanged()
+  errors.setLen 0
+
+block coordinatedSteps:
+  let peer = ide.openUnit("second")
+  peer.showCode()
+  let original = peer.code.text
+  doAssert not peer.code.modified
+  run(FindOptions(text: "(tok)(en)", regex: true), "$2$1")
+  doAssert peer.code.text == original.replace("token", "entok") and peer.code.modified
+  doAssert ed.code.text == src.replace("token", "entok") and readFile(active) == saved
+  doAssert readFile(first) == raw.replace("token", "entok") and readFile(second) == other
+  ed.code.insertAt((0, 0), "#")
+  ide.editUndo()
+  doAssert "history changed" in errors[^1] or "editor changed" in errors[^1]
+  doAssert peer.code.text == original.replace("token", "entok")
+  errors.setLen 0
+  ed.code.undo()
+  ide.activeControl = peer.code
+  ide.pressKey('z'.key, {ssCtrl})
+  unchanged()
+  doAssert peer.code.text == original and not peer.code.modified
+  ide.pressKey('y'.key, {ssCtrl})
+  doAssert peer.code.modified and ed.code.text == src.replace("token", "entok")
+  ide.editUndo()
+  unchanged()
+  doAssert ide.closeEditor(peer, promptSave = false)
+  ide.openUnit("unit1").showCode()
+
+block diskOnly:
+  ide.reviewChanges = proc(review: ChangeReview): bool =
+    review.files[0].setChecked(-1, false)
+    true
+  let step = ed.code.model.undoTopId
+  run()
+  doAssert ed.code.model.undoTopId == step and ed.code.text == src
+  doAssert readFile(first) == raw.replace("token", "item")
+  doAssert readFile(second) == other.replace("token", "item")
+  ed.code.insertAt((0, 0), "#")
+  ide.editUndo()
+  doAssert ed.code.text == src and readFile(first) != raw
+  ide.editUndo()
+  unchanged()
+  ide.editRedo()
+  doAssert readFile(first) != raw and readFile(second) != other
+  ide.editUndo()
+  unchanged()
+
+block incompleteReview:
+  let invalid = dir / "broken.nim"
+  writeFile(invalid, "\xfftoken")
+  var seen = false
+  ide.reviewChanges = proc(review: ChangeReview): bool =
+    seen = true
+    doAssert "Incomplete scan" in review.notice and "invalid UTF-8" in review.notice
+    doAssert review.totalChanges == 7
+    false
+  run(FindOptions(text: "token", scope: fsFolder))
+  doAssert seen and "Incomplete scan" in ide.messages.searchList.items[0].caption
+  doAssert readFile(invalid) == "\xfftoken"
+  removeFile(invalid)
+  unchanged()
+
+block folderAndFormText:
+  let extra = dir / "extra.nim"
+  let form = dir / "unit1.nif"
+  let disk = readFile(form)
+  writeFile(extra, "TestMarker\r\n")
+  doAssert ed.viewFormAsText()
+  ed.formText.text = ed.formText.text.replace("Form1", "TestMarker")
+  ed.formText.modified = true
+  let original = ed.formText.text
+  ide.reviewChanges = proc(review: ChangeReview): bool =
+    doAssert review.files.len == 2 and review.files.anyIt(not it.onDisk)
+    true
+  run(FindOptions(text: "TestMarker", scope: fsFolder), "NewMarker")
+  doAssert readFile(extra) == "NewMarker\r\n" and readFile(form) == disk
+  doAssert ed.formText.text == original.replace("TestMarker", "NewMarker") and ed.textPending
+  ide.activeControl = ed.formText
+  ide.pressKey('z'.key, {ssCtrl})
+  doAssert ed.formText.text == original and readFile(extra) == "TestMarker\r\n"
+  ide.editRedo()
+  doAssert readFile(extra) == "NewMarker\r\n"
+  ide.editUndo()
+  unchanged()
+
+doAssert errors.len == 0
+ide.startReplaceInFiles(query, "item")
+doAssert ide.closeProject()
+waitForSearch()
+shutdownFindJob()
+removeDir root
