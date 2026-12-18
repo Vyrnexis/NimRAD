@@ -23,7 +23,7 @@
 ## Without `nimlangserver` installed `startLsp` returns false and the state
 ## stays `lsOff`: the IDE simply works without it.
 
-import std/[os, json, tables, monotimes, times, atomics, strutils]
+import std/[os, json, tables, monotimes, times, atomics, strutils, unicode]
 import nimvcl
 import ./[proctree, lspproto, lspsync, toolchain]
 export findNimLangServer, LspSyncKind, LspSyncCaps
@@ -530,39 +530,47 @@ proc lspDidChange*(file, text: string, version: int) =
   if gState != lsReady:
     docs[file] = Doc(text: text, version: version, synced: false)
     return
+  if not gSyncCaps.openClose:
+    docs[file] = Doc(text: text, version: version, synced: false)
+    return
   if file notin docs:
     var d = Doc(text: text, version: version, synced: false)
-    if gSyncCaps.openClose:
-      send makeNotification("textDocument/didOpen", openParams(file, d))
-      d.synced = true
-    elif gSyncCaps.change != lskNone:
-      send makeNotification("textDocument/didChange", makeFullChangeParams(file, version, text))
-      d.synced = true
+    send makeNotification("textDocument/didOpen", openParams(file, d))
+    d.synced = true
     docs[file] = d
     return
-  let prev = docs[file]
+  let p = addr docs[file]
   case gSyncCaps.change
   of lskNone:
-    docs[file] = Doc(text: text, version: version, synced: prev.synced)
+    p[].text = text
+    p[].version = version
   of lskFull:
-    docs[file] = Doc(text: text, version: version, synced: true)
+    p[].text = text
+    p[].version = version
+    p[].synced = true
     send makeNotification("textDocument/didChange", makeFullChangeParams(file, version, text))
   of lskIncremental:
     let params =
-      if prev.synced:
-        makeDidChangeParams(file, version, prev.text, text, lskIncremental)
+      if p[].synced and validateUtf8(p[].text) == -1 and validateUtf8(text) == -1:
+        makeDidChangeParams(file, version, p[].text, text, lskIncremental)
       else:
         makeFullChangeParams(file, version, text)
-    docs[file] = Doc(text: text, version: version, synced: true)
+    p[].text = text
+    p[].version = version
+    p[].synced = true
     send makeNotification("textDocument/didChange", params)
 
 proc lspDidSave*(file, text: string) =
   ## `file` was saved with `text` (the server checks it again).
   if gState notin {lsStarting, lsReady}: return
   if gState == lsStarting and file in docs: docs[file].text = text
-  if gState == lsReady:
-    send makeNotification("textDocument/didSave",
-                          %*{"textDocument": docUri(file), "text": text})
+  if gState == lsReady and gSyncCaps.save and file in docs and docs[file].synced:
+    let params =
+      if gSyncCaps.saveIncludeText:
+        %*{"textDocument": docUri(file), "text": text}
+      else:
+        %*{"textDocument": docUri(file)}
+    send makeNotification("textDocument/didSave", params)
 
 proc lspDidClose*(file: string) =
   ## The editor closed `file`.

@@ -16,6 +16,8 @@ type
   LspSyncCaps* = object
     openClose*: bool   ## whether didOpen / didClose notifications should be sent
     change*: LspSyncKind
+    save*: bool        ## whether didSave notifications should be sent
+    saveIncludeText*: bool ## whether didSave should include document text
 
   LspPos* = object
     line*: int         ## 0-based line index
@@ -32,7 +34,7 @@ type
 proc defaultSyncCaps*(): LspSyncCaps =
   ## Legacy-compatible default used before `initialize` completes or when a
   ## server omits `capabilities.textDocumentSync`.
-  LspSyncCaps(openClose: true, change: lskFull)
+  LspSyncCaps(openClose: true, change: lskFull, save: true, saveIncludeText: true)
 
 proc parseSyncKindInt(v: int): LspSyncKind =
   case v
@@ -44,10 +46,10 @@ proc parseSyncKindInt(v: int): LspSyncKind =
 proc parseSyncCaps*(initResult: JsonNode): LspSyncCaps =
   ## Parses `ServerCapabilities.textDocumentSync` from an `initialize` result.
   ## Supports numeric `TextDocumentSyncKind` (`0`/`1`/`2`) and object
-  ## `TextDocumentSyncOptions` (`{openClose, change, ...}`). Missing or null
-  ## `capabilities`/`textDocumentSync` falls back to full sync for legacy
-  ## server compatibility; an object that omits `change` defaults `change` to
-  ## `lskNone` per the LSP specification.
+  ## `TextDocumentSyncOptions` (`{openClose, change, save, ...}`). Missing or
+  ## null `capabilities`/`textDocumentSync` falls back to full sync for legacy
+  ## server compatibility; an object that omits `change`, `openClose`, or `save`
+  ## defaults them to `lskNone` / `false` per the LSP specification.
   result = defaultSyncCaps()
   if initResult == nil or initResult.kind != JObject: return
   let caps = initResult{"capabilities"}
@@ -57,7 +59,9 @@ proc parseSyncCaps*(initResult: JsonNode): LspSyncCaps =
   case sync.kind
   of JInt:
     let kind = parseSyncKindInt(sync.getInt)
-    result = LspSyncCaps(openClose: kind != lskNone, change: kind)
+    let active = kind != lskNone
+    result = LspSyncCaps(openClose: active, change: kind,
+                         save: active, saveIncludeText: active)
   of JObject:
     let changeNode = sync{"change"}
     let kind =
@@ -65,10 +69,21 @@ proc parseSyncCaps*(initResult: JsonNode): LspSyncCaps =
       elif changeNode.kind == JInt: parseSyncKindInt(changeNode.getInt)
       else: lskFull
     let openCloseNode = sync{"openClose"}
-    let openClose =
-      if openCloseNode != nil and openCloseNode.kind == JBool: openCloseNode.getBool
-      else: kind != lskNone
-    result = LspSyncCaps(openClose: openClose, change: kind)
+    let openClose = openCloseNode != nil and openCloseNode.kind == JBool and openCloseNode.getBool
+    let saveNode = sync{"save"}
+    var save = false
+    var saveIncludeText = false
+    if saveNode != nil:
+      case saveNode.kind
+      of JBool:
+        save = saveNode.getBool
+      of JObject:
+        save = true
+        let incNode = saveNode{"includeText"}
+        saveIncludeText = incNode != nil and incNode.kind == JBool and incNode.getBool
+      else: discard
+    result = LspSyncCaps(openClose: openClose, change: kind,
+                         save: save, saveIncludeText: saveIncludeText)
   else:
     result = defaultSyncCaps()
 

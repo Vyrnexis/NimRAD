@@ -42,48 +42,50 @@ proc applyChangeJson(doc: string, changeNode: JsonNode): string =
   applyChange(doc, ch)
 
 suite "parseSyncCaps":
-  test "missing or legacy capabilities default to full with openClose":
-    check parseSyncCaps(nil) == LspSyncCaps(openClose: true, change: lskFull)
-    check parseSyncCaps(newJNull()) == LspSyncCaps(openClose: true, change: lskFull)
-    check parseSyncCaps(%*{}) == LspSyncCaps(openClose: true, change: lskFull)
-    check parseSyncCaps(%*{"capabilities": {}}) == LspSyncCaps(openClose: true, change: lskFull)
-    check parseSyncCaps(%*{"capabilities": {"textDocumentSync": nil}}) ==
-      LspSyncCaps(openClose: true, change: lskFull)
-    check parseSyncCaps(%*{"capabilities": {"textDocumentSync": "bad"}}) ==
-      LspSyncCaps(openClose: true, change: lskFull)
+  test "missing or legacy capabilities default to full with openClose and save":
+    let def = LspSyncCaps(openClose: true, change: lskFull, save: true, saveIncludeText: true)
+    check parseSyncCaps(nil) == def
+    check parseSyncCaps(newJNull()) == def
+    check parseSyncCaps(%*{}) == def
+    check parseSyncCaps(%*{"capabilities": {}}) == def
+    check parseSyncCaps(%*{"capabilities": {"textDocumentSync": nil}}) == def
+    check parseSyncCaps(%*{"capabilities": {"textDocumentSync": "bad"}}) == def
 
   test "numeric TextDocumentSyncKind declarations":
     check parseSyncCaps(%*{"capabilities": {"textDocumentSync": 0}}) ==
-      LspSyncCaps(openClose: false, change: lskNone)
+      LspSyncCaps(openClose: false, change: lskNone, save: false, saveIncludeText: false)
     check parseSyncCaps(%*{"capabilities": {"textDocumentSync": 1}}) ==
-      LspSyncCaps(openClose: true, change: lskFull)
+      LspSyncCaps(openClose: true, change: lskFull, save: true, saveIncludeText: true)
     check parseSyncCaps(%*{"capabilities": {"textDocumentSync": 2}}) ==
-      LspSyncCaps(openClose: true, change: lskIncremental)
+      LspSyncCaps(openClose: true, change: lskIncremental, save: true, saveIncludeText: true)
     check parseSyncCaps(%*{"capabilities": {"textDocumentSync": 99}}) ==
-      LspSyncCaps(openClose: true, change: lskFull)
+      LspSyncCaps(openClose: true, change: lskFull, save: true, saveIncludeText: true)
 
   test "object TextDocumentSyncOptions declarations":
     check parseSyncCaps(%*{"capabilities": {"textDocumentSync": {}}}) ==
-      LspSyncCaps(openClose: false, change: lskNone)
+      LspSyncCaps(openClose: false, change: lskNone, save: false, saveIncludeText: false)
     check parseSyncCaps(%*{"capabilities": {"textDocumentSync": {"openClose": true}}}) ==
-      LspSyncCaps(openClose: true, change: lskNone)
+      LspSyncCaps(openClose: true, change: lskNone, save: false, saveIncludeText: false)
     check parseSyncCaps(%*{"capabilities": {"textDocumentSync": {"openClose": true, "change": 0}}}) ==
-      LspSyncCaps(openClose: true, change: lskNone)
+      LspSyncCaps(openClose: true, change: lskNone, save: false, saveIncludeText: false)
     check parseSyncCaps(%*{"capabilities": {"textDocumentSync": {"openClose": false, "change": 0}}}) ==
-      LspSyncCaps(openClose: false, change: lskNone)
+      LspSyncCaps(openClose: false, change: lskNone, save: false, saveIncludeText: false)
     check parseSyncCaps(%*{"capabilities": {"textDocumentSync": {"openClose": true, "change": 1}}}) ==
-      LspSyncCaps(openClose: true, change: lskFull)
+      LspSyncCaps(openClose: true, change: lskFull, save: false, saveIncludeText: false)
     check parseSyncCaps(%*{"capabilities": {"textDocumentSync": {"openClose": true, "change": 2}}}) ==
-      LspSyncCaps(openClose: true, change: lskIncremental)
+      LspSyncCaps(openClose: true, change: lskIncremental, save: false, saveIncludeText: false)
+    check parseSyncCaps(%*{"capabilities": {"textDocumentSync": {
+      "openClose": true, "change": 2, "save": true}}}) ==
+      LspSyncCaps(openClose: true, change: lskIncremental, save: true, saveIncludeText: false)
     check parseSyncCaps(%*{"capabilities": {"textDocumentSync": {
       "openClose": true, "change": 2, "save": {"includeText": true}}}}) ==
-      LspSyncCaps(openClose: true, change: lskIncremental)
+      LspSyncCaps(openClose: true, change: lskIncremental, save: true, saveIncludeText: true)
     check parseSyncCaps(%*{"capabilities": {"textDocumentSync": {"change": 1}}}) ==
-      LspSyncCaps(openClose: true, change: lskFull)
+      LspSyncCaps(openClose: false, change: lskFull, save: false, saveIncludeText: false)
     check parseSyncCaps(%*{"capabilities": {"textDocumentSync": {"change": 2}}}) ==
-      LspSyncCaps(openClose: true, change: lskIncremental)
+      LspSyncCaps(openClose: false, change: lskIncremental, save: false, saveIncludeText: false)
     check parseSyncCaps(%*{"capabilities": {"textDocumentSync": {"openClose": false, "change": 2}}}) ==
-      LspSyncCaps(openClose: false, change: lskIncremental)
+      LspSyncCaps(openClose: false, change: lskIncremental, save: false, saveIncludeText: false)
 
 suite "computeIncrementalChange":
   test "identical and empty edge cases":

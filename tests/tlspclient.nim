@@ -573,7 +573,8 @@ suite "lspclient":
     check startLsp(mockCfg("normal", "num2", st1))
     check pumpUntil(() => lspReady())
     check lspSyncKind() == lskIncremental
-    check lspSyncCaps() == LspSyncCaps(openClose: true, change: lskIncremental)
+    check lspSyncCaps() == LspSyncCaps(openClose: true, change: lskIncremental,
+                                       save: true, saveIncludeText: true)
     lspDidOpen(mainNim, "hello world\n", 1)
     lspDidChange(mainNim, "hello nim\n", 2)
     let r1 = syncBarrier(mainNim, st1)
@@ -582,6 +583,15 @@ suite "lspclient":
     check r1.stats["changes"].getInt == 1
     check r1.stats["inc"].getInt == 1
     check r1.stats["full"].getInt == 0
+
+    # Malformed UTF-8 falls back to full sync so column counts never desync
+    lspDidChange(mainNim, "bad \xFF\xFE utf8\n", 3)
+    let r1Bad = syncBarrier(mainNim, st1)
+    check r1Bad.stats["full"].getInt == 1
+    lspDidChange(mainNim, "clean again\n", 4)
+    let r1Clean = syncBarrier(mainNim, st1)
+    check r1Clean.doc == "clean again\n"
+    check r1Clean.stats["full"].getInt == 2
 
     # 2. Replace server with numeric None (0): capabilities reset before ready, then None
     let st2 = root / "st-num0"
@@ -624,23 +634,29 @@ suite "lspclient":
     check r4.doc == "keep"
     check r4.stats["changes"].getInt == 0
 
-    # 5. Object with `change: 2` and omitted `openClose` uses incremental sync
+    # 5. Object with `change: 2` and omitted `openClose` defaults `openClose` to false
     let st5 = root / "st-obj2nooc"
     check startLsp(mockCfg("normal", "obj2nooc", st5))
     check pumpUntil(() => lspReady())
-    check lspSyncCaps() == LspSyncCaps(openClose: true, change: lskIncremental)
+    check lspSyncCaps() == LspSyncCaps(openClose: false, change: lskIncremental,
+                                       save: false, saveIncludeText: false)
     lspDidOpen(mainNim, "foo\n", 1)
     lspDidChange(mainNim, "bar\n", 2)
+    lspDidSave(mainNim, "bar\n")
+    lspDidClose(mainNim)
     let r5 = syncBarrier(mainNim, st5)
-    check r5.doc == "bar\n"
-    check r5.stats["inc"].getInt == 1
+    check r5.stats["opens"].getInt == 0
+    check r5.stats["changes"].getInt == 0
+    check r5.stats["closes"].getInt == 0
 
     # 6. Missing / null / legacy capabilities fall back to full sync
     for legacyMode in ["missing", "nullsync", "nocaps", "obj1"]:
       let stL = root / ("st-" & legacyMode)
       check startLsp(mockCfg("normal", legacyMode, stL))
       check pumpUntil(() => lspReady())
-      check lspSyncCaps() == LspSyncCaps(openClose: true, change: lskFull)
+      let wantSave = legacyMode != "obj1"
+      check lspSyncCaps() == LspSyncCaps(openClose: true, change: lskFull,
+                                         save: wantSave, saveIncludeText: wantSave)
       lspDidOpen(mainNim, "one", 1)
       lspDidChange(mainNim, "two", 2)
       let rL = syncBarrier(mainNim, stL)
