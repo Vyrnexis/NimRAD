@@ -322,10 +322,32 @@ Build Profiles...** adds, duplicates, edits and deletes profiles.
   folder inside the project; links are followed (and on Windows junctions, with
   drive and network-share roots kept and case ignored), so a link to another
   profile's folder counts as that folder. A Debug profile cannot carry `-d:release`
-  or `-d:danger`, however it is spelled (`-fd:release`, `--define: release`).
+  or `-d:danger`, however it is spelled (`-fd:release`, `--define: release`, and as
+  two arguments, `--define:` followed by `release`, which the compiler reads as one
+  option; the same holds for `--nimcache:`, `--out:` and the other flags below). An
+  option that ends in `:` or `=` as the last argument is refused: it would take
+  the argument after it.
   Compiler flags that change the output path, the nimcache or skip linking are
   rejected. A project that breaks a rule is reported when it opens, and its builds
   are refused until it is fixed.
+* **`nim.cfg` and NimScript files.** The compiler reads `nim.cfg`, `config.nims`,
+  `<program>.nim.cfg` and `<program>.nims` (in the project folder, the folders above
+  it and your Nim config folder) before the command line, and NimRAD puts
+  `--nimcache`, `--outdir` and `--out` last on every build, so a nimcache or output
+  folder set in those files never moves a profile's folders; `--run`, `--compileOnly`,
+  `--noLinking` and `--genScript` are turned off the same way. The build mode is
+  different: nothing undefines `release`, so a `-d:release` or `-d:danger` in one of
+  these files makes the Debug profile build in release mode too. NimRAD does not run
+  NimScript; it scans those files as text for such a line (an `@if` or `when` around
+  it is not evaluated, so the note says the file may switch it on) and, when Debug
+  builds, adds a warning to Messages with the file and line. Remove the line, or use
+  the Release profile.
+* **Entries it cannot use.** An entry in `buildProfiles` that repeats the ID of an
+  earlier one or uses the ID of a deleted profile is reported when the project opens
+  and kept in the file. The next save adds a field `nimradIgnored` to it, so that it
+  stays unused even if the profile it repeated is removed from the file by hand (or
+  by a merge): it cannot become the active or the last-run profile on its own.
+  Delete the field from the file to put the entry to use.
 * **Folders outside the project.** A project that builds outside its folder (an
   output folder such as `../out`) works after one confirmation from you: NimRAD
   asks when the project opens, when Compile or Run is refused for it, and when you
@@ -516,7 +538,7 @@ written with `/` (a file with `\` separators is read too).
 | `units` | The units; `nfm` is the form file (`.nif`; the key keeps its name so older projects load), `ancestor` (form units) names the unit whose form this one inherits |
 | `fonts` | Project fonts (Project > Add Font File), `style` is `regular`, `bold`, `italic` or `bolditalic` |
 | `outputDir` | The base output folder (default `build`); each build profile builds into `<outputDir>/<profile id>/` unless it names its own folder |
-| `buildProfiles`, `retiredProfileIds` | Written only when you changed the profiles; see "Build profiles". Entries NimRAD cannot use are reported when the project opens and written back unchanged |
+| `buildProfiles`, `retiredProfileIds` | Written only when you changed the profiles; see "Build profiles". Entries NimRAD cannot use are reported when the project opens and written back unchanged (a repeated or deleted ID gets a `nimradIgnored` note) |
 | `nimFlags`, `defines`, `title`, `version`, `runArgs` | Project > Options and Run > Parameters |
 | `nimvclPath` | The nimvcl `src` folder for this project; empty detects it (see the README) |
 | `autoImports`, `importAll` | The two import options below; written only when on |

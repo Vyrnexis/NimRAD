@@ -1,0 +1,50 @@
+## Config files that define `release` or `danger` behind a Debug profile's back.
+import std/[assertions, os, strutils, tempfiles]
+import ide/[project, buildprofiles, configscan]
+
+# the lines that define the build mode, in the spellings of nim.cfg and NimScript
+for line in ["-d:release", "--define:release", "define:release", "d:danger", "--define: danger",
+             "  -d:Release  # fast", "switch(\"define\", \"release\")", "switch(\"d\", \"danger\")",
+             "switch(\"define\", \"release\") # on", "--d:release", "define = \"release\"".replace(" = ", ":"),
+             "-d:release=false"]:
+  doAssert line.definesModeInLine, line
+# the lines that do not
+for line in ["", "# -d:release", "-d:debug", "--opt:speed", "switch(\"opt\", \"speed\")", "-d:releases",
+             "switch(\"nimcache\", \"x\")", "--nimcache:\"build/cache\"", "-d:foo=release",
+             "switch(\"define\", \"foo\")", "echo \"-d:release\"", "--outdir:out", "@if release:"]:
+  doAssert not line.definesModeInLine, line
+
+let root = createTempDir("nimrad-configscan-", "")
+createDir root / "proj"
+writeFile(root / "proj" / "app.nim", "echo 1\n")
+let p = Project(filePath: root / "proj" / "app.nimproj", name: "app", mainFile: "app.nim", outputDir: "build")
+doAssert p.configModeDefines.len == 0
+doAssert p.configOverrideNotes(defaultDebugProfile()).len == 0
+
+# nimcache, output folder and so on are overridden by NimRAD's own arguments: nothing to say
+writeFile(root / "proj" / "nim.cfg", "--nimcache:\"x\"\n--outdir:\"y\"\n-o:\"z\"\n")
+doAssert p.configOverrideNotes(defaultDebugProfile()).len == 0
+
+writeFile(root / "proj" / "nim.cfg", "# comment\n--hints:off\n-d:release\n")
+writeFile(root / "proj" / "config.nims", "switch(\"define\", \"danger\")\n")
+writeFile(root / "proj" / "app.nims", "# --define:release\nswitch(\"opt\", \"speed\")\n")
+writeFile(root / "nim.cfg", "define:release\n")                        # a folder above the project
+let hits = p.configModeDefines
+doAssert hits.len == 3, $hits
+doAssert hits[0].file == root / "nim.cfg" and hits[0].line == 1
+doAssert hits[1].file == root / "proj" / "nim.cfg" and hits[1].line == 3 and hits[1].text == "-d:release"
+doAssert hits[2].file == root / "proj" / "config.nims"
+let notes = p.configOverrideNotes(defaultDebugProfile())
+doAssert notes.len == 3
+doAssert "defines release" in notes[1] and "'nim.cfg' line 3" in notes[1] and "Debug" in notes[1]
+# the Release and Custom profiles are not told: the mode is theirs
+doAssert p.configOverrideNotes(defaultReleaseProfile()).len == 0
+doAssert p.configOverrideNotes(BuildProfile(id: "c", name: "C", buildMode: bmCustom)).len == 0
+# the files named after the program are read as well
+removeFile root / "nim.cfg"
+removeFile root / "proj" / "nim.cfg"
+removeFile root / "proj" / "config.nims"
+writeFile(root / "proj" / "app.nim.cfg", "-d:danger\n")
+writeFile(root / "proj" / "app.nims", "--d:release\n")
+doAssert p.configModeDefines.len == 2
+removeDir root

@@ -423,6 +423,33 @@ suite "build-mode flags belong to profiles":
     check ide.closeProject()
     ide.close()
 
+suite "config files and the build mode":
+  test "a nim.cfg that defines release is reported when a Debug profile builds":
+    let proj = mkProbeProject("cfgrelease")
+    writeFile(proj.dir / "nim.cfg", "# project settings\n-d:release\n--nimcache:\"" &
+              (root / "cfgrelease" / "cfgcache") & "\"\n")
+    let ide = newIdeForm(settingsFile = root / "cfg-settings.json")
+    ide.projectLockDir = root / "cfg-locks"
+    ide.showWindow(1200, 720)
+    ide.askSave = proc(unitName: string): SaveChoice = scSave
+    check ide.openProject(proj.filePath)
+    check ide.project.activeProfileId == DefaultProfileId
+    check ide.run()
+    check ide.waitIdle(120)
+    check "mode=release" in ide.messages.output.text         # the file is what makes Debug a release build
+    let notes = ide.noteCaptions().filterIt("defines release" in it)
+    check notes.len == 1 and "'nim.cfg' line 2" in notes[0] and "Debug" in notes[0]
+    # the cache of the profile is its own: the command line wins over nim.cfg
+    check dirExists(proj.dir / "build" / "debug" / "nimcache")
+    check not dirExists(proj.dir / "cfgcache")
+    # the Release profile is not told, and a project without such a file is not either
+    check ide.selectBuildProfile(ReleaseProfileId)
+    check ide.run()
+    check ide.waitIdle(120)
+    check ide.noteCaptions().allIt("defines release" notin it)
+    check ide.closeProject()
+    ide.close()
+
 suite "loaded projects are validated":
   proc rawProject(name, extra: string, outputDir = "build"): string =
     let d = root / name

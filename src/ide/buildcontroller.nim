@@ -10,7 +10,7 @@
 
 import nimvcl
 import std/[os, strutils, times]
-import ./[nimvclpath, project, builder, messages, ideconfig, icons,
+import ./[nimvclpath, project, builder, messages, ideconfig, icons, configscan,
           messagespanel, uniteditor, ideform, ideeditors, quickfixes]
 from ./lspclient import lspReady
 
@@ -181,6 +181,9 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
     ide.buildProfileRunArgs = ide.project.profileRunArgs(prof)
     ide.buildProfileWorkDir = ide.project.profileWorkingDir(prof)
   var cleared = not retrying
+  # config files that switch release on behind a Debug profile's back (a retry
+  # of a build keeps the ones shown with that build)
+  let configNotes = if retrying: @[] else: ide.project.configOverrideNotes(prof)
   let clearForRetry = proc() =
     if not cleared:
       cleared = true
@@ -232,6 +235,7 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
     ide.clearErrorMarkers()
     ide.messages.showMessages()
     for n in notes: ide.messages.addNote(n)
+    for n in configNotes: ide.messages.addNote(n, icWarning)
   # after the messages were cleared: a warning about the settings file has to stay
   if phase.forRun and not retrying:      # a retry is the same run: its snapshot stays the first one
     ide.recordLastRunProfile(prof, ide.project.profileExePath(prof))
