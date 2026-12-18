@@ -1419,10 +1419,13 @@ proc designNode(e: UnitEditor): NfmNode =
 proc newPreviewForm*(e: UnitEditor): Form =
   ## A detached copy with no event bindings, window or running timers.
   ## Use an owner so buildNfm also frees a partially built tree on failure.
-  let copy = buildNfm(e.designNode(), newComponent(), newNfmOptions(),
+  let owner = newComponent()
+  let copy = buildNfm(e.designNode(), owner, newNfmOptions(),
                       e.project.nfmPathOf(e.fUnit))
+  # Component is ORC-managed. Detach the form so the temporary owner dies here.
+  result = Form(copy)
+  owner.removeComponent(result)
   stopCopyTimers(copy)
-  Form(copy)
 
 proc designNfm(e: UnitEditor): string =
   if e.fForm == nil or e.fBody == nil: return ""

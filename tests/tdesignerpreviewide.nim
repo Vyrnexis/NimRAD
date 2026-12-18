@@ -59,6 +59,11 @@ proc run() =
   discard ide.paintIfDirty()
   let oldLoop = modalLoopProc
   defer: modalLoopProc = oldLoop
+  block detachedCopy:
+    let preview = ed.newPreviewForm()
+    defer: Control(preview).free()
+    doAssert preview.owner == nil
+    doAssert preview[0] != ed.designedForm[0]
   block pristine:
     let key = ed.changeKey
     let nif = ed.designNfmText
