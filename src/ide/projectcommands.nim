@@ -73,6 +73,8 @@ proc closeProject*(ide: IdeForm): bool =
   if not ide.trySaveProject(closing = true): return false
   ide.rememberOpenUnits()      # before the editors go
   if not ide.closeAllEditors(): return false
+  discard ide.messages.requestSearch()  # invalidate Find Usages and cancel Find in Files
+  ide.messages.clearSearchRows()
   ide.recoveryReset()
   resetAutoComplete()
   ide.stopFileWatch()

@@ -12,7 +12,7 @@ import nimvcl
 import nimvcl/dsl/props
 import nimvcl/controls/inspector
 import ide/[mainform, session, project, builder, ideconfig, uniteditor, messagespanel,
-            messages, palette, actions, projecttree, mainfile, icons, buildcheck, bookmarks, findinfiles, codepicker, lspcmds, lspproto, ideform]
+            messages, palette, actions, projecttree, mainfile, icons, buildcheck, bookmarks, findinfiles, findjob, codepicker, lspcmds, lspproto, ideform]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -1570,6 +1570,7 @@ suite "Find in Files":
       o.text = "zzfind"
       true
     check ide.findInFilesCommand()
+    require waitFor(proc(): bool = not findJobRunning())
     check ide.findOptions.text == "zzfind"
     let m = ide.messages
     check m.searchList.items[0].caption.startsWith("Find in Files: 'zzfind'")
@@ -1600,21 +1601,25 @@ suite "Find in Files":
       o.wholeWord = true
       true
     check ide.findInFilesCommand()
+    require waitFor(proc(): bool = not findJobRunning())
     check ide.messages.searchList.items[ide.messages.searchList.items.count - 1].caption == "1 lines in 1 files"
     ide.askFindInFiles = proc(o: var FindOptions): bool =
       o = FindOptions(text: r"zz\w+\d", regex: true, scope: fsFolder)
       true
     check ide.findInFilesCommand()
+    require waitFor(proc(): bool = not findJobRunning())
     check ide.messages.searchList.items.count == 3
     ide.askFindInFiles = proc(o: var FindOptions): bool =
       o = FindOptions(text: "(", regex: true)
       true
     check ide.findInFilesCommand()
+    require waitFor(proc(): bool = not findJobRunning())
     check "bad regular expression" in ide.messages.searchList.items[0].caption
     ide.askFindInFiles = proc(o: var FindOptions): bool =
       o = FindOptions(text: "no-such-text-anywhere-xyz")
       true
     check ide.findInFilesCommand()
+    require waitFor(proc(): bool = not findJobRunning())
     check ide.messages.searchList.items[ide.messages.searchList.items.count - 1].caption.startsWith("Nothing found")
     ide.askFindInFiles = proc(o: var FindOptions): bool = false
     let before = ide.messages.searchList.items.count
@@ -1627,6 +1632,7 @@ suite "Find in Files":
       o = FindOptions(text: "(object ", scope: fsFolder)
       true
     check ide.findInFilesCommand()
+    require waitFor(proc(): bool = not findJobRunning())
     let m = ide.messages
     var k = -1
     for i, x in m.searchHits:

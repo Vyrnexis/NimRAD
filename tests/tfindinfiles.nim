@@ -1,6 +1,6 @@
-import std/[unittest, os, strutils, sequtils]
+import std/[unittest, os, strutils, sequtils, monotimes, times]
 import nimvcl
-import ide/[project, findinfiles, mainform, ideform, findcmds, messagespanel, uniteditor,
+import ide/[project, findinfiles, findjob, mainform, ideform, findcmds, messagespanel, uniteditor,
             ideeditors, projectcommands, session]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
@@ -131,6 +131,13 @@ suite "find in files in the IDE":
   proc run(text: string, scope = fsFolder) =
     discard ide.findInFilesRun(FindOptions(text: text, scope: scope))
 
+  proc waitForSearch() =
+    let deadline = getMonoTime() + initDuration(seconds = 10)
+    while findJobRunning() and getMonoTime() < deadline:
+      Application.processMessages(5)
+    doAssert not findJobRunning()
+    doAssert not ide.messages.cancelSearchButton.visible
+
   proc captions(): seq[string] =
     for i in 0 ..< ide.messages.searchList.items.count:
       result.add ide.messages.searchList.items[i].caption
@@ -144,7 +151,12 @@ suite "find in files in the IDE":
     e.formText.modified = true
     check e.modified and e.textPending
     check "Zebrafish" notin readFile(nif)
-    run "Zebrafish"
+    let o = FindOptions(text: "Zebrafish", scope: fsFolder)
+    let sources = searchProject(ide.searchInput(o, true)).sources
+    require sources.len == 1
+    check sources[0].kind == skFormText and sources[0].original == e.formText.text
+    ide.startFindInFiles(o)
+    waitForSearch()
     check ide.messages.searchHits.len == 1
     check ide.messages.searchHits[0].file.extractFilename == "unit1.nif"
     check ide.messages.searchHits[0].text.contains("Zebrafish")
@@ -163,7 +175,12 @@ suite "find in files in the IDE":
     check e.viewFormAsForm()
     check not e.textPending and e.designModified
     check "Quokka" notin readFile(nif)
-    run "Quokka"
+    let o = FindOptions(text: "Quokka", scope: fsFolder)
+    let sources = searchProject(ide.searchInput(o, true)).sources
+    require sources.len == 1
+    check sources[0].kind == skDesign and sources[0].original == e.pendingFormText
+    ide.startFindInFiles(o)
+    waitForSearch()
     check ide.messages.searchHits.len == 1
     check ide.messages.searchHits[0].file.extractFilename == "unit1.nif"
     run "Zebrafish"
@@ -197,5 +214,51 @@ suite "find in files in the IDE":
     check ide.messages.filterKind == mfErrors
     ide.messages.setFilterKind(mfAll)
     ide.messages.clear()
+
+  test "the command snapshots code before edits and does not steal the active tab":
+    let ed = ide.openUnit("unit1")
+    let old = ed.code.text
+    ed.code.text = old & "\n# snapcode snapcode"
+    ed.code.modified = true
+    ide.askFindInFiles = proc(o: var FindOptions): bool =
+      o = FindOptions(text: "snapcode")
+      true
+    check ide.findInFilesCommand()
+    check findJobRunning() and ide.messages.cancelSearchButton.visible
+    check ide.messages.searchHits.len == 0
+    ed.code.text = old
+    ide.messages.root.activePageIndex = 1
+    waitForSearch()
+    check ide.messages.root.activePageIndex == 1
+    require ide.messages.searchHits.len == 1
+    check ide.messages.searchHits[0].text == "# snapcode snapcode"
+
+  test "a later request, cancellation and a different search own their results":
+    let m = ide.messages
+    let o = FindOptions(text: "Quokka", scope: fsFolder)
+    ide.startFindInFiles(o)
+    ide.startFindInFiles(FindOptions(text: "absent___", scope: fsFolder))
+    waitForSearch()
+    check m.searchHits.len == 0 and captions().anyIt("Nothing found" in it)
+    ide.startFindInFiles(o)
+    m.cancelSearchButton.onClick(m.cancelSearchButton)
+    waitForSearch()
+    check captions() == @["Find in Files: cancelled"]
+    ide.startFindInFiles(o)
+    discard m.beginSearch()
+    m.addSearchNote("another request")
+    waitForSearch()
+    check captions() == @["another request"]
+    ide.startFindInFiles(o)
+    run "absent___"
+    waitForSearch()
+    check m.searchHits.len == 0 and captions().anyIt("Nothing found" in it)
+
+  test "closing the project invalidates queued replies":
+    ide.startFindInFiles(FindOptions(text: "Quokka", scope: fsFolder))
+    check ide.closeProject()
+    waitForSearch()
+    check ide.project == nil and captions().len == 0
+    shutdownFindJob()
 
 removeDir root

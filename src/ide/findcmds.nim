@@ -2,9 +2,10 @@
 ## is `findinfiles`, the result goes to the Messages window (one row per line
 ## found: file, line, text; a double click or F8 opens the place).
 
-import std/[os, strutils, tables]
+import std/strutils
 import nimvcl
-import ./[project, findinfiles, messagespanel, uniteditor, icons, ideform, ideeditors]
+import nimvcl/controls/codemodel
+import ./[project, findinfiles, findjob, messagespanel, uniteditor, icons, ideform, ideeditors]
 
 proc wordAt(line: string, col: int): string =
   proc isIdent(c: char): bool = c in IdentChars
@@ -29,70 +30,97 @@ proc suggestedText(ide: IdeForm): string =
       if w.len > 0: return w
   ide.findOptions.text
 
-proc editedText*(ide: IdeForm): TextOf =
-  ## What is searched instead of the file: the text of a unit that has unsaved
-  ## edits, and for a form the pending text of the text view (Alt+F12), else
-  ## the unsaved design as form text, else (not listed) the file.
+proc searchInput*(ide: IdeForm, o: FindOptions, keepMatches = false): SearchInput =
+  ## Only editor and project values cross the thread boundary. The worker
+  ## resolves aliases, checks existence and enumerates the requested scope.
   let p = ide.project
-  var edited = initTable[string, string]()
-  proc put(path, txt: string) =
-    if path.len == 0: return
-    edited[normalizedPath(absolutePath(path))] = txt
-    try:
-      let real = expandFilename(path)
-      if real notin edited: edited[real] = txt
-    except OSError: discard
+  result = searchInput(p, o, keepMatches)
   for ed in ide.editors:
     if ed.isExternal: continue
     let i = p.findUnit(ed.unitName)
-    if ed.modified:
+    if ed.modified and (ed.code.modified or i < 0 or not ed.isForm):
       let path = if i >= 0: p.nimPathOf(p.units[i])
                  elif ed.unitName == p.name: p.mainPath
                  else: ""
-      if ed.code.modified or i < 0 or not ed.isForm: put(path, ed.code.text)
-    if i >= 0 and p.units[i].isForm and ed.designModified:
+      let model = ed.code.model
+      if model.offsetOf(model.docEnd) > MaxFileSize:
+        result.addOversizedBuffer(path, skCode)
+      else:
+        result.addBuffer(path, ed.code.text, skCode)
+    if o.scope == fsFolder and i >= 0 and p.units[i].isForm and ed.designModified:
+      if ed.textPending:
+        let model = ed.formText.model
+        if model.offsetOf(model.docEnd) > MaxFileSize:
+          result.addOversizedBuffer(p.nfmPathOf(p.units[i]), skFormText)
+          continue
       let form = ed.pendingFormText
-      if form.len > 0: put(p.nfmPathOf(p.units[i]), form)
-  if edited.len == 0: return nil
-  result = proc(file: string, text: var string): bool =
-    if file.len == 0: return false
-    let norm = normalizedPath(absolutePath(file))
-    if norm in edited:
-      text = edited[norm]
-      return true
-    try:
-      let real = expandFilename(file)
-      if real in edited:
-        text = edited[real]
-        return true
-    except OSError: discard
+      if form.len > 0:
+        result.addBuffer(p.nfmPathOf(p.units[i]), form,
+                         if ed.textPending: skFormText else: skDesign)
 
-proc findInFilesRun*(ide: IdeForm, o: FindOptions): FindResult =
-  ## Searches and lists the lines found in the Search page of Messages.
-  if ide.project == nil: return
-  let files = ide.project.projectFiles(o.scope)
-  result = findInFiles(files, o, ide.editedText)
-  let m = ide.messages
+proc editedText*(ide: IdeForm): TextOf =
+  ## Compatibility callback for synchronous searches.
+  ide.searchInput(FindOptions(scope: fsFolder)).editedText()
+
+proc beginFind(ide: IdeForm): int =
   if ide.pnlMessages != nil: ide.showPanel(ide.pnlMessages)
-  discard m.beginSearch()
+  ide.messages.beginSearch()
+
+proc publish(ide: IdeForm, o: FindOptions, r: FindResult) =
+  let m = ide.messages
+  m.setSearchCancel(nil)
+  m.clearSearchRows()
   let what = "'" & o.text & "'"
-  if result.error.len > 0:
-    m.addSearchNote("Find in Files: bad regular expression: " & result.error, icError)
-    ide.say "Find in Files: bad regular expression"
+  if r.error.len > 0:
+    m.addSearchNote("Find in Files: " & r.error, icError)
+    ide.say "Find in Files: " & r.error
     return
   m.addSearchNote("Find in Files: " & what & " in " & (if o.scope == fsUnits: "the units of " else: "the folder of ") &
-            ide.project.name & " (" & $result.scanned & " files)", icInfo)
+            ide.project.name & " (" & $r.scanned & " files)", icInfo)
   m.searchBulk:
-    for h in result.hits: m.addMatch(h.file, h.line, h.col, h.text)
-  var summary = $result.hits.len & " lines in " & $result.files & " files"
-  if result.truncated: summary = "The first " & $MaxHits & " lines (there are more); narrow the search"
-  if result.skipped > 0: summary.add "; " & $result.skipped & " files skipped (too big or unreadable)"
-  if result.hits.len == 0:
-    summary = "Nothing found for " & what
-    if result.skipped > 0: summary.add "; " & $result.skipped & " files skipped (too big or unreadable)"
-  m.addSearchNote(summary, if result.hits.len > 0: icSuccess else: icInfo)
+    for h in r.hits: m.addMatch(h.file, h.line, h.col, h.text)
+  var summary = $r.hits.len & " lines in " & $r.files & " files"
+  if r.hits.len == 0: summary = "Nothing found for " & what
+  if r.truncated: summary = "The first " & $MaxHits & " lines (there are more). Narrow the search"
+  if r.fileLimit: summary.add ". File limit reached (" & $MaxFiles & "). More files were omitted"
+  if r.walkLimit: summary.add ". Folder traversal limit reached. Some folders were omitted"
+  if r.skipped > 0: summary.add ". " & $r.skipped & " files skipped (too big, binary or unreadable)"
+  if r.skippedDirs > 0: summary.add ". " & $r.skippedDirs & " unreadable folders skipped"
+  m.addSearchNote(summary, if r.incomplete: icWarning elif r.hits.len > 0: icSuccess else: icInfo)
   ide.say "Find in Files: " & summary
-  if result.hits.len > 0: m.selectSearch 0
+  if r.hits.len > 0: m.selectSearch 0
+
+proc findInFilesRun*(ide: IdeForm, o: FindOptions): FindResult =
+  ## Synchronous entry point for scripts and tests.
+  if ide.project == nil: return
+  discard ide.beginFind()
+  try:
+    result = searchProject(ide.searchInput(o))
+  except CatchableError as e:
+    result.error = e.msg
+  ide.publish(o, result)
+
+proc startFindInFiles*(ide: IdeForm, o: FindOptions) =
+  if ide.project == nil: return
+  let project = ide.project
+  let m = ide.messages
+  let gen = ide.beginFind()
+  m.addSearchNote("Searching for '" & o.text & "'...")
+  ide.say "Find in Files: searching..."
+  var input: SearchInput
+  try:
+    input = ide.searchInput(o)
+  except CatchableError as e:
+    ide.publish(o, FindResult(error: e.msg))
+    return
+  m.setSearchCancel(proc() =
+    cancelFindJob()
+    m.clearSearchRows()
+    m.addSearchNote("Find in Files: cancelled")
+    ide.say "Find in Files: cancelled")
+  startFindJob(move input, proc(r: FindResult) =
+    if ide.project == project and m.isCurrentSearch(gen):
+      ide.publish(o, r))
 
 proc findInFilesCommand*(ide: IdeForm): bool {.discardable.} =
   ## Search > Find in Files...: asks, then searches. False when cancelled.
@@ -101,5 +129,5 @@ proc findInFilesCommand*(ide: IdeForm): bool {.discardable.} =
   o.text = ide.suggestedText
   if not ide.askFindInFiles(o) or o.text.len == 0: return false
   ide.findOptions = o
-  discard ide.findInFilesRun(o)
+  ide.startFindInFiles(o)
   true
