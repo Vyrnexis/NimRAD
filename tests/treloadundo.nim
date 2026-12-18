@@ -226,6 +226,45 @@ suite "bounded line diff":
     l.maxChangedLines = 5
     check planReload(old, new.join("\n"), lf, l).kind == rkDiff
 
+  test "a pure insertion or deletion obeys the same limits":
+    var big = ""
+    var fits = ""
+    for i in 0 ..< 2_001:
+      if i < 2_000: fits.add "new " & $i & "\n"
+      big.add "new " & $i & "\n"
+    check plan("a\nb\n", "a\n" & big & "b\n").reason == frTooManyChanges    # 2,001 > 2,000
+    check plan("a\n" & big & "b\n", "a\nb\n").reason == frTooManyChanges
+    check plan("a\nb\n", "a\n" & fits & "b\n").kind == rkDiff
+    var l = defaultReloadLimits()
+    l.shouldStop = proc(): bool = true                  # a request to stop is not ignored
+    check plan("a\nb\n", "a\nx\nb\n", lf, l).reason == frTimeout
+    check plan("a\nx\nb\n", "a\nb\n", lf, l).reason == frTimeout
+    check plan("a\nb\n", "a\nb\n", lf, l).kind == rkNoChange   # nothing to do, nothing to stop
+    l = defaultReloadLimits()
+    l.maxBudget = 2
+    check plan("a\nb\n", "a\nx\ny\nz\nb\n", lf, l).reason == frBudget
+    var calls = 0
+    l = defaultReloadLimits()
+    l.timeoutMs = 10
+    l.clock = proc(): int64 =
+      inc calls
+      if calls < 2: 0 else: 100
+    check plan("a\nb\n", "a\nx\nb\n", lf, l).reason == frTimeout
+
+  test "the round that reaches the end is bounded too":
+    var l = defaultReloadLimits()
+    l.maxBudget = 6                                     # a to b needs more steps than that
+    check plan("a", "b", lf, l).reason == frBudget
+    l.maxBudget = 4_000
+    check plan("a", "b", lf, l).kind == rkDiff
+    var calls = 0
+    l = defaultReloadLimits()
+    l.timeoutMs = 10
+    l.clock = proc(): int64 =                           # runs out after the first rounds
+      inc calls
+      if calls < 4: 0 else: 100
+    check plan("a", "b", lf, l).reason == frTimeout
+
   test "a clock that runs out, or a stop request, is a timeout":
     var big = ""
     var other = ""

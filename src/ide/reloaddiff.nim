@@ -157,10 +157,23 @@ proc diffLines*(old, new: openArray[string],
   let n = nOld - suffix - prefix
   let m = nNew - suffix - prefix
   if n == 0 and m == 0: return
-  # the compared span can be long with few edits (one change at each end of the
-  # file): only the edits count against the limits, not the span
-  if n == 0 or m == 0:
-    if n + m > limits.maxChangedLines: return (frTooManyChanges, @[])
+  let deadline = if limits.timeoutMs > 0: nowMs(limits) + limits.timeoutMs else: 0'i64
+  var budget = 0
+  proc overLimit(): FallbackReason =
+    ## Budget, time and cancellation: asked before ANY successful return.
+    if budget > limits.maxBudget: frBudget
+    elif (deadline > 0 and nowMs(limits) > deadline) or
+         (limits.shouldStop != nil and limits.shouldStop()): frTimeout
+    else: frNone
+
+  # The compared span can be long with few edits (one change at each end of
+  # the file): only the edits count against the limits, not the span.
+  let maxEdits = min(limits.maxEditDistance, limits.maxChangedLines)
+  if n == 0 or m == 0:                    # a pure insertion or deletion: n + m edits
+    if n + m > maxEdits: return (frTooManyChanges, @[])
+    budget = n + m
+    let r = overLimit()
+    if r != frNone: return (r, @[])
     return (frNone, @[LineHunk(oldStart: prefix, oldCount: n, newStart: prefix, newCount: m)])
 
   # intern the lines of the middle: comparing ints is what the loops do most
@@ -174,16 +187,15 @@ proc diffLines*(old, new: openArray[string],
       ids[s] = result
   for i in 0 ..< n: a[i] = idOf(ids, old[prefix + i])
   for j in 0 ..< m: b[j] = idOf(ids, new[prefix + j])
+  budget = n + m
 
-  let deadline = if limits.timeoutMs > 0: nowMs(limits) + limits.timeoutMs else: 0'i64
-  let maxD = min([n + m, limits.maxEditDistance, limits.maxChangedLines])
-  # Myers' D is the number of changed lines (deletes + inserts)
+  let maxD = min(n + m, maxEdits)         # Myers' D is the number of changed lines
   let off = maxD + 1
   var v = newSeq[int32](2 * maxD + 3)
   var trace: seq[seq[int32]]       # trace[d]: v[-d .. d] after round d
-  var budget = 0
   var found = -1
-  var reason = frNone
+  var reason = overLimit()
+  if reason != frNone: return (reason, @[])
 
   for d in 0 .. maxD:
     for k in countup(-d, d, 2):
@@ -203,14 +215,9 @@ proc diffLines*(old, new: openArray[string],
     var snap = newSeq[int32](2 * d + 1)
     for k in -d .. d: snap[k + d] = v[off + k]
     trace.add snap
+    reason = overLimit()                 # also after the round that found the end
+    if reason != frNone: break
     if found >= 0: break
-    if budget > limits.maxBudget:
-      reason = frBudget
-      break
-    if (deadline > 0 and nowMs(limits) > deadline) or
-       (limits.shouldStop != nil and limits.shouldStop()):
-      reason = frTimeout
-      break
   if reason != frNone: return (reason, @[])
   if found < 0: return (frTooManyChanges, @[])
 
@@ -250,6 +257,8 @@ proc diffLines*(old, new: openArray[string],
       inc i
       inc j
   if changed > limits.maxChangedLines: return (frTooManyChanges, @[])
+  reason = overLimit()
+  if reason != frNone: return (reason, @[])
   (frNone, hunks)
 
 # --------------------------------------------------------------------- plan
