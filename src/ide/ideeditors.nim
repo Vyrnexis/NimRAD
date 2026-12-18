@@ -107,17 +107,13 @@ proc dismissPopups*() =
 
 proc editUndo*(ide: IdeForm) =
   let ed = ide.activeEditor
-  if ed == nil: return
-  if ide.routeToDesigner: discard ed.designer.undo()
-  elif ed.activeCode == ed.code: ide.stepHistory(ed, redo = false)
-  else: ed.activeCode.undo()
+  if ide.routeToDesigner and not ide.diskStepReady(false): discard ed.designer.undo()
+  else: ide.stepHistory(ed, redo = false)
 
 proc editRedo*(ide: IdeForm) =
   let ed = ide.activeEditor
-  if ed == nil: return
-  if ide.routeToDesigner: discard ed.designer.redo()
-  elif ed.activeCode == ed.code: ide.stepHistory(ed, redo = true)
-  else: ed.activeCode.redo()
+  if ide.routeToDesigner and not ide.diskStepReady(true): discard ed.designer.redo()
+  else: ide.stepHistory(ed, redo = true)
 
 proc editCut*(ide: IdeForm) =
   let ed = ide.activeEditor
@@ -735,8 +731,8 @@ proc refreshActions*(ide: IdeForm) =
   a[aCompareHead].enabled = ed != nil
   a[aLocalHistory].enabled = writable
   a[aClose].enabled = ed != nil
-  a[aUndo].enabled = writable and (not designer or ed.designer.canUndo)
-  a[aRedo].enabled = writable and (not designer or ed.designer.canRedo)
+  a[aUndo].enabled = ide.diskStepReady(false) or (writable and (not designer or ed.designer.canUndo))
+  a[aRedo].enabled = ide.diskStepReady(true) or (writable and (not designer or ed.designer.canRedo))
   a[aCut].enabled = writable and (not designer or hasCompSel)
   a[aCopy].enabled = ed != nil and (not designer or hasCompSel)
   a[aPaste].enabled = writable
@@ -940,11 +936,12 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
   ed.code.onHoverEnd = proc(e: CodeEdit) = ide.lspHoverEnd(ed)
   ed.code.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
     # CodeEdit handles these before menu shortcuts.
-    if ide.changeHistory.len > 0 and not ed.code.inChord and
+    if ide.changeHistory.len > 0 and not CodeEdit(s).inChord and
        ssCtrl in shift and ssAlt notin shift and
        ssSuper notin shift and key in ['z'.key, 'y'.key]:
       ide.stepHistory(ed, redo = ssShift in shift or key == 'y'.key)
       key = Key(0)
+  ed.onFormTextEdit = proc() = ide.detachHistory(ed, formText = true)
   ed.code.onChange = proc(s: Control) =
     ide.detachHistory(ed)
     ide.pendingScans[ed] = getMonoTime()

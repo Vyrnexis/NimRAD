@@ -32,6 +32,7 @@ type
     onModifiedChanged*: proc(e: UnitEditor)
     onDesignChanged*: proc(e: UnitEditor)
       ## The form was edited (any change, also when it was modified before).
+    onFormTextEdit*: proc()
     onStructureChanged*: proc(e: UnitEditor)
       ## The set or the names of the components changed (the Object TreeView follows).
     onMessage*: proc(e: UnitEditor, msg: string)
@@ -1931,7 +1932,10 @@ proc ensureFormText(e: UnitEditor): CodeEdit =
     ed.folding = false
     ed.highlightCurrentLine = false
     ed.visible = false
-    ed.onChange = proc(s: Control) = e.checkModified()
+    ed.onKeyDown = e.code.onKeyDown
+    ed.onChange = proc(s: Control) =
+      e.checkModified()
+      if e.onFormTextEdit != nil: e.onFormTextEdit()
     e.fFormText = ed
   e.fFormText
 

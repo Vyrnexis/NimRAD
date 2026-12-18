@@ -47,12 +47,18 @@ const
 static: doAssert AppVersion.len > 0, "no version found in nimrad.nimble"
 
 type
-  ReviewFile* = object
+  ReviewMatch* = object
+    label*: string
+    checked*: bool
+  ReviewFile* = ref object
     path*, current*, proposed*: string
     changes*: int
     onDisk*: bool
+    matches*: seq[ReviewMatch]
+    rebuild*: proc(file: ReviewFile)  ## nil for all-or-nothing review
   ChangeReview* = object
     title*, warning*: string       ## any warning prevents Apply
+    notice*: string                ## omissions shown alongside a partial selection
     files*: seq[ReviewFile]
 
   ChangeTarget* = ref object
@@ -63,11 +69,16 @@ type
     stepId*: int                   # CodeModel undo/redo step id of this batch edit
     before*, after*: string        # raw bytes on disk, LF text in editors
     edits*: seq[TextEditSpan]
+    formText*: bool
+    folderTarget*: bool            ## allow non-unit sources inside the project folder
   ChangeBatch* = ref object
     project*: Project
     targets*: seq[ChangeTarget]
     count*: int
     undone*, detached*: bool
+    replacement*, diskOnly*: bool
+    anchor*: CodeModel             ## native undo boundary for a disk-only selection
+    anchorId*: int
 
   SaveChoice* = enum scSave, scDiscard, scCancel
   MissingChoice* = enum mcRecreate, mcLocate, mcClose, mcCancel
@@ -351,6 +362,8 @@ type
       ## Tab index to select when `askEditorOptions` opens (reset after use).
     askFindInFiles*: proc(o: var FindOptions): bool
       ## The Find in Files dialog (starts with the options in `o`); false when cancelled.
+    askReplaceInFiles*: proc(o: var FindOptions, replacement: var string): bool
+    lastReplacement*: string
     findOptions*: FindOptions    ## what Find in Files was asked last
     askQuickOpen*: proc(initialQuery: string,
                         search: proc(q: string): seq[QuickOpenItem]): tuple[ok: bool, item: QuickOpenItem]
@@ -386,6 +399,15 @@ type
   StatusPart* = enum spState, spBuild, spCaret, spModified, spMessage, spGit
 
 # ------------------------------------------------------------------ helpers
+
+proc setChecked*(file: ReviewFile, index: int, checked: bool) =
+  ## -1 selects the whole file. Rename exposes no selectable matches.
+  if file.rebuild == nil: return
+  if index == -1:
+    for m in file.matches.mitems: m.checked = checked
+  else:
+    file.matches[index].checked = checked
+  file.rebuild(file)
 
 func totalChanges*(review: ChangeReview): int =
   for f in review.files: result += f.changes

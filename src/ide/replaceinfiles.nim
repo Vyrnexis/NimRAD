@@ -1,0 +1,132 @@
+## Plan replacements against the worker's immutable bytes. Only the UI thread
+## keeps references to request-time editors and their native history.
+import std/[algorithm, os, sets, strutils, tables]
+import nimvcl
+import ./[fileio, findinfiles, ideform, occurrences, project, uniteditor]
+
+type
+  ReplaceSnapshot* = ref object
+    buffers: Table[string, ChangeTarget]
+    designs: HashSet[string]
+  ReplacementPlan* = object
+    review*: ChangeReview
+    project: Project
+    targets: seq[ChangeTarget]
+
+proc remember*(snapshot: ReplaceSnapshot, path: string, ed: UnitEditor, form = false) =
+  let c = if form: ed.formText else: ed.code
+  if form and not (ed.textViewVisible or ed.textPending):
+    snapshot.designs.incl path
+  else:
+    snapshot.buffers[path] = ChangeTarget(editor: ed, formText: form,
+      model: c.model, version: c.model.version)
+
+func scanNotice*(r: FindResult): string =
+  if not r.incomplete: return
+  var reasons: seq[string]
+  if r.cancelled: reasons.add "cancelled"
+  if r.error.len > 0: reasons.add r.error
+  if r.truncated: reasons.add "matching line limit reached"
+  if r.fileLimit: reasons.add "file limit reached"
+  if r.walkLimit: reasons.add "folder traversal limit reached"
+  if r.matchLimit: reasons.add "match or size limit reached"
+  if r.invalidSources > 0: reasons.add $r.invalidSources & " files with invalid UTF-8"
+  if r.skipped > 0: reasons.add $r.skipped & " oversized, binary or unreadable files skipped"
+  if r.skippedDirs > 0: reasons.add $r.skippedDirs & " folders skipped"
+  "Incomplete scan (" & reasons.join(", ") & "). Only fully scanned files are included."
+
+func excerpt(s: string): string =
+  var n = min(s.len, 48)
+  while n > 0 and n < s.len and (s[n].ord and 0xC0) == 0x80: dec n
+  result = s[0 ..< n].replace("\r", "").replace("\n", "\\n")
+  if n < s.len: result.add "…"
+
+proc replacementFile(t: ChangeTarget, path: string, spans: seq[FindSpan]): ReviewFile =
+  let disk = t.editor == nil
+  result = ReviewFile(path: path, onDisk: disk,
+    current: if disk: decodeFileText(t.before) else: t.before)
+  var changes: seq[FindSpan]
+  var past = 0
+  for s in spans:
+    if s.first < past or s.past < s.first or s.past > t.before.len:
+      raise newException(ValueError, "Overlapping or invalid matches in " & path)
+    past = s.past
+    let old = t.before[s.first ..< s.past]
+    if old == s.newText: continue
+    let pos = s.match.a
+    result.matches.add ReviewMatch(checked: true,
+      label: $(pos.line + 1) & ":" & $(pos.col + 1) & "  " &
+        excerpt(old) & " → " & excerpt(s.newText))
+    changes.add s
+  result.rebuild = proc(file: ReviewFile) =
+    # Splice raw bytes forward. Group editor edits per line, then apply them
+    # backwards so all coordinates still refer to the original document.
+    var cursor = 0
+    file.changes = 0
+    t.after = newStringOfCap(t.before.len)
+    t.edits.setLen 0
+    for i, s in changes:
+      if not file.matches[i].checked: continue
+      inc file.changes
+      let gap = t.before[cursor ..< s.first]
+      t.after.add gap
+      t.after.add s.newText
+      cursor = s.past
+      if not disk:
+        let (a, b) = s.match
+        if t.edits.len > 0 and t.edits[^1].line == a.line:
+          t.edits[^1].newText.add gap
+          t.edits[^1].newText.add s.newText
+          t.edits[^1].endCol = b.col
+        else:
+          t.edits.add TextEditSpan(line: a.line, col: a.col, endLine: b.line,
+                                   endCol: b.col, newText: s.newText)
+    t.edits.reverse()
+    t.after.add t.before[cursor ..< t.before.len]
+    if t.after == t.before: file.changes = 0
+    file.proposed = if disk: decodeFileText(t.after) else: t.after
+  result.rebuild(result)
+
+proc prepareReplacements*(p: Project, r: FindResult, snapshot: ReplaceSnapshot,
+                          scope: FindScope): ReplacementPlan =
+  result.project = p
+  result.review = ChangeReview(title: "Replace in Files", notice: r.scanNotice)
+  if r.cancelled or r.error.len > 0: return
+  var seen: HashSet[string]
+  var designs, outside = 0
+  let root = canonicalPath(p.dir)
+  for src in r.sources:
+    let path = if src.kind == skDisk: src.sourcePath else: canonicalPath(src.sourcePath)
+    if seen.containsOrIncl(path): continue
+    if not path.isRelativeTo(root):
+      inc outside
+      continue
+    if src.kind == skDesign or src.file in snapshot.designs:
+      inc designs
+      continue
+    var t = ChangeTarget()
+    if src.kind != skDisk:
+      let saved = snapshot.buffers.getOrDefault(src.sourcePath)
+      if saved == nil: raise newException(ValueError, "Missing editor snapshot for " & path)
+      t[] = saved[]
+    t.path = path
+    t.folderTarget = scope == fsFolder
+    t.before = src.original
+    let file = replacementFile(t, relPosix(path, root), src.spans)
+    if file.matches.len > 0:
+      result.review.files.add file
+      result.targets.add t
+  if designs > 0:
+    result.review.notice.add " Skipped " & $designs & " open designs. Open them as text to replace."
+  if outside > 0:
+    result.review.notice.add " Skipped " & $outside & " files outside the project folder."
+
+proc selectedBatch*(plan: ReplacementPlan): ChangeBatch =
+  result = ChangeBatch(project: plan.project, replacement: true)
+  for i, f in plan.review.files:
+    if f.changes > 0:
+      result.count += f.changes
+      # A retained review must not be able to change the undo payload.
+      let target = ChangeTarget()
+      target[] = plan.targets[i][]
+      result.targets.add target

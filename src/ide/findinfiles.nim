@@ -43,9 +43,11 @@ type
     units: seq[string]
     buffers: seq[SearchBuffer]
     bufferBytes: int
-    keepMatches: bool
+    keepMatches, replacing: bool
+    replacement: string
 
   FindSpan* = object
+    newText*: string         ## expanded on the worker for Replace in Files
     match*: Match            ## zero-based model positions for Searcher.replacementFor
     first*, past*: int       ## half-open byte range in original, including BOM/EOL offsets
 
@@ -99,6 +101,12 @@ proc searchInput*(p: Project, o: FindOptions, keepMatches = false): SearchInput 
   of fsFolder:
     result.dir = p.dir
     result.outputDir = normalizedPath(p.outputPath)
+
+proc replaceWith*(input: var SearchInput, replacement: string) =
+  ## An empty replacement is a deletion, distinct from a search for spans.
+  input.keepMatches = true
+  input.replacing = true
+  input.replacement = replacement
 
 proc addOversizedBuffer*(input: var SearchInput, path: string, kind: SourceKind) =
   ## Mark a path as skipped without materialising the oversized editor text.
@@ -251,7 +259,7 @@ proc scan(input: SearchInput, files: seq[string], textOf: TextOf,
     return
   let index = input.bufferIndex(cancel)
   let model = newCodeModel()
-  var retained, spanCount: int
+  var retained, spanCount, replacementBytes: int
   for f in files:
     if cancel.stopped: break
     var text = ""
@@ -273,6 +281,11 @@ proc scan(input: SearchInput, files: seq[string], textOf: TextOf,
     var spans: seq[FindSpan]
     var lineStart = if report.bom: 3 else: 0
     var line = 0
+    var eol = "\n"
+    if input.replacing and i < 0:
+      let first = text.find({'\r', '\n'})
+      if first >= 0 and text[first] == '\r':
+        eol = if first + 1 < text.len and text[first+1] == '\n': "\r\n" else: "\r"
     for mt in searcher.matches(model):
       if cancel.stopped: break
       let colShift = if i >= 0 and report.bom and mt.a.line == 0: 3 else: 0
@@ -301,7 +314,23 @@ proc scan(input: SearchInput, files: seq[string], textOf: TextOf,
         if colShift > 0:
           matchPos.a.col += colShift
           if matchPos.b.line == 0: matchPos.b.col += colShift
-        spans.add FindSpan(match: matchPos, first: lineStart + mt.a.col, past: lineStart + mt.b.col)
+        var newText: string
+        if input.replacing:
+          # Expand against the original model, before any BOM column shift.
+          let size = mt.b.col - mt.a.col
+          if o.regex and size > 0 and input.replacement.len > MaxSearchBytes div size * 2:
+            # Bound even a single expansion of many copies of a large capture.
+            if input.replacement.count({'$', '\\'}) > MaxSearchBytes div size:
+              result.matchLimit = true
+              continue
+          newText = searcher.replacementFor(model, mt, input.replacement)
+          if eol != "\n": newText = newText.replace("\n", eol)
+          replacementBytes += newText.len
+          if replacementBytes > MaxSearchBytes:
+            result.matchLimit = true
+            continue
+        spans.add FindSpan(match: matchPos, first: lineStart + mt.a.col,
+                           past: lineStart + mt.b.col, newText: move newText)
         inc spanCount
     if cancel.stopped or result.truncated: break
     if spans.len > 0 and not result.matchLimit:
