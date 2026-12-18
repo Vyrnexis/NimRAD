@@ -365,10 +365,12 @@ suite "lspclient":
     check lspRequestRename(mainNim, 99, 0, "x", ncb)        # null result
     check pumpUntil(() => renames.len >= 1)
     check renames[0].files.len == 0
+    check lspLastRenameError() == ""
     renames.setLen 0
     check lspRequestRename(mainNim, 96, 0, "x", ncb)        # error response
     check pumpUntil(() => renames.len >= 1)
     check renames[0].files.len == 0
+    check lspLastRenameError() == "cannot rename"
 
     lspDidClose(mainNim)
     check not offThread
@@ -411,11 +413,13 @@ suite "lspclient":
     var edit = LspWorkspaceEdit(files: @[LspFileEdits(file: "stale")])
     check lspRequestReferences(mainNim, 98, 0, true, proc(ls: seq[LspLocation]) =
       gotRefs = true; refLocs = ls)
+    var renameErr = ""
     check lspRequestRename(mainNim, 98, 0, "x", proc(e: LspWorkspaceEdit) =
-      gotRename = true; edit = e)
+      gotRename = true; edit = e; renameErr = lspLastRenameError())
     check pumpUntil(() => gotRefs and gotRename, 5.0)
     check refLocs.len == 0
     check edit.files.len == 0
+    check "timed out" in renameErr
     stopLsp()
 
   test "restarting stops the old server":
@@ -450,14 +454,16 @@ suite "lspclient":
       gotSig = true; sigItems = s)
     check lspRequestReferences(mainNim, 98, 0, true, proc(ls: seq[LspLocation]) =
       gotRefs = true; refLocs = ls)
+    var crashRenameErr = ""
     check lspRequestRename(mainNim, 98, 0, "x", proc(e: LspWorkspaceEdit) =
-      gotRename = true; renameEdit = e)
+      gotRename = true; renameEdit = e; crashRenameErr = lspLastRenameError())
     check lspRequestDefinition(mainNim, 97, 0, proc(ls: seq[LspLocation]) =
       gotDef = true; defLocs = ls)
     check pumpUntil(() => gotComp and gotDef and gotHover and gotSig and gotRefs and
                           gotRename and resets >= 1, 5.0)
     check refLocs.len == 0
     check renameEdit.files.len == 0
+    check "stopped" in crashRenameErr
     check compItems.len == 0
     check defLocs.len == 0
     check hoverText == ""

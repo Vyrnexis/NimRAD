@@ -1,8 +1,8 @@
 ## Workspace transactions with real editors and files, including failures at
 ## the atomic write boundary. No language server or interactive dialogs.
-import std/[assertions, os, strutils, tables, times]
+import std/[assertions, os, osproc, strutils, tables, times]
 import nimvcl
-import ide/[mainform, session, ideform, uniteditor, codecmds, fileio, occurrences, gitdiff, lspproto, lspclient, project, changebatch]
+import ide/[mainform, session, ideform, uniteditor, codecmds, fileio, occurrences, gitdiff, lspproto, lspclient, project, changebatch, proctree]
 
 let root = canonicalPath(getTempDir()) / ("nimrad-review-" & $getCurrentProcessId())
 removeDir root
@@ -612,6 +612,101 @@ block unsafeLocalsRequireReviewEvenWithLsp:
     cb(LspWorkspaceEdit(files: @[LspFileEdits(file: active, edits: lspEdits)]))
     doAssert seen == 1
     doAssert ed.code.text == caseSrc
+  ed.code.text = src
+
+block lspRenameErrorTimeoutCrash:
+  const mockRenameSrc = """
+import std/[json, os, strutils]
+import ide/lspproto
+proc readMsg(): string =
+  var len = -1
+  while true:
+    var line: string
+    if not stdin.readLine(line): quit 0
+    if line.len == 0: break
+    if line.toLowerAscii.startsWith("content-length:"): len = parseInt(line[15 .. ^1].strip)
+  if len < 0: quit 2
+  result = newString(len)
+  if len > 0 and stdin.readBuffer(addr result[0], len) != len: quit 0
+proc send(n: JsonNode) =
+  stdout.write encodeMessage($n)
+  stdout.flushFile
+while true:
+  let n = parseJson(readMsg())
+  let meth = n{"method"}.getStr
+  let id = n{"id"}
+  case meth
+  of "initialize":
+    send %*{"jsonrpc": "2.0", "id": id, "result": {"capabilities": {"textDocumentSync": 1, "renameProvider": true}}}
+  of "initialized":
+    send %*{"jsonrpc": "2.0", "id": "cfg", "method": "workspace/configuration", "params": {"items": [{"section": "nim"}]}}
+  of "textDocument/rename":
+    let newName = n{"params", "newName"}.getStr
+    if newName == "errCase":
+      send %*{"jsonrpc": "2.0", "id": id, "error": {"code": -32803, "message": "cannot rename stdlib symbol"}}
+    elif newName == "crashCase":
+      quit 4
+    # timeoutCase: never reply
+  of "shutdown":
+    send %*{"jsonrpc": "2.0", "id": id, "result": newJNull()}
+  of "exit": quit 0
+  else: discard
+"""
+  let mockSrcFile = root / "mockrename.nim"
+  let mockExe = root / addFileExt("mockrename", ExeExt)
+  writeFile(mockSrcFile, mockRenameSrc)
+  let srcDir = currentSourcePath().parentDir.parentDir / "src"
+  let (outp, code) = execCmdEx(quoteShellCommand([getCurrentCompilerExe(), "c",
+    "--hints:off", "--warnings:off", "--path:" & srcDir, "--nimcache:" & root / "mockcache",
+    "-o:" & mockExe, mockSrcFile]))
+  doAssert code == 0, outp
+  proc pump(cond: proc(): bool, secs = 5.0): bool =
+    let t0 = epochTime()
+    while not cond():
+      if epochTime() - t0 > secs: return false
+      Application.processMessages(15)
+      lspTick()
+    true
+  # Use a safe routine-body local so any unintended fallthrough to fallback() would mutate the buffer!
+  let safeLocal = "proc run() =\n  let token = 1\n  echo token\n"
+  ed.code.text = safeLocal
+  var reviewCalls = 0
+  ide.reviewChanges = proc(review: ChangeReview): bool =
+    inc reviewCalls
+    true
+  doAssert startLsp(LspConfig(exe: mockExe, args: @["--noop"], rootDir: dir,
+                              mainFile: ide.project.mainPath, timeoutMs: 250))
+  doAssert pump(proc(): bool = lspReady())
+
+  # 1. Explicit server error -> status bar only, no review modal, no fallback mutation
+  ide.askRename = proc(old: string, name: var string): bool =
+    name = "errCase"
+    true
+  ed.code.caretPos = (1, 6)
+  doAssert ide.renameSymbol()
+  doAssert pump(proc(): bool = "cannot rename stdlib symbol" in ide.status.panels[ord spMessage].text)
+  doAssert reviewCalls == 0 and ed.code.text == safeLocal
+
+  # 2. Timeout -> status bar only, does NOT fall through to fallback()
+  ide.askRename = proc(old: string, name: var string): bool =
+    name = "timeoutCase"
+    true
+  ed.code.caretPos = (1, 6)
+  doAssert ide.renameSymbol()
+  doAssert pump(proc(): bool = "timed out" in ide.status.panels[ord spMessage].text)
+  doAssert reviewCalls == 0 and ed.code.text == safeLocal
+
+  # 3. Crash -> status bar only, does NOT fall through to fallback()
+  ide.askRename = proc(old: string, name: var string): bool =
+    name = "crashCase"
+    true
+  ed.code.caretPos = (1, 6)
+  doAssert ide.renameSymbol()
+  doAssert pump(proc(): bool = "stopped" in ide.status.panels[ord spMessage].text)
+  doAssert reviewCalls == 0 and ed.code.text == safeLocal
+
+  stopLsp()
+  shutdownProctree()
   ed.code.text = src
 
 shutdownGitDiff()

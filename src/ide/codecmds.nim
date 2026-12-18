@@ -748,7 +748,7 @@ proc renameSymbol*(ide: IdeForm, request: RenameRequest = nil): bool {.discardab
       return
     let err = if request == nil: lspLastRenameError() else: ""
     if err.len > 0:
-      ide.reviewUnresolved(oldName, newName, err)
+      ide.say "Rename not applied: " & err
       return
     if we.incomplete:
       ide.reviewUnresolved(oldName, newName, "The language server returned incomplete edits")

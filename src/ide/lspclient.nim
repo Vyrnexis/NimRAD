@@ -216,7 +216,7 @@ proc initializeParams(): JsonNode =
 
 # ------------------------------------------------------------- life cycle
 
-proc invokeEmpty(p: Pending) =
+proc invokeEmpty(p: Pending, reason = "") =
   case p.kind
   of rkCompletion:
     if p.onCompletion != nil: p.onCompletion(@[])
@@ -229,7 +229,7 @@ proc invokeEmpty(p: Pending) =
   of rkReferences:
     if p.onReferences != nil: p.onReferences(@[])
   of rkRename:
-    gLastRenameError = ""
+    gLastRenameError = reason
     if p.onRename != nil: p.onRename(LspWorkspaceEdit())
   else: discard
 
@@ -309,7 +309,8 @@ proc fail(msg: string) =
   let drained = teardown(graceful = false, collectPending = true)
   gState = lsFailed
   if gCfg.onReset != nil: gCfg.onReset()
-  for p in drained: invokeEmpty(p)
+  let reason = if msg.len > 0: msg else: "language server failed"
+  for p in drained: invokeEmpty(p, reason)
   status(msg)
 
 proc becomeReady() =
@@ -324,6 +325,7 @@ proc stopLsp*() =
   ## forgets the open documents and requests in flight. The state is `lsOff`.
   discard teardown(graceful = gState in {lsStarting, lsReady})
   docs.clear()
+  gLastRenameError = ""
   gState = lsOff
 
 proc startLsp*(cfg: LspConfig): bool =
@@ -357,12 +359,12 @@ proc serverEnded() =
   if crashTimes.len >= MaxCrashes:
     gState = lsFailed
     if gCfg.onReset != nil: gCfg.onReset()
-    for p in drained: invokeEmpty(p)
+    for p in drained: invokeEmpty(p, "language server stopped unexpectedly")
     status("nimlangserver stopped unexpectedly " & $crashTimes.len & " times; giving up")
   else:
     gState = lsStarting
     if gCfg.onReset != nil: gCfg.onReset()
-    for p in drained: invokeEmpty(p)
+    for p in drained: invokeEmpty(p, "language server stopped unexpectedly")
     status("nimlangserver stopped unexpectedly; restarting")
     if gState == lsStarting:
       discard launch()
@@ -494,7 +496,7 @@ proc lspTick*() =
     if id == sigId: sigId = -1
     if id == refsId: refsId = -1
     if id == renameId: renameId = -1
-    invokeEmpty(p)
+    invokeEmpty(p, "language server timed out")
 
 # ------------------------------------------------------------ document sync
 
@@ -603,6 +605,7 @@ proc lspRequestRename*(file: string, line0, utf16Col: int, newName: string,
   ## Asks for the edits that rename the symbol at a 0-based line and UTF-16
   ## column to `newName`. `cb` gets them (no files on an error, `null` or a
   ## timeout); a newer rename request replaces this one. Nothing is applied.
+  gLastRenameError = ""
   var params = posParams(file, line0, utf16Col)
   params["newName"] = %newName
   sendSlotRequest(renameId, "textDocument/rename", params,
