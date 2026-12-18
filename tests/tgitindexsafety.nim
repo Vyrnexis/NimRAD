@@ -81,4 +81,54 @@ proc exercise() =
     let missing = loadChangeDiffSync(snap, entry)
     doAssert missing.ok and missing.rightText == "missing"
 
-if findExe("git").len > 0: exercise()
+proc exerciseRedirectedGitDir() =
+  ## A worktree whose `.git` file is pointed at another valid Git directory
+  ## after the snapshot must neither pass the preflight nor be reachable by the
+  ## mutation itself.
+  let base = createTempDir("nimrad-redirect-", "")
+  defer: removeDir(base)
+  proc git(dir: string, args: varargs[string]): string {.discardable.} =
+    let r = runChildCapture("git", args, dir)
+    doAssert r.ok and r.exitCode == 0, r.output
+    r.output
+  let work = base / "work"
+  createDir(work)
+  git(work, "init", "-q", "--separate-git-dir=" & (base / "real.git"))
+  let other = base / "other"
+  createDir(other)
+  git(other, "init", "-q", "--separate-git-dir=" & (base / "other.git"))
+  removeFile(other / ".git")
+  let realGit = base / "real.git"
+  let otherGit = base / "other.git"
+  let dotGit = work / ".git"
+  let toReal = readFile(dotGit)
+  let toOther = "gitdir: " & otherGit & "\n"
+  proc cachedNames(gitDir: string): string =
+    git(base, "--git-dir=" & gitDir, "ls-files", "--cached").strip
+
+  writeFile(work / "a.txt", "a")
+  var snap = buildGitStatusSnapshot(work)
+  doAssert snap.state == grsReady and snap.gitDir == realGit.normalizedPath
+
+  # 1. Redirected before the mutation: the captured Git directory disagrees.
+  writeFile(dotGit, toOther)
+  doAssert not stageEntriesSync(snap, snap.unstaged).ok
+  doAssert cachedNames(realGit).len == 0 and cachedNames(otherGit).len == 0
+  writeFile(dotGit, toReal)
+
+  # 2. Redirected after the preflight, while `git add` is starting: the
+  #    mutation is pinned to the captured directory and still lands there.
+  when defined(posix):
+    let swap = base / "swapgit"
+    writeFile(swap, "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = add ]; then\n" &
+      "    printf 'gitdir: " & otherGit & "\\n' > '" & dotGit & "'\n  fi\ndone\nexec git \"$@\"\n")
+    setFilePermissions(swap, {fpUserRead, fpUserWrite, fpUserExec})
+    let op = stageEntriesSync(snap, snap.unstaged, gitExe = swap)
+    doAssert op.ok, op.message
+    doAssert readFile(dotGit).startsWith("gitdir: " & otherGit)   # the swap did happen
+    doAssert cachedNames(realGit) == "a.txt"
+    doAssert cachedNames(otherGit).len == 0
+
+if findExe("git").len > 0:
+  exercise()
+  exerciseRedirectedGitDir()

@@ -116,6 +116,7 @@ proc snapshotMetadataCopy(snap: GitStatusSnapshot): GitStatusSnapshot =
     repoRoot: snap.repoRoot,
     indexPath: snap.indexPath,
     indexStamp: snap.indexStamp,
+    gitDir: snap.gitDir,
     branch: snap.branch,
     hasHead: snap.hasHead,
     staged: snap.staged,

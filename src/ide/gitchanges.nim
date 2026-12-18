@@ -61,6 +61,8 @@ type
     repoRoot*: string      ## Normalized absolute path to repository root
     indexPath*: string     ## Index file of `repoRoot` ("" when unknown)
     indexStamp*: string    ## `fileStamp(indexPath)` taken BEFORE `git status` ran
+    gitDir*: string        ## Absolute git directory Git reported at snapshot time ("" when unknown);
+                           ## mutations are pinned to it with `--git-dir`
     branch*: string        ## Current branch, "@shortsha", or unborn branch name
     hasHead*: bool         ## False when HEAD is unborn (before initial commit)
     staged*: seq[GitChangeEntry]
@@ -345,6 +347,11 @@ proc buildGitStatusSnapshot*(dir: string, unsavedBuffers: openArray[UnsavedBuffe
       result.error = "Project is outside a Git repository"
       return
     result.repoRoot = root
+    let gd = runChildCapture(gitExe, ["rev-parse", "--absolute-git-dir"],
+                             root, timeoutMs = timeoutMs, maxBytes = 16 * 1024,
+                             stdoutOnly = true, cancel = cancel)
+    if gd.ok and gd.exitCode == 0:
+      result.gitDir = normalizedPath(stripLineEnd(gd.output))
     # The stamp must predate the status command: an external `git add` that
     # lands while Git runs (or before the reply reaches the UI) then still
     # makes the stamp differ from the index file later on.
@@ -678,14 +685,17 @@ proc unsafeSelection(root: string, paths: seq[string], gitExe: string,
     return "Cannot verify Git paths: " & e.msg
 
 proc verifyRepoRoot(root, gitExe: string, timeoutMs: int,
-                    cancel: ptr Atomic[bool] = nil): string =
+                    cancel: ptr Atomic[bool] = nil, expectedGitDir = ""): string =
   ## Re-checks, right before an index change, that Git still resolves `root`
   ## itself (and its own git directory) as the repository of that folder. A
   ## nested repository whose `.git` vanished after the last refresh would
   ## otherwise make Git quietly use the parent repository. Returns "" when the
   ## folder is still the expected repository root, else the refusal message.
+  ## `expectedGitDir` is the git directory captured with the snapshot; without
+  ## one it is derived from `.git` now (callers that hold no snapshot).
   const stale = "The Git repository changed. Refresh Git Changes."
-  let expectedGitDir = gitIndexPath(root).parentDir
+  let expectedGitDir =
+    if expectedGitDir.len > 0: expectedGitDir else: gitIndexPath(root).parentDir
   if expectedGitDir.len == 0: return stale
   try:
     let top = runChildCapture(gitExe, ["rev-parse", "--show-toplevel"], root,
@@ -702,10 +712,16 @@ proc verifyRepoRoot(root, gitExe: string, timeoutMs: int,
   except CatchableError as e:
     return "Cannot verify the Git repository: " & e.msg
 
+proc pinnedRepoArgs(root, gitDir: string): seq[string] =
+  ## Global Git options that bind a mutation to the repository the snapshot
+  ## saw, so a `.git` file redirected after the preflight cannot move it.
+  let dir = if gitDir.len > 0: gitDir else: gitIndexPath(root).parentDir
+  @["--git-dir=" & dir, "--work-tree=" & root]
+
 proc stagePathsSync*(repoRoot: string, repoPaths: openArray[string],
                      unsavedKeys: HashSet[string] = initHashSet[string](),
                      timeoutMs = 10_000, gitExe = "git",
-                     cancel: ptr Atomic[bool] = nil): GitOpResult =
+                     cancel: ptr Atomic[bool] = nil, gitDir = ""): GitOpResult =
   ## Stages the on-disk copies of `repoPaths` using `git add -- <paths>`.
   ## Never saves open editors; if any path is in `unsavedKeys`, returns an
   ## explicit warning noting that the on-disk copy was staged.
@@ -731,12 +747,12 @@ proc stagePathsSync*(repoRoot: string, repoPaths: openArray[string],
       if pathKey(repoPathToAbs(repoRoot, p)) in unsavedKeys:
         unsavedPaths.add p
 
-  result.message = verifyRepoRoot(repoRoot, gitExe, timeoutMs, cancel)
+  result.message = verifyRepoRoot(repoRoot, gitExe, timeoutMs, cancel, gitDir)
   if result.message.len > 0: return
   if stopped(cancel):
     result.message = cancelledMessage
     return
-  var args = @["--literal-pathspecs", "add", "--"]
+  var args = pinnedRepoArgs(repoRoot, gitDir) & @["--literal-pathspecs", "add", "--"]
   args.add paths
   try:
     let r = runChildCapture(gitExe, args, repoRoot, timeoutMs = timeoutMs,
@@ -765,7 +781,7 @@ proc stagePathsSync*(repoRoot: string, repoPaths: openArray[string],
 
 proc unstagePathsSync*(repoRoot: string, hasHead: bool, repoPaths: openArray[string],
                        timeoutMs = 10_000, gitExe = "git",
-                       cancel: ptr Atomic[bool] = nil): GitOpResult =
+                       cancel: ptr Atomic[bool] = nil, gitDir = ""): GitOpResult =
   ## Unstages `repoPaths` from the index only (never touches working tree files
   ## or open editors). Uses `git reset -q HEAD -- <paths>` when HEAD exists, and
   ## `git rm --cached -q -- <paths>` on an unborn HEAD (initial commit).
@@ -793,14 +809,14 @@ proc unstagePathsSync*(repoRoot: string, hasHead: bool, repoPaths: openArray[str
       if not fileExists(file) and not symlinkExists(file):
         result.message = "Cannot unstage a missing file before the first commit. Preserve its staged contents first."
         return
-  result.message = verifyRepoRoot(repoRoot, gitExe, timeoutMs, cancel)
+  result.message = verifyRepoRoot(repoRoot, gitExe, timeoutMs, cancel, gitDir)
   if result.message.len > 0: return
   if stopped(cancel):
     result.message = cancelledMessage
     return
-  var args =
-    if hasHead: @["--literal-pathspecs", "reset", "-q", "HEAD", "--"]
-    else: @["--literal-pathspecs", "rm", "--cached", "-q", "--"]
+  var args = pinnedRepoArgs(repoRoot, gitDir) &
+    (if hasHead: @["--literal-pathspecs", "reset", "-q", "HEAD", "--"]
+     else: @["--literal-pathspecs", "rm", "--cached", "-q", "--"])
   args.add paths
   try:
     let r = runChildCapture(gitExe, args, repoRoot, timeoutMs = timeoutMs,
@@ -862,7 +878,8 @@ proc stageEntriesSync*(snap: GitStatusSnapshot, entries: openArray[GitChangeEntr
     result.message = sel.message
     return
   stagePathsSync(snap.repoRoot, sel.paths, unsavedKeys = unsavedKeys,
-                 timeoutMs = timeoutMs, gitExe = gitExe, cancel = cancel)
+                 timeoutMs = timeoutMs, gitExe = gitExe, cancel = cancel,
+                 gitDir = snap.gitDir)
 
 proc unstageEntriesSync*(snap: GitStatusSnapshot, entries: openArray[GitChangeEntry],
                          timeoutMs = 10_000, gitExe = "git",
@@ -877,4 +894,5 @@ proc unstageEntriesSync*(snap: GitStatusSnapshot, entries: openArray[GitChangeEn
     result.message = sel.message
     return
   unstagePathsSync(snap.repoRoot, snap.hasHead, sel.paths,
-                   timeoutMs = timeoutMs, gitExe = gitExe, cancel = cancel)
+                   timeoutMs = timeoutMs, gitExe = gitExe, cancel = cancel,
+                   gitDir = snap.gitDir)
