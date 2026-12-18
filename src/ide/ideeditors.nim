@@ -924,7 +924,8 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
   ed.code.onHoverEnd = proc(e: CodeEdit) = ide.lspHoverEnd(ed)
   ed.code.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
     # CodeEdit handles these before menu shortcuts.
-    if ide.changeHistory.len > 0 and ssCtrl in shift and ssAlt notin shift and
+    if ide.changeHistory.len > 0 and not ed.code.inChord and
+       ssCtrl in shift and ssAlt notin shift and
        ssSuper notin shift and key in ['z'.key, 'y'.key]:
       ide.stepHistory(ed, redo = ssShift in shift or key == 'y'.key)
       key = Key(0)
