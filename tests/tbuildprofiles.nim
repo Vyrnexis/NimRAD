@@ -1,0 +1,524 @@
+## Headless unit and IDE integration tests for Named Build & Run Profiles + Rerun Last.
+import std/[unittest, os, strutils, json, sequtils]
+import nimvcl
+import ide/[project, builder, buildprofiles, mainform, ideform,
+            idedialogs, ideeditors, projectcommands, buildcontroller, actions,
+            quickopen, messagespanel, session]
+
+if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
+putEnv("SDL_RENDER_DRIVER", "software")
+
+let root = expandFilename(getTempDir()) / ("nimrad-profiles-" & $getCurrentProcessId())
+removeDir root
+createDir root
+
+const probeSrc = """
+import std/[os, strutils]
+const tag {.strdefine.} = "NONE"
+when defined(release):
+  echo "mode=release"
+else:
+  echo "mode=debug"
+echo "tag=" & tag
+echo "cwd=" & getCurrentDir()
+echo "argc=" & $paramCount()
+for i in 1 .. paramCount():
+  echo "arg" & $i & "=" & paramStr(i)
+"""
+
+proc mkProbeProject(name: string, extraNimFlags: seq[string] = @[],
+                    runArgs: seq[string] = @[]): Project =
+  let d = root / name
+  createDir d
+  writeFile(d / name & ".nim", probeSrc)
+  result = Project(filePath: d / name & ".nimproj", name: name, mainFile: name & ".nim",
+                   outputDir: "build", nimFlags: extraNimFlags, runArgs: runArgs)
+  result.save()
+
+proc noteCaptions(ide: IdeForm): seq[string] =
+  for i in 0 ..< ide.messages.list.items.count:
+    result.add ide.messages.list.items[i].caption
+
+Application.init()
+
+suite "profile model and backwards-compatible persistence":
+  test "legacy .nimproj loads with built-in Debug and Release and stays clean on save":
+    let d = root / "legacy"
+    createDir d
+    writeFile(d / "legacy.nim", probeSrc)
+    let legacyJson = """{
+  "formatVersion": 1,
+  "name": "legacy",
+  "mainFile": "legacy.nim",
+  "units": [],
+  "fonts": [],
+  "outputDir": "build",
+  "nimFlags": [],
+  "defines": [],
+  "title": "",
+  "version": "",
+  "runArgs": [],
+  "nimvclPath": ""
+}
+"""
+    writeFile(d / "legacy.nimproj", legacyJson)
+    let p = loadProject(d / "legacy.nimproj")
+    check p.profileWarning == ""
+    check p.activeProfileId == DefaultProfileId
+    check p.lastRunProfile == ""
+    check p.profiles.len == 2
+    check p.profiles[0].id == "debug" and p.profiles[0].builtin and p.profiles[0].buildMode == bmDebug
+    check p.profiles[1].id == "release" and p.profiles[1].builtin and p.profiles[1].buildMode == bmRelease
+    # Unmodified default profiles do not pollute legacy .nimproj JSON
+    let j = p.toJson
+    check not j.hasKey("buildProfiles")
+    check not j.hasKey("activeProfile")
+    check not j.hasKey("lastRunProfile")
+
+  test "custom profiles, favourites, activeProfile, lastRunProfile, and unknown keys round-trip":
+    let p = mkProbeProject("roundtrip")
+    let custom = p.addBuildProfile(
+      name = "Sanitizer (ASan)",
+      buildMode = bmCustom,
+      outputDir = "out/asan",
+      nimcacheDir = "cache/asan",
+      compilerArgs = @["-d:profileTag=ASAN", "--opt:none"],
+      runArgs = @["--flag", "value with spaces"],
+      workingDir = "work",
+      favourite = true
+    )
+    check custom.id == "sanitizer-asan"
+    check not custom.builtin
+    check p.toggleProfileFavourite(ReleaseProfileId) == (true, true)
+    check p.setActiveProfile(custom.id)
+    p.lastRunProfile = ReleaseProfileId
+    # Attach an unknown future key to verify preservation
+    var idx = p.findProfile(custom.id)
+    p.buildProfiles[idx].extra = %*{"futureEnv": {"FOO": "1"}}
+    p.save()
+
+    let q = loadProject(p.filePath)
+    check q.profileWarning == ""
+    check q.activeProfileId == "sanitizer-asan"
+    check q.lastRunProfile == "release"
+    check q.profiles.len == 3
+    let got = q.profileById("sanitizer-asan")
+    check got.found
+    check got.prof.name == "Sanitizer (ASan)"
+    check got.prof.outputDir == "out/asan"
+    check got.prof.nimcacheDir == "cache/asan"
+    check got.prof.compilerArgs == @["-d:profileTag=ASAN", "--opt:none"]
+    check got.prof.runArgs == @["--flag", "value with spaces"]
+    check got.prof.workingDir == "work"
+    check got.prof.favourite
+    check q.profileById("release").prof.favourite
+    check not q.profileById("debug").prof.favourite
+    q.save()
+    let raw = parseJson(readFile(q.filePath))
+    check raw["buildProfiles"][2]["futureEnv"]["FOO"].getStr == "1"
+
+  test "stable IDs survive rename, deduplicate cleanly, and built-ins cannot be deleted":
+    let p = mkProbeProject("stableids")
+    let p1 = p.addBuildProfile("Bench Fast")
+    check p1.id == "bench-fast"
+    let p2 = p.addBuildProfile("Bench-Fast!")
+    check p2.id == "bench-fast-2"
+    # Renaming keeps the stable ID unchanged
+    var renamed = p1
+    renamed.name = "Benchmark Ultra"
+    check p.updateBuildProfile(renamed)
+    check p.profileById("bench-fast").found
+    check p.profileById("bench-fast").prof.name == "Benchmark Ultra"
+    # Duplicating creates a fresh stable ID and auto-isolates paths
+    var srcProf = p.profileById("bench-fast").prof
+    srcProf.outputDir = "out/custom-bench"
+    srcProf.nimcacheDir = "cache/custom-bench"
+    check p.updateBuildProfile(srcProf)
+    let dup = duplicateProfile(p.profiles, srcProf)
+    check dup.id != srcProf.id and not dup.builtin
+    check dup.outputDir == "" and dup.nimcacheDir == ""
+    # Built-ins cannot be deleted
+    check not p.deleteBuildProfile(DefaultProfileId).deleted
+    check not p.deleteBuildProfile(ReleaseProfileId).deleted
+    # Deleting active custom profile falls back to debug
+    check p.setActiveProfile(p1.id)
+    let delRes = p.deleteBuildProfile(p1.id)
+    check delRes.deleted and delRes.wasActive and delRes.removedName == "Benchmark Ultra"
+    check p.activeProfileId == DefaultProfileId
+
+  test "validation rejects colliding outputs, colliding caches, and output/nimcache compiler flags":
+    let p = mkProbeProject("validate")
+    expect ProjectError:
+      discard p.addBuildProfile("BadOut", compilerArgs = @["--out:hijack"])
+    expect ProjectError:
+      discard p.addBuildProfile("BadOut2", compilerArgs = @["-o:hijack"])
+    expect ProjectError:
+      discard p.addBuildProfile("BadCache", compilerArgs = @["--nimcache:shared"])
+    expect ProjectError:
+      discard p.addBuildProfile("CollideDebugOut", outputDir = "build/debug")
+    expect ProjectError:
+      discard p.addBuildProfile("CollideDebugCache", outputDir = "out/ok",
+                                nimcacheDir = "build/debug/nimcache")
+    let ok = p.addBuildProfile("Isolated", outputDir = "out/iso", nimcacheDir = "cache/iso")
+    check ok.id == "isolated"
+    expect ProjectError:
+      discard p.addBuildProfile("Isolated")  # duplicate name
+
+  test "missing activeProfile in .nimproj falls back cleanly with explicit warning":
+    let d = root / "missingactive"
+    createDir d
+    writeFile(d / "ma.nim", probeSrc)
+    writeFile(d / "ma.nimproj", """{
+  "formatVersion": 1,
+  "name": "ma",
+  "mainFile": "ma.nim",
+  "outputDir": "build",
+  "activeProfile": "ghost-profile",
+  "lastRunProfile": "removed-last"
+}""")
+    let p = loadProject(d / "ma.nimproj")
+    check p.activeProfileId == DefaultProfileId
+    check "ghost-profile" in p.profileWarning
+    check p.lastRunProfile == "removed-last"
+
+suite "isolated outputs, nimcaches, and structured arguments":
+  test "Debug, Release, and Custom profiles build to separate executables and caches without clobbering":
+    let p = mkProbeProject("isolated")
+    let workSub = p.dir / "worksub"
+    createDir workSub
+    let pwnPath = workSub / "pwned"
+    let custom = p.addBuildProfile(
+      name = "Custom Probe",
+      buildMode = bmCustom,
+      outputDir = "out/probe",
+      nimcacheDir = "caches/probe",
+      compilerArgs = @["-d:tag=CUSTOM_TAG"],
+      runArgs = @["plain", "two words", "; touch " & pwnPath, "$(touch " & pwnPath & ")", "\"quoted\""],
+      workingDir = "worksub"
+    )
+    p.save()
+
+    # Build Debug
+    check p.setActiveProfile(DefaultProfileId)
+    let dbgExe = p.exePath
+    let dbgCache = p.nimcachePath
+    let rDbg = p.compileProjectSync()
+    check rDbg.ok and rDbg.exe == dbgExe and fileExists(dbgExe)
+    check dirExists(dbgCache)
+    check p.isUpToDate()
+
+    # Build Release
+    check p.setActiveProfile(ReleaseProfileId)
+    let relExe = p.exePath
+    let relCache = p.nimcachePath
+    check relExe != dbgExe and relCache != dbgCache
+    check "-d:release" in p.compileArgs()
+    let rRel = p.compileProjectSync()
+    check rRel.ok and rRel.exe == relExe and fileExists(relExe)
+    check dirExists(relCache)
+    check p.isUpToDate()
+
+    # Build Custom
+    check p.setActiveProfile(custom.id)
+    let cusExe = p.exePath
+    let cusCache = p.nimcachePath
+    check cusExe != dbgExe and cusExe != relExe
+    check cusCache != dbgCache and cusCache != relCache
+    let rCus = p.compileProjectSync()
+    check rCus.ok and rCus.exe == cusExe and fileExists(cusExe)
+    check dirExists(cusCache)
+    check p.isUpToDate()
+
+    # Switching back: Debug and Release executables and stamps are still intact and up-to-date!
+    check fileExists(dbgExe) and fileExists(relExe) and fileExists(cusExe)
+    check p.setActiveProfile(DefaultProfileId)
+    check p.isUpToDate()
+    check p.setActiveProfile(ReleaseProfileId)
+    check p.isUpToDate()
+
+    # Run each binary directly and confirm distinct builds + no shell injection
+    let outDbg = runCapture(dbgExe, p.profileRunArgs(p.profileById("debug").prof),
+                            p.profileWorkingDir(p.profileById("debug").prof))
+    check outDbg.exitCode == 0
+    check "mode=debug" in outDbg.lines and "tag=NONE" in outDbg.lines
+
+    let outRel = runCapture(relExe, p.profileRunArgs(p.profileById("release").prof),
+                            p.profileWorkingDir(p.profileById("release").prof))
+    check outRel.exitCode == 0
+    check "mode=release" in outRel.lines and "tag=NONE" in outRel.lines
+
+    let outCus = runCapture(cusExe, p.profileRunArgs(custom), p.profileWorkingDir(custom))
+    check outCus.exitCode == 0
+    check "mode=debug" in outCus.lines and "tag=CUSTOM_TAG" in outCus.lines
+    check ("cwd=" & workSub) in outCus.lines
+    check "argc=5" in outCus.lines
+    check "arg1=plain" in outCus.lines
+    check "arg2=two words" in outCus.lines
+    check ("arg3=; touch " & pwnPath) in outCus.lines
+    check ("arg4=$(touch " & pwnPath & ")") in outCus.lines
+    check "arg5=\"quoted\"" in outCus.lines
+    check not fileExists(pwnPath)
+
+suite "IDE build profiles UI, favourites, Quick Open, and Rerun Last":
+  let ide = newIdeForm(settingsFile = root / "ide-settings.json")
+  ide.projectLockDir = root / "locks"
+  ide.showWindow(1200, 720)
+  var ideErrors: seq[string]
+  ide.showError = proc(text: string) = ideErrors.add text
+  ide.askSave = proc(unitName: string): SaveChoice = scSave
+
+  test "toolbar selector, exact target executable display, favourites, and Run menu":
+    let p = mkProbeProject("ideproj")
+    createDir p.dir / "subwork"
+    check ide.openProject(p.filePath)
+    ide.sync()
+
+    # Initial state: Debug active, exact target executable displayed beside Run, Rerun Last disabled
+    check ide.project.activeProfileId == DefaultProfileId
+    check ide.displayedTargetExe() == "build/debug/" & "ideproj".addFileExt(ExeExt)
+    check ide.displayedProfileLabel() == "Debug"
+    check "build/debug/" in ide.acts[aRun].hint
+    check not ide.acts[aRerunLast].enabled
+    check not ide.rerunLast()
+
+    # Switch to Release via toolbar selector
+    let relIdx = ide.profileComboIds.find(ReleaseProfileId)
+    check relIdx >= 0
+    ide.profileCombo.itemIndex = relIdx
+    ide.profileCombo.onChange(ide.profileCombo)
+    ide.sync()
+    check ide.project.activeProfileId == ReleaseProfileId
+    check ide.displayedTargetExe() == "build/release/" & "ideproj".addFileExt(ExeExt)
+    check ide.displayedProfileLabel() == "Release"
+    check "Release" in ide.acts[aRun].hint
+
+    # Pin Release as favourite: moves first with `* ` prefix in toolbar & Run > Build Profile menu
+    check ide.acts[aToggleProfileFav].enabled
+    check not ide.acts[aToggleProfileFav].checked
+    discard ide.acts[aToggleProfileFav].execute()
+    ide.sync()
+    check ide.acts[aToggleProfileFav].checked
+    check ide.profileComboIds[0] == ReleaseProfileId
+    check ide.profileCombo.items[0] == "* Release"
+    let menuItems = toSeq(ide.profileMenu.items)
+    check menuItems.len >= 4
+    check menuItems[0].caption.startsWith("* Release")
+    check menuItems[0].checked
+
+    # Persists favourite & active profile across close/reopen
+    let projPath = ide.project.filePath
+    check ide.closeProject()
+    check ide.openProject(projPath)
+    ide.sync()
+    check ide.project.activeProfileId == ReleaseProfileId
+    check ide.project.profileById(ReleaseProfileId).prof.favourite
+    check ide.displayedProfileLabel() == "* Release"
+    check ide.displayedTargetExe() == "build/release/" & "ideproj".addFileExt(ExeExt)
+
+  test "BuildProfilesDialog drives add, edit, duplicate, favourite, validation, and delete":
+    let d = newBuildProfilesDialog(ide.project, ide.project.profiles, ide.project.activeProfileId)
+    check d.profiles.len == 2
+    # Built-in cannot be deleted
+    check not d.delBtn.enabled
+    check not d.deleteSelected()
+
+    # Add custom profile and edit its structured fields
+    d.addProfile("Fast Probe")
+    check d.profiles.len == 3
+    let addedId = d.profiles[2].id
+    check addedId == "fast-probe"
+    check d.delBtn.enabled
+    d.modeCombo.itemIndex = ord(bmCustom)
+    d.modeCombo.onChange(d.modeCombo)
+    d.outputDirEdit.text = "out/fast"
+    d.outputDirEdit.onChange(d.outputDirEdit)
+    d.nimcacheDirEdit.text = "cache/fast"
+    d.nimcacheDirEdit.onChange(d.nimcacheDirEdit)
+    d.compilerArgsEdit.text = "-d:tag=FAST_V1"
+    d.compilerArgsEdit.onChange(d.compilerArgsEdit)
+    d.runArgsEdit.text = "--alpha \"beta gamma\""
+    d.runArgsEdit.onChange(d.runArgsEdit)
+    d.workingDirEdit.text = "subwork"
+    d.workingDirEdit.onChange(d.workingDirEdit)
+    d.favCheck.checked = true
+    d.favCheck.onChange(d.favCheck)
+    check "out/fast/" in d.targetPreviewLabel.caption
+    check d.validate() == ""
+
+    # Duplicate produces an isolated copy without colliding
+    d.duplicateSelected()
+    check d.profiles.len == 4
+    check d.profiles[3].id != addedId
+    check d.validate() == ""
+
+    # Introducing a conflicting --out flag fails validation
+    d.compilerArgsEdit.text = "--out:bad"
+    d.compilerArgsEdit.onChange(d.compilerArgsEdit)
+    check "--out:bad" in d.validate()
+    # Delete the duplicate -> valid again
+    check d.deleteSelected()
+    check d.profiles.len == 3
+    check d.validate() == ""
+
+    let collected = d.collect()
+    d.form.free()
+    check ide.applyBuildProfiles(collected.profiles, addedId)
+    ide.sync()
+    check ide.project.activeProfileId == "fast-probe"
+    check ide.displayedTargetExe() == "out/fast/" & "ideproj".addFileExt(ExeExt)
+
+  test "Quick Open exposes favourite profile switch/run commands and Rerun Last":
+    var seenItems: seq[QuickOpenItem]
+    ide.askQuickOpen = proc(initialQuery: string,
+                            search: proc(q: string): seq[QuickOpenItem]): tuple[ok: bool, item: QuickOpenItem] =
+      seenItems = search(initialQuery)
+      for it in seenItems:
+        if it.label == "Switch Profile: * Release":
+          return (true, it)
+      (false, QuickOpenItem())
+    check ide.openQuickOpen(">Switch Profile")
+    check seenItems.anyIt(it.label == "Switch Profile: * Release" and "build/release/" in it.detail)
+    check seenItems.anyIt(it.label == "Switch Profile: * Fast Probe" and "out/fast/" in it.detail)
+    check ide.project.activeProfileId == ReleaseProfileId
+
+    ide.askQuickOpen = proc(initialQuery: string,
+                            search: proc(q: string): seq[QuickOpenItem]): tuple[ok: bool, item: QuickOpenItem] =
+      seenItems = search(initialQuery)
+      (false, QuickOpenItem())
+    discard ide.openQuickOpen(">Rerun Last")
+    check seenItems.anyIt("Rerun Last" in it.label) or not ide.acts[aRerunLast].enabled
+
+  test "Run, Rerun Last across profile switch & reopen, modified profile rebuild, and removed profile rejection":
+    # Switch to fast-probe and Run (F9)
+    check ide.selectBuildProfile("fast-probe")
+    ideErrors.setLen 0
+    check ide.run()
+    check ide.waitIdle(120)
+    check ide.lastBuildOk and ideErrors.len == 0
+    check "tag=FAST_V1" in ide.messages.output.text
+    check "arg1=--alpha" in ide.messages.output.text
+    check "arg2=beta gamma" in ide.messages.output.text
+    check ("cwd=" & (ide.project.dir / "subwork")) in ide.messages.output.text
+    check ide.project.lastRunProfile == "fast-probe"
+    ide.sync()
+    check ide.acts[aRerunLast].enabled
+
+    # Switch active profile to Debug (do NOT run Debug), then invoke Rerun Last -> runs fast-probe!
+    check ide.selectBuildProfile(DefaultProfileId)
+    check ide.displayedTargetExe() == "build/debug/" & "ideproj".addFileExt(ExeExt)
+    check ide.rerunLast()
+    check ide.waitIdle(120)
+    check ide.lastBuildOk
+    check "tag=FAST_V1" in ide.messages.output.text
+    check ide.project.activeProfileId == DefaultProfileId  # active profile stayed Debug
+
+    # Reopen project: lastRunProfile persisted in .nimproj still works with Rerun Last
+    let projPath = ide.project.filePath
+    check ide.closeProject()
+    check ide.openProject(projPath)
+    ide.sync()
+    check ide.project.lastRunProfile == "fast-probe"
+    check ide.acts[aRerunLast].enabled
+    check ide.rerunLast()
+    check ide.waitIdle(120)
+    check ide.lastBuildOk
+    check "tag=FAST_V1" in ide.messages.output.text
+
+    # Modify fast-probe (rename + new tag + new outputDir + new runArgs) while keeping stable ID
+    var edited = ide.project.profiles
+    let fi = ide.project.findProfile("fast-probe")
+    check fi >= 0
+    edited[fi].name = "Fast Probe V2"
+    edited[fi].outputDir = "out/fast_v2"
+    edited[fi].nimcacheDir = "cache/fast_v2"
+    edited[fi].compilerArgs = @["-d:tag=FAST_V2"]
+    edited[fi].runArgs = @["--updated"]
+    check ide.applyBuildProfiles(edited, "fast-probe")
+    check ide.displayedTargetExe() == "out/fast_v2/" & "ideproj".addFileExt(ExeExt)
+
+    # Rerun Last detects the modification, reports it explicitly, and builds/runs V2 (never stale V1!)
+    check ide.rerunLast()
+    check ide.waitIdle(120)
+    check ide.lastBuildOk
+    check ide.noteCaptions().anyIt("changed since last run" in it and "renamed from 'Fast Probe'" in it)
+    check "tag=FAST_V2" in ide.messages.output.text
+    check "arg1=--updated" in ide.messages.output.text
+    check "tag=FAST_V1" notin ide.messages.output.text
+
+    # Delete fast-probe while it is active -> falls back explicitly to Debug
+    check ide.deleteBuildProfileCommand("fast-probe")
+    ide.sync()
+    check ide.project.activeProfileId == DefaultProfileId
+    check ide.displayedTargetExe() == "build/debug/" & "ideproj".addFileExt(ExeExt)
+    check "was removed" in ide.status.panels[ord spMessage].text
+    check ide.noteCaptions().anyIt("was removed" in it and "Debug" in it)
+
+    # Rerun Last after removal: refuses explicitly without running Debug or any stale binary!
+    ideErrors.setLen 0
+    ide.messages.output.text = ""
+    check not ide.rerunLast()
+    check ide.buildPhase == bpIdle
+    check ideErrors.len == 1 and "was removed" in ideErrors[0]
+    check ide.noteCaptions().anyIt("was removed" in it)
+    check "--- running" notin ide.messages.output.text
+    check "mode=" notin ide.messages.output.text
+
+    # Nonexistent workingDir fails cleanly with an actionable error
+    var badWork = ide.project.profiles
+    badWork.add BuildProfile(id: "bad-wd", name: "Bad WorkDir", buildMode: bmDebug,
+                             workingDir: "does_not_exist_dir")
+    check ide.applyBuildProfiles(badWork, "bad-wd")
+    ideErrors.setLen 0
+    check ide.run()
+    check ide.waitIdle(120)
+    check ideErrors.anyIt("working directory does not exist" in it)
+
+    check ide.closeProject()
+
+  test "opening a project with a removed activeProfile reports warning and falls back to Debug":
+    let pPath = root / "missingactive" / "ma.nimproj"
+    check ide.openProject(pPath)
+    ide.sync()
+    check ide.project.activeProfileId == DefaultProfileId
+    check "ghost-profile" in ide.status.panels[ord spMessage].text
+    check ide.noteCaptions().anyIt("ghost-profile" in it)
+    check ide.closeProject()
+
+  test "mid-build profile removal or edit skips launch explicitly":
+    let p = mkProbeProject("midbuild")
+    let pDel = p.addBuildProfile("Mid Delete", compilerArgs = @["-d:tag=MID_DEL"])
+    let pEdit = p.addBuildProfile("Mid Edit", compilerArgs = @["-d:tag=MID_EDIT"], runArgs = @["before"])
+    p.save()
+    check ide.openProject(p.filePath)
+
+    # Case 1: profile deleted mid-build -> launch skipped
+    check ide.selectBuildProfile(pDel.id)
+    ide.messages.output.text = ""
+    check ide.run()
+    check ide.buildPhase == bpCompilingForRun
+    discard ide.project.deleteBuildProfile(pDel.id)
+    check ide.waitIdle(120)
+    check ide.lastBuildOk
+    check ide.noteCaptions().anyIt("removed profile" in it and "launch skipped" in it)
+    check "MID_DEL" notin ide.messages.output.text
+
+    # Case 2: profile edited mid-build -> launch skipped to avoid running outdated config
+    check ide.selectBuildProfile(pEdit.id)
+    ide.messages.output.text = ""
+    check ide.run()
+    check ide.buildPhase == bpCompilingForRun
+    var modProf = ide.project.profileById(pEdit.id).prof
+    modProf.runArgs = @["after"]
+    check ide.project.updateBuildProfile(modProf)
+    check ide.waitIdle(120)
+    check ide.lastBuildOk
+    check ide.noteCaptions().anyIt("changed during build" in it and "launch skipped" in it)
+    check "before" notin ide.messages.output.text
+
+    check ide.closeProject()
+
+  ide.close()
+
+shutdownBuilder()
+Application.shutdown()
+removeDir root
