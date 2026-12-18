@@ -830,8 +830,8 @@ suite "Git Changes code and form dirtiness":
     check findEntry(ide.gitChanges.snapshot.unsaved, "unit1.nif").entry.isForm
     # The code is reverted while the form stays unsaved: only the form remains.
     ide.gitChangesDirty = false
-    ed.code.text = ed.code.text.replace("# unsaved-code\n", "")
-    ed.code.modified = false
+    check ed.code.undo()
+    check not ed.code.modified
     check ide.gitChangesDirty
     ide.refreshGitChanges()
     ide.waitGit()
@@ -1010,3 +1010,63 @@ suite "Git Changes index stamp of the first discovery":
         check ide.gitIndexPath == outer / ".git" / "index"
         check ide.pollGitIndex(force = true)
         check ide.gitChangesDirty
+
+suite "Git Changes dirtiness through real editor transitions":
+  test "undo to saved, save and reload update the code and form rows separately":
+    let root = createTempDir("nimrad-tgitchanges-trans-", "")
+    defer: removeDir(root)
+    Application.init()
+    let ide = newIdeForm(settingsFile = root / "settings.json", diskCheckDelay = 3600)
+    ide.showWindow(1200, 800)
+    ide.askSave = proc(name: string): SaveChoice = scDiscard
+    defer: ide.close()
+    check ide.newApplication(root / "TransApp", "TransApp")
+    let ed = ide.openUnit("unit1")
+    ed.showCode()
+    proc unsavedNow(): tuple[code, form: bool, n: int] =
+      ide.refreshGitChanges()
+      ide.waitGit()
+      for e in ide.gitChanges.snapshot.unsaved:
+        if e.isForm: result.form = true else: result.code = true
+      result.n = ide.gitChanges.snapshot.unsaved.len
+    # Both the code and the form text turn unsaved by real edits.
+    ed.code.insertAt((0, 0), "# unsaved-code\n")
+    check ed.viewFormAsText()
+    ed.formText.insertAt((0, 0), "# unsaved-form\n")
+    var u = unsavedNow()
+    check u.code and u.form and u.n == 2
+    # Undo of the form text back to its saved state: only the code stays.
+    ide.gitChangesDirty = false
+    check ed.formText.undo()
+    check ide.gitChangesDirty
+    u = unsavedNow()
+    check u.code and not u.form and u.n == 1
+    # Redo makes the form unsaved again.
+    ide.gitChangesDirty = false
+    check ed.formText.redo()
+    check ide.gitChangesDirty
+    u = unsavedNow()
+    check u.code and u.form and u.n == 2
+    # Undo of the code back to its saved state: only the form stays.
+    ide.gitChangesDirty = false
+    check ed.code.undo()
+    check not ed.code.modified
+    check ide.gitChangesDirty
+    u = unsavedNow()
+    check not u.code and u.form and u.n == 1
+    # Saving the editor clears what is left.
+    ide.gitChangesDirty = false
+    ed.save()
+    check ide.gitChangesDirty
+    u = unsavedNow()
+    check u.n == 0
+    # An unsaved code edit followed by a reload from disk drops that row.
+    ed.showCode()
+    ed.code.insertAt((0, 0), "# reload-me\n")
+    u = unsavedNow()
+    check u.code and u.n == 1
+    ide.gitChangesDirty = false
+    check ed.reloadFromDisk(nim = true, nfm = false)
+    check ide.gitChangesDirty
+    u = unsavedNow()
+    check u.n == 0
