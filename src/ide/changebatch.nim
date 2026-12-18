@@ -66,6 +66,8 @@ proc checkTarget(ide: IdeForm, t: ChangeTarget, expected: string, strict: bool) 
       raise newException(IOError, "editor opened or closed")
   elif t.editor notin ide.editors or t.buffer.readOnly:
     raise newException(IOError, "editor opened or closed")
+  if t.formText and t.editor != nil and t.editor.designAheadOfText:
+    raise newException(IOError, "form changed in the designer")
   if t.editor == nil:
     let info = getFileInfo(t.path)
     if info.kind != pcFile or info.isSpecial or info.size != expected.len or

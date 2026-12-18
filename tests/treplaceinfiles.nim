@@ -1,6 +1,8 @@
 ## Project replacement from worker snapshot to modal review and shared history.
 import std/[assertions, monotimes, os, sequtils, strutils, times]
 import nimvcl
+import nimvcl/dsl/props
+import nimvcl/controls/inspector
 import ide/[actions, changebatch, fileio, idedialogs, ideform, findcmds, findinfiles, findjob, mainform, messagespanel,
             project, replaceinfiles, session, uniteditor]
 
@@ -863,6 +865,36 @@ block diskOnlyRedoKeptForOtherAnchor:
   doAssert readFile(first) == raw
   writeFile(second, other)
   doAssert ide.closeEditor(a, promptSave = false)
+  ide.changeHistory.setLen 0
+
+block designerEditsBlockFormTextStep:
+  # A caption changed in the designer after Undo is newer than the form text
+  # step: Redo must not bring back the old text and lose it on save.
+  ide.changeHistory.setLen 0
+  let fe = ide.openUnit("unit1")
+  doAssert fe.viewFormAsText()
+  let form = dir / "unit1.nif"
+  fe.code.text = "echo Form1\n"
+  fe.code.modified = true
+  ide.reviewChanges = proc(review: ChangeReview): bool = true
+  run(FindOptions(text: "Form1", caseSensitive: true, scope: fsFolder), "FormZ")
+  doAssert fe.textPending
+  ide.activeControl = fe.formText
+  ide.editUndo()
+  doAssert not fe.textPending and fe.code.text == "echo Form1\n"
+  doAssert fe.viewFormAsForm()
+  fe.designer.select(Control(fe.designedForm))
+  doAssert ide.inspector.setValue("caption", pvString("NewDesign"))
+  fe.showCode()
+  ide.activeControl = fe.code
+  ide.editRedo()
+  doAssert errors.len == 1 and "form changed in the designer" in errors[0], $errors
+  errors.setLen 0
+  doAssert fe.code.text == "echo Form1\n" and not fe.textPending
+  doAssert ide.changeHistory.len == 1 and ide.changeHistory[0].undone
+  fe.save()
+  doAssert "NewDesign" in readFile(form)
+  doAssert ide.closeEditor(fe, promptSave = false)
   ide.changeHistory.setLen 0
 
 doAssert errors.len == 0
