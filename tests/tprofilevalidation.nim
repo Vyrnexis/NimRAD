@@ -72,4 +72,37 @@ block managedCacheComesLast:
   # nothing but the output switches and the program follow it
   doAssert args[ci + 1 .. ^2] == @["--outdir:" & p.profileOutputPath(prof), "--out:" & p.profileExePath(prof)]
 
+block explicitProfileSnapshotIsValidated:
+  # a snapshot (an explicit profile, the profile of a build that is being retried)
+  # builds where *it* says, whatever the project's entry of that ID says now
+  let p = example()
+  createDir root / "snapproj"
+  var snap = defaultReleaseProfile()
+  snap.outputDir = "../snap-escape"
+  doAssert "outside the project folder" in p.buildFlagError(snap)
+  doAssert not p.compileProjectSync(snap).ok
+  doAssert not dirExists(root / "snap-escape")
+  snap.outputDir = "build/debug"                       # Debug's own folder
+  doAssert "shares" in p.buildFlagError(snap)
+  snap.outputDir = ""
+  snap.buildMode = bmDebug
+  snap.compilerArgs = @["-fd:release"]
+  doAssert "builds in release mode" in p.buildFlagError(snap)
+  snap.compilerArgs = @["--nimcache :x"]
+  doAssert "Nimcache folder" in p.buildFlagError(snap)
+  # one of a profile that was deleted meanwhile still builds when it is sound ...
+  var gone = BuildProfile(id: "gone", name: "Release", buildMode: bmCustom, outputDir: "out/gone")
+  p.retiredProfileIds = @["gone"]
+  doAssert p.buildFlagError(gone) == ""                # (a name another profile has now does not block it)
+  # ... and is refused with its folders outside the project, or colliding with another profile's
+  gone.outputDir = "../gone-out"
+  doAssert "outside the project folder" in p.buildFlagError(gone)
+  gone.outputDir = "build/release"
+  doAssert "shares" in p.buildFlagError(gone)
+  # the project's own list is still checked
+  let q = example()
+  q.buildProfiles = @[defaultDebugProfile(), defaultReleaseProfile(),
+                      BuildProfile(id: "bad", name: "Bad", buildMode: bmCustom, outputDir: "../bad-out")]
+  doAssert "outside the project folder" in q.buildFlagError(defaultDebugProfile())
+
 removeDir(root)

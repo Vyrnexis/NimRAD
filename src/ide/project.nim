@@ -324,14 +324,16 @@ proc outsideDestinations*(p: Project, list: openArray[BuildProfile],
       result.add (path, prof.name, what)
 
 proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile],
-                              extraApproved: openArray[string] = []): string =
+                              extraApproved: openArray[string] = [],
+                              allowedRetired: openArray[string] = []): string =
   ## Validates a set of profiles for `p`. Returns "" when valid, or an
   ## actionable error message explaining what needs to be fixed. Folders are
   ## compared after symlinks are resolved, so two spellings (or a link) of one
   ## folder count as the same folder; every output and nimcache folder of every
   ## profile must be its own, and inside the project unless this user approved
   ## that resolved folder (`approvedDestinations`, or `extraApproved` to ask
-  ## what would be valid once they are).
+  ## what would be valid once they are). `allowedRetired` names IDs of deleted
+  ## profiles that may still appear (the snapshot of a build in progress).
   if list.len == 0:
     return "At least one build profile is required."
   if p.rawBuildProfiles != nil and not isDefaultProfileSet(list):
@@ -348,7 +350,7 @@ proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile],
       return "Build profile '" & prof.name & "' has an invalid ID '" & prof.id & "'."
     if prof.id in seenIds:
       return "Duplicate build profile ID '" & prof.id & "'."
-    if prof.id in p.retiredProfileIds:
+    if prof.id in p.retiredProfileIds and prof.id notin allowedRetired:
       return "Build profile ID '" & prof.id & "' belonged to a deleted profile and cannot be " &
              "used again. Give the profile another name."
     seenIds.add prof.id
@@ -396,6 +398,24 @@ proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile],
       return "The " & a.what & " of profile '" & a.profile & "' and the " & b.what &
              " of profile '" & b.profile & "' are the same folder (" & toPosixPath(a.path) &
              "). Each profile needs its own isolated output and nimcache folders."
+
+proc effectiveProfiles*(p: Project, prof: BuildProfile): seq[BuildProfile] =
+  ## The profiles a build of `prof` really goes by: the project's, with the
+  ## entry of `prof`'s ID replaced by `prof` itself (a snapshot taken when the
+  ## build started, or an explicit profile), or `prof` added when the project
+  ## no longer has it (deleted while the build ran). Validation has to look at
+  ## this set, not at the project's list alone.
+  var found = false
+  for q in p.profiles:
+    if q.id == prof.id:
+      result.add prof
+      found = true
+    else:
+      result.add q
+  if not found:
+    var extra = prof
+    extra.name = nextProfileName(result, prof.name)    # a new name of someone else must not block it
+    result.add extra
 
 const BlockedPrefix = "Builds are blocked until this is fixed: "
 
