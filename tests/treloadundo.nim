@@ -908,6 +908,51 @@ suite "reloading clean code as one undo step":
     check ide.trySave(ed)
     check not ed.modified
 
+  test "an import sync leaves the bookmarks and breakpoints of the lines it keeps":
+    # Button + Label become Label + Edit: the Label import survives, and its markers
+    # stay on it through the reload, its undo and its redo
+    let ed = ide.openUnit("unit1")
+    ed.showCode()
+    let u = ide.project.units[ide.project.findUnit("unit1")]
+    let nim = ide.project.nimPathOf(u)
+    let nfmPath = ide.project.nfmPathOf(u)
+    var head: seq[string]                            # the form file up to its first component
+    for l in readFile(nfmPath).splitLines:
+      if l.startsWith("  (object :"): break
+      head.add l
+    proc form(classes: seq[string]): string =
+      result = head.join("\n") & "\n"
+      for cls in classes: result.add "  (object :Obj" & cls & " " & cls & " (left 10) (top 70))\n"
+      result.add ")\n"
+    external(nfmPath, form(@["Button", "Label"]))
+    check ide.checkDiskChanges(force = true) == 1
+    check ide.trySave(ed)
+    proc labelLine(): int = ed.code.text.splitLines.find("import nimvcl/controls/label")
+    let ln = labelLine()
+    check ln >= 0 and "controls/edit" notin ed.code.text
+    ed.code.caretPos = (ln, 2)
+    ed.bookmarks.set(2, ln)
+    ed.code.addMarker(ln, MarkerKind.mkBreakpoint)
+    let before = ed.code.text
+    external(nim, "# top\n" & readFile(nim))
+    external(nfmPath, form(@["Label", "Edit"]))
+    check ide.checkDiskChanges(force = true) == 1
+    check ed.lastReload.kind == rkDiff and "controls/edit" in ed.code.text
+    proc markersOnLabel(): bool =
+      let l = labelLine()
+      l >= 0 and ed.bookmarks.lineOf(2) == l and ed.code.caretPos.line == l and
+        ed.code.markerLines(MarkerKind.mkBreakpoint) == @[l]
+    check markersOnLabel()
+    let after = ed.code.text
+    check ed.code.undo()
+    check ed.code.text == before and markersOnLabel()
+    check ed.code.redo()
+    check ed.code.text == after and markersOnLabel()
+    check ed.orphanFree
+    check ide.trySave(ed)
+    ed.code.removeMarker(labelLine(), MarkerKind.mkBreakpoint)
+    ed.bookmarks.clear 2
+
 template fallbackTest(initial, disk: string, reason: FallbackReason, expectText: string,
                       bom = false, crlf = false) =
   ## `initial` is the unit's text (saved once after a typed "#", so there is a history),

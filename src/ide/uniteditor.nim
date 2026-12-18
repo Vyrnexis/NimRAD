@@ -420,22 +420,86 @@ proc posOf(s: string, off: int): CodePos =
 
 proc isCont(s: string, i: int): bool = i in 0 ..< s.len and (ord(s[i]) and 0xC0) == 0x80
 
+proc codeLines(m: CodeModel): seq[string] =
+  result = newSeqOfCap[string](m.lineCount)
+  for i in 0 ..< m.lineCount: result.add m.line(i)
+
+proc applyHunkEdits(m: CodeModel, hunks: openArray[LineHunk], newLines: seq[string],
+                    edited: var int): bool =
+  ## Turns the lines of the model into `newLines` with edits that leave the
+  ## selection alone, one set per hunk (`hunks` of `diffLines`; `edited` counts
+  ## the edits that changed something). The caller makes them one undo step
+  ## (inside a group) and sets the selection. False when a hunk would empty the
+  ## whole text: that is not a hunk; the lines before it are changed already.
+  let total = m.lineCount
+  var made = 0
+  defer: edited += made
+  proc newText(h: LineHunk, first, count: int): string =
+    for j in 0 ..< count:
+      if j > 0: result.add '\n'
+      result.add newLines[h.newStart + first + j]
+  proc put(a, b: CodePos, repl: string) =
+    # an edit that changes nothing is fine; whatever went wrong shows in the final comparison
+    if m.replaceInGroup(a, b, repl): inc made
+  for i in countdown(hunks.high, 0):       # bottom to top: the lines above keep their numbers
+    let h = hunks[i]
+    let s = h.oldStart
+    let common = min(h.oldCount, h.newCount)
+    # Each hunk is made of edits whose undo moves the markers (bookmarks) back
+    # to where they were: first the lines that are replaced one for one (the
+    # markers stay on their lines), then the lines that are added or removed
+    # at the end of the block (added after, removed whole).
+    if common > 0:
+      put((s, 0), (s + common - 1, m.lineLen(s + common - 1)), h.newText(0, common))
+    if h.newCount > common:                 # lines added before old line `s + oldCount`
+      let rest = h.newText(common, h.newCount - common)
+      let p = s + h.oldCount
+      if p < total: put((p, 0), (p, 0), rest & "\n")
+      else:                                 # after the last line
+        let a: CodePos = (total - 1, m.lineLen(total - 1))
+        put(a, a, "\n" & rest)
+    elif h.oldCount > common:               # lines removed, `newCount` of the block stay
+      let first = s + common                # the first line to go
+      if s + h.oldCount < total: put((first, 0), (s + h.oldCount, 0), "")
+      elif first > 0:                       # the last lines, and the break before them
+        put((first - 1, m.lineLen(first - 1)), m.docEnd, "")
+      else:
+        return false                        # the whole text: not a hunk
+  true
+
 proc setCodeText(e: UnitEditor, newText: string) =
-  ## Makes the editor hold `newText` by replacing only the span that differs
-  ## (one undo step, the line ending of the file is kept).
+  ## Makes the editor hold `newText` as one undo step (the line ending of the
+  ## file is kept). The lines that differ are replaced hunk by hunk, so the
+  ## markers and bookmarks of the lines between them stay where they are; the
+  ## caret follows its line. A change that cannot be told in hunks replaces the
+  ## one span that differs.
   if e.isExternal: return
   let old = e.fCode.text
   if old == newText: return
-  let m = min(old.len, newText.len)
-  var a = 0
-  while a < m and old[a] == newText[a]: inc a
-  while a > 0 and (old.isCont(a) or newText.isCont(a)): dec a
-  var b = 0
-  while b < m - a and old[old.len - 1 - b] == newText[newText.len - 1 - b]: inc b
-  while b > 0 and newText.isCont(newText.len - b): dec b
-  # one undo step; the caret and selection stay where they were
-  e.fCode.replaceRange(posOf(old, a), posOf(old, old.len - b),
-                       newText[a ..< newText.len - b], keepSelection = true)
+  let m = e.fCode.model
+  let oldLines = m.codeLines
+  let newLines = newText.split('\n')
+  let d = diffLines(oldLines, newLines)
+  if d.reason == frNone and d.hunks.len > 0 and
+     applyWork(d.hunks, oldLines.len) <= reloadLimits.maxApplyWork:
+    let was = m.selection
+    var edited = 0
+    m.withGroup:
+      if m.applyHunkEdits(d.hunks, newLines, edited):
+        m.setSelection(sel(mapPos(d.hunks, was.anchor, newLines),
+                           mapPos(d.hunks, was.caret, newLines)))
+    e.fCode.touched(follow = false)
+  let now = e.fCode.text                   # whatever the hunks did not bring: the span that differs
+  if now != newText:
+    let m = min(now.len, newText.len)
+    var a = 0
+    while a < m and now[a] == newText[a]: inc a
+    while a > 0 and (now.isCont(a) or newText.isCont(a)): dec a
+    var b = 0
+    while b < m - a and now[now.len - 1 - b] == newText[newText.len - 1 - b]: inc b
+    while b > 0 and newText.isCont(newText.len - b): dec b
+    e.fCode.replaceRange(posOf(now, a), posOf(now, now.len - b),
+                         newText[a ..< newText.len - b], keepSelection = true)
   e.checkModified()
 
 proc editCode*(e: UnitEditor, change: proc(src: string): string): bool {.discardable.} =
@@ -1756,10 +1820,6 @@ proc rebuildDesign(e: UnitEditor, text: string, fromFile, tolerant: bool,
     e.fCode.visible = false
     e.fFormText.visible = true
 
-proc codeLines(m: CodeModel): seq[string] =
-  result = newSeqOfCap[string](m.lineCount)
-  for i in 0 ..< m.lineCount: result.add m.line(i)
-
 proc mergeSelections(list: seq[Selection]): seq[Selection] =
   ## The selections (the primary one first) with those that overlap or start at
   ## the same place merged into one, the way the code editor merges its carets
@@ -1822,7 +1882,6 @@ proc applyReloadPlan(e: UnitEditor, plan: ReloadPlan): bool =
   ## the edit. False (nothing left changed) if the text did not come out as
   ## planned.
   let m = e.fCode.model
-  let total = m.lineCount
   let hunks = plan.hunks
   # the primary selection first, then the secondary carets (the model holds only the
   # primary one unless an edit with several carets is the latest thing that happened)
@@ -1855,39 +1914,8 @@ proc applyReloadPlan(e: UnitEditor, plan: ReloadPlan): bool =
           if not ok: lines.add l                        # undone: the old text is back
           elif survives(hunks, l): lines.add plan.mapLine(l)
         e.collapseFolds(lines, m.caret.line)            # the caret is never hidden
-  proc newText(h: LineHunk, first, count: int): string =
-    for j in 0 ..< count:
-      if j > 0: result.add '\n'
-      result.add plan.newLines[h.newStart + first + j]
-  proc put(a, b: CodePos, repl: string) =
-    # an edit that changes nothing is fine; whatever went wrong shows in the final comparison
-    if m.replaceInGroup(a, b, repl): inc edited
   m.withGroup:
-    for i in countdown(hunks.high, 0):       # bottom to top: the lines above keep their numbers
-      let h = hunks[i]
-      let s = h.oldStart
-      let common = min(h.oldCount, h.newCount)
-      # Each hunk is made of edits whose undo moves the markers (bookmarks) back
-      # to where they were: first the lines that are replaced one for one (the
-      # markers stay on their lines), then the lines that are added or removed
-      # at the end of the block (added after, removed whole).
-      if common > 0:
-        put((s, 0), (s + common - 1, m.lineLen(s + common - 1)), h.newText(0, common))
-      if h.newCount > common:                 # lines added before old line `s + oldCount`
-        let rest = h.newText(common, h.newCount - common)
-        let p = s + h.oldCount
-        if p < total: put((p, 0), (p, 0), rest & "\n")
-        else:                                 # after the last line
-          let a: CodePos = (total - 1, m.lineLen(total - 1))
-          put(a, a, "\n" & rest)
-      elif h.oldCount > common:               # lines removed, `newCount` of the block stay
-        let first = s + common                # the first line to go
-        if s + h.oldCount < total: put((first, 0), (s + h.oldCount, 0), "")
-        elif first > 0:                       # the last lines, and the break before them
-          put((first - 1, m.lineLen(first - 1)), m.docEnd, "")
-        else:
-          failed = true                       # the whole text: not a hunk
-      if failed: break
+    failed = not m.applyHunkEdits(hunks, plan.newLines, edited)
     if not failed: m.setSelections(sels)
   ok = not failed and m.lineCount == plan.newLines.len
   if ok:
