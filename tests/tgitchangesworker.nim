@@ -162,3 +162,19 @@ suite "git changes worker":
       discard pumpUntil(proc(): bool = false, 0.3)
       check results.len == 0                             # the reply was discarded
       check buildGitStatusSnapshot(repo3).staged.len == 0   # and nothing was staged
+
+    test "reset kills a running status Git so the next project is not delayed":
+      let mark = root / "status.mark"
+      let hang = root / "hanggit"
+      writeFile(hang, "#!/bin/sh\ntouch '" & mark & "'\nexec sleep 30\n")
+      setFilePermissions(hang, {fpUserRead, fpUserWrite, fpUserExec})
+      var got = 0
+      let cb = proc(r: int, d: string, s: GitStatusSnapshot) = inc got
+      discard requestGitChangesStatus(repo, cb, timeoutMs = 60_000, gitExe = hang)
+      check pumpUntil(proc(): bool = fileExists(mark))   # Git is running
+      let t0 = epochTime()
+      resetGitChangesWorker()
+      check waitGitChangesIdle(10_000)
+      check epochTime() - t0 < 10.0                      # not the 30 s sleep
+      discard pumpUntil(proc(): bool = false, 0.2)
+      check got == 0

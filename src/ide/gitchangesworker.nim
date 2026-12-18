@@ -78,7 +78,10 @@ var
   workerStop: bool
   workerBusy: bool                     ## guarded by workLock
   generation: Atomic[int]
-  cancelFlag: Atomic[bool]             ## set while shutting down: kills the running read-only Git child
+  cancelFlag: Atomic[bool]             ## set while shutting down
+  readCancelFlag: Atomic[bool]         ## per-read-job token (status/diff): cleared when the worker
+                                       ## takes a job (under workLock), set by reset/shutdown
+                                       ## (under workLock): kills the running read-only Git child
   opCancelFlag: Atomic[bool]           ## per-mutation token: cleared when the worker takes a
                                        ## mutation (under workLock), set by reset/shutdown
                                        ## (under workLock); checked right before `git add`/`reset`
@@ -150,11 +153,13 @@ proc workerLoop() {.thread.} =
           diffReq = move pendingDiff
           pendingDiff = default(GitDiffRequest)
           hasPendingDiff = false
+          readCancelFlag.store(false)
           jobKind = gcjDiff
         else:
           statusReq = move pendingStatus
           pendingStatus = default(GitStatusRequest)
           hasPendingStatus = false
+          readCancelFlag.store(false)
           jobKind = gcjStatus
 
       try:
@@ -165,7 +170,7 @@ proc workerLoop() {.thread.} =
             snap = buildGitStatusSnapshot(statusReq.dir, @[],
                                           timeoutMs = statusReq.timeoutMs,
                                           gitExe = statusReq.gitExe,
-                                          cancel = addr cancelFlag)
+                                          cancel = addr readCancelFlag)
           except CatchableError as e:
             snap = GitStatusSnapshot(state: grsError, error: "Git status error: " & e.msg)
           var posterFn: GitChangesPoster = nil
@@ -189,7 +194,7 @@ proc workerLoop() {.thread.} =
                                       timeoutMs = diffReq.timeoutMs,
                                       maxBytes = diffReq.maxBytes,
                                       gitExe = diffReq.gitExe,
-                                      cancel = addr cancelFlag)
+                                      cancel = addr readCancelFlag)
             alignDiffSides(diff)         # the expensive part stays off the UI thread
           except CatchableError as e:
             diff = GitDiffSides(ok: false, error: "Cannot load Git diff: " & e.msg)
@@ -394,16 +399,6 @@ proc requestGitChangesUnstage*(dir: string, snapshot: GitStatusSnapshot,
   ## UI thread: appends a FIFO unstage mutation to the serialized worker.
   enqueueMutation(gcjUnstage, dir, snapshot, entries, initHashSet[string](), cb, timeoutMs, gitExe)
 
-proc cancelGitChangesDiff*() =
-  ## UI thread: drops any pending diff request and suppresses late diff callbacks.
-  withLock workLock:
-    inc nextReqId
-    latestDiffReqId = nextReqId
-    hasPendingDiff = false
-    pendingDiff = default(GitDiffRequest)
-  latestDiffCbId = 0
-  latestDiffCb = nil
-
 proc gitChangesWorkerBusy*(): bool =
   ## True when a job is currently executing or queued on the Git Changes worker.
   withLock workLock:
@@ -426,6 +421,7 @@ proc resetGitChangesWorker*() =
     # still-queued one can no longer be taken with the new generation.
     discard generation.fetchAdd(1)
     opCancelFlag.store(true)
+    readCancelFlag.store(true)     # kills a status/diff Git child of the old project
     inc nextReqId
     latestStatusReqId = nextReqId
     latestDiffReqId = nextReqId
@@ -447,6 +443,7 @@ proc shutdownGitChangesWorker*() =
   withLock workLock:
     discard generation.fetchAdd(1)
     opCancelFlag.store(true)
+    readCancelFlag.store(true)     # kills a status/diff Git child of the old project
     inc nextReqId
     latestStatusReqId = nextReqId
     latestDiffReqId = nextReqId
@@ -457,7 +454,7 @@ proc shutdownGitChangesWorker*() =
     pendingStatus = default(GitStatusRequest)
     if workerStarted:
       workerStop = true
-      cancelFlag.store(true)       # kills the Git child the worker is waiting on
+      cancelFlag.store(true)
       signal(workCond)
       needJoin = true
   if needJoin:
@@ -467,6 +464,7 @@ proc shutdownGitChangesWorker*() =
       workerStop = false
       workerBusy = false
       cancelFlag.store(false)
+      readCancelFlag.store(false)
   latestStatusCbId = 0
   latestStatusCb = nil
   latestDiffCbId = 0
