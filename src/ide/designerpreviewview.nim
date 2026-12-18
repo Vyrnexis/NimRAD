@@ -157,10 +157,11 @@ proc showDesignerPreview*(preview: Form): string =
   scale.items = ["100%", "125%", "150%", "200%"]
   scale.itemIndex = 0
   newLabel(bar, "&Scale", 14, 10, 60, 32).focusControl = scale
-  let expansion = newComboBox(bar, csDropDownList, 300, 10, 146, 32)
+  let textOnly = newCheckBox(bar, "&Text only", false, 194, 10, 110, 32)
+  let expansion = newComboBox(bar, csDropDownList, 402, 10, 144, 32)
   expansion.items = ["Original", "+30%", "+50%"]
   expansion.itemIndex = 0
-  newLabel(bar, "&Captions", 204, 10, 92, 32).focusControl = expansion
+  newLabel(bar, "&Captions", 310, 10, 88, 32).focusControl = expansion
   let footer = newPanel(d)
   footer.align = alBottom
   footer.height = 56
@@ -188,9 +189,12 @@ proc showDesignerPreview*(preview: Form): string =
   let picture = newPaintBox(scroll, 12, 12)
   let controls = indexControls(preview)
   var captions: seq[(Control, string)]
+  # Scale each font source once. Descendants inherit the scaled size.
+  var fonts = @[(Control(preview), preview.font)]
   for key, c in controls:
     if c.name.len == 0: c.name = key   # the preview copy only
     if c.hasCaption: captions.add (c, c.caption)
+    if not c.parentFont: fonts.add (c, c.font)
   var issues: seq[PreviewIssue]
   var selected: Control
   var zoom = 1'f32
@@ -215,7 +219,12 @@ proc showDesignerPreview*(preview: Form): string =
 
   proc refresh() =
     if ctx == nil or scale.itemIndex < 0 or expansion.itemIndex < 0: return
-    zoom = Scales[scale.itemIndex]
+    let factor = Scales[scale.itemIndex]
+    zoom = if textOnly.checked: 1'f32 else: factor
+    for (c, original) in fonts:
+      var spec = original
+      if textOnly.checked: spec.size *= factor
+      c.font = spec
     displayScale = d.ctx.scale
     ctx.setScale(displayScale * zoom)
     for (c, original) in captions:
@@ -258,6 +267,7 @@ proc showDesignerPreview*(preview: Form): string =
   rows.onDblClick = proc(s: Control) =
     if jump.enabled: d.modalResult = mrOk
   scale.onChange = proc(s: Control) = refresh()
+  textOnly.onChange = proc(s: Control) = refresh()
   expansion.onChange = proc(s: Control) = refresh()
   d.onShow = proc(s: Control) =
     ctx = newRenderContext(d.ctx.renderer)

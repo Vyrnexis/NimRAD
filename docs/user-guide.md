@@ -142,7 +142,10 @@ the text of the form file (see "Form files").
   right-click the form, or type `>designer preview` in Quick Open. The preview
   uses a read-only copy including unsaved changes. It leaves the form file,
   undo history and IDE zoom alone.
-  * Choose **100%**, **125%**, **150%** or **200%**. Under **Captions**, try
+  * Choose **100%**, **125%**, **150%** or **200%** to scale the whole form
+    and check pixel rounding. Select **Text only** to enlarge fonts inside
+    fixed-size controls and spot clipping. Auto-sized controls still adjust.
+    Under **Captions**, try
     **+30%** or **+50%** to add accented characters and see how longer text
     affects wrapping, automatic sizing and nearby controls.
   * The list flags clipped captions, overlapping siblings, controls outside

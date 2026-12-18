@@ -124,6 +124,7 @@ proc run() =
     inc opened
     discard f.paintIfDirty()
     var combos: seq[ComboBox]
+    var textOnly: CheckBox
     var rows: ListBox
     var picture: PaintBox
     for c in f.children:
@@ -131,6 +132,7 @@ proc run() =
       if c of Container:
         for child in Container(c).children:
           if child of ComboBox: combos.add ComboBox(child)
+          if child of CheckBox: textOnly = CheckBox(child)
           if child of PaintBox: picture = PaintBox(child)
     doAssert picture != nil and combos.len == 2 and rows != nil
     doAssert picture.width == 1600 and picture.height == 1200
@@ -153,6 +155,14 @@ proc run() =
     doAssert rows.find("DisabledChild", "disabled") >= 0
     doAssert rows.find("Outside", "Alt+n goes to Inside first") >= 0
     doAssert rows.find("Sample", "fit") == -1
+    doAssert textOnly != nil and not textOnly.checked
+    textOnly.checked = true
+    combos[0].itemIndex = 3
+    doAssert rows.find("Sample", "fit") >= 0
+    doAssert picture.width == 1600 and picture.height == 1200
+    combos[0].itemIndex = 0
+    doAssert rows.find("Sample", "fit") == -1
+    textOnly.checked = false
     combos[1].itemIndex = 2
     doAssert rows.find("Sample", "fit") >= 0
     for i in 1 .. 3:
