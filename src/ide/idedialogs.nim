@@ -1591,6 +1591,7 @@ type
     project*: Project
     profiles*: seq[BuildProfile]
     activeProfileId*: string
+    retiredIds*: seq[string]  ## IDs of deleted profiles (project's and this session's): never reused
     selectedIdx*: int
     list*: ListBox
     addBtn*, dupBtn*, delBtn*, setActiveBtn*: Button
@@ -1705,7 +1706,7 @@ proc saveSelectedFromControls*(d: BuildProfilesDialog) =
 proc addProfile*(d: BuildProfilesDialog, baseName = "Custom") =
   d.saveSelectedFromControls()
   let name = nextProfileName(d.profiles, baseName)
-  let id = nextProfileId(d.profiles, name)
+  let id = nextProfileId(d.profiles, name, d.retiredIds)
   d.profiles.add BuildProfile(id: id, name: name, builtin: false, buildMode: bmCustom)
   d.selectedIdx = d.profiles.high
   d.syncList()
@@ -1714,7 +1715,7 @@ proc addProfile*(d: BuildProfilesDialog, baseName = "Custom") =
 proc duplicateSelected*(d: BuildProfilesDialog) =
   d.saveSelectedFromControls()
   if d.selectedIdx notin 0 ..< d.profiles.len: return
-  let copyProf = duplicateProfile(d.profiles, d.profiles[d.selectedIdx])
+  let copyProf = duplicateProfile(d.profiles, d.profiles[d.selectedIdx], d.retiredIds)
   d.profiles.add copyProf
   d.selectedIdx = d.profiles.high
   d.syncList()
@@ -1726,6 +1727,7 @@ proc deleteSelected*(d: BuildProfilesDialog): bool {.discardable.} =
   let target = d.profiles[d.selectedIdx]
   if target.builtin: return false
   d.profiles.delete(d.selectedIdx)
+  if target.id notin d.retiredIds: d.retiredIds.add target.id
   if d.activeProfileId == target.id:
     d.activeProfileId = DefaultProfileId
   d.selectedIdx = min(d.selectedIdx, d.profiles.high)
@@ -1758,6 +1760,7 @@ proc newBuildProfilesDialog*(project: Project, profiles: seq[BuildProfile],
     project: project,
     profiles: normalizeBuildProfiles(profiles),
     activeProfileId: if activeProfileId.len > 0: activeProfileId else: DefaultProfileId,
+    retiredIds: project.retiredProfileIds,
     selectedIdx: 0
   )
   for i, p in d.profiles:

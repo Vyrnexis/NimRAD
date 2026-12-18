@@ -517,6 +517,40 @@ suite "IDE build profiles UI, favourites, Quick Open, and Rerun Last":
 
     check ide.closeProject()
 
+  test "deleted profile IDs are never reused, so Rerun Last cannot resolve an unrelated profile":
+    let p = mkProbeProject("noreuse")
+    check ide.openProject(p.filePath)
+    # Add a profile through the real dialog, apply it, and make it the last-run profile
+    var d = newBuildProfilesDialog(ide.project, ide.project.profiles, ide.project.activeProfileId)
+    d.addProfile("Reuse Me")
+    let firstId = d.profiles[2].id
+    var res = d.collect()
+    check ide.applyBuildProfiles(res.profiles, res.activeProfileId)
+    ide.project.lastRunProfile = firstId
+    # Delete it, then add a profile with the same name through a fresh dialog
+    check ide.deleteBuildProfileCommand(firstId)
+    check firstId in ide.project.retiredProfileIds
+    d = newBuildProfilesDialog(ide.project, ide.project.profiles, ide.project.activeProfileId)
+    d.addProfile("Reuse Me")
+    let secondId = d.profiles[2].id
+    check secondId != firstId
+    # Delete + add inside the same dialog session must not reuse the ID either
+    d.deleteSelected()
+    d.addProfile("Reuse Me")
+    check d.profiles[2].id notin [firstId, secondId]
+    res = d.collect()
+    check ide.applyBuildProfiles(res.profiles, res.activeProfileId)
+    check not ide.project.profileById(firstId).found
+    # Rerun Last refuses instead of launching the new, unrelated profile
+    ideErrors.setLen 0
+    check not ide.rerunLast()
+    check ideErrors.len == 1 and "was removed" in ideErrors[0]
+    # The retired IDs survive a save and reload
+    let reloaded = loadProject(ide.project.filePath)
+    check firstId in reloaded.retiredProfileIds
+    check nextProfileId(reloaded.profiles, "Reuse Me", reloaded.retiredProfileIds) != firstId
+    check ide.closeProject()
+
   ide.close()
 
 shutdownBuilder()

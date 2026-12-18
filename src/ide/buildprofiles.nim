@@ -93,22 +93,37 @@ func isValidProfileId*(id: string): bool =
       return false
   true
 
-proc hasProfileId(existing: openArray[BuildProfile], candidate: string): bool =
-  if isBuiltinProfileId(candidate): return true
+proc hasProfileId(existing: openArray[BuildProfile], retired: openArray[string],
+                  candidate: string): bool =
+  if isBuiltinProfileId(candidate) or candidate in retired: return true
   for p in existing:
     if p.id == candidate: return true
   false
 
-proc nextProfileId*(existing: openArray[BuildProfile], name: string): string =
-  ## Generates a unique stable ID from `name` that does not collide with
-  ## built-in IDs or any profile in `existing`.
+proc nextProfileId*(existing: openArray[BuildProfile], name: string,
+                    retired: openArray[string] = []): string =
+  ## Generates a stable ID from `name` that collides with neither a built-in ID,
+  ## a profile in `existing`, nor an ID in `retired` (profiles that were deleted:
+  ## their IDs are never handed out again, so a remembered last-run ID can never
+  ## resolve to an unrelated profile).
   var base = slugifyProfileId(name)
   if isBuiltinProfileId(base):
     base = "custom-" & base
-  if not existing.hasProfileId(base): return base
+  if not existing.hasProfileId(retired, base): return base
   var n = 2
-  while existing.hasProfileId(base & "-" & $n): inc n
+  while existing.hasProfileId(retired, base & "-" & $n): inc n
   base & "-" & $n
+
+proc removedProfileIds*(before, after: openArray[BuildProfile]): seq[string] =
+  ## IDs of custom profiles in `before` that `after` no longer has.
+  for p in before:
+    if isBuiltinProfileId(p.id): continue
+    var kept = false
+    for q in after:
+      if q.id == p.id:
+        kept = true
+        break
+    if not kept: result.add p.id
 
 proc hasProfileName(existing: openArray[BuildProfile], candidate: string): bool =
   for p in existing:
@@ -208,12 +223,13 @@ proc orderedProfiles*(profiles: openArray[BuildProfile]): seq[BuildProfile] =
   for p in profiles:
     if not p.favourite: result.add p
 
-proc duplicateProfile*(existing: openArray[BuildProfile], source: BuildProfile): BuildProfile =
+proc duplicateProfile*(existing: openArray[BuildProfile], source: BuildProfile,
+                       retired: openArray[string] = []): BuildProfile =
   ## Creates a custom copy of `source` with a new unique name and stable ID.
   ## Explicit `outputDir` / `nimcacheDir` are cleared so the duplicate auto-isolates
   ## to its own output and cache directories rather than colliding with `source`.
   let name = nextProfileName(existing, source.name & " Copy")
-  let id = nextProfileId(existing, name)
+  let id = nextProfileId(existing, name, retired)
   BuildProfile(
     id: id,
     name: name,

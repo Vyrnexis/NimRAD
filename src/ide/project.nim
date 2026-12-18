@@ -72,7 +72,8 @@ const
   FormatVersion* = 1          ## of the `.nimproj` file
   KnownKeys = ["formatVersion", "name", "mainFile", "units", "fonts", "outputDir", "nimFlags",
                "defines", "title", "version", "runArgs", "nimvclPath", "autoImports", "importAll",
-               "classImports", "buildProfiles", "activeProfile", "lastRunProfile"]
+               "classImports", "buildProfiles", "activeProfile", "lastRunProfile",
+               "retiredProfileIds"]
   UnitKeys = ["name", "nim", "nfm", "isForm", "formType", "ancestor"]
   FontKeys = ["file", "family", "style"]
   tmplMain = staticRead("../../templates/main.nim.tmpl")
@@ -127,6 +128,7 @@ type
     buildProfiles*: seq[BuildProfile]     ## named build/run profiles (empty = built-in Debug & Release defaults)
     activeProfile*: string                ## stable ID of the active profile ("" = DefaultProfileId)
     lastRunProfile*: string               ## stable ID of the last-run profile ("" = none yet)
+    retiredProfileIds*: seq[string]       ## IDs of deleted custom profiles: never handed out again
     profileWarning*: string               ## set by loadProject when activeProfile fell back from a missing ID
     classScan: Table[string, ClassScan]   ## the classes each unit file provides, by path
     extra: JsonNode      ## the fields of the file this version does not know, kept for `save`
@@ -333,7 +335,11 @@ proc addBuildProfile*(p: Project, name: string, buildMode = bmCustom,
   ## Raises `ProjectError` when validation fails.
   p.ensureProfiles()
   let cleanName = name.strip
-  let profId = if id.len > 0: id.strip else: nextProfileId(p.buildProfiles, cleanName)
+  if id.strip in p.retiredProfileIds:
+    raise newException(ProjectError, "Build profile ID '" & id.strip &
+                       "' belonged to a deleted profile and cannot be reused.")
+  let profId = if id.len > 0: id.strip
+               else: nextProfileId(p.buildProfiles, cleanName, p.retiredProfileIds)
   result = sanitizeProfilePaths(BuildProfile(
     id: profId,
     name: cleanName,
@@ -367,6 +373,12 @@ proc updateBuildProfile*(p: Project, prof: BuildProfile): bool =
   p.buildProfiles = next
   true
 
+proc retireProfileIds*(p: Project, ids: openArray[string]) =
+  ## Remembers deleted profile IDs so `nextProfileId` never reuses them.
+  for id in ids:
+    if id.len > 0 and not isBuiltinProfileId(id) and id notin p.retiredProfileIds:
+      p.retiredProfileIds.add id
+
 proc deleteBuildProfile*(p: Project, id: string): tuple[deleted, wasActive: bool, removedName: string] =
   ## Deletes custom profile `id` (built-in Debug/Release cannot be deleted).
   ## If `id` was the active profile, falls back cleanly to `DefaultProfileId`.
@@ -376,6 +388,7 @@ proc deleteBuildProfile*(p: Project, id: string): tuple[deleted, wasActive: bool
   if idx < 0: return (false, false, "")
   let removedName = p.buildProfiles[idx].name
   let wasActive = p.activeProfileId == id
+  p.retireProfileIds([id])
   p.buildProfiles.delete(idx)
   if wasActive:
     p.activeProfile = DefaultProfileId
@@ -491,6 +504,8 @@ proc toJson*(p: Project): JsonNode =
   let hasNonDefaultProfiles = not isDefaultProfileSet(p.buildProfiles)
   let hasActive = p.activeProfile.len > 0 and p.activeProfile != DefaultProfileId
   let hasLastRun = p.lastRunProfile.len > 0
+  if p.retiredProfileIds.len > 0:
+    result["retiredProfileIds"] = %p.retiredProfileIds
   if hasNonDefaultProfiles or hasActive or hasLastRun:
     let activeToSave = if p.activeProfile.len > 0: p.activeProfile else: DefaultProfileId
     result["activeProfile"] = %activeToSave
@@ -595,6 +610,10 @@ proc loadProject*(path: string): Project =
                               "' was not found; fell back to Debug."
       result.activeProfile = DefaultProfileId
   result.lastRunProfile = j.str("lastRunProfile", "").strip
+  if j.hasKey("retiredProfileIds") and j["retiredProfileIds"].kind == JArray:
+    for e in j["retiredProfileIds"]:
+      if e.kind == JString and isValidProfileId(e.getStr.strip):
+        result.retireProfileIds([e.getStr.strip])
   result.savedBytes = raw
   result.savedModel = result.toJson.pretty & "\n"
 

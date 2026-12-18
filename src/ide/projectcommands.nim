@@ -683,11 +683,14 @@ proc applyBuildProfiles*(ide: IdeForm, newProfiles: seq[BuildProfile],
       else: targetActive
     targetActive = DefaultProfileId
     fallbackNotice = "Active profile '" & oldLabel & "' was removed; switched to Debug."
+  let prevRetired = p.retiredProfileIds
+  p.retireProfileIds(removedProfileIds(prevProfiles, normalized))
   p.buildProfiles = normalized
   p.activeProfile = targetActive
   if not ide.trySaveProject():
     p.buildProfiles = prevProfiles
     p.activeProfile = prevActive
+    p.retiredProfileIds = prevRetired
     ide.refreshBuildProfiles()
     return false
   ide.refreshBuildProfiles()
