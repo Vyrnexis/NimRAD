@@ -127,7 +127,8 @@ the text of the form file (see "Form files").
   the selection.
 * **Right-click context menu** on any component or on the form surface gives
   direct access to **Cut**, **Copy**, **Paste**, **Delete**, **Bring to Front**,
-  **Send to Back**, **Align...**, **Size...**, **Tab Order...**, **Revert to
+  **Send to Back**, **Align...**, **Size...**, **Tab Order...**,
+  **Designer Preview and Accessibility...**, **Revert to
   Inherited** (on inherited components), **Toggle Form/Unit
   (`F12`)** and **Toggle Form/Text (`Alt+F12`)**.
 * **Edit > Align...** aligns the selected controls to the first one selected (left sides,
@@ -137,6 +138,24 @@ the text of the form file (see "Form files").
   among the siblings of the selected control (the form's own controls when the form is
   selected) with Move Up and Move Down; the order is saved as `tabOrder`. These changes of
   geometry undo with Edit > Undo; the tab order does not.
+* With the designer active, choose **Component > Designer Preview and Accessibility...**,
+  right-click the form, or type `>designer preview` in Quick Open. The preview
+  uses a read-only copy including unsaved changes. It leaves the form file,
+  undo history and IDE zoom alone.
+  * Choose **100%**, **125%**, **150%** or **200%**. Under **Captions**, try
+    **+30%** or **+50%** to add accented characters and see how longer text
+    affects wrapping, automatic sizing and nearby controls.
+  * The list flags clipped captions, overlapping siblings, controls outside
+    their parent, blank buttons, and duplicate `&` shortcuts in one container.
+    Write `&&` for a literal ampersand. Give a label with a shortcut a usable
+    `focusControl`.
+  * Review hidden or disabled controls and parents, missing Tab stops,
+    negative tab orders and ties in an explicit tab order. When all values
+    are zero, Tab follows child order. Some warnings can be intentional.
+  * Select a row to highlight a visible control. Press **Enter**, double-click
+    the row or choose **Go to Component** to select it in the designer and
+    Object TreeView. Hidden controls stay hidden. **Esc** closes the preview
+    without changing the selection.
 * Non-visual components (Timer, ImageList, ActionList, MainMenu, PopupMenu)
   appear as small tiles on the form.
 * **File > New Form** adds `unitN.nim` / `unitN.nif` to the project and to the
