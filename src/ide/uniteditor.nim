@@ -62,6 +62,7 @@ type
     fTitle: Panel
     fForm: Form                    ## the model of the designed form
     fDesigner: FormDesigner
+    previewPages: seq[tuple[pages: PageControl, original, shown: TabSheet]]
     fDesignerMenu: PopupMenu
     fCode: CodeEdit
     symbolVersion: int
@@ -682,6 +683,12 @@ proc className(c: Component): string =
 
 proc selectionChanged(e: UnitEditor) =
   if e.fBusy: return
+  let selected = e.fDesigner.primary
+  for i in countdown(e.previewPages.high, 0):
+    let (pages, original, shown) = e.previewPages[i]
+    if selected == nil or (selected != shown and not shown.isAncestorOf(selected)):
+      if pages.activePage == shown: pages.activePage = original
+      e.previewPages.delete(i)
   e.fExtra = nil
   e.refreshInspector()
   if e.onSelectionChanged != nil: e.onSelectionChanged(e)
@@ -801,6 +808,7 @@ proc buildDesign(e: UnitEditor, text: string, strict = true) =
   e.syncNames()
 
 proc teardownDesign(e: UnitEditor) =
+  e.previewPages.setLen(0)
   if e.fDesigner != nil or e.fForm != nil: inc e.fDesignGen
   if e.fDesigner != nil:
     e.fDesigner.detach()
@@ -1405,12 +1413,30 @@ proc redo*(e: UnitEditor): bool {.discardable.} =
 
 # ---------------------------------------------------------------- save / load
 
+proc revealPreviewPages*(e: UnitEditor, target: Control) =
+  ## A preview jump is temporary navigation. Keep the designed startup page.
+  var c = target
+  while c != nil and c != e.fBody:
+    if c of TabSheet and c.parent of PageControl:
+      let pages = PageControl(c.parent)
+      let sheet = TabSheet(c)
+      if sheet.tabVisible and pages.activePage != sheet:
+        e.previewPages.add (pages, pages.activePage, sheet)
+        pages.activePage = sheet
+    c = c.parent
+
 proc designNode(e: UnitEditor): NfmNode =
   ## The form file tree of the designed form. An inherited form is written as the
   ## difference from its ancestor's file (read afresh).
   ## The references between the form's objects (`images`, `popupMenu`...) are
   ## written only when the target is in the saved tree, so every child is saved
   ## through one call that sees the whole tree.
+  # Both tabIndex and the sheets' visibility are streamed by nimvcl.
+  for (pages, original, shown) in e.previewPages:
+    pages.activePage = original
+  defer:
+    for (pages, original, shown) in e.previewPages:
+      pages.activePage = shown
   var kids: seq[Obj]
   for c in e.fBody.children: kids.add Obj(c)
   for t in e.tiles: kids.add Obj(t.component)

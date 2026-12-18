@@ -157,7 +157,9 @@ the text of the form file (see "Form files").
     order breaks ties, including the default zero values.
   * Select a row to highlight a visible control. Press **Enter**, double-click
     the row or choose **Go to Component** to select it in the designer and
-    Object TreeView. Hidden controls stay hidden. **Esc** closes the preview
+    Object TreeView. A jump opens the containing tab while the selection
+    stays on that page. The saved startup tab stays unchanged. Hidden
+    controls stay hidden. **Esc** closes the preview
     without changing the selection.
 * Non-visual components (Timer, ImageList, ActionList, MainMenu, PopupMenu)
   appear as small tiles on the form.

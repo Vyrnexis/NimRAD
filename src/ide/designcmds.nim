@@ -109,12 +109,13 @@ proc designerPreviewDialog*(ide: IdeForm) =
   let target = indexControls(ed.designedForm).getOrDefault(name)
   if target == nil: return
   ed.selectComponent(target)
+  ed.revealPreviewPages(target)
   var parent = target.parent
   while parent != nil and parent != ed.designerView:
     parent.revealControl(target)
     parent = parent.parent
   # ScrollBox.revealControl ignores hidden descendants. Reveal their design
-  # position too, without changing Visible or switching the active tab sheet.
+  # position too, without changing their Visible property.
   let view = ed.designerView
   let pos = view.scrollPos
   view.scrollIntoView(view.rectInAncestor(target).offset(pos.x, pos.y))

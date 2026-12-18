@@ -56,7 +56,7 @@ proc run() =
     (object :First TabSheet (caption "First")
       (object :ActiveButton Button (caption "&Save")))
     (object :Second TabSheet (caption "&Second")
-      (object :InactiveButton Button (caption "&Save"))))
+      (object :InactiveButton Button (caption "&Save") (tabStop (false)))))
   (object :DisabledButton Button (enabled (false)) (caption "&Save"))
   (object :Nested Panel (object :Inside Button (caption "&Next")))
   (object :Outside Button (caption "&next"))
@@ -195,6 +195,20 @@ proc run() =
   doAssert ed.designer.redo() and save.left == 28
   doAssert ed.designer.undo() and save.left == 20
   doAssert ed.designer.undo() and save.caption == "Old"
+
+  block inactivePageJump:
+    let pages = PageControl(ed.designedForm[11])
+    let initial = ed.designNfmText
+    let key = ed.changeKey
+    doAssert pages.activePageIndex == 0
+    jumpTo("InactiveButton", "TabStop")
+    doAssert ide.acts[aDesignerPreview].execute()
+    doAssert pages.activePageIndex == 1
+    doAssert ed.designer.primary.name == "InactiveButton" and ed.designer.primary.isVisible
+    doAssert ed.designNfmText == initial and ed.changeKey == key
+    doAssert pages.activePageIndex == 1
+    ed.selectComponent(save)
+    doAssert pages.activePageIndex == 0
 
   block unnamedJump:
     let unnamed = ed.designedForm[9]
