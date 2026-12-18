@@ -156,39 +156,20 @@ suite "writeFileAtomic":
       check relPosix(missingViaLink, canonicalPath(linkDir)) == "fonts/test.ttf"
 
 suite "pathKey":
-  test "folds case only where the file system ignores it":
+  test "folds case only where the platform ignores it":
     let a = "/proj/Forms/Unit1.NIF"
     let b = "/proj/forms/unit1.nif"
-    for fold in [pfUpper, pfFold]:
-      check pathKey(a, fold) == pathKey(b, fold)
-      check pathKey("/p/Été.nim", fold) == pathKey("/p/éTÉ.nim", fold)
-    check pathKey(a, pfExact) != pathKey(b, pfExact)
-    check pathKey(a, pfExact) == a
-    check (pathKey(a) == pathKey(b)) == not FileSystemCaseSensitive
+    check pathKey(a, caseInsensitive = true) == pathKey(b, caseInsensitive = true)
+    check pathKey("/p/Été.nim", caseInsensitive = true) == pathKey("/p/éTÉ.nim", caseInsensitive = true)
+    check pathKey(a, caseInsensitive = false) == a
+    check pathKey(a, caseInsensitive = false) != pathKey(b, caseInsensitive = false)
+    check (pathKey(a) == pathKey(b)) == defined(windows)
 
-  test "composed and decomposed accents are one name where the system folds":
-    let composed = "/p/caf\u00E9/r\u00E9sum\u00E9.nim"       # é as one code point
-    let decomposed = "/p/cafe\u0301/re\u0301sume\u0301.nim"  # e + combining acute
-    check composed != decomposed
-    for fold in [pfUpper, pfFold]:
-      check pathKey(composed, fold) == pathKey(decomposed, fold)
-      check pathKey("/p/CAF\u00C9.nim", fold) == pathKey("/p/cafe\u0301.nim", fold)
-      # Marks in a different order that mean the same: dot below and acute.
-      check pathKey("/p/e\u0323\u0301", fold) == pathKey("/p/e\u0301\u0323", fold)
-      check pathKey("/p/\u1EB9\u0301", fold) == pathKey("/p/e\u0301\u0323", fold)
-      check pathKey("/p/\uD55C", fold) == pathKey("/p/\u1112\u1161\u11AB", fold)  # Hangul
-      check pathKey("/p/caf\u00E9", fold) != pathKey("/p/cafe", fold)
-    check pathKey(composed, pfExact) != pathKey(decomposed, pfExact)
-
-  test "Greek sigma variants are one letter where the system folds":
-    let upper = "/p/\u039F\u0394\u039F\u03A3.nim"        # ΟΔΟΣ
-    let final = "/p/\u03BF\u03B4\u03BF\u03C2.nim"        # οδος with final sigma
-    let medial = "/p/\u03BF\u03B4\u03BF\u03C3.nim"       # οδοσ
-    for fold in [pfUpper, pfFold]:
-      check pathKey(upper, fold) == pathKey(final, fold)
-      check pathKey(final, fold) == pathKey(medial, fold)
-      check pathKey("/p/\u0386", fold) == pathKey("/p/\u03B1\u0301", fold)  # Ά and α + acute
-    check pathKey(final, pfExact) != pathKey(medial, pfExact)
+  test "accent forms are not guessed to be one name":
+    let composed = "/p/caf\u00E9.nim"       # é as one code point
+    let decomposed = "/p/cafe\u0301.nim"    # e + combining acute
+    for ci in [false, true]:
+      check pathKey(composed, ci) != pathKey(decomposed, ci)
 
   test "fileKey is the file's identity when it exists":
     let dir = createTempDir("nimrad-pathkey", "")

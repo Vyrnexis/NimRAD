@@ -3,7 +3,6 @@
 
 import std/[os, strutils, times]
 from std/unicode import nil
-import ./unicodenorm
 when defined(posix): import std/posix
 
 proc toPosixPath*(path: string): string =
@@ -34,38 +33,13 @@ proc canonicalPath*(path: string): string =
     except OSError: discard
   normalizedPath(absolutePath(path))
 
-type PathFold* = enum
-  pfExact   ## names are compared byte for byte (Linux and most Unix file systems)
-  pfUpper   ## normalised, simple uppercase (NTFS compares through an uppercase table)
-  pfFold    ## normalised, case-folded (APFS and HFS+ by default)
-
-const DefaultPathFold* =
-  when defined(windows): pfUpper
-  elif defined(macosx): pfFold
-  elif FileSystemCaseSensitive: pfExact
-  else: pfFold
-
-func nfd(s: string): string =
-  var runes: seq[int32]
-  for r in unicode.runes(s): decompose(r.int32, runes)
-  canonicalOrder(runes)
-  for r in runes: result.add unicode.toUTF8(unicode.Rune(r))
-
-func pathKey*(path: string, fold = DefaultPathFold): string =
+func pathKey*(path: string, caseInsensitive = defined(windows)): string =
   ## The fallback identity of a canonical path that does not name an existing
-  ## file: how the file system compares names. Accents typed composed and
-  ## decomposed are one name, and case is folded where the system ignores it
-  ## (so `Forms/a.nim` and `forms/A.nim` are one file there). Prefer `fileKey`.
-  if fold == pfExact: return path
-  var ascii = true
-  for c in path:
-    if c.ord >= 0x80:
-      ascii = false
-      break
-  if ascii:
-    return if fold == pfUpper: path.toUpperAscii else: path.toLowerAscii
-  let upper = unicode.toUpper(nfd(path))
-  nfd(if fold == pfUpper: upper else: unicode.toLower(upper))
+  ## file. Names are distinct unless the system is known to ignore case
+  ## (Windows): no Unicode normalisation is guessed, and macOS names that differ
+  ## only in case or accent form stay distinct until file ids say otherwise.
+  ## Prefer `fileKey`.
+  if caseInsensitive: unicode.toUpper(path) else: path
 
 proc canonicalKey(canonical: string): string =
   try:
