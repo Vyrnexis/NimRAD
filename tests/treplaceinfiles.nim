@@ -828,6 +828,43 @@ block sharedStepWaitsForPeerBoundary:
   ide.changeHistory.setLen 0
   errors.setLen 0
 
+block diskOnlyRedoKeptForOtherAnchor:
+  # A disk-only step anchored in B leaves the redo of one anchored in A alone.
+  ide.changeHistory.setLen 0
+  let a = ide.openUnit("unit1")
+  a.showCode()
+  a.code.text = src
+  a.code.modified = true
+  ide.activeControl = a.code
+  proc only(name: string): proc(review: ChangeReview): bool =
+    result = proc(review: ChangeReview): bool =
+      for f in review.files:
+        if not f.path.endsWith(name): f.setChecked(-1, false)
+      true
+  ide.reviewChanges = only("first.nim")
+  run()
+  doAssert readFile(first) == raw.replace("token", "item")
+  ide.editUndo()
+  doAssert readFile(first) == raw and ide.changeHistory[0].undone
+  let b = ide.openUnit("first")
+  b.showCode()
+  ide.activeControl = b.code
+  ide.reviewChanges = only("second.nim")
+  run()
+  doAssert readFile(second) == other.replace("token", "item") and ide.changeHistory.len == 2
+  doAssert ide.closeEditor(b, promptSave = false)
+  discard ide.openUnit("unit1")
+  a.showCode()
+  ide.activeControl = a.code
+  ide.editRedo()
+  doAssert errors.len == 0, $errors
+  doAssert readFile(first) == raw.replace("token", "item")
+  ide.editUndo()
+  doAssert readFile(first) == raw
+  writeFile(second, other)
+  doAssert ide.closeEditor(a, promptSave = false)
+  ide.changeHistory.setLen 0
+
 doAssert errors.len == 0
 ide.startReplaceInFiles(query, "item")
 doAssert ide.closeProject()

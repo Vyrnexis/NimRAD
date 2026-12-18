@@ -36,7 +36,9 @@ A change to several files is one shared step. In each open editor that takes
 part it sits at that editor's own native undo step. A Replace in Files that
 changes only closed files is anchored right after the native step that was on
 top in the active editor; with no active editor it belongs to the editor-less
-history. Native step ids only grow, so they order native and shared steps.
+history. Applying one drops only the undone disk-only steps of the same
+anchor; the redo of other editors stays. Native step ids only grow, so they
+order native and shared steps.
 
 - Undo and Redo in an editor take native steps only while those are newer than
   every shared step in that editor. The nearest shared step is a boundary that

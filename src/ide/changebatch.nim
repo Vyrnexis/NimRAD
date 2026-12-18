@@ -373,8 +373,10 @@ proc applyBatch*(ide: IdeForm, batch: ChangeBatch, writeClosed: ChangeWriter = n
       batch.anchor = ed.activeCode.model
       batch.anchor.breakGroup()
       batch.anchorId = batch.anchor.undoTopId
+    # A new step after this anchor replaces only the redo of the same anchor.
     for i in countdown(ide.changeHistory.high, 0):
-      if ide.changeHistory[i].diskOnly and ide.changeHistory[i].undone:
+      let old = ide.changeHistory[i]
+      if old.diskOnly and old.undone and old.anchor == batch.anchor:
         ide.changeHistory.delete i
     ide.changeHistory.add batch
   elif batch.targets.len > 1 and hasEditor:
