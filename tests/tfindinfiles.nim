@@ -31,6 +31,10 @@ put "big.nim", "x\n".repeat(10) & "needle\n"
 let p = Project(filePath: dir / "app.nimproj", name: "app", mainFile: "app.nim",
                 outputDir: "build", units: @[ProjectUnit(name: "unit1", nimPath: "unit1.nim")])
 
+discard p.addBuildProfile("Inactive", outputDir = "artifacts/bin", nimcacheDir = "caches/other")
+put "artifacts/bin/generated.nim", "var needle = 7\n"
+put "caches/other/generated.nim", "var needle = 8\n"
+
 proc rel(f: string): string = f.relativePath(dir).replace('\\', '/')
 proc lines(r: FindResult): seq[string] = r.hits.mapIt(it.file.rel & ":" & $it.line)
 

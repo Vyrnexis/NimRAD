@@ -39,7 +39,8 @@ type
 
   SearchInput* = object
     options: FindOptions
-    dir, outputDir: string
+    dir: string
+    ignoredDirs: seq[string]
     units: seq[string]
     buffers: seq[SearchBuffer]
     bufferBytes: int
@@ -98,7 +99,7 @@ proc searchInput*(p: Project, o: FindOptions, keepMatches = false): SearchInput 
     for u in p.units: result.units.add p.nimPathOf(u)
   of fsFolder:
     result.dir = p.dir
-    result.outputDir = normalizedPath(p.outputPath)
+    result.ignoredDirs = p.allProfileIgnoredDirs
 
 proc addOversizedBuffer*(input: var SearchInput, path: string, kind: SourceKind) =
   ## Mark a path as skipped without materialising the oversized editor text.
@@ -155,6 +156,8 @@ proc enumerate(input: SearchInput, status: var FindResult, cancel: CancelFlag): 
     var visitedIds: HashSet[tuple[dev: DeviceId, file: FileId]]
     let root = if input.dir.len == 0: "." else: input.dir
     let top = canonical(root)
+    var ignored: HashSet[string]
+    for path in input.ignoredDirs: ignored.incl pathKey(canonical(path))
     let (rootIgn, lead) = workspaceIgnores(top)
     proc keyOf(rel: string): string =
       if lead.len == 0: rel elif rel.len == 0: lead else: lead & "/" & rel
@@ -201,8 +204,8 @@ proc enumerate(input: SearchInput, status: var FindResult, cancel: CancelFlag): 
         if ign.len > 0 and isIgnored(ign, keyOf(childRel), isDir): continue
         let path = dir / name
         if isDir:
-          if cmpPaths(path, input.outputDir) == 0: continue
           let nextReal = if kind == pcDir: realDir / name else: canonical(path)
+          if pathKey(nextReal) in ignored: continue
           walk(path, nextReal, childRel, ign, depth + 1, acc, info)
         elif acc.len >= MaxFiles:
           info.fileLimit = true
