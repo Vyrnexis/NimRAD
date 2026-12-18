@@ -2064,7 +2064,10 @@ proc reloadCleanFromDisk*(e: UnitEditor): tuple[nim, nfm: bool] =
           for s in sels.mitems:
             s = sel(mapPos(d.hunks, s.anchor, now), mapPos(d.hunks, s.caret, now))
           sels = mergeSelections(sels)
-        e.fCode.modified = true
+        # The save point of the diff step is the file, and the imports joined
+        # that step: it is no save point any more. Without a diff the imports are
+        # a step of their own and undoing it is the file again.
+        if e.lastReload.kind == rkDiff: e.fCode.modified = true
         e.checkModified()
       if sels.len > 0: m.setSelections(sels)  # what redo brings back
     for i in 1 ..< sels.len: e.fCode.addCaret(sels[i].caret, sels[i].anchor)

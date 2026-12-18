@@ -877,6 +877,37 @@ suite "reloading clean code as one undo step":
     check ide.trySave(ed)
     ed.code.clearExtraCarets()
 
+  test "undoing an import added to a touched .nim brings back the saved state":
+    # same bytes on disk, a form file that needs an import: the import edit is a step
+    # of its own, so undoing it gives the file as it is on disk and the unit is clean
+    let ed = ide.openUnit("unit1")
+    ed.showCode()
+    let u = ide.project.units[ide.project.findUnit("unit1")]
+    let nim = ide.project.nimPathOf(u)
+    let nfmPath = ide.project.nfmPathOf(u)
+    check not ed.modified
+    let old = ed.code.text
+    check "controls/memo" notin old
+    let nfm = readFile(nfmPath)
+    let at = nfm.rfind(")")
+    external(nim, readFile(nim))
+    external(nfmPath, nfm[0 ..< at] & "\n  (object :TouchedMemo Memo (left 10) (top 120))" &
+             nfm[at .. ^1])
+    check ide.checkDiskChanges(force = true) == 1
+    check ed.lastReload.kind == rkNoChange
+    check "controls/memo" in ed.code.text and ed.modified
+    let withImport = ed.code.text
+    check ed.code.undo()
+    check ed.code.text == old and old == readFile(nim)
+    check not ed.modified and not ed.code.modified
+    check ed.code.redo()
+    check ed.code.text == withImport and ed.modified
+    check ed.code.undo()
+    check not ed.modified
+    check ed.code.redo()
+    check ide.trySave(ed)
+    check not ed.modified
+
 template fallbackTest(initial, disk: string, reason: FallbackReason, expectText: string,
                       bom = false, crlf = false) =
   ## `initial` is the unit's text (saved once after a typed "#", so there is a history),
