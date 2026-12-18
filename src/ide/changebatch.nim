@@ -12,7 +12,7 @@ type
     diskSize*: BiggestInt
     diskMtime*: Time
     diskId*: tuple[device: DeviceId, file: FileId]
-  RenameSources* = Table[string, RenameSource]
+  RenameSources* = Table[string, RenameSource]  ## by `pathKey`
   BatchAction = enum baApply, baUndo, baRedo
   ChangeWriter* = proc(path, text: string)
 
@@ -20,19 +20,20 @@ proc projectEditor(ide: IdeForm, path: string, folderTarget = false): UnitEditor
   if ide.project == nil or (not folderTarget and ide.unitOfFile(path).len == 0) or
      canonicalPath(path) != path or not path.isRelativeTo(canonicalPath(ide.project.dir)):
     raise newException(IOError, "not a unit inside the project")
+  let key = pathKey(path)
   for ed in ide.editors:
     if folderTarget and ed.isForm and not ed.isExternal:
       let idx = ide.project.findUnit(ed.unitName)
       if idx >= 0:
         let form = ide.project.nfmPathOf(ide.project.units[idx])
-        if form.len > 0 and canonicalPath(form) == path:
+        if form.len > 0 and fileKey(form) == key:
           if ed.formText == nil or ed.formText.readOnly or
              not (ed.textPending or ed.textViewVisible):
             raise newException(IOError, "open the form as text before replacing")
           if result != nil: raise newException(IOError, "multiple editors for the same file")
           result = ed
     let file = lspFileOf(ed)
-    if file.len > 0 and canonicalPath(file) == path:
+    if file.len > 0 and fileKey(file) == key:
       if ed.isExternal or (ed.project != ide.project and not ide.isMainEditor(ed)) or
          ed.code.readOnly:
         raise newException(IOError, "read-only editor")
@@ -91,19 +92,23 @@ proc prepareRename*(ide: IdeForm, plans: seq[FileRenamePlan], oldName, newName: 
                     sources = initTable[string, RenameSource]()): ChangeBatch =
   ## Merge duplicate file entries and validate every span before any writes.
   result = ChangeBatch(project: ide.project)
-  var order: seq[string]
+  var known: Table[string, int]   # editor versions by `pathKey`
+  for file, v in versions: known[fileKey(file)] = v
+  var order: seq[string]   # canonical paths, one per file
   var merged: Table[string, seq[TextEditSpan]]
   for plan in plans:
     if plan.edits.len == 0: continue
     if plan.file.len == 0 or '\0' in plan.file: raise newException(IOError, "missing file name")
     let path = canonicalPath(plan.file)
-    if path notin merged: order.add path
-    merged.mgetOrPut(path, @[]).add plan.edits
+    let key = pathKey(path)
+    if key notin merged: order.add path
+    merged.mgetOrPut(key, @[]).add plan.edits
   for path in order:
+    let key = pathKey(path)
     try:
       var t: ChangeTarget
       if sources.len > 0:
-        let entry = sources.getOrDefault(path)
+        let entry = sources.getOrDefault(key)
         if entry == nil: raise newException(IOError, "no request-time snapshot")
         let src = ide.loadSource(entry)
         ide.checkTarget(src, src.before, true)
@@ -111,13 +116,13 @@ proc prepareRename*(ide: IdeForm, plans: seq[FileRenamePlan], oldName, newName: 
         t[] = src[]
       else:
         t = snapshot(path, ide.projectEditor(path))
-      if versions.len > 0 and ((path in versions) != (t.editor != nil) or
-          (path in versions and versions[path] != t.version)):
+      if versions.len > 0 and ((key in known) != (t.editor != nil) or
+          (key in known and known[key] != t.version)):
         raise newException(IOError, "editor changed since the rename was planned")
       # Positions exclude the BOM. Keep the original line endings, even mixed.
       let bom = t.editor == nil and t.before.startsWith("\xEF\xBB\xBF")
       let src = if bom: t.before[3 .. ^1] else: t.before
-      let checked = prepareRenameEdits(src, merged[path], oldName)
+      let checked = prepareRenameEdits(src, merged[key], oldName)
       if not checked.ok: raise newException(IOError, checked.err)
       for e in checked.edits:
         if e.newText != newName and e.newText != "`" & newName & "`":
@@ -139,20 +144,22 @@ proc renameSources*(ide: IdeForm): RenameSources =
   var editors: Table[string, UnitEditor]
   for ed in ide.editors:
     let file = lspFileOf(ed)
-    if file.len > 0: editors[canonicalPath(file)] = ed
+    if file.len > 0: editors[fileKey(file)] = ed
   var paths = @[p.mainPath]
   for unit in p.units: paths.add p.nimPathOf(unit)
   for file in paths:
     let path = canonicalPath(file)
     if not path.isRelativeTo(root): continue
-    let ed = editors.getOrDefault(path)
+    let key = pathKey(path)
+    if key in result: continue
+    let ed = editors.getOrDefault(key)
     if ed != nil:
-      result[path] = RenameSource(target: snapshot(path, ed), loaded: true)
+      result[key] = RenameSource(target: snapshot(path, ed), loaded: true)
     else:
       try:
         let info = getFileInfo(path)
         if info.kind != pcFile: continue
-        result[path] = RenameSource(
+        result[key] = RenameSource(
           target: ChangeTarget(path: path),
           loaded: false,
           diskSize: info.size,
@@ -168,7 +175,7 @@ proc serverRename*(ide: IdeForm, sources: RenameSources, we: LspWorkspaceEdit,
     if not fe.file.isAbsolute or '\0' in fe.file:
       raise newException(IOError, "invalid target path")
     let path = canonicalPath(fe.file)
-    let entry = sources.getOrDefault(path)
+    let entry = sources.getOrDefault(pathKey(path))
     if entry == nil: raise newException(IOError, "unavailable project file: " & path)
     if fe.versioned and (entry.target.editor == nil or fe.version != entry.target.version):
       raise newException(IOError, "stale document version for " & path)

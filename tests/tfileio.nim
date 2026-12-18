@@ -154,3 +154,23 @@ suite "writeFileAtomic":
       let missingViaReal = canonicalPath(realDir / "fonts" / "test.ttf")
       check missingViaLink == missingViaReal
       check relPosix(missingViaLink, canonicalPath(linkDir)) == "fonts/test.ttf"
+
+suite "pathKey":
+  test "folds case only where the file system ignores it":
+    let a = "/proj/Forms/Unit1.NIF"
+    let b = "/proj/forms/unit1.nif"
+    check pathKey(a, foldCase = true) == pathKey(b, foldCase = true)
+    check pathKey("/p/Été.nim", foldCase = true) == pathKey("/p/éTÉ.nim", foldCase = true)
+    check pathKey(a, foldCase = false) != pathKey(b, foldCase = false)
+    check pathKey(a, foldCase = false) == a
+    check (pathKey(a) == pathKey(b)) == not FileSystemCaseSensitive
+
+  test "fileKey keys the canonical path":
+    let dir = createTempDir("nimrad-pathkey", "")
+    defer: removeDir dir
+    let f = dir / "Unit1.nim"
+    writeFile(f, "")
+    check fileKey(f) == pathKey(canonicalPath(f))
+    check fileKey(dir / "sub" / ".." / "Unit1.nim") == fileKey(f)
+    when not FileSystemCaseSensitive:
+      check fileKey(dir / "unit1.NIM") == fileKey(f)

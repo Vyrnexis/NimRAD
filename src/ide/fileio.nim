@@ -2,6 +2,7 @@
 ## must not leave a truncated file behind.
 
 import std/[os, strutils, times]
+from std/unicode import nil
 when defined(posix): import std/posix
 
 proc toPosixPath*(path: string): string =
@@ -31,6 +32,16 @@ proc canonicalPath*(path: string): string =
       return normalizedPath(res)
     except OSError: discard
   normalizedPath(absolutePath(path))
+
+func pathKey*(path: string, foldCase = not FileSystemCaseSensitive): string =
+  ## How the file system compares two canonical paths: Windows and macOS
+  ## usually ignore case, so `Forms/a.nim` and `forms/A.nim` are one file there.
+  ## Use it wherever paths decide identity (exclusions, editors, edit targets).
+  if foldCase: unicode.toLower(path) else: path
+
+proc fileKey*(path: string): string =
+  ## `pathKey` of the canonical form of `path`.
+  pathKey(canonicalPath(path))
 
 proc osPath*(path: string): string =
   ## The file the system opens for `path`: its folder resolved the way the

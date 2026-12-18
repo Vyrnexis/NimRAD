@@ -83,9 +83,6 @@ type
 proc stopped(flag: CancelFlag): bool {.inline.} =
   flag != nil and flag[].load(moRelaxed)
 
-func pathKey(p: string): string =
-  when FileSystemCaseSensitive: p else: p.toLowerAscii
-
 func isSourceExt(name: string): bool {.inline.} =
   name.len > 4 and name[^4] == '.' and
     name[^3] in {'n', 'N'} and name[^2] in {'i', 'I'} and

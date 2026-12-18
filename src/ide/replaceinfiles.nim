@@ -7,8 +7,8 @@ import ./[fileio, findinfiles, ideform, occurrences, project, uniteditor]
 type
   ReplaceSnapshot* = ref object
     buffers: Table[string, ChangeTarget]
-    designs: HashSet[string]     ## canonical forms open in the designer only
-    readOnly: HashSet[string]    ## canonical files open in an editor that cannot be changed
+    designs: HashSet[string]     ## `fileKey` of forms open in the designer only
+    readOnly: HashSet[string]    ## `fileKey` of files open in an editor that cannot be changed
   ReplacementPlan* = object
     review*: ChangeReview
     project: Project
@@ -16,13 +16,13 @@ type
 
 proc skipReadOnly*(snapshot: ReplaceSnapshot, path: string) =
   ## A file shown in an external or read-only editor is reported, never replaced.
-  if path.len > 0: snapshot.readOnly.incl canonicalPath(path)
+  if path.len > 0: snapshot.readOnly.incl fileKey(path)
 
 proc remember*(snapshot: ReplaceSnapshot, path: string, ed: UnitEditor, form = false) =
   let c = if form: ed.formText else: ed.code
   if path.len > 0 and c != nil and c.readOnly: snapshot.skipReadOnly path
   if form and not (ed.textViewVisible or ed.textPending):
-    snapshot.designs.incl canonicalPath(path)
+    snapshot.designs.incl fileKey(path)
   else:
     snapshot.buffers[path] = ChangeTarget(editor: ed, formText: form,
       model: c.model, version: c.model.version)
@@ -104,14 +104,15 @@ proc prepareReplacements*(p: Project, r: FindResult, snapshot: ReplaceSnapshot,
   let root = canonicalPath(p.dir)
   for src in r.sources:
     let path = if src.kind == skDisk: src.sourcePath else: canonicalPath(src.sourcePath)
-    if seen.containsOrIncl(path): continue
+    let key = pathKey(path)
+    if seen.containsOrIncl(key): continue
     if not path.isRelativeTo(root):
       inc outside
       continue
-    if src.kind == skDesign or path in snapshot.designs:
+    if src.kind == skDesign or key in snapshot.designs:
       inc designs
       continue
-    if path in snapshot.readOnly:
+    if key in snapshot.readOnly:
       inc readOnly
       continue
     var t = ChangeTarget()
