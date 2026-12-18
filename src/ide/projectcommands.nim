@@ -440,6 +440,8 @@ proc deleteUnitToTrash*(ide: IdeForm, unitName = ""): bool =
     return false
   if ed != nil:
     discard ide.closeEditor(ed, promptSave = false)
+  discard ide.messages.requestSearch()
+  ide.messages.clearSearchRows()
   ide.say "Moved " & target & " to Trash"
   true
 
@@ -670,6 +672,8 @@ proc renameUnit*(ide: IdeForm, oldName, newName: string): bool =
     if wasOpen: discard ide.openUnit(oldName)
     return false
   ide.historyUnitRenamed(oldName, name)
+  discard ide.messages.requestSearch()
+  ide.messages.clearSearchRows()
   ide.reloadOthers()
   ide.refreshProject()
   if wasOpen:
@@ -708,6 +712,8 @@ proc renameProject*(ide: IdeForm, newName: string): bool =
   ide.rememberProject()
   ide.rebuildRecentMenu()
   ide.refreshProject()
+  discard ide.messages.requestSearch()
+  ide.messages.clearSearchRows()
   if mainEd != nil: discard ide.openMain()
   ide.say "Project saved as " & name
   true

@@ -152,7 +152,9 @@ proc enumerate(input: SearchInput, status: var FindResult, cancel: CancelFlag): 
       else: inc status.skipped
   of fsFolder:
     var visited: HashSet[string]
-    let top = canonical(if input.dir.len == 0: "." else: input.dir)
+    var visitedIds: HashSet[tuple[dev: DeviceId, file: FileId]]
+    let root = if input.dir.len == 0: "." else: input.dir
+    let top = canonical(root)
     let (rootIgn, lead) = workspaceIgnores(top)
     proc keyOf(rel: string): string =
       if lead.len == 0: rel elif rel.len == 0: lead else: lead & "/" & rel
@@ -164,6 +166,11 @@ proc enumerate(input: SearchInput, status: var FindResult, cancel: CancelFlag): 
         info.walkLimit = true
         return
       if visited.containsOrIncl(pathKey(realDir)): return
+      try:
+        let fi = getFileInfo(dir, followSymlink = true)
+        if visitedIds.containsOrIncl((fi.id.device, fi.id.file)): return
+      except OSError:
+        discard
       var entries: seq[Entry]
       var hasGitignore, isRepo = false
       try:
@@ -203,7 +210,7 @@ proc enumerate(input: SearchInput, status: var FindResult, cancel: CancelFlag): 
         else:
           acc.add path
       pending -= entries.len
-    walk(input.dir, top, "", rootIgn, 0, result, status)
+    walk(root, top, "", rootIgn, 0, result, status)
 
 proc projectFiles*(p: Project, scope: FindScope): seq[string] =
   ## The files `findInFiles` reads, in a stable order.
@@ -268,6 +275,7 @@ proc scan(input: SearchInput, files: seq[string], textOf: TextOf,
     var line = 0
     for mt in searcher.matches(model):
       if cancel.stopped: break
+      let colShift = if i >= 0 and report.bom and mt.a.line == 0: 3 else: 0
       if mt.a.line != lastLine:
         if result.hits.len >= MaxHits:
           result.truncated = true
@@ -276,7 +284,7 @@ proc scan(input: SearchInput, files: seq[string], textOf: TextOf,
           inc result.files
           if input.keepMatches and report.invalidBytes > 0: inc result.invalidSources
         lastLine = mt.a.line
-        result.hits.add FindHit(file: f, line: mt.a.line + 1, col: mt.a.col + 1,
+        result.hits.add FindHit(file: f, line: mt.a.line + 1, col: mt.a.col + colShift + 1,
                                 text: cut(model.line(mt.a.line)))
       if input.keepMatches and report.invalidBytes == 0 and not result.matchLimit:
         if retained + text.len > MaxSearchBytes or spanCount >= MaxSearchSpans:
@@ -289,7 +297,11 @@ proc scan(input: SearchInput, files: seq[string], textOf: TextOf,
             inc lineStart
           inc lineStart
           inc line
-        spans.add FindSpan(match: mt, first: lineStart + mt.a.col, past: lineStart + mt.b.col)
+        var matchPos = mt
+        if colShift > 0:
+          matchPos.a.col += colShift
+          if matchPos.b.line == 0: matchPos.b.col += colShift
+        spans.add FindSpan(match: matchPos, first: lineStart + mt.a.col, past: lineStart + mt.b.col)
         inc spanCount
     if cancel.stopped or result.truncated: break
     if spans.len > 0 and not result.matchLimit:
@@ -304,6 +316,14 @@ proc searchProject*(input: SearchInput, cancel: CancelFlag = nil): FindResult =
   ## Enumerate and scan a snapshot. A cancelled or limited search is incomplete.
   if cancel.stopped: return FindResult(cancelled: true)
   if input.options.text.len == 0: return
+  if input.options.regex:
+    try:
+      {.cast(gcsafe).}:
+        discard newSearcher(input.options.text,
+          SearchOptions(ignoreCase: not input.options.caseSensitive,
+                        wholeWord: input.options.wholeWord, regex: true))
+    except RegexError as e:
+      return FindResult(error: "bad regular expression: " & e.msg)
   var status: FindResult
   let files = enumerate(input, status, cancel)
   if cancel.stopped: return FindResult(cancelled: true)

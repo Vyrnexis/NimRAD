@@ -78,7 +78,7 @@ type
     searchList*: ListView
     searchFilterEdit*: Edit
     cancelSearchButton*: Button
-    onCancelSearch: proc()
+    onCancelSearch: proc(userInitiated: bool)
     searchHits*: seq[Message]  ## the lines found by the last search (item.tag = index)
     searchCursor*: int         ## index into `searchHits` of the hit last jumped to, -1 none
     searchGen*: int            ## number of the last search started (`beginSearch`)
@@ -282,7 +282,7 @@ proc jump*(p: MessagesPanel, msgIndex: int)
 proc clear*(p: MessagesPanel)
 proc setSearchFilterText*(p: MessagesPanel, text: string)
 proc jumpSearch*(p: MessagesPanel, hitIndex: int)
-proc cancelSearch*(p: MessagesPanel)
+proc cancelSearch*(p: MessagesPanel, userInitiated = true)
 
 proc selectedText(p: MessagesPanel): string =
   ## The full text of the selected row ("" when none).
@@ -545,20 +545,20 @@ proc setSearchFilterText*(p: MessagesPanel, text: string) =
 
 func searchFilterText*(p: MessagesPanel): string = p.fSearchNeedle
 
-proc setSearchCancel*(p: MessagesPanel, cancel: proc()) =
+proc setSearchCancel*(p: MessagesPanel, cancel: proc(userInitiated: bool)) =
   p.onCancelSearch = cancel
   p.cancelSearchButton.visible = cancel != nil
 
-proc cancelSearch*(p: MessagesPanel) =
+proc cancelSearch*(p: MessagesPanel, userInitiated = true) =
   if p.onCancelSearch == nil: return
   let cancel = p.onCancelSearch
   p.setSearchCancel(nil)
-  cancel()
+  cancel(userInitiated)
 
 proc requestSearch*(p: MessagesPanel): int =
   ## A search is asked for and answers later (Find Usages): returns its number
   ## and supersedes any running search.
-  p.cancelSearch()
+  p.cancelSearch(userInitiated = false)
   inc p.searchGen
   p.searchGen
 

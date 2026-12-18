@@ -114,11 +114,12 @@ proc startFindInFiles*(ide: IdeForm, o: FindOptions) =
   except CatchableError as e:
     ide.publish(o, FindResult(error: e.msg))
     return
-  m.setSearchCancel(proc() =
+  m.setSearchCancel(proc(userInitiated: bool) =
     cancelFindJob()
-    m.clearSearchRows()
-    m.addSearchNote("Find in Files: cancelled")
-    ide.say "Find in Files: cancelled")
+    if userInitiated:
+      m.clearSearchRows()
+      m.addSearchNote("Find in Files: cancelled")
+      ide.say "Find in Files: cancelled")
   startFindJob(move input, proc(r: FindResult) =
     if ide.project == project and m.isCurrentSearch(gen):
       ide.publish(o, r))
