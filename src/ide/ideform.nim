@@ -504,6 +504,7 @@ proc applyEditorOptions*(ide: IdeForm, ed: UnitEditor) =
   code.stickyScroll = s.editorStickyScroll
   code.ensureTrailingNewline = s.editorEnsureTrailingNewline
   applySyntaxColors(code, s.colorScheme, s.tokenOverrides)
+  ed.setSplitCodeLeft(s.splitCodeLeft)
   let ft = ed.formText                     # the form file's text: font and tabs only
   if ft != nil:
     ft.font = ide.editorFont
