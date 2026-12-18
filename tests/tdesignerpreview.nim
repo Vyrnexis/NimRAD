@@ -32,6 +32,10 @@ block geometry:
   doAssert checkSiblings([a, b]).hits(pcOutside) == @["A", "B"]
   doAssert checkSiblings([a]).hits(pcClipped) == @["A"]
   b.bounds.x = 0
+  b.decorative = true
+  doAssert checkSiblings([a, b]).hits(pcOverlap).len == 0
+  doAssert checkSiblings([b, a]).hits(pcOverlap).len == 0
+  b.decorative = false
   b.hidden = true
   doAssert checkSiblings([a, b]).hits(pcOverlap).len == 0
 

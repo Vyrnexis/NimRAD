@@ -12,6 +12,7 @@ type
     caption*: string                ## visible text, without mnemonic markers
     button*, label*, hasFocusTarget*, wordWrap*: bool
     hidden*, disabled*: bool         ## include ancestors
+    decorative*: bool
     focusable*, tabStop*: bool
     tabOrder*: int
 
@@ -88,9 +89,8 @@ func checkSiblings*(items: openArray[PreviewItem]): seq[PreviewIssue] =
     let area = item.client
     if r.x < area.x or r.y < area.y or r.right > area.right or r.bottom > area.bottom:
       report(pcOutside, "Outside parent client area")
-    var overlap = false
+    if item.decorative: continue
     for j, other in items:
-      if i == j or other.hidden: continue
-      if not overlap and r.intersects(other.bounds):
+      if i != j and not other.hidden and not other.decorative and r.intersects(other.bounds):
         report(pcOverlap, "Overlaps " & other.name)
-        overlap = true
+        break

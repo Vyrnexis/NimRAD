@@ -74,6 +74,9 @@ proc snapshot(c: Control): PreviewItem =
   elif p of ScrollBox and c.align == alNone:
     result.client.w = max(p.width, ScrollBox(p).contentW)
     result.client.h = max(p.height, ScrollBox(p).contentH)
+  result.decorative = c of Bevel or c of ImageControl or c of PaintBox or c of TabSheet
+  when declared(Shape):
+    if c of Shape: result.decorative = true
   result.hidden = c.hidden
   result.disabled = not c.isEnabled
   result.focusable = c.acceptsFocus

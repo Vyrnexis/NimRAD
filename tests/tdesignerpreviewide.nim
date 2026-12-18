@@ -47,7 +47,10 @@ proc run() =
       (object :InactiveButton Button (caption "&Save"))))
   (object :DisabledButton Button (enabled (false)) (caption "&Save"))
   (object :Nested Panel (object :Inside Button (caption "&Next")))
-  (object :Outside Button (caption "&next")))
+  (object :Outside Button (caption "&next"))
+  (object :Border Bevel (width 200) (height 100))
+  (object :Background Image (width 200) (height 100))
+  (object :Drawing PaintBox (width 200) (height 100)))
 """
   writeFile(path, disk)
   doAssert ed.reloadFromDisk(nim = false, nfm = true)
@@ -92,6 +95,8 @@ proc run() =
     doAssert rows.find("Control #13", "caption") >= 0
     doAssert rows.find("Blank", "caption") >= 0
     doAssert rows.find("Blank", "Overlaps") >= 0
+    for name in ["Border", "Background", "Drawing"]:
+      doAssert rows.find(name, "Overlaps") == -1
     for name in ["CancelButton", "ActiveButton", "Second", "NameLabel"]:
       doAssert rows.find(name, "Alt+s goes to SaveButton first") >= 0, name
     for name in ["HiddenButton", "DisabledChild", "DisabledButton", "InactiveButton"]:
