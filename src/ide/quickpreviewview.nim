@@ -113,10 +113,12 @@ proc scrollTargetIntoView*(v: QuickPreviewView) =
   ## Positions the highlighted target line near the upper-third of the viewport
   ## so context lines both above and below are visible.
   if v.fExcerpt.status != psReady or v.fExcerpt.targetLine <= 0:
+    v.fPendingScroll = false
     v.scrollTo(0, 0)
     return
   let idx = v.fExcerpt.targetLine - v.fExcerpt.firstLine
   if idx < 0 or idx >= v.fExcerpt.lines.len:
+    v.fPendingScroll = false
     v.scrollTo(0, 0)
     return
   let vpH = v.viewport.h

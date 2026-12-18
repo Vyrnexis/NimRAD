@@ -903,9 +903,15 @@ proc askQuickOpenWithPreview*(initialQuery: string,
       let buf = preview.openBuffer(req.path)
       if buf.found:
         cancelQuickPreview()
-        let ex = extractPreviewExcerpt(buf.text, req,
-                                       fromOpenBuffer = true,
-                                       fromUnsaved = buf.unsaved)
+        let ex =
+          if buf.text.len > maxBytes:
+            statusExcerpt(psTooLarge, req,
+              "Large file (" & formatByteSize(int64(buf.text.len)) & ") — preview skipped",
+              fileSize = int64(buf.text.len))
+          else:
+            extractPreviewExcerpt(buf.text, req,
+                                  fromOpenBuffer = true,
+                                  fromUnsaved = buf.unsaved)
         activeKey = key
         loadedKey = key
         previewPane.setExcerpt(ex)
@@ -960,6 +966,7 @@ proc askQuickOpenWithPreview*(initialQuery: string,
       return
     let key = previewCacheKey(req)
     if key == loadedKey:
+      cancelQuickPreview()
       activeKey = key
       pendingTimer.enabled = false
       return

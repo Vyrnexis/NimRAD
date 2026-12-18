@@ -8,6 +8,8 @@
 ##   so in-flight reads abort between chunks, and drop any late UI replies.
 
 import std/[os, strutils, locks, atomics, monotimes, times]
+when defined(posix):
+  import std/posix
 import ./quickopen
 
 const
@@ -355,6 +357,10 @@ proc loadDiskPreviewExcerpt*(req: QuickPreviewRequest,
 
   if info.kind != pcFile:
     return statusExcerpt(psUnreadable, req, "Preview unavailable for non-regular file")
+  when defined(posix):
+    var st: Stat
+    if stat(req.path.cstring, st) != 0 or not S_ISREG(st.st_mode):
+      return statusExcerpt(psUnreadable, req, "Preview unavailable for non-regular file")
   if info.size == 0:
     return statusExcerpt(psEmpty, req, "Empty file", fileSize = 0)
   if info.size > int64(maxBytes):
@@ -366,8 +372,20 @@ proc loadDiskPreviewExcerpt*(req: QuickPreviewRequest,
     return statusExcerpt(psEmpty, req, "")
 
   var f: File
-  if not open(f, req.path, fmRead):
-    return statusExcerpt(psUnreadable, req, "Cannot open file", fileSize = info.size)
+  when defined(posix):
+    let fd = posix.open(req.path.cstring, O_RDONLY or O_NONBLOCK)
+    if fd < 0:
+      return statusExcerpt(psUnreadable, req, "Cannot open file", fileSize = info.size)
+    var fst: Stat
+    if fstat(fd, fst) != 0 or not S_ISREG(fst.st_mode):
+      discard posix.close(fd)
+      return statusExcerpt(psUnreadable, req, "Preview unavailable for non-regular file")
+    if not open(f, FileHandle(fd), fmRead):
+      discard posix.close(fd)
+      return statusExcerpt(psUnreadable, req, "Cannot open file", fileSize = info.size)
+  else:
+    if not open(f, req.path, fmRead):
+      return statusExcerpt(psUnreadable, req, "Cannot open file", fileSize = info.size)
   defer: close(f)
 
   # Probe initial chunk first so binary files stop after <= 8 KiB.
@@ -480,7 +498,7 @@ proc workerLoop() {.thread.} =
       if not isCancelled():
         try:
           excerpt = loaderFn(req, isCancelled)
-        except CatchableError:
+        except CatchableError, Defect:
           excerpt = statusExcerpt(psUnreadable, req, "Cannot read file")
 
       var posterFn: QuickPreviewPoster = nil
