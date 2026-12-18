@@ -540,9 +540,9 @@ proc applyOptions*(ide: IdeForm, o: ProjectOptions) =
   if ide.project == nil: return
   let p = ide.project
   let flags = splitArgs(o.flags)
-  let conflict = conflictingOutputFlag(flags)
+  let conflict = compilerFlagError(flags)
   if conflict.len > 0:
-    ide.fail outputFlagError(conflict)
+    ide.fail conflict
     return
   let modeChanged = p.importAll != o.importAll
   if modeChanged:

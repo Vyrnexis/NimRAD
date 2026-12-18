@@ -265,18 +265,27 @@ func outputFlagError*(flag: string): string =
   "Remove '" & flag & "' from Compiler flags. NimRAD needs a linked program " &
     "at the path set by Project > Options > Output folder."
 
+func compilerFlagError*(flags: openArray[string]): string =
+  let cache = conflictingNimcacheFlag(flags)
+  if cache.len > 0:
+    return "Remove '" & cache & "' from compiler flags. Set the Nimcache folder in Build Profiles."
+  outputFlagError(conflictingOutputFlag(flags))
+
 func hasUnexpectedOutputFlag(p: BuildPaths, args: seq[string]): bool =
-  ## True when `args` contains any output-redirecting flag other than the single
-  ## `--outdir:<p.outputPath>` and `--out:<p.exePath>` pair owned by NimRAD.
+  ## Require exactly the output and cache switches owned by NimRAD.
   let wantOutDir = "--outdir:" & p.outputPath
   let wantOut = "--out:" & p.exePath
-  var outDirCount, outCount = 0
+  let wantCache = "--nimcache:" & p.nimcachePath
+  var outDirCount, outCount, cacheCount = 0
   for a in args:
+    if isNimcacheFlag(a):
+      if a != wantCache: return true
+      inc cacheCount
     if not isOutputFlag(a): continue
     if a == wantOutDir: inc outDirCount
     elif a == wantOut: inc outCount
     else: return true
-  outDirCount != 1 or outCount != 1
+  outDirCount != 1 or outCount != 1 or cacheCount != 1
 
 proc recordBuild*(p: BuildPaths, snap: Snapshot): bool {.discardable.} =
   ## After a successful build: writes the stamp. False (and no stamp) when the
@@ -362,8 +371,6 @@ proc isUpToDate*(p: BuildPaths, args: seq[string], nimExe: string): bool =
 proc isUpToDate*(p: Project, args: seq[string], nimExe: string): bool =
   ## Whether building with `args` would produce the program that is there.
   let prof = p.activeBuildProfile
-  if conflictingOutputFlag(p.nimFlags).len > 0 or
-     conflictingOutputFlag(prof.compilerArgs).len > 0 or
-     conflictingNimcacheFlag(prof.compilerArgs).len > 0:
+  if compilerFlagError(p.nimFlags).len > 0 or compilerFlagError(prof.compilerArgs).len > 0:
     return false
   isUpToDate(p.buildPaths(prof), args, nimExe)

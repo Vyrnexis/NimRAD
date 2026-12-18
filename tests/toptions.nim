@@ -65,7 +65,7 @@ suite "options":
     var opts = before
     opts.outputDir = "newfolder"
     opts.importAll = not before.importAll
-    for flag in ["--out:elsewhere", "--compileOnly", "-c", "--noLinking:on", "--genScript"]:
+    for flag in ["--out:elsewhere", "--compileOnly", "-c", "--noLinking:on", "--genScript", "--nimcache:shared"]:
       opts.flags = "--opt:speed " & flag
       ide.applyOptions(opts)
       check errors.len == 1 and flag in errors[0]

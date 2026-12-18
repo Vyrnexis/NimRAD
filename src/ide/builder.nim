@@ -62,8 +62,8 @@ proc buildFlagError*(p: Project, prof: BuildProfile, opts = defaultBuildOptions(
   ## Non-empty actionable error when `p.nimFlags`, `prof.compilerArgs`, or
   ## `opts.extraArgs` contains a compiler flag that conflicts with NimRAD's
   ## single managed output path or isolated profile nimcache.
-  let badProj = conflictingOutputFlag(p.nimFlags)
-  if badProj.len > 0: return outputFlagError(badProj)
+  let badProj = compilerFlagError(p.nimFlags)
+  if badProj.len > 0: return badProj
   let badProfOut = conflictingOutputFlag(prof.compilerArgs)
   if badProfOut.len > 0:
     return "Remove '" & badProfOut & "' from profile '" & prof.name &
@@ -72,8 +72,7 @@ proc buildFlagError*(p: Project, prof: BuildProfile, opts = defaultBuildOptions(
   if badProfCache.len > 0:
     return "Remove '" & badProfCache & "' from profile '" & prof.name &
            "' compiler flags. Set the profile's Nimcache folder instead."
-  let badExtra = conflictingOutputFlag(opts.extraArgs)
-  if badExtra.len > 0: return outputFlagError(badExtra)
+  compilerFlagError(opts.extraArgs)
 
 proc buildFlagError*(p: Project, opts = defaultBuildOptions()): string =
   buildFlagError(p, p.activeBuildProfile, opts)
