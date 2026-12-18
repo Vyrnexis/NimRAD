@@ -678,6 +678,78 @@ block staleDiskStepKeepsEarlierBatch:
   ide.changeHistory.setLen 0
   errors.setLen 0
 
+block reviewDeferredWhileHistoryDialogOpen:
+  # A search that finishes while the "forget step" dialog is open must not show
+  # (and apply) its review inside it: that would change the step in question.
+  ide.changeHistory.setLen 0
+  let ue = ide.openUnit("unit1")
+  ue.showCode()
+  ue.code.text = src
+  ue.code.modified = true
+  ide.activeControl = ue.code
+  proc onlyFirst(name: string): proc(review: ChangeReview): bool =
+    result = proc(review: ChangeReview): bool =
+      for f in review.files:
+        if not f.path.endsWith(name): f.setChecked(-1, false)
+      true
+  ide.reviewChanges = onlyFirst("first.nim")
+  run()
+  doAssert readFile(first) == raw.replace("token", "item") and ide.changeHistory.len == 1
+  ide.editUndo()
+  doAssert readFile(first) == raw and ide.changeHistory[0].undone
+  writeFile(first, "external")
+  var inDialog = false
+  var reviewedInDialog = false
+  var reviewed = false
+  ide.reviewChanges = proc(review: ChangeReview): bool =
+    reviewed = true
+    reviewedInDialog = inDialog
+    for f in review.files:
+      if not f.path.endsWith("second.nim"): f.setChecked(-1, false)
+    true
+  ide.askForgetStep = proc(text, choice: string): bool =
+    inDialog = true
+    defer: inDialog = false
+    errors.add text
+    ide.startReplaceInFiles(query, "item")
+    let deadline = getMonoTime() + initDuration(seconds = 10)
+    while findJobRunning() and getMonoTime() < deadline:
+      Application.processMessages(5)
+    doAssert not findJobRunning()
+    true
+  ide.editRedo()   # conflicts: first.nim changed on disk
+  doAssert "file changed on disk" in errors[^1]
+  doAssert reviewed and not reviewedInDialog
+  doAssert readFile(first) == "external" and readFile(second) == other.replace("token", "item")
+  doAssert ide.changeHistory.len == 1 and ide.changeHistory[0].diskOnly and
+    not ide.changeHistory[0].undone
+  ide.editUndo()
+  doAssert readFile(second) == other and ide.changeHistory.len == 1
+  # Whatever changes the history during the dialog, the answer applies only to
+  # the step it was asked about.
+  writeFile(first, raw)
+  ide.reviewChanges = onlyFirst("first.nim")
+  run()
+  ide.editUndo()
+  writeFile(first, "external")
+  let before = ide.changeHistory.len
+  ide.askForgetStep = proc(text, choice: string): bool =
+    errors.add text
+    ide.changeHistory.setLen 0
+    true
+  ide.editRedo()
+  doAssert ide.changeHistory.len == 0 and before == 1
+  doAssert "Nothing was forgotten" in ide.status.panels[ord spMessage].text
+  ide.askForgetStep = proc(text, choice: string): bool =
+    errors.add text
+    forget
+  writeFile(first, raw)
+  writeFile(second, other)
+  ue.code.text = src
+  doAssert ide.closeEditor(ue, promptSave = false)
+  ide.changeHistory.setLen 0
+  errors.setLen 0
+
 doAssert errors.len == 0
 ide.startReplaceInFiles(query, "item")
 doAssert ide.closeProject()

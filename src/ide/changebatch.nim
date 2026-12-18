@@ -435,9 +435,22 @@ proc nativeStep(ed: UnitEditor, redo: bool) =
   if ed == nil: return
   if redo: discard ed.activeCode.redo() else: discard ed.activeCode.undo()
 
+proc whenHistoryIdle*(ide: IdeForm, work: proc()) =
+  ## Runs `work` now, or after the open "forget step" dialog closes. A review
+  ## applied inside that dialog would change the history it is deciding about.
+  if ide.historyDialogs > 0: ide.afterHistoryDialog.add work
+  else: work()
+
+proc runDeferred(ide: IdeForm) =
+  while ide.historyDialogs == 0 and ide.afterHistoryDialog.len > 0:
+    let work = ide.afterHistoryDialog[0]
+    ide.afterHistoryDialog.delete 0
+    work()
+
 proc stepHistory*(ide: IdeForm, ed: UnitEditor, redo: bool) =
   ## Undo or Redo in `ed` (nil: no editor is active). See "Coordinated history"
   ## in docs/dev/design-review-changes.md.
+  defer: ide.runDeferred()
   ide.steppingHistory = true
   defer: ide.steppingHistory = false
   let (batch, lost) = ide.boundary(ed, redo)
@@ -470,10 +483,19 @@ proc stepHistory*(ide: IdeForm, ed: UnitEditor, redo: bool) =
       "The change to " & $batch.targets.len & " files is kept as one step. " &
         "Resolve the conflict and try again, or " & verb.toLowerAscii & " only this file."
   let choice = if ed == nil: "Forget Step" else: verb & " Only This File"
-  if not ide.askForgetStep(failure & "\n\n" & together & " The other files stay as they are " &
-                           "and keep their own history.", choice):
+  inc ide.historyDialogs
+  let forget = try:
+      ide.askForgetStep(failure & "\n\n" & together & " The other files stay as they are " &
+                        "and keep their own history.", choice)
+    finally:
+      dec ide.historyDialogs
+  if not forget: return
+  # Locate the step again: something may have changed while the dialog was open.
+  let idx = ide.changeHistory.find(batch)
+  if idx < 0 or (ed != nil and ed notin ide.editors) or ide.boundary(ed, redo).batch != batch:
+    ide.say "The change history changed while the dialog was open. Nothing was forgotten."
     return
-  ide.changeHistory.delete ide.changeHistory.find(batch)
+  ide.changeHistory.delete idx
   clearBatchPayload(batch)
   ide.actionsDirty = true
   if ide.boundary(ed, redo).batch == nil: ed.nativeStep(redo)

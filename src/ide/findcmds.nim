@@ -153,7 +153,10 @@ proc startSearch(ide: IdeForm, o: FindOptions, replacing: bool, replacement: str
   let snapshot = if replacing: ReplaceSnapshot() else: nil
   proc deliver(r: FindResult) =
     if ide.project != project or not m.isCurrentSearch(gen): return
-    if replacing: ide.reviewMatches(o, r, snapshot, gen)
+    if replacing and ide.historyDialogs > 0:
+      # Review after the history dialog: applying now would change its step.
+      ide.whenHistoryIdle(proc() = deliver(r))
+    elif replacing: ide.reviewMatches(o, r, snapshot, gen)
     else: ide.publish(o, r)
   var input: SearchInput
   try:

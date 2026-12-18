@@ -57,6 +57,10 @@ history. Native step ids only grow, so they order native and shared steps.
   other shared step is next. The other files stay as they are and keep their
   own history. Cancel, the default, keeps the step. Nothing is ever forgotten
   without that choice; the next shared step is never run by the same command.
+- While that question is open, a Replace in Files search that finishes waits:
+  its review opens after the answer, and a rename reply is dropped. The answer
+  applies only if the step is still in the history and still next in this
+  editor; otherwise nothing is forgotten.
 - Paths are compared the way the file system does (case-folded on Windows and
   macOS), for exclusions, editor lookup and step participants alike.
 

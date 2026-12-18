@@ -291,6 +291,8 @@ type
     editors*: seq[UnitEditor]
     steppingHistory*: bool
     changeHistory*: seq[ChangeBatch]  ## coordinated undo, in application order
+    historyDialogs*: int        ## open "forget step" dialogs; see `whenHistoryIdle`
+    afterHistoryDialog*: seq[proc()]  ## work deferred until those dialogs close
     sheets*: seq[TabSheet]
     bound*: UnitEditor
     defaultLayout*: string
