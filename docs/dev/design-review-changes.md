@@ -63,6 +63,13 @@ order native and shared steps.
   other shared step is next. The other files stay as they are and keep their
   own history. Cancel, the default, keeps the step. Nothing is ever forgotten
   without that choice; the next shared step is never run by the same command.
+- Shared steps in one editor are ordered by their place in its history (the
+  native step id; a disk-only step right after its anchor), not by when they
+  were recorded: a disk-only step applied after Undo is redone first.
+- A form text target is also refused while the designer holds changes made
+  after the text view was last loaded from or built into the form: stepping the
+  text would bring back the old text and lose them on save.
+- Ctrl+Z and Ctrl+Y after Ctrl+K end the chord and step the shared history too.
 - While that question is open, a Replace in Files search that finishes waits:
   its review opens after the answer, and a rename reply is dropped. The answer
   applies only if the step is still in the history and still next in this
@@ -70,9 +77,9 @@ order native and shared steps.
 - Two paths are one file when the file system says so: an existing file is
   identified by device and file id (inode, or volume and file index on
   Windows), so links and differently spelled names agree. A path that does not
-  exist yet falls back to its canonical text, Unicode-normalised and case-folded
-  where the system ignores case (uppercase on Windows, folded on macOS, exact
-  elsewhere). One helper (`fileKey`, and `isInside` for folders) decides this
+  exist yet falls back to its canonical text, compared exactly, with case
+  folded only on Windows; no Unicode normalisation is guessed (on macOS such
+  names stay distinct until file ids say otherwise). One helper (`fileKey`, and `isInside` for folders) decides this
   for exclusions, the output folder, project membership, editor lookup and step
   participants alike.
 
