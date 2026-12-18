@@ -353,6 +353,60 @@ block openMainFileRename:
   doAssert ide.closeEditor(mainEd, promptSave = false)
   ide.openUnit("unit1").showCode()
 
+block exactStepIdentityBoundary:
+  # Case A: ordinary edits return to the same text as `t.after`, then undo/redo.
+  # Must never trigger coordinated undo or write closed files on the wrong step.
+  doAssert apply() == (3, 4)
+  changed()
+  var diskWrites = 0
+  atomicWriteHook = proc(path: string) = inc diskWrites
+  ed.code.insertAt((0, 0), "#")
+  ed.code.replaceRange((0, 0), (0, 1), "")
+  doAssert ed.code.text == "echo item\n"
+  let errsBefore = errors.len
+  ide.editUndo()  # undo deleting '#' -> "#echo item\n"
+  doAssert ed.code.text == "#echo item\n"
+  doAssert diskWrites == 0 and errors.len == errsBefore
+  ide.editRedo()  # redo deleting '#' -> "echo item\n" (matches t.after, wrong stepId!)
+  doAssert ed.code.text == "echo item\n"
+  doAssert diskWrites == 0 and errors.len == errsBefore
+  ide.editUndo()  # must still undo the ordinary edit, NOT the batch!
+  doAssert ed.code.text == "#echo item\n"
+  doAssert diskWrites == 0 and errors.len == errsBefore
+  ide.editUndo()  # undo inserting '#' -> back at batch step
+  doAssert ed.code.text == "echo item\n"
+  doAssert diskWrites == 0 and errors.len == errsBefore
+  ide.editUndo()  # now at exact batch stepId -> coordinated undo runs
+  doAssert diskWrites == 2 and errors.len == errsBefore
+  unchanged()
+
+  # Case B: ordinary edit transitions `after -> before` on top of undo stack
+  # (`item` -> `token` -> `item`, undo + redo of the ordinary edit).
+  # Must not silently desync closed files from editor undo history!
+  atomicWriteHook = nil
+  doAssert apply() == (3, 4)
+  changed()
+  diskWrites = 0
+  atomicWriteHook = proc(path: string) = inc diskWrites
+  ed.code.replaceRange((0, 5), (0, 9), "token")
+  doAssert ed.code.text == src
+  ed.code.replaceRange((0, 5), (0, 10), "item")
+  doAssert ed.code.text == "echo item\n"
+  ide.editUndo()  # native undo of ordinary `token -> item`
+  doAssert ed.code.text == src and diskWrites == 0
+  ide.editRedo()  # native redo back to `echo item\n` (wrong stepId!)
+  doAssert ed.code.text == "echo item\n" and diskWrites == 0
+  ide.editUndo()  # must undo ordinary edit only; closed files stay at `item`!
+  doAssert ed.code.text == src and diskWrites == 0
+  doAssert readFile(first) == raw.replace("token", "item")
+  doAssert readFile(second) == other.replace("token", "item")
+  ide.editUndo()  # undo ordinary `item -> token` -> back to `echo item\n` at batch stepId
+  doAssert ed.code.text == "echo item\n" and diskWrites == 0
+  ide.editUndo()  # NOW at exact batch stepId -> coordinated undo restores everything!
+  doAssert diskWrites == 2
+  atomicWriteHook = nil
+  unchanged()
+
 shutdownGitDiff()
 ide.close()
 removeDir root

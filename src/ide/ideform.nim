@@ -60,6 +60,7 @@ type
     editor*: UnitEditor
     model*: CodeModel
     version*: int
+    stepId*: int                   # CodeModel undo/redo step id of this batch edit
     before*, after*: string        # raw bytes on disk, LF text in editors
     edits*: seq[TextEditSpan]
   ChangeBatch* = ref object
