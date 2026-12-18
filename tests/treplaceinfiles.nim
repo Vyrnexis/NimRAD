@@ -329,6 +329,31 @@ block folderAndFormText:
   ide.editUndo()
   unchanged()
 
+block readOnlyFilesAreSkipped:
+  # A file in an external or read-only editor is reported and left out instead
+  # of aborting the whole replace.
+  let ro = dir / "readonly.nim"
+  writeFile(ro, "token\n")
+  let external = ide.openExternalFile(ro)
+  doAssert external != nil and external.isExternal
+  var notice = ""
+  var paths: seq[string]
+  ide.reviewChanges = proc(review: ChangeReview): bool =
+    notice = review.notice
+    paths = review.files.mapIt(it.path)
+    true
+  run(FindOptions(text: "token", scope: fsFolder))
+  doAssert errors.len == 0, $errors
+  doAssert "readonly.nim" notin paths and "read-only" in notice
+  doAssert readFile(ro) == "token\n" and readFile(first) == raw.replace("token", "item")
+  ide.editUndo()
+  doAssert ide.closeEditor(external, promptSave = false)
+  removeFile(ro)
+  ide.changeHistory.setLen 0
+  writeFile(first, raw)
+  writeFile(second, other)
+  ed.code.text = src
+
 block designViewWithoutTextIsSkipped:
   # A form open only in the designer is reported and left out. The project may
   # spell the form's path differently from the folder walk (here via a link).

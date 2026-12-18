@@ -4,7 +4,7 @@
 import std/strutils
 import nimvcl
 import nimvcl/controls/codemodel
-import ./[changebatch, replaceinfiles, project, findinfiles, findjob, messagespanel, uniteditor, icons, ideform, ideeditors]
+import ./[changebatch, lspcmds, replaceinfiles, project, findinfiles, findjob, messagespanel, uniteditor, icons, ideform, ideeditors]
 
 proc wordAt(line: string, col: int): string =
   proc isIdent(c: char): bool = c in IdentChars
@@ -36,6 +36,8 @@ proc searchInput*(ide: IdeForm, o: FindOptions, keepMatches = false,
   let p = ide.project
   result = searchInput(p, o, keepMatches)
   for ed in ide.editors:
+    if snapshot != nil and (ed.isExternal or (ed.project != p and not ide.isMainEditor(ed))):
+      snapshot.skipReadOnly(lspFileOf(ed))
     if ed.isExternal: continue
     let i = p.findUnit(ed.unitName)
     let dirty = ed.modified and (ed.code.modified or i < 0 or not ed.isForm)

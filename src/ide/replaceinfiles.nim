@@ -7,14 +7,20 @@ import ./[fileio, findinfiles, ideform, occurrences, project, uniteditor]
 type
   ReplaceSnapshot* = ref object
     buffers: Table[string, ChangeTarget]
-    designs: HashSet[string]
+    designs: HashSet[string]     ## canonical forms open in the designer only
+    readOnly: HashSet[string]    ## canonical files open in an editor that cannot be changed
   ReplacementPlan* = object
     review*: ChangeReview
     project: Project
     targets: seq[ChangeTarget]
 
+proc skipReadOnly*(snapshot: ReplaceSnapshot, path: string) =
+  ## A file shown in an external or read-only editor is reported, never replaced.
+  if path.len > 0: snapshot.readOnly.incl canonicalPath(path)
+
 proc remember*(snapshot: ReplaceSnapshot, path: string, ed: UnitEditor, form = false) =
   let c = if form: ed.formText else: ed.code
+  if path.len > 0 and c != nil and c.readOnly: snapshot.skipReadOnly path
   if form and not (ed.textViewVisible or ed.textPending):
     snapshot.designs.incl canonicalPath(path)
   else:
@@ -93,7 +99,7 @@ proc prepareReplacements*(p: Project, r: FindResult, snapshot: ReplaceSnapshot,
   result.review = ChangeReview(title: "Replace in Files", notice: r.scanNotice)
   if r.cancelled or r.error.len > 0: return
   var seen: HashSet[string]
-  var designs, outside = 0
+  var designs, outside, readOnly = 0
   let root = canonicalPath(p.dir)
   for src in r.sources:
     let path = if src.kind == skDisk: src.sourcePath else: canonicalPath(src.sourcePath)
@@ -103,6 +109,9 @@ proc prepareReplacements*(p: Project, r: FindResult, snapshot: ReplaceSnapshot,
       continue
     if src.kind == skDesign or path in snapshot.designs:
       inc designs
+      continue
+    if path in snapshot.readOnly:
+      inc readOnly
       continue
     var t = ChangeTarget()
     if src.kind != skDisk:
@@ -118,6 +127,8 @@ proc prepareReplacements*(p: Project, r: FindResult, snapshot: ReplaceSnapshot,
       result.targets.add t
   if designs > 0:
     result.review.notice.add " Skipped " & $designs & " open designs. Open them as text to replace."
+  if readOnly > 0:
+    result.review.notice.add " Skipped " & $readOnly & " files open in read-only editors."
   if outside > 0:
     result.review.notice.add " Skipped " & $outside & " files outside the project folder."
 
