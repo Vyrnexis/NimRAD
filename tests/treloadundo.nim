@@ -1310,6 +1310,30 @@ suite "bookmarks through multi-hunk reloads, undo and redo":
     check on(6) == "l2" and on(7) == "l1" and on(8) == "l1" and on(9) == "l3"
     check ed.orphanFree
 
+  test "a move of identical lines is no edit and leaves no move pending":
+    # Alt+Up/Down over two equal lines changes nothing; the move it announced must not
+    # be taken for the next edit (an external replace of the first line)
+    for up in [true, false]:
+      let (ed, path) = addUnit("same\nsame\nlast\n")
+      ed.bookmarks.set(1, 0)
+      ed.bookmarks.set(2, 1)
+      if up:
+        ed.code.caretPos = (1, 0)
+        ed.code.moveLineUp()
+      else:
+        ed.code.caretPos = (0, 0)
+        ed.code.moveLineDown()
+      check ed.code.text == "same\nsame\nlast\n"
+      check not ed.modified
+      check reload(path, "changed\nsame\nlast\n") == 1
+      check ed.code.text == "changed\nsame\nlast\n"
+      check ed.bookmarks.lineOf(1) == 0 and ed.bookmarks.lineOf(2) == 1
+      check ed.code.undo()
+      check ed.bookmarks.lineOf(1) == 0 and ed.bookmarks.lineOf(2) == 1
+      check ed.code.redo()
+      check ed.bookmarks.lineOf(1) == 0 and ed.bookmarks.lineOf(2) == 1
+      check ed.orphanFree
+
   test "a slot taken in another editor is not brought back by an undo here":
     # slots are one for the whole IDE: an undo must never give a slot to a second editor
     let (a, _) = addUnit("a\nb\nc\n")

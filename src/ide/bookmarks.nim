@@ -101,6 +101,19 @@ func splicedLine*(l: int, a, b: CodePos, repl: string): int =
 
 const MaxStepRecords = 10_000            ## nimvcl's default undo depth
 
+proc swapsNothing(e: CodeEdit, first, last, nbFirst, nbLast: int, up: bool): bool =
+  ## Alt+Up/Down puts the lines `first .. last` and `nbFirst .. nbLast` in each
+  ## other's place: true when that leaves every line as it is (equal lines).
+  let blk = last - first + 1
+  let nb = nbLast - nbFirst + 1
+  let lo = if up: nbFirst else: first
+  for i in 0 ..< blk + nb:
+    let src =
+      if up: (if i < blk: first + i else: nbFirst + i - blk)
+      else: (if i < nb: nbFirst + i else: first + i - nb)
+    if e.lineAt(lo + i) != e.lineAt(src): return false
+  true
+
 proc splice(b: Bookmarks, a, z: CodePos, repl: string) =
   ## Before an edit of the text (an undo and a redo too): the slots move with
   ## their lines.
@@ -113,8 +126,11 @@ proc splice(b: Bookmarks, a, z: CodePos, repl: string) =
   var k = 0
   for c in repl:
     if c == '\n': inc k
+  # the whole range of the move's edit: from the start of its first line to the end of its last
   let isMove = mv.active and a.col == 0 and k == z.line - a.line and
-               a.line == (if mv.up: mv.nbFirst else: mv.first)
+               a.line == (if mv.up: mv.nbFirst else: mv.first) and
+               z.line == (if mv.up: mv.last else: mv.nbLast) and
+               z.col == b.code.lineAt(z.line).len
   if isMove: b.changeMove = mv
   for i in 0 ..< BookmarkSlots:
     let l = b.lines[i]
@@ -194,8 +210,11 @@ proc newBookmarks*(code: CodeEdit): Bookmarks =
   b.prevUndo = m.undoTopId
   b.maxSeen = max(b.prevUndo, m.redoTopId)
   code.onLinesMove = proc(e: CodeEdit, first, last, nbFirst, nbLast: int, up: bool) =
-    ## Alt+Up/Down: the slots go with their lines when the edit comes.
-    b.move = (true, first, last, nbFirst, nbLast, up)
+    ## Alt+Up/Down: the slots go with their lines when the edit comes. Not when
+    ## it does not come: swapping equal lines changes no text, so no edit follows
+    ## and the move would stay pending for the next one.
+    b.move = (not e.swapsNothing(first, last, nbFirst, nbLast, up), first, last, nbFirst,
+              nbLast, up)
   let inner = code.model.onSplice        # the editor's own markers keep moving
   code.model.onSplice = proc(a, z: CodePos, repl: string) =
     b.splice(a, z, repl)
