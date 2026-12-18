@@ -23,10 +23,10 @@
 ## Without `nimlangserver` installed `startLsp` returns false and the state
 ## stays `lsOff`: the IDE simply works without it.
 
-import std/[os, json, tables, monotimes, times, atomics, strutils]
+import std/[os, json, tables, monotimes, times, atomics, strutils, unicode]
 import nimvcl
-import ./[proctree, lspproto, toolchain]
-export findNimLangServer
+import ./[proctree, lspproto, lspsync, toolchain]
+export findNimLangServer, LspSyncKind, LspSyncCaps
 
 type
   LspState* = enum lsOff, lsStarting, lsReady, lsFailed
@@ -119,6 +119,7 @@ type
   Doc = object
     text: string
     version: int
+    synced: bool             ## true once the live server received `text` via didOpen/didChange
 
 const
   RequestKinds = {rkCompletion, rkDefinition, rkHover, rkSignature, rkReferences, rkRename}
@@ -140,6 +141,7 @@ var
   refsId = -1
   renameId = -1
   docs: OrderedTable[string, Doc]  # open documents: held back while starting, sent once ready
+  gSyncCaps = defaultSyncCaps()    # negotiated textDocumentSync capabilities of the live server
   startedAt, initAt: MonoTime
   gotInit = false
   crashTimes: seq[MonoTime]
@@ -150,6 +152,8 @@ var
 
 proc lspState*(): LspState = gState
 proc lspReady*(): bool = gState == lsReady
+proc lspSyncKind*(): LspSyncKind = gSyncCaps.change
+proc lspSyncCaps*(): LspSyncCaps = gSyncCaps
 proc lspLastRenameError*(): string = gLastRenameError
 proc lspPid*(): int =
   ## The pid of the running server (0 when none); for diagnostics and tests.
@@ -266,6 +270,8 @@ proc teardown(graceful: bool, collectPending = false): seq[Pending] =
   refsId = -1
   renameId = -1
   gotInit = false
+  gSyncCaps = defaultSyncCaps()
+  for d in docs.mvalues: d.synced = false
 
 proc launch(): bool =
   ## Starts the server of `gCfg`/`gExe`; the open documents stay and are sent
@@ -299,6 +305,8 @@ proc launch(): bool =
   running = true
   gState = lsStarting
   gotInit = false
+  gSyncCaps = defaultSyncCaps()
+  for d in docs.mvalues: d.synced = false
   startedAt = getMonoTime()
   let id = newId()
   pending[id] = Pending(kind: rkInitialize, at: startedAt)
@@ -315,8 +323,12 @@ proc fail(msg: string) =
 proc becomeReady() =
   if gState != lsStarting: return
   gState = lsReady
-  for file, d in docs:
-    send makeNotification("textDocument/didOpen", openParams(file, d))
+  for file, d in docs.mpairs:
+    if gSyncCaps.openClose:
+      send makeNotification("textDocument/didOpen", openParams(file, d))
+      d.synced = true
+    else:
+      d.synced = false
   status("nimlangserver ready")
 
 proc stopLsp*() =
@@ -324,6 +336,7 @@ proc stopLsp*() =
   ## forgets the open documents and requests in flight. The state is `lsOff`.
   discard teardown(graceful = gState in {lsStarting, lsReady})
   docs.clear()
+  gSyncCaps = defaultSyncCaps()
   gState = lsOff
 
 proc startLsp*(cfg: LspConfig): bool =
@@ -378,6 +391,7 @@ proc handleResponse(id: int, n: JsonNode) =
     if n.hasKey("error"):
       fail("nimlangserver: initialize failed: " & n{"error", "message"}.getStr)
       return
+    gSyncCaps = parseSyncCaps(res)
     send makeNotification("initialized", newJObject())
     gotInit = true
     initAt = getMonoTime()
@@ -502,37 +516,67 @@ proc lspDidOpen*(file, text: string, version: int) =
   ## The editor opened `file`. Sent now when the server is ready, else held
   ## back until it is. Ignored while no server runs.
   if gState notin {lsStarting, lsReady}: return
-  let d = Doc(text: text, version: version)
-  docs[file] = d
-  if gState == lsReady:
+  var d = Doc(text: text, version: version, synced: false)
+  if gState == lsReady and gSyncCaps.openClose:
     send makeNotification("textDocument/didOpen", openParams(file, d))
+    d.synced = true
+  docs[file] = d
 
 proc lspDidChange*(file, text: string, version: int) =
-  ## The whole new text of `file` (full document sync).
+  ## Sends the document change for `file` using the server's negotiated sync
+  ## capability (incremental, full, or none). Startup, resync, and reconnect
+  ## still send full documents.
   if gState notin {lsStarting, lsReady}: return
-  let known = file in docs
-  docs[file] = Doc(text: text, version: version)
-  if gState != lsReady: return
-  if not known:
-    send makeNotification("textDocument/didOpen", openParams(file, docs[file]))
-  else:
-    send makeNotification("textDocument/didChange",
-      %*{"textDocument": {"uri": pathToUri(file), "version": version},
-         "contentChanges": [{"text": text}]})
+  if gState != lsReady:
+    docs[file] = Doc(text: text, version: version, synced: false)
+    return
+  if not gSyncCaps.openClose:
+    docs[file] = Doc(text: text, version: version, synced: false)
+    return
+  if file notin docs:
+    var d = Doc(text: text, version: version, synced: false)
+    send makeNotification("textDocument/didOpen", openParams(file, d))
+    d.synced = true
+    docs[file] = d
+    return
+  let p = addr docs[file]
+  case gSyncCaps.change
+  of lskNone:
+    p[].text = text
+    p[].version = version
+  of lskFull:
+    p[].text = text
+    p[].version = version
+    p[].synced = true
+    send makeNotification("textDocument/didChange", makeFullChangeParams(file, version, text))
+  of lskIncremental:
+    let params =
+      if p[].synced and validateUtf8(p[].text) == -1 and validateUtf8(text) == -1:
+        makeDidChangeParams(file, version, p[].text, text, lskIncremental)
+      else:
+        makeFullChangeParams(file, version, text)
+    p[].text = text
+    p[].version = version
+    p[].synced = true
+    send makeNotification("textDocument/didChange", params)
 
 proc lspDidSave*(file, text: string) =
   ## `file` was saved with `text` (the server checks it again).
   if gState notin {lsStarting, lsReady}: return
-  if file in docs: docs[file].text = text
-  if gState == lsReady:
-    send makeNotification("textDocument/didSave",
-                          %*{"textDocument": docUri(file), "text": text})
+  if gState == lsStarting and file in docs: docs[file].text = text
+  if gState == lsReady and gSyncCaps.save and file in docs and docs[file].synced:
+    let params =
+      if gSyncCaps.saveIncludeText:
+        %*{"textDocument": docUri(file), "text": text}
+      else:
+        %*{"textDocument": docUri(file)}
+    send makeNotification("textDocument/didSave", params)
 
 proc lspDidClose*(file: string) =
   ## The editor closed `file`.
   if file notin docs: return
   docs.del file
-  if gState == lsReady:
+  if gState == lsReady and gSyncCaps.openClose:
     send makeNotification("textDocument/didClose", %*{"textDocument": docUri(file)})
 
 # ---------------------------------------------------------------- requests
