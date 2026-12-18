@@ -25,7 +25,7 @@
 ## after a trailing empty line attach before it (an insertion at the very end
 ## of a document would otherwise move a marker on that empty line).
 
-import std/[tables, monotimes, times]
+import std/[tables, monotimes]
 from std/unicode import validateUtf8
 
 type
@@ -138,11 +138,6 @@ proc parseDisk*(data: string, maxLines = high(int)): DiskText =
   result.lines = move lines
 
 # ------------------------------------------------------------------- Myers
-
-type
-  DiffOutcome = object
-    reason: FallbackReason
-    hunks: seq[LineHunk]
 
 proc nowMs(l: ReloadDiffLimits): int64 =
   if l.clock != nil: l.clock() else: getMonoTime().ticks div 1_000_000
