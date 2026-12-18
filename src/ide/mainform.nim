@@ -32,6 +32,7 @@ from ./filewatch import setWatchPoster, deliverWatchSignal
 import ./[ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, quickopen, ideui,
           recoverycmds, restorecmds, comparecmds]
 from ./localhistory import shutdownRetention
+from ./quickpreview import shutdownQuickPreview
 export ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, quickopen, ideui,
        recoverycmds, restorecmds, comparecmds
 
@@ -122,6 +123,48 @@ proc installErrorHandler*(ide: IdeForm) =
   ## Unhandled errors of event handlers are reported instead of ending the program.
   Application.onException = proc(e: ref Exception) = ide.reportUnhandled(e)
 
+proc normAbsPath(p: string): string {.inline.} =
+  if p.isAbsolute: normalizedPath(p) else: normalizedPath(absolutePath(p))
+
+proc lookupOpenBuffer*(ide: IdeForm, path: string): tuple[found: bool, text: string, unsaved: bool] =
+  ## Returns the live in-memory buffer of an open editor matching `path`
+  ## (including unsaved `.nim` code or `.nif`/`.nfm` form edits) with zero disk IO.
+  if ide == nil or path.len == 0: return (false, "", false)
+  let target = normAbsPath(path)
+  for ed in ide.editors:
+    let nimPath = ide.editorFilePath(ed)
+    if nimPath.len > 0 and cmpPaths(normAbsPath(nimPath), target) == 0:
+      return (true, ed.code.text, ed.code.modified)
+    if ed.isForm and not ed.isExternal:
+      let watched = ed.watchedFiles
+      if watched.len >= 2 and watched[1].len > 0 and
+         cmpPaths(normAbsPath(watched[1]), target) == 0:
+        let pending = ed.pendingFormText()
+        if pending.len > 0:
+          return (true, pending, true)
+        if ed.formText != nil:
+          return (true, ed.formText.text, ed.textPending)
+        if ed.designModified:
+          let txt = ed.designNfmText()
+          if txt.len > 0:
+            return (true, txt, true)
+  (false, "", false)
+
+proc quickOpenPreviewOptions*(ide: IdeForm): QuickPreviewOptions =
+  ## Preview configuration for Quick Open / File Symbols / Recent Files dialogs.
+  QuickPreviewOptions(
+    projectDir: if ide.project != nil: ide.project.dir else: "",
+    hostWidth: ide.width,
+    hostHeight: ide.height,
+    openBuffer: proc(path: string): tuple[found: bool, text: string, unsaved: bool] =
+      ide.lookupOpenBuffer(path),
+    hasFont: true,
+    monoFont: ide.editorFont,
+    tabWidth: ide.settings.editorTabWidth,
+    colorScheme: ide.settings.colorScheme,
+    tokenOverrides: ide.settings.tokenOverrides
+  )
+
 proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
                  diskCheckDelay = 2.0): IdeForm =
   ## Builds the window (no project yet; see `startup`). `Application.init()`
@@ -161,7 +204,9 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   ide.askSize = askSizeDefault
   ide.askOrder = askOrderDefault
   ide.askFindInFiles = askFindInFilesDefault
-  ide.askQuickOpen = askQuickOpenDefault
+  ide.askQuickOpen = proc(initialQuery: string,
+                          search: proc(q: string): seq[QuickOpenItem]): tuple[ok: bool, item: QuickOpenItem] =
+    askQuickOpenWithPreview(initialQuery, search, ide.quickOpenPreviewOptions())
   ide.askRename = askRenameDefault
   ide.askColor = askColorDefault
   ide.askRecover = proc(rows: seq[RecoverRow], act: proc(i: int, a: RecoverAction): ActResult) =
@@ -287,6 +332,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
     if ide.terminal != nil: ide.terminal.shutdown()
     shutdownFindJob()
     shutdownHealthCheck()                # stops health probes before proctree's escalator
+    shutdownQuickPreview()               # stop quick-open preview worker cleanly
     shutdownFormatJob()                  # kills a running formatter before proctree's escalator stops
     shutdownGitDiff()                    # stop git worker before proctree's escalator
     stopSuggest()                        # before the builder stops proctree's escalator

@@ -1,10 +1,10 @@
 ## The real dialogs behind the hooks of `IdeForm` (`askSave`, `showError`,
 ## `askText`, `pickFile`, `pickItem`); tests replace the hooks.
 
-import std/[os, sequtils, strutils, tables, atomics, monotimes, times]
+import std/[os, sequtils, strutils, tables, atomics, monotimes, times, math]
 import nimvcl
 import ./[actions, project, ideform, findinfiles, ideconfig, colorschemes, quickopen,
-          icons, healthcheck]
+          quickpreview, quickpreviewview, icons, healthcheck]
 
 proc addOkCancel(d: Form, x, y: float32, w = 84'f32, gap = 8'f32) =
   let ok = newButton(d, "OK", x, y, w, 32)
@@ -752,32 +752,279 @@ proc askFindInFilesDefault*(o: var FindOptions): bool =
       o.scope = if scope[1].checked: fsFolder else: fsUnits
       result = o.text.len > 0
 
-proc askQuickOpenDefault*(initialQuery: string,
-                          search: proc(q: string): seq[QuickOpenItem]): tuple[ok: bool, item: QuickOpenItem] =
-  ## Quick Open (`Ctrl+P`), File Symbols (`Shift+Ctrl+O`), and Command Palette (`Shift+Ctrl+P`).
-  let d = newForm(nil, 560, 380)
+type
+  QuickOpenBufferLookup* = proc(path: string): tuple[found: bool, text: string, unsaved: bool]
+    ## Resolves an open editor's current in-memory text (saved or unsaved)
+    ## without touching disk.
+
+  QuickPreviewOptions* = object
+    projectDir*: string
+    hostWidth*, hostHeight*: float32
+    delayMs*: int                     ## debounce delay before disk IO (`<= 0` = default)
+    maxBytes*: int                    ## max file size to preview (`<= 0` = default)
+    openBuffer*: QuickOpenBufferLookup
+    hasFont*: bool
+    monoFont*: FontSpec
+    tabWidth*: int
+    colorScheme*: string
+    tokenOverrides*: Table[string, TokenOverride]
+
+proc postQuickPreviewReply(r: sink QuickPreviewReply) {.nimcall, gcsafe.} =
+  runOnUi(r, deliverQuickPreview)
+
+setQuickPreviewPoster(postQuickPreviewReply)
+
+func previewCacheKey(req: QuickPreviewRequest): string =
+  req.path & "|" & $req.targetLine & "|" & $req.targetCol & "|" & req.symbolName
+
+proc askQuickOpenWithPreview*(initialQuery: string,
+                              search: proc(q: string): seq[QuickOpenItem],
+                              preview: QuickPreviewOptions): tuple[ok: bool, item: QuickOpenItem] =
+  ## Quick Open (`Ctrl+P`), File Symbols (`Shift+Ctrl+O`), Recent Files (`Ctrl+E`),
+  ## and Command Palette (`Shift+Ctrl+P`) with a read-only excerpt preview pane
+  ## for files and symbols. Commands (`>`) and narrow layouts stay compact.
   proc captionFor(q: string): string =
     let s = q.strip
     if s.startsWith(">"): "Command Palette"
     elif s.startsWith("#"): "Go to Symbol in File"
     else: "Quick Open"
+
+  var effHostW = preview.hostWidth
+  var effHostH = preview.hostHeight
+  if effHostW <= 0 or effHostH <= 0:
+    let scr = primaryScreenArea()
+    if scr.ok and scr.w >= int(QuickOpenMinW) and scr.h >= int(QuickOpenMinH):
+      if effHostW <= 0: effHostW = float32(scr.w)
+      if effHostH <= 0: effHostH = float32(scr.h)
+
+  let initSz = quickOpenInitialSize(initialQuery, effHostW, effHostH)
+  let d = newForm(nil, initSz.w, initSz.h)
   d.caption = captionFor(initialQuery)
-  d.borderStyle = bsSingle
+  d.borderStyle = bsSizeable
   d.position = poScreenCenter
-  let filter = newEdit(d, initialQuery, 12, 12, 536, 28)
+  d.constraints = constraints(minWidth = QuickOpenMinW, minHeight = QuickOpenMinH)
+  d.keyPreview = true
+
+  let topBar = newPanel(d)
+  topBar.align = alTop
+  topBar.height = 48
+  topBar.borderStyle = pbNone
+  topBar.padding = spacing(12, 10, 12, 6)
+
+  let filter = newEdit(topBar, initialQuery)
+  filter.align = alClient
   filter.placeholder = "Type a file name, file:line, @symbol, #file-symbol, or >command..."
   filter.autoSelect = false
   filter.caretPos = initialQuery.len
-  let lb = newListBox(d, 12, 48, 536, 320)
+
+  let body = newPanel(d)
+  body.align = alClient
+  body.borderStyle = pbNone
+  body.padding = spacing(12, 0, 12, 12)
+
+  let lb = newListBox(body)
+  let splitter = newSplitter(body, alLeft)
+  splitter.minSize = QuickOpenMinListW
+  let previewPane = newQuickPreviewPane(body)
+  previewPane.align = alClient
+  previewPane.applyAppearance(preview.monoFont, preview.hasFont, preview.tabWidth,
+                              preview.colorScheme, preview.tokenOverrides)
+
+  let initInnerW = max(initSz.w - 24'f32, QuickOpenMinListW)
+  var savedListW = clamp(round(initInnerW * QuickOpenListRatio),
+                         QuickOpenMinListW,
+                         max(QuickOpenMinListW, initInnerW - QuickOpenMinPreviewW - splitter.width))
+  splitter.onMoved = proc(s: Control) =
+    if lb.align == alLeft and lb.width >= QuickOpenMinListW:
+      savedListW = lb.width
+
   var items: seq[QuickOpenItem]
+  var closed = false
+  var shown = false
+  var refiltering = false
+  var previewShown = false
+  var activeKey = ""
+  var loadedKey = ""
+  var cacheOrder: seq[string]
+  var cacheMap: Table[string, QuickPreviewExcerpt]
+
+  let delayMs = if preview.delayMs > 0: preview.delayMs else: DefaultPreviewDelayMs
+  let maxBytes = if preview.maxBytes > 0: preview.maxBytes else: DefaultPreviewMaxFileBytes
+  let pendingTimer = newTimer(d, delayMs)
+
+  proc stopPreviewWork() =
+    pendingTimer.enabled = false
+    cancelQuickPreview()
+
+  proc cacheGet(key: string, ex: var QuickPreviewExcerpt): bool =
+    if key in cacheMap:
+      ex = cacheMap[key]
+      return true
+    false
+
+  proc cachePut(key: string, ex: QuickPreviewExcerpt) =
+    if key notin cacheMap:
+      if cacheOrder.len >= DefaultPreviewCacheEntries:
+        let oldest = cacheOrder[0]
+        cacheOrder.delete(0)
+        cacheMap.del(oldest)
+      cacheOrder.add key
+    cacheMap[key] = ex
+
+  proc runSelectedPreview() =
+    if closed or not previewShown: return
+    let idx = lb.itemIndex
+    if idx notin 0 ..< items.len:
+      activeKey = ""
+      loadedKey = ""
+      cancelQuickPreview()
+      previewPane.setExcerpt(QuickPreviewExcerpt(
+        status: psEmpty,
+        message: if items.len == 0: "No matching items" else: "Select a file or symbol to preview"
+      ))
+      return
+    let item = items[idx]
+    let (ok, req) = previewRequestForItem(item, preview.projectDir, maxBytes = maxBytes)
+    if not ok:
+      activeKey = ""
+      loadedKey = ""
+      cancelQuickPreview()
+      previewPane.setExcerpt(QuickPreviewExcerpt(
+        status: psEmpty,
+        message: "Preview unavailable for commands"
+      ))
+      return
+    let key = previewCacheKey(req)
+    if key == loadedKey:
+      return
+
+    # Open editor buffer (including unsaved edits): zero disk IO.
+    if preview.openBuffer != nil:
+      let buf = preview.openBuffer(req.path)
+      if buf.found:
+        cancelQuickPreview()
+        let ex =
+          if buf.text.len > maxBytes:
+            statusExcerpt(psTooLarge, req,
+              "Large file (" & formatByteSize(int64(buf.text.len)) & ") — preview skipped",
+              fileSize = int64(buf.text.len))
+          else:
+            extractPreviewExcerpt(buf.text, req,
+                                  fromOpenBuffer = true,
+                                  fromUnsaved = buf.unsaved)
+        activeKey = key
+        loadedKey = key
+        previewPane.setExcerpt(ex)
+        return
+
+    # Per-dialog bounded disk cache: zero repeated disk IO.
+    var cached: QuickPreviewExcerpt
+    if cacheGet(key, cached):
+      cancelQuickPreview()
+      activeKey = key
+      loadedKey = key
+      previewPane.setExcerpt(cached)
+      return
+
+    # Bounded asynchronous disk read with stale-result and close guards.
+    activeKey = key
+    loadedKey = ""
+    previewPane.setExcerpt(statusExcerpt(psLoading, req, "Loading preview..."))
+    let expectKey = key
+    discard requestQuickPreview(req, proc(ex: QuickPreviewExcerpt) =
+      if closed or not previewShown or activeKey != expectKey:
+        return
+      if ex.status in {psReady, psBinary, psTooLarge, psEmpty}:
+        cachePut(expectKey, ex)
+      loadedKey = expectKey
+      previewPane.setExcerpt(ex))
+
+  proc schedulePreview() =
+    if closed or not previewShown:
+      stopPreviewWork()
+      return
+    let idx = lb.itemIndex
+    if idx notin 0 ..< items.len:
+      stopPreviewWork()
+      activeKey = ""
+      loadedKey = ""
+      previewPane.setExcerpt(QuickPreviewExcerpt(
+        status: psEmpty,
+        message: if items.len == 0: "No matching items" else: "Select a file or symbol to preview"
+      ))
+      return
+    let item = items[idx]
+    let (ok, req) = previewRequestForItem(item, preview.projectDir, maxBytes = maxBytes)
+    if not ok:
+      stopPreviewWork()
+      activeKey = ""
+      loadedKey = ""
+      previewPane.setExcerpt(QuickPreviewExcerpt(
+        status: psEmpty,
+        message: "Preview unavailable for commands"
+      ))
+      return
+    let key = previewCacheKey(req)
+    if key == loadedKey:
+      cancelQuickPreview()
+      activeKey = key
+      pendingTimer.enabled = false
+      return
+
+    # Supersede any stale in-flight load immediately and delay disk IO until
+    # selection settles (avoiding file IO on keystrokes and flicker on rapid moves).
+    cancelQuickPreview()
+    activeKey = key
+    if loadedKey.len == 0:
+      previewPane.setExcerpt(statusExcerpt(psLoading, req, "Loading preview..."))
+    if shown:
+      pendingTimer.enabled = false
+      pendingTimer.enabled = true
+
+  pendingTimer.onTimer = proc(sender: Timer) =
+    pendingTimer.enabled = false
+    runSelectedPreview()
+
+  proc syncLayout(scheduleOnShow = true) =
+    let want = shouldShowPreview(filter.text, d.width)
+    if want:
+      let bodyW = max(if body.width > 0: body.width - 24'f32 else: d.width - 24'f32,
+                      QuickOpenMinListW)
+      let maxListW = max(QuickOpenMinListW, bodyW - QuickOpenMinPreviewW - splitter.width)
+      let targetW = clamp(if savedListW > 0: savedListW else: round(bodyW * QuickOpenListRatio),
+                          QuickOpenMinListW, maxListW)
+      if lb.align != alLeft: lb.align = alLeft
+      if not previewShown or lb.width > maxListW or lb.width < QuickOpenMinListW:
+        lb.width = targetW
+      if not splitter.visible: splitter.visible = true
+      if not previewPane.visible: previewPane.visible = true
+      let becameVisible = not previewShown
+      previewShown = true
+      if becameVisible and scheduleOnShow:
+        schedulePreview()
+    else:
+      if previewShown:
+        if lb.align == alLeft and lb.width >= QuickOpenMinListW:
+          savedListW = lb.width
+        previewShown = false
+      if previewPane.visible: previewPane.visible = false
+      if splitter.visible: splitter.visible = false
+      if lb.align != alClient: lb.align = alClient
+      stopPreviewWork()
 
   proc refilter() =
-    d.caption = captionFor(filter.text)
-    items = if search != nil: search(filter.text) else: @[]
-    var rows = newSeqOfCap[string](items.len)
-    for it in items: rows.add formatQuickRow(it)
-    lb.items = rows
-    lb.itemIndex = if items.len > 0: 0 else: -1
+    refiltering = true
+    try:
+      d.caption = captionFor(filter.text)
+      items = if search != nil: search(filter.text) else: @[]
+      var rows = newSeqOfCap[string](items.len)
+      for it in items: rows.add formatQuickRow(it)
+      lb.items = rows
+      lb.itemIndex = if items.len > 0: 0 else: -1
+    finally:
+      refiltering = false
+    syncLayout(scheduleOnShow = false)
+    schedulePreview()
 
   proc accept() =
     if lb.itemIndex in 0 ..< items.len:
@@ -795,6 +1042,16 @@ proc askQuickOpenDefault*(initialQuery: string,
       if items.len > 0:
         lb.itemIndex = max(lb.itemIndex - 1, 0)
       key = Key(0)
+    of keyPageDown:
+      if items.len > 0:
+        let step = max(1, int(lb.viewport.h / max(lb.itemHeight, 1'f32)) - 1)
+        lb.itemIndex = min(lb.itemIndex + step, items.high)
+      key = Key(0)
+    of keyPageUp:
+      if items.len > 0:
+        let step = max(1, int(lb.viewport.h / max(lb.itemHeight, 1'f32)) - 1)
+        lb.itemIndex = max(lb.itemIndex - step, 0)
+      key = Key(0)
     of keyEnter:
       accept()
       key = Key(0)
@@ -803,6 +1060,9 @@ proc askQuickOpenDefault*(initialQuery: string,
       key = Key(0)
     else: discard
 
+  lb.onChange = proc(s: Control) =
+    if not refiltering:
+      schedulePreview()
   lb.onDblClick = proc(s: Control) = accept()
   lb.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
     if shift != {}: return
@@ -813,13 +1073,38 @@ proc askQuickOpenDefault*(initialQuery: string,
       d.modalResult = mrCancel
       key = Key(0)
 
+  d.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
+    if shift == {} and key == keyEscape:
+      d.modalResult = mrCancel
+      key = Key(0)
+  d.onResize = proc(s: Control) =
+    syncLayout(scheduleOnShow = shown)
+
+  # Establish initial layout and items before showing the dialog.
+  syncLayout(scheduleOnShow = false)
   refilter()
   d.onShow = proc(s: Control) =
+    shown = true
     d.activeControl = filter
     filter.caretPos = filter.text.len
-  withModal(d):
-    if dlgResult == mrOk and lb.itemIndex in 0 ..< items.len:
-      result = (true, items[lb.itemIndex])
+    syncLayout(scheduleOnShow = false)
+    if previewShown and lb.itemIndex in 0 ..< items.len:
+      pendingTimer.enabled = false
+      pendingTimer.enabled = true
+
+  try:
+    withModal(d):
+      if dlgResult == mrOk and lb.itemIndex in 0 ..< items.len:
+        result = (true, items[lb.itemIndex])
+  finally:
+    closed = true
+    pendingTimer.free()
+    cancelQuickPreview()
+
+proc askQuickOpenDefault*(initialQuery: string,
+                          search: proc(q: string): seq[QuickOpenItem]): tuple[ok: bool, item: QuickOpenItem] =
+  ## Quick Open (`Ctrl+P`), File Symbols (`Shift+Ctrl+O`), and Command Palette (`Shift+Ctrl+P`).
+  askQuickOpenWithPreview(initialQuery, search, QuickPreviewOptions())
 
 proc askRenameDefault*(oldName: string, newName: var string): bool =
   ## Rename Symbol (`F2`) modal dialog.
