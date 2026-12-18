@@ -429,6 +429,61 @@ block folderAndFormText:
   ide.editUndo()
   unchanged()
 
+block severalMatchesOnOneLine:
+  # Checked and unchecked matches interleave on a single line of an editor.
+  let line = "echo token token token\n"
+  ide.changeHistory.setLen 0
+  discard ide.openUnit("unit1")
+  ed.showCode()
+  ide.activeControl = ed.code
+  ed.code.text = line
+  ed.code.modified = true
+  ide.reviewChanges = proc(review: ChangeReview): bool =
+    let f = review.files.filterIt(not it.onDisk)[0]
+    doAssert f.matches.len == 3
+    f.setChecked(1, false)
+    doAssert f.changes == 2 and f.proposed == "echo item token item\n"
+    true
+  run()
+  doAssert ed.code.text == "echo item token item\n" and readFile(active) == saved
+  ide.editUndo()
+  doAssert ed.code.text == line
+  ide.editRedo()
+  doAssert ed.code.text == "echo item token item\n"
+  ide.editUndo()
+  doAssert ed.code.text == line and readFile(first) == raw and readFile(second) == other
+  ed.code.text = src
+
+block codeAndFormTextTogether:
+  # One editor takes part with its code and its form text in a single batch.
+  ide.changeHistory.setLen 0
+  discard ide.openUnit("unit1")
+  if not ed.textViewVisible: doAssert ed.viewFormAsText()
+  let origText = ed.formText.text
+  let formBefore = origText & "\nZMark"
+  ed.formText.text = formBefore
+  ed.formText.modified = true
+  ed.code.text = "echo ZMark\n"
+  ed.code.modified = true
+  var kinds: seq[bool]
+  ide.reviewChanges = proc(review: ChangeReview): bool =
+    kinds = review.files.mapIt(it.onDisk)
+    true
+  run(FindOptions(text: "ZMark", scope: fsFolder), "YMark")
+  doAssert kinds.len == 2 and kinds == @[false, false], $kinds
+  doAssert ed.code.text == "echo YMark\n" and ed.formText.text == formBefore.replace("ZMark", "YMark")
+  ed.showCode()
+  ide.activeControl = ed.code
+  ide.pressKey('z'.key, {ssCtrl})
+  doAssert ed.code.text == "echo ZMark\n" and ed.formText.text == formBefore
+  ide.pressKey('y'.key, {ssCtrl})
+  doAssert ed.code.text == "echo YMark\n" and ed.formText.text == formBefore.replace("ZMark", "YMark")
+  ide.editUndo()
+  doAssert ed.formText.text == formBefore
+  ed.formText.text = origText
+  ed.code.text = src
+  ide.changeHistory.setLen 0
+
 block readOnlyFilesAreSkipped:
   # A file in an external or read-only editor is reported and left out instead
   # of aborting the whole replace.
