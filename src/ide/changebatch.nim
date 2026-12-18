@@ -1,12 +1,18 @@
 ## A workspace edit is prepared once. The exact bytes that passed validation
 ## are also the ones reviewed, compared before writing and used for rollback.
-import std/[os, strutils, tables]
+import std/[os, strutils, tables, times]
 from std/unicode import validateUtf8
 import nimvcl
 import ./[fileio, ideform, lspcmds, lspproto, occurrences, project, uniteditor]
 
 type
-  RenameSources* = Table[string, ChangeTarget]
+  RenameSource* = ref object
+    target*: ChangeTarget
+    loaded*: bool
+    diskSize*: BiggestInt
+    diskMtime*: Time
+    diskId*: tuple[device: DeviceId, file: FileId]
+  RenameSources* = Table[string, RenameSource]
   BatchAction = enum baApply, baUndo, baRedo
   ChangeWriter* = proc(path, text: string)
 
@@ -45,9 +51,29 @@ proc checkTarget(ide: IdeForm, t: ChangeTarget, expected: string, strict: bool) 
        t.editor.code.text != expected:
     raise newException(IOError, "editor changed")
 
+proc loadSource(ide: IdeForm, src: RenameSource): ChangeTarget =
+  if src.loaded: return src.target
+  let path = src.target.path
+  if ide.projectEditor(path) != nil:
+    raise newException(IOError, "editor opened or closed")
+  let info1 = getFileInfo(path)
+  if info1.kind != pcFile or info1.size != src.diskSize or
+     info1.lastWriteTime != src.diskMtime or info1.id != src.diskId:
+    raise newException(IOError, "file changed on disk")
+  let data = readFile(path)
+  if validateUtf8(data) != -1:
+    raise newException(IOError, "invalid UTF-8")
+  let info2 = getFileInfo(path)
+  if data.len.BiggestInt != src.diskSize or info2.size != src.diskSize or
+     info2.lastWriteTime != src.diskMtime or info2.id != src.diskId:
+    raise newException(IOError, "file changed on disk")
+  src.target.before = data
+  src.loaded = true
+  src.target
+
 proc prepareRename*(ide: IdeForm, plans: seq[FileRenamePlan], oldName, newName: string,
                     versions = initTable[string, int](),
-                    sources = initTable[string, ChangeTarget]()): ChangeBatch =
+                    sources = initTable[string, RenameSource]()): ChangeBatch =
   ## Merge duplicate file entries and validate every span before any writes.
   result = ChangeBatch(project: ide.project)
   var order: seq[string]
@@ -62,8 +88,9 @@ proc prepareRename*(ide: IdeForm, plans: seq[FileRenamePlan], oldName, newName: 
     try:
       var t: ChangeTarget
       if sources.len > 0:
-        let src = sources.getOrDefault(path)
-        if src == nil: raise newException(IOError, "no request-time snapshot")
+        let entry = sources.getOrDefault(path)
+        if entry == nil: raise newException(IOError, "no request-time snapshot")
+        let src = ide.loadSource(entry)
         ide.checkTarget(src, src.before, true)
         new t
         t[] = src[]
@@ -89,8 +116,9 @@ proc prepareRename*(ide: IdeForm, plans: seq[FileRenamePlan], oldName, newName: 
       raise newException(IOError, extractFilename(path) & ": " & e.msg)
 
 proc renameSources*(ide: IdeForm): RenameSources =
-  ## The server can name any project unit. Retain the exact request-time
-  ## contents until the reply arrives, including closed files.
+  ## The server can name any project unit. Snapshot open editors immediately
+  ## and capture lightweight disk metadata for closed files; full disk bytes
+  ## are read lazily only for closed files returned by the server.
   let p = ide.project
   let root = canonicalPath(p.dir)
   var editors: Table[string, UnitEditor]
@@ -102,8 +130,20 @@ proc renameSources*(ide: IdeForm): RenameSources =
   for file in paths:
     let path = canonicalPath(file)
     if not path.isRelativeTo(root): continue
-    try: result[path] = snapshot(path, editors.getOrDefault(path))
-    except CatchableError: discard  # cannot authorize an edit to this file
+    let ed = editors.getOrDefault(path)
+    if ed != nil:
+      result[path] = RenameSource(target: snapshot(path, ed), loaded: true)
+    else:
+      try:
+        let info = getFileInfo(path)
+        if info.kind != pcFile: continue
+        result[path] = RenameSource(
+          target: ChangeTarget(path: path),
+          loaded: false,
+          diskSize: info.size,
+          diskMtime: info.lastWriteTime,
+          diskId: info.id)
+      except CatchableError: discard  # cannot authorize an edit to this file
 
 proc serverRename*(ide: IdeForm, sources: RenameSources, we: LspWorkspaceEdit,
                    oldName, newName: string, active: UnitEditor, hit: IdentSpan): ChangeBatch =
@@ -113,10 +153,11 @@ proc serverRename*(ide: IdeForm, sources: RenameSources, we: LspWorkspaceEdit,
     if not fe.file.isAbsolute or '\0' in fe.file:
       raise newException(IOError, "invalid target path")
     let path = canonicalPath(fe.file)
-    let src = sources.getOrDefault(path)
-    if src == nil: raise newException(IOError, "unavailable project file: " & path)
-    if fe.versioned and (src.editor == nil or fe.version != src.version):
+    let entry = sources.getOrDefault(path)
+    if entry == nil: raise newException(IOError, "unavailable project file: " & path)
+    if fe.versioned and (entry.target.editor == nil or fe.version != entry.target.version):
       raise newException(IOError, "stale document version for " & path)
+    let src = ide.loadSource(entry)
     let text = if src.editor == nil and src.before.startsWith("\xEF\xBB\xBF"):
                  src.before[3 .. ^1]
                else:

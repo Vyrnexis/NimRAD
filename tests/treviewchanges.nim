@@ -1,8 +1,8 @@
 ## Workspace transactions with real editors and files, including failures at
 ## the atomic write boundary. No language server or interactive dialogs.
-import std/[assertions, os, strutils]
+import std/[assertions, os, strutils, tables, times]
 import nimvcl
-import ide/[mainform, session, ideform, uniteditor, codecmds, fileio, occurrences, gitdiff, lspproto, lspclient, project]
+import ide/[mainform, session, ideform, uniteditor, codecmds, fileio, occurrences, gitdiff, lspproto, lspclient, project, changebatch]
 
 let root = canonicalPath(getTempDir()) / ("nimrad-review-" & $getCurrentProcessId())
 removeDir root
@@ -548,6 +548,34 @@ block loneCrAndOpenEditorBom:
   doAssert readFile(first) == crContent
   writeFile(first, raw)
   ed.code.text = src
+
+block lazyClosedFileSnapshots:
+  let sources = ide.renameSources()
+  doAssert sources[active].loaded and sources[active].target.before == src
+  doAssert not sources[first].loaded and sources[first].target.before.len == 0
+  doAssert not sources[second].loaded and sources[second].target.before.len == 0
+  # Server edit touching active + first lazily loads first, leaving second unloaded.
+  let partial = LspWorkspaceEdit(files: @[edits.files[0], edits.files[1]])
+  let batch = ide.serverRename(sources, partial, "token", "item", ed,
+                               IdentSpan(line: 0, col: 5, endCol: 10))
+  doAssert batch.targets.len == 2
+  doAssert sources[first].loaded and sources[first].target.before == raw
+  doAssert not sources[second].loaded and sources[second].target.before.len == 0
+  # Stale disk detection catches same-size mtime change on a lazily loaded closed file.
+  let sources2 = ide.renameSources()
+  doAssert not sources2[second].loaded
+  let modifiedSameSize = other.replace("echo", "ECHO")
+  doAssert modifiedSameSize.len == other.len
+  writeFile(second, modifiedSameSize)
+  setLastModificationTime(second, getLastModificationTime(second) + initDuration(seconds = 2))
+  var caught = false
+  try:
+    discard ide.serverRename(sources2, edits, "token", "item", ed,
+                             IdentSpan(line: 0, col: 5, endCol: 10))
+  except IOError as e:
+    caught = "file changed on disk" in e.msg
+  doAssert caught
+  writeFile(second, other)
 
 shutdownGitDiff()
 ide.close()
