@@ -448,7 +448,7 @@ proc toggleProfileFavourite*(p: Project, id: string): tuple[ok, favourite: bool]
 
 proc addUniqueFlags(args: var seq[string], flags: seq[string], skipPlainRelease: bool) =
   for f in flags:
-    if skipPlainRelease and f.strip in ["-d:release", "--define:release", "-d:release:true"]: continue
+    if skipPlainRelease and f.isReleaseDefine: continue
     if f notin args: args.add f
 
 proc migrateModeFlags*(p: Project): string =

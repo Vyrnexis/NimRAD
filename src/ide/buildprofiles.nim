@@ -7,7 +7,7 @@
 ## isolated output folder and nimcache directory so switching profiles never
 ## clobbers another profile's executable or compiler cache.
 
-import std/[json, strutils]
+import std/[json, parseopt, strutils]
 import ./[fileio]
 
 const
@@ -138,74 +138,90 @@ proc nextProfileName*(existing: openArray[BuildProfile], baseName: string): stri
   while existing.hasProfileName(clean & " " & $n): inc n
   clean & " " & $n
 
-func isOutputFlag*(flag: string): bool =
-  ## Options that redirect the output, bypass linking or launch outside the IDE.
-  let f = flag.strip()
-  if not f.startsWith("-"): return false
-  let parts = f.strip(chars = {'-'}, trailing = false).split({':', '='}, maxsplit = 1)
-  let key = parts[0].normalize
-  if key.startsWith("dump"): return true
-  case key
-  of "version", "v", "help", "h", "advanced", "fullhelp", "eval": true
-  of "warnings", "w", "hints": parts.len > 1 and parts[1].normalize == "list"
-  of "o", "out", "outdir", "usenimcache": true
-  of "r", "run", "c", "compileonly", "nolinking", "genscript":
-    parts.len == 1 or parts[1].normalize notin ["off", "false", "0"]
-  else: false
+type NimOption* = tuple[key, val: string]
+  ## One option as the compiler reads it: `key` normalized (case and underscores
+  ## do not matter), `val` as written after the separator.
 
-func isNimcacheFlag*(flag: string): bool =
+proc parseNimOptions*(flag: string): seq[NimOption] =
+  ## The options one command-line argument holds, read the way `nim` reads
+  ## them (`std/parseopt`, as in the compiler): `-`/`--` prefixes, `:` or `=`
+  ## with whitespace around it, and short options in a cluster (`-fd:release`
+  ## is `-f` and `-d:release`). Nothing for an argument that is not an option.
+  let f = flag.strip
+  if not f.startsWith("-"): return
+  var p = initOptParser(@[f])
+  while true:
+    p.next()
+    case p.kind
+    of cmdEnd: break
+    of cmdShortOption, cmdLongOption:
+      result.add (p.key.normalize, p.val.strip)
+    of cmdArgument: discard
+
+func defineName(val: string): string =
+  ## The symbol a `-d:` value defines (`release:true` and `release=0` define
+  ## `release`), normalized: Nim ignores case and underscores in it.
+  val.split({':', '='}, maxsplit = 1)[0].strip.normalize
+
+proc isOutputFlag*(flag: string): bool =
+  ## Options that redirect the output, bypass linking or launch outside the IDE.
+  for (key, val) in parseNimOptions(flag):
+    if key.startsWith("dump"): return true
+    case key
+    of "version", "v", "help", "h", "advanced", "fullhelp", "eval": return true
+    of "warnings", "w", "hints":
+      if val.normalize == "list": return true
+    of "o", "out", "outdir", "usenimcache": return true
+    of "r", "run", "c", "compileonly", "nolinking", "genscript":
+      if val.len == 0 or val.normalize notin ["off", "false", "0"]: return true
+    else: discard
+
+proc isNimcacheFlag*(flag: string): bool =
   ## Compiler options that override `--nimcache`, which would bypass a profile's
   ## isolated cache folder.
-  let f = flag.strip()
-  if not f.startsWith("-"): return false
-  let parts = f.strip(chars = {'-'}, trailing = false).split({':', '='}, maxsplit = 1)
-  parts[0].normalize == "nimcache"
+  for (key, _) in parseNimOptions(flag):
+    if key == "nimcache": return true
 
-func conflictingNimcacheFlag*(flags: openArray[string]): string =
+proc conflictingNimcacheFlag*(flags: openArray[string]): string =
   ## First `--nimcache` flag in `flags`, or "" when none is present.
   for f in flags:
     if isNimcacheFlag(f): return f
-
-func definesRelease(flags: openArray[string]): bool =
-  for f in flags:
-    let s = f.strip
-    if s in ["-d:release", "--define:release", "-d=release", "--define=release"]:
-      return true
-    if s.startsWith("-d:release:") or s.startsWith("--define:release:"):
-      return true
 
 type ModeFlagKind* = enum
   mfNone       ## not a build-mode flag
   mfRelease    ## selects a release-style build (`-d:release`, `-d:danger`, `--opt:speed|size`)
   mfDebug      ## selects a debug-style build (`-d:debug`, `--opt:none`)
 
-func modeFlagKind*(flag: string): ModeFlagKind =
-  ## Whether `flag` selects the build mode (so it belongs to a profile, not the project).
-  let f = flag.strip
-  if not f.startsWith("-"): return mfNone
-  let parts = f.strip(chars = {'-'}, trailing = false).split({':', '='})
-  if parts.len < 2: return mfNone
-  let key = parts[0].normalize
-  let val = parts[1].normalize
-  if key in ["d", "define"]:
-    case val
-    of "release", "danger": mfRelease
-    of "debug": mfDebug
-    else: mfNone
-  elif key == "opt":
-    case val
-    of "speed", "size": mfRelease
-    of "none": mfDebug
-    else: mfNone
-  else: mfNone
+proc modeFlagKind*(flag: string): ModeFlagKind =
+  ## Whether `flag` selects the build mode (so it belongs to a profile, not the
+  ## project). A release flag wins over a debug one in the same argument.
+  for (key, val) in parseNimOptions(flag):
+    if key in ["d", "define"]:
+      case defineName(val)
+      of "release", "danger": return mfRelease
+      of "debug": result = mfDebug
+      else: discard
+    elif key == "opt":
+      case val.normalize
+      of "speed", "size": return mfRelease
+      of "none": result = mfDebug
+      else: discard
 
-func selectsReleaseBuild*(flag: string): bool =
+proc selectsReleaseBuild*(flag: string): bool =
   ## `-d:release` / `-d:danger` (any spelling): the program is built in release mode.
-  if modeFlagKind(flag) != mfRelease: return false
-  let parts = flag.strip.strip(chars = {'-'}, trailing = false).split({':', '='})
-  parts[0].normalize in ["d", "define"]
+  for (key, val) in parseNimOptions(flag):
+    if key in ["d", "define"] and defineName(val) in ["release", "danger"]: return true
 
-func modeFlagError*(flags: openArray[string]): string =
+proc isReleaseDefine*(flag: string): bool =
+  ## `-d:release` itself (not `danger`): what a Release profile adds on its own.
+  for (key, val) in parseNimOptions(flag):
+    if key in ["d", "define"] and defineName(val) == "release": return true
+
+proc definesRelease(flags: openArray[string]): bool =
+  for f in flags:
+    if f.selectsReleaseBuild: return true
+
+proc modeFlagError*(flags: openArray[string]): string =
   ## Non-empty message for the first project-level flag that selects the build
   ## mode: it would apply to every profile, so Debug could silently build in release.
   for f in flags:
@@ -214,7 +230,7 @@ func modeFlagError*(flags: openArray[string]): string =
              "(Project > Build Profiles): a project-wide build-mode flag would apply to " &
              "every profile, including Debug."
 
-func splitModeFlags*(flags: openArray[string]): tuple[kept, release, debug: seq[string]] =
+proc splitModeFlags*(flags: openArray[string]): tuple[kept, release, debug: seq[string]] =
   ## Partitions `flags` into the ones that are not about the build mode and the
   ## release-style and debug-style ones (order kept).
   for f in flags:
@@ -223,7 +239,7 @@ func splitModeFlags*(flags: openArray[string]): tuple[kept, release, debug: seq[
     of mfRelease: result.release.add f
     of mfDebug: result.debug.add f
 
-func profileModeFlags*(mode: BuildMode, existingFlags: openArray[string] = @[]): seq[string] =
+proc profileModeFlags*(mode: BuildMode, existingFlags: openArray[string] = @[]): seq[string] =
   ## Implicit compiler flags implied by `mode` (omitting `-d:release` if already present).
   case mode
   of bmRelease:

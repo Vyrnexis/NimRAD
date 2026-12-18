@@ -253,25 +253,25 @@ proc takeSnapshot*(p: Project, args: seq[string], nimExe: string): Snapshot =
 
 export isOutputFlag
 
-func conflictingOutputFlag*(flags: openArray[string]): string =
+proc conflictingOutputFlag*(flags: openArray[string]): string =
   ## First compiler flag in `flags` that conflicts with NimRAD's managed output
   ## path, or "" when none is present.
   for f in flags:
     if isOutputFlag(f): return f
 
-func outputFlagError*(flag: string): string =
+proc outputFlagError*(flag: string): string =
   ## Actionable message explaining why a conflicting output flag was rejected.
   if flag.len == 0: return ""
   "Remove '" & flag & "' from Compiler flags. NimRAD needs a linked program " &
     "at the path set by Project > Options > Output folder."
 
-func compilerFlagError*(flags: openArray[string]): string =
+proc compilerFlagError*(flags: openArray[string]): string =
   let cache = conflictingNimcacheFlag(flags)
   if cache.len > 0:
     return "Remove '" & cache & "' from compiler flags. Set the Nimcache folder in Build Profiles."
   outputFlagError(conflictingOutputFlag(flags))
 
-func hasUnexpectedOutputFlag(p: BuildPaths, args: seq[string]): bool =
+proc hasUnexpectedOutputFlag(p: BuildPaths, args: seq[string]): bool =
   ## Require exactly the output and cache switches owned by NimRAD.
   let wantOutDir = "--outdir:" & p.outputPath
   let wantOut = "--out:" & p.exePath

@@ -87,9 +87,6 @@ proc compileArgsFor(p: Project, prof: BuildProfile, paths: BuildPaths, mainPath:
   # the compiler leaves the list of the files it read next to its cache, which
   # is what `isUpToDate` works from (see buildcheck)
   result.add "-d:nimBetterRun"
-  let cacheDir = if paths.nimcachePath.len > 0: paths.nimcachePath
-                 else: paths.outputPath / "nimcache"
-  result.add "--nimcache:" & cacheDir
   if not opts.hints: result.add "--hints:off"
   if opts.styleCheck: result.add "--styleCheck:hint"
   result.add "--errorMax:100"             # list all the errors, as Delphi does (nimFlags may override)
@@ -110,6 +107,10 @@ proc compileArgsFor(p: Project, prof: BuildProfile, paths: BuildPaths, mainPath:
   # same arguments; our `--compileOnly:off` would turn that off again and each
   # child would start another, until the process limit stops them (macOS).
   result.add ["--run:off", "--genScript:off", "--compileOnly:off", "--noLinking:off", "--spawnCodegen:off"]
+  # last, so that nothing before it (the flags above, a nim.cfg) can move the cache
+  let cacheDir = if paths.nimcachePath.len > 0: paths.nimcachePath
+                 else: paths.outputPath / "nimcache"
+  result.add "--nimcache:" & cacheDir
   result.add "--outdir:" & paths.outputPath
   result.add "--out:" & paths.exePath
   result.add mainPath
