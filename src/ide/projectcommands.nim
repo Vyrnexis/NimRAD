@@ -704,10 +704,18 @@ proc applyBuildProfiles*(ide: IdeForm, newProfiles: seq[BuildProfile],
   if ide.project == nil: return false
   if ide.refuseWhileBusy("edit build profiles"): return false
   let p = ide.project
+  # the list as given is checked first: normalizing drops an invalid or repeated
+  # ID, which would hide the very mistake the user has to be told about
+  proc problem(list: seq[BuildProfile]): string =
+    result = p.validateProjectProfiles(list)
+    if result.len > 0 and ide.offerOutsideFolders(list):
+      result = p.validateProjectProfiles(list)
+  var err = if newProfiles.len > 0: problem(newProfiles) else: ""
+  if err.len > 0:
+    ide.fail err
+    return false
   let normalized = normalizeBuildProfiles(newProfiles)
-  var err = p.validateProjectProfiles(normalized)
-  if err.len > 0 and ide.offerOutsideFolders(normalized):
-    err = p.validateProjectProfiles(normalized)
+  err = problem(normalized)
   if err.len > 0:
     ide.fail err
     return false

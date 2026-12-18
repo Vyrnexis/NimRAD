@@ -999,6 +999,19 @@ suite "IDE build profiles UI, favourites, Quick Open, and Rerun Last":
     check ide.waitIdle(120)
     check ideErrors.anyIt("working directory does not exist" in it)
 
+    # duplicate and invalid IDs are reported, not silently dropped by normalizing
+    ideErrors.setLen 0
+    var dup = ide.project.profiles
+    dup.add BuildProfile(id: "twin", name: "Twin A", buildMode: bmCustom)
+    dup.add BuildProfile(id: "twin", name: "Twin B", buildMode: bmCustom)
+    check not ide.applyBuildProfiles(dup)
+    check ideErrors.anyIt("Duplicate build profile ID 'twin'" in it)
+    ideErrors.setLen 0
+    var invalid = ide.project.profiles
+    invalid.add BuildProfile(id: "Bad Id!", name: "Bad", buildMode: bmCustom)
+    check not ide.applyBuildProfiles(invalid)
+    check ideErrors.anyIt("invalid ID" in it)
+
     check ide.closeProject()
 
   test "opening a project whose remembered active profile is gone reports a warning and falls back to Debug":
