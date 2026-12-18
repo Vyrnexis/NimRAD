@@ -877,6 +877,68 @@ suite "reloading clean code as one undo step":
     check ide.trySave(ed)
     ed.code.clearExtraCarets()
 
+  test "folds that a multi-hunk reload keeps come back with its undo and its redo":
+    let (ed, path) = addUnit("# top\nproc a() =\n  echo 1\nproc b() =\n  echo 2\n# tail\n")
+    ed.code.folding = true
+    ed.code.caretPos = (0, 0)
+    ed.code.toggleFold(1)
+    ed.code.toggleFold(3)
+    check ed.code.foldMap.collapsedLines == @[1, 3]
+    let old = ed.code.text
+    check reload(path, "# extra\n" & old & "# more\n") == 1   # lines above and below
+    check ed.lastReload.kind == rkDiff
+    check ed.code.foldMap.collapsedLines == @[2, 4]
+    check ed.code.undo()
+    check ed.code.text == old
+    check ed.code.foldMap.collapsedLines == @[1, 3]
+    check ed.code.redo()
+    check ed.code.foldMap.collapsedLines == @[2, 4]
+    check ed.code.undo() and ed.code.redo() and ed.code.undo()
+    check ed.code.foldMap.collapsedLines == @[1, 3]
+    # a fold the user changed since: undo and redo carry what is collapsed then
+    ed.code.redo()
+    ed.code.toggleFold(4)                            # b opens
+    check ed.code.foldMap.collapsedLines == @[2]
+    check ed.code.undo()
+    check ed.code.foldMap.collapsedLines == @[1]
+    check ed.code.redo()
+    check ed.code.foldMap.collapsedLines == @[2]
+    ed.code.folding = false
+
+  test "folds go through undo and redo of a reload of both files too":
+    # the imports the form file needs are part of the step: the folds map through them as well
+    let ed = ide.openUnit("unit1")
+    ed.showCode()
+    let u = ide.project.units[ide.project.findUnit("unit1")]
+    let nim = ide.project.nimPathOf(u)
+    let nfmPath = ide.project.nfmPathOf(u)
+    ed.code.insertAt(ed.code.model.docEnd, "proc foldA() =\n  echo 1\nproc foldB() =\n  echo 2\n")
+    check ide.trySave(ed)
+    ed.code.folding = true
+    ed.code.foldMap.collapseAll()
+    proc headers(): seq[string] = ed.code.foldMap.collapsedLines.mapIt(ed.code.lineAt(it))
+    let heads = headers()
+    check heads.len > 1
+    check ed.code.foldMap.collapsedLines[0] > 0
+    let old = ed.code.text
+    check "controls/trackbar" notin old
+    let nfm = readFile(nfmPath)
+    let at = nfm.rfind(")")
+    external(nim, "# top\n" & readFile(nim))
+    external(nfmPath, nfm[0 ..< at] & "\n  (object :FoldBar TrackBar (left 10) (top 200))" &
+             nfm[at .. ^1])
+    check ide.checkDiskChanges(force = true) == 1
+    check ed.lastReload.kind == rkDiff and "controls/trackbar" in ed.code.text
+    check headers() == heads
+    let after = ed.code.foldMap.collapsedLines
+    check ed.code.undo()
+    check ed.code.text == old and headers() == heads
+    check ed.code.redo()
+    check headers() == heads and ed.code.foldMap.collapsedLines == after
+    check ide.trySave(ed)
+    ed.code.foldMap.expandAll()
+    ed.code.folding = false
+
   test "a reload folds nothing over a secondary caret":
     # the caret's line joins the folded procedure: the fold opens, so typing edits what shows
     let (ed, path) = addUnit("proc a() =\n  discard\necho 1\n# tail\n")

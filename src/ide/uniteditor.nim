@@ -19,7 +19,8 @@ import std/[os, strutils, tables, sets, times, algorithm, math]
 import nimvcl
 import nimvcl/dsl/[props, props_std, nfm, nifform]
 import nimvcl/controls/[inspector, propeditors]
-import ./[project, codegen, fileio, formfile, nimsource, unitimports, bookmarks, sha1hex, reloaddiff]
+import ./[project, codegen, fileio, formfile, nimsource, unitimports, bookmarks, sha1hex, reloaddiff,
+          foldkeeper]
 export reloaddiff.ReloadKind, reloaddiff.FallbackReason
 from ./ideconfig import DefaultTabWidth
 from ./fastsyms import FileSyms, extractNimSyms
@@ -106,6 +107,7 @@ type
     fDiskNotified: string          ## the disk stamps a conflict with unsaved edits was last reported for
     fReloadSels: seq[Selection]    ## the carets a reload inside an enclosing undo group mapped,
                                    ## for that group to restore once it is complete
+    fFolds: FoldKeeper             ## the collapsed folds through undo and redo of a reload
     fGoneNotified: string          ## the vanished files the idle poll last asked about
     fBusy: bool                    ## ignore designer callbacks while rebuilding
 
@@ -1851,27 +1853,6 @@ proc mergeSelections(list: seq[Selection]): seq[Selection] =
   for i, s in res:
     if i != pri: result.add s
 
-proc collapseFolds(e: UnitEditor, lines, visible: openArray[int]) =
-  ## Collapses the regions headed by `lines` (ascending; a line that heads none
-  ## is skipped) and expands any that hides one of the lines `visible` (the
-  ## carets), with one refresh of the editor: each refresh counts the visible
-  ## rows again, a pass over every collapsed region (one per region was
-  ## quadratic after Fold All).
-  let f = e.fCode.foldMap
-  if f == nil or lines.len == 0: return
-  let notify = f.onChanged
-  f.onChanged = nil
-  try:
-    for l in lines: discard f.collapse(l)
-    var seen = @visible
-    seen.sort()
-    for s in f.collapsedLines:               # one walk over the regions, not one per caret
-      let k = seen.lowerBound(s + 1)
-      if k < seen.len and seen[k] <= f.foldEnd(s): f.expand(s)
-  finally:
-    f.onChanged = notify
-  if notify != nil: notify()
-
 proc survivingFolds(e: UnitEditor, plan: ReloadPlan): seq[int] =
   ## The collapsed fold headers that the plan keeps, where it takes them.
   if e.fCode.foldMap == nil: return
@@ -1924,7 +1905,7 @@ proc applyReloadPlan(e: UnitEditor, plan: ReloadPlan): bool =
         else:
           seen.add m.caret.line
           for x in e.fCode.extraCarets: seen.add x.pos.line
-        e.collapseFolds(lines, seen)
+        e.fCode.refold(lines, seen)
   m.withGroup:
     failed = not m.applyHunkEdits(hunks, plan.newLines, edited)
     if not failed: m.setSelections(sels)
@@ -1937,6 +1918,7 @@ proc applyReloadPlan(e: UnitEditor, plan: ReloadPlan): bool =
   if not ok:
     if edited > 0: discard m.undo()           # the step the group made
     return false
+  e.fFolds.record(m.undoTopId, hunks, plan.oldLineCount, plan.newLines.len)
   if m.inGroup:                                # more edits join the step: the group restores them
     e.fReloadSels = sels
   elif multi:                                  # the edit dropped the extras: put them back
@@ -1960,7 +1942,7 @@ proc reloadCode(e: UnitEditor, path: string, preserveUndo = false): bool =
   for s in 0 ..< BookmarkSlots:
     savedMarks[s] = if e.bookmarks != nil: e.bookmarks.lineOf(s) else: -1
   let stamp = fileStamp(path)             # before reading: a change meanwhile is noticed
-  var refold: seq[int]                    # collapsed folds that a fallback keeps
+  var keep: seq[int]                      # collapsed folds that a fallback keeps
   var data: string
   try: data = readFile(path)              # once: the digest is of the bytes the editor holds
   except IOError, OSError: return false
@@ -1975,7 +1957,7 @@ proc reloadCode(e: UnitEditor, path: string, preserveUndo = false): bool =
       kept = e.applyReloadPlan(plan)
       if not kept:
         e.lastReload = (rkFallback, frNone)
-        refold = e.survivingFolds(plan)     # the plan still says where the folds go
+        keep = e.survivingFolds(plan)       # the plan still says where the folds go
     if kept:
       e.generatedStubs.clear()
       e.fNimStamp = stamp
@@ -1998,7 +1980,7 @@ proc reloadCode(e: UnitEditor, path: string, preserveUndo = false): bool =
   var col = clamp(pos.col, 0, text.len)
   while col > 0 and text.isCont(col): dec col
   e.fCode.caretPos = (line, col)
-  e.collapseFolds(refold, [line])
+  e.fCode.refold(keep, [line])
   e.fCode.scrollTo(sx, sy)
   true
 
@@ -2100,6 +2082,7 @@ proc reloadCleanFromDisk*(e: UnitEditor): tuple[nim, nfm: bool] =
       if kept and now != onDisk:
         let d = diffLines(onDisk, now)       # the import lines: a few hunks at the top
         if d.reason == frNone:
+          e.fFolds.record(m.undoTopId, d.hunks, onDisk.len, now.len)
           for s in sels.mitems:
             s = sel(mapPos(d.hunks, s.anchor, now), mapPos(d.hunks, s.caret, now))
           sels = mergeSelections(sels)
@@ -2364,6 +2347,7 @@ proc newUnitEditor*(project: Project, unitName: string, parent: Container): Unit
   ed.tabWidth = DefaultTabWidth
   e.fCode = ed
   e.bookmarks = newBookmarks(ed)
+  e.fFolds = newFoldKeeper(ed)
   e.loadCode()
   ed.onModifiedChanged = proc(s: Control) = e.checkModified()
   # the designer
