@@ -785,6 +785,46 @@ suite "reloading clean code as one undo step":
       check ide.trySave(ed)
       ed.code.clearExtraCarets()
 
+  test "secondary carets go through a touched .nim and a form file that needs an import":
+    # the .nim gets a new time but the same bytes (no diff): the import the form file
+    # needs is the only edit, and it must not drop the secondary carets either
+    let ed = ide.openUnit("unit1")
+    ed.showCode()
+    let u = ide.project.units[ide.project.findUnit("unit1")]
+    let nim = ide.project.nimPathOf(u)
+    let nfmPath = ide.project.nfmPathOf(u)
+    check not ed.modified
+    let old = ed.code.text
+    check "controls/checkbox" notin old
+    let n = ed.code.lineCount
+    let want = [ed.code.lineAt(n - 4), ed.code.lineAt(n - 3), ed.code.lineAt(n - 2)]
+    check want[0].len >= 2
+    ed.code.caretPos = (n - 3, 0)
+    ed.code.addCaret((n - 2, 0))
+    ed.code.addCaret((n - 4, 2), (n - 4, 0))         # a selection
+    let before = (ed.code.caretPos, ed.code.extraCarets)
+    let nfm = readFile(nfmPath)
+    let at = nfm.rfind(")")
+    external(nim, readFile(nim))                     # touched, not changed
+    external(nfmPath, nfm[0 ..< at] & "\n  (object :TouchedBox CheckBox (left 10) (top 70))" &
+             nfm[at .. ^1])
+    check ide.checkDiskChanges(force = true) == 1
+    check ed.lastReload.kind == rkNoChange
+    check "controls/checkbox" in ed.code.text and ed.modified
+    proc where(): seq[string] =
+      result.add ed.code.lineAt(ed.code.caretPos.line)
+      for x in ed.code.extraCarets: result.add ed.code.lineAt(x.pos.line)
+    check ed.code.extraCaretCount == 2
+    check where() == @[want[1], want[0], want[2]]
+    let after = (ed.code.caretPos, ed.code.extraCarets)
+    check ed.code.undo()
+    check ed.code.text == old
+    check (ed.code.caretPos, ed.code.extraCarets) == before
+    check ed.code.redo()
+    check (ed.code.caretPos, ed.code.extraCarets) == after
+    check ide.trySave(ed)
+    ed.code.clearExtraCarets()
+
 template fallbackTest(initial, disk: string, reason: FallbackReason, expectText: string,
                       bom = false, crlf = false) =
   ## `initial` is the unit's text (saved once after a typed "#", so there is a history),

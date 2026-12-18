@@ -2013,16 +2013,21 @@ proc reloadCleanFromDisk*(e: UnitEditor): tuple[nim, nfm: bool] =
     # program that edits both may not have written them): that edit joins the
     # step the .nim diff made, so one undo takes both back. The imports are not
     # on disk, so the code stays modified - in every state of that step.
-    # The carets the diff mapped are restored (and recorded for redo) once the
-    # import edits are made too: they follow those edits, and an edit drops the
+    # The carets the diff mapped (or, for a .nim with the same bytes, the carets
+    # as they are) are restored (and recorded for redo) once the import edits
+    # are made too: they follow those edits, and an edit drops the
     # editor's secondary carets.
     let m = e.fCode.model
     var sels: seq[Selection]
     m.withGroup:
       e.fReloadSels.setLen 0
       result.nim = e.reloadFromDisk(nim = true, nfm = false, preserveUndo = true)
-      let kept = result.nim and e.lastReload.kind == rkDiff
-      if kept: sels = move e.fReloadSels
+      let kept = result.nim and e.lastReload.kind in {rkDiff, rkNoChange}
+      if kept and e.lastReload.kind == rkDiff: sels = move e.fReloadSels
+      elif kept:                               # the same text: the carets as they are
+        sels = @[m.selection]
+        for x in e.fCode.extraCarets: sels.add sel(x.anchor, x.pos)
+        if sels.len > 1: m.setSelections(sels)   # what undo of the import edits brings back
       e.fReloadSels.setLen 0
       let onDisk = m.codeLines
       result.nfm = e.reloadFromDisk(nim = false, nfm = true, safe = true)
