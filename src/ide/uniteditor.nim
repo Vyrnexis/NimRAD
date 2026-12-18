@@ -1432,10 +1432,11 @@ proc designNode(e: UnitEditor): NfmNode =
   ## written only when the target is in the saved tree, so every child is saved
   ## through one call that sees the whole tree.
   # Both tabIndex and the sheets' visibility are streamed by nimvcl.
-  for (pages, original, shown) in e.previewPages:
+  let revealed = e.previewPages        # a copy: page flips must not disturb it
+  for (pages, original, shown) in revealed:
     pages.activePage = original
   defer:
-    for (pages, original, shown) in e.previewPages:
+    for (pages, original, shown) in revealed:
       pages.activePage = shown
   var kids: seq[Obj]
   for c in e.fBody.children: kids.add Obj(c)
