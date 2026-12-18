@@ -913,3 +913,46 @@ suite "Git Changes closing a project drops queued index changes":
         check waitGitChangesIdle(30_000)
         Application.processMessages(20)
         check runGit(projDir, ["diff", "--cached", "--name-only"]).strip().len == 0
+
+suite "Git Changes index changes revalidate the repository":
+  test "a nested repository that lost its .git is not replaced by the parent repository":
+    if gitAvailable():
+      let root = createTempDir("nimrad-tgitchanges-nested-", "")
+      defer: removeDir(root)
+      let outer = root / "outer"
+      initTestRepo(outer)
+      writeFile(outer / "o.txt", "o\n")
+      runGit(outer, ["add", "--", "o.txt"])
+      runGit(outer, ["commit", "-m", "initial"])
+      let inner = outer / "inner"
+      initTestRepo(inner)
+      writeFile(inner / "c.txt", "c\n")
+      runGit(inner, ["add", "--", "c.txt"])
+      runGit(inner, ["commit", "-m", "initial"])
+      writeFile(inner / "a.txt", "a\n")
+      writeFile(inner / "b.txt", "b\n")
+      runGit(inner, ["add", "--", "b.txt"])
+      let snap = buildGitStatusSnapshot(inner)
+      check snap.state == grsReady
+      check cmpPaths(canonicalPath(snap.repoRoot), canonicalPath(inner)) == 0
+      let ea = findEntry(snap.unstaged, "a.txt")
+      let eb = findEntry(snap.staged, "b.txt")
+      check ea.found and eb.found
+      # The nested repository is gone before the queued change runs.
+      removeDir(inner / ".git")
+      let r = stageEntriesSync(snap, [ea.entry])
+      check not r.ok
+      check "repository" in r.message.toLowerAscii
+      check runGit(outer, ["diff", "--cached", "--name-only"]).strip().len == 0
+      # The same for Unstage, with the file already staged in the parent.
+      runGit(outer, ["add", "--", "inner/b.txt"])
+      let u = unstageEntriesSync(snap, [eb.entry])
+      check not u.ok
+      check "repository" in u.message.toLowerAscii
+      check "inner/b.txt" in runGit(outer, ["diff", "--cached", "--name-only"])
+      # A repository that is still itself keeps working.
+      let good = root / "good"
+      initTestRepo(good)
+      writeFile(good / "g.txt", "g\n")
+      let gsnap = buildGitStatusSnapshot(good)
+      check stageEntriesSync(gsnap, gsnap.unstaged).ok

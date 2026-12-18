@@ -630,6 +630,30 @@ proc unsafeSelection(root: string, paths: seq[string], gitExe: string,
   except CatchableError as e:
     return "Cannot verify Git paths: " & e.msg
 
+proc verifyRepoRoot(root, gitExe: string, timeoutMs: int): string =
+  ## Re-checks, right before an index change, that Git still resolves `root`
+  ## itself (and its own git directory) as the repository of that folder. A
+  ## nested repository whose `.git` vanished after the last refresh would
+  ## otherwise make Git quietly use the parent repository. Returns "" when the
+  ## folder is still the expected repository root, else the refusal message.
+  const stale = "The Git repository changed. Refresh Git Changes."
+  let expectedGitDir = gitIndexPath(root).parentDir
+  if expectedGitDir.len == 0: return stale
+  try:
+    let top = runChildCapture(gitExe, ["rev-parse", "--show-toplevel"], root,
+                              timeoutMs = timeoutMs, maxBytes = 16 * 1024,
+                              stdoutOnly = true)
+    if not top.ok or top.exitCode != 0: return stale
+    if pathKey(normalizedPath(stripLineEnd(top.output))) != pathKey(root): return stale
+    let gitDir = runChildCapture(gitExe, ["rev-parse", "--absolute-git-dir"], root,
+                                 timeoutMs = timeoutMs, maxBytes = 16 * 1024,
+                                 stdoutOnly = true)
+    if not gitDir.ok or gitDir.exitCode != 0: return stale
+    if pathKey(normalizedPath(stripLineEnd(gitDir.output))) != pathKey(expectedGitDir):
+      return stale
+  except CatchableError as e:
+    return "Cannot verify the Git repository: " & e.msg
+
 proc stagePathsSync*(repoRoot: string, repoPaths: openArray[string],
                      unsavedKeys: HashSet[string] = initHashSet[string](),
                      timeoutMs = 10_000, gitExe = "git"): GitOpResult =
@@ -655,6 +679,8 @@ proc stagePathsSync*(repoRoot: string, repoPaths: openArray[string],
       if pathKey(repoPathToAbs(repoRoot, p)) in unsavedKeys:
         unsavedPaths.add p
 
+  result.message = verifyRepoRoot(repoRoot, gitExe, timeoutMs)
+  if result.message.len > 0: return
   var args = @["--literal-pathspecs", "add", "--"]
   args.add paths
   try:
@@ -708,6 +734,8 @@ proc unstagePathsSync*(repoRoot: string, hasHead: bool, repoPaths: openArray[str
       if not fileExists(file) and not symlinkExists(file):
         result.message = "Cannot unstage a missing file before the first commit. Preserve its staged contents first."
         return
+  result.message = verifyRepoRoot(repoRoot, gitExe, timeoutMs)
+  if result.message.len > 0: return
   var args =
     if hasHead: @["--literal-pathspecs", "reset", "-q", "HEAD", "--"]
     else: @["--literal-pathspecs", "rm", "--cached", "-q", "--"]
