@@ -417,12 +417,21 @@ proc boundaryIn(ide: IdeForm, code: CodeEdit, redo: bool): tuple[batch: ChangeBa
   ## native step, or nil when native steps are newer than every coordinated one
   ## here. Native history never crosses a coordinated step. Edits in other tabs
   ## have their own history.
-  for batch in ide.changeHistory:
+  ## Steps are ordered by where they sit in that history, not by when they were
+  ## recorded: a disk-only step applied after Undo sits before the undone step.
+  var best: (int, int, int)
+  for i, batch in ide.changeHistory:
     if batch.undone != redo: continue
     let p = batch.place(code, redo)
-    if p in {plNext, plLost}:
+    if p notin {plNext, plLost}: continue
+    # A disk-only step sits right after its anchor step; several at one anchor
+    # in the order they were applied.
+    let key = if batch.diskOnly: (batch.anchorId, 1, i)
+              else: (batch.participant(code).stepId, 0, i)
+    # Redo: the earliest undone step; Undo: the latest applied one.
+    if result.batch == nil or (if redo: key < best else: key > best):
       result = (batch, p == plLost)
-      if redo: break        # Redo: the oldest undone step; Undo: the newest applied one
+      best = key
 
 proc boundary(ide: IdeForm, ed: UnitEditor, redo: bool): tuple[batch: ChangeBatch, lost: bool] =
   ide.boundaryIn(if ed == nil: nil else: ed.activeCode, redo)

@@ -867,6 +867,41 @@ block diskOnlyRedoKeptForOtherAnchor:
   doAssert ide.closeEditor(a, promptSave = false)
   ide.changeHistory.setLen 0
 
+block diskOnlyRedoBeforeUndoneSharedStep:
+  # A disk-only step applied after undoing a shared step sits before it: Redo
+  # takes it first, then the shared one.
+  ide.changeHistory.setLen 0
+  let oe = ide.openUnit("unit1")
+  oe.showCode()
+  oe.code.text = src
+  oe.code.modified = true
+  ide.activeControl = oe.code
+  proc skip(name: string, keep: bool): proc(review: ChangeReview): bool =
+    result = proc(review: ChangeReview): bool =
+      for f in review.files:
+        if f.path.endsWith(name) != keep: f.setChecked(-1, false)
+      true
+  ide.reviewChanges = skip("second.nim", false)
+  run()
+  ide.editUndo()
+  doAssert readFile(first) == raw and oe.code.text == src
+  ide.reviewChanges = skip("second.nim", true)
+  run()
+  doAssert readFile(second) != other and ide.changeHistory.len == 2
+  ide.editRedo()
+  ide.editUndo()
+  ide.editUndo()
+  doAssert readFile(first) == raw and readFile(second) == other and oe.code.text == src
+  ide.editRedo()
+  doAssert readFile(second) != other and readFile(first) == raw
+  ide.editRedo()
+  doAssert errors.len == 0, $errors
+  doAssert readFile(first) != raw and readFile(second) != other and oe.code.text != src
+  ide.editUndo()
+  ide.editUndo()
+  doAssert readFile(first) == raw and readFile(second) == other
+  ide.changeHistory.setLen 0
+
 block chordDoesNotBypassSharedUndo:
   # Ctrl+K, Ctrl+Z is no chord: it undoes the shared step, not only this buffer.
   ide.changeHistory.setLen 0
