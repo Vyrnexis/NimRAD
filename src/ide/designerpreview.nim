@@ -18,7 +18,7 @@ type
 
   PreviewCheck* = enum
     pcClipped, pcOutside, pcOverlap, pcKeyboard, pcTabOrder, pcMnemonic,
-    pcLabelTarget, pcCaption
+    pcLabelTarget, pcCaption, pcOverlapLimit
 
   PreviewIssue* = object
     component*, message*: string
@@ -57,8 +57,19 @@ func checkMnemonics*(items: openArray[PreviewItem]): seq[PreviewIssue] =
 func checkSiblings*(items: openArray[PreviewItem]): seq[PreviewIssue] =
   ## Each member of a conflict gets a jump destination. Report one example
   ## per member even when many controls share a key or overlap each other.
+  const overlapLimit = 512
+  var candidates: seq[int]
+  var cutoff = items.len
   var orders: Table[int, seq[int]]
   for i, item in items:
+    if not item.hidden and not item.decorative:
+      if candidates.len < overlapLimit:
+        candidates.add i
+      elif cutoff == items.len:
+        cutoff = i
+        result.add PreviewIssue(component: item.name, check: pcOverlapLimit,
+          message: "Overlap check limited to the first " & $overlapLimit &
+                   " visible, non-decorative siblings")
     if not item.hidden and item.focusable and item.tabStop and item.tabOrder != 0:
       orders.mgetOrPut(item.tabOrder, @[]).add i
   for i, item in items:
@@ -89,8 +100,8 @@ func checkSiblings*(items: openArray[PreviewItem]): seq[PreviewIssue] =
     let area = item.client
     if r.x < area.x or r.y < area.y or r.right > area.right or r.bottom > area.bottom:
       report(pcOutside, "Outside parent client area")
-    if item.decorative: continue
-    for j, other in items:
-      if i != j and not other.hidden and not other.decorative and r.intersects(other.bounds):
-        report(pcOverlap, "Overlaps " & other.name)
+    if item.decorative or i >= cutoff: continue
+    for j in candidates:
+      if i != j and r.intersects(items[j].bounds):
+        report(pcOverlap, "Overlaps " & items[j].name)
         break

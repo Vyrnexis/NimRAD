@@ -39,6 +39,19 @@ block geometry:
   b.hidden = true
   doAssert checkSiblings([a, b]).hits(pcOverlap).len == 0
 
+block largeContainer:
+  var items = newSeqWith(512, item("Normal"))
+  doAssert checkSiblings(items).hits(pcOverlapLimit).len == 0
+  items.add item("Beyond", 200)
+  items.add item("Last", 200)
+  items[^2].tabOrder = 3
+  items[^1].tabOrder = 3
+  let issues = checkSiblings(items)
+  doAssert issues.hits(pcOverlapLimit) == @["Beyond"]
+  doAssert issues.hits(pcOverlap).len == 512
+  doAssert issues.hits(pcOutside) == @["Beyond", "Last"]
+  doAssert issues.hits(pcTabOrder) == @["Beyond", "Last"]
+
 block keyboard:
   var a = item("A")
   var b = item("B", 40)
