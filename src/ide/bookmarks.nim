@@ -14,7 +14,9 @@
 ## were before it, redoing it where they were after it. Two edits that look the
 ## same (the same text removed at the same place) are two steps, never taken
 ## for an undo or redo of each other. Setting or clearing a slot by hand takes
-## it out of every record: an undo or redo then moves it with its line only.
+## it out of every record: an undo or redo then moves it with its line only
+## (lines moved by Alt+Up/Down move back and forth with the step, as they
+## moved with the edit).
 ## Clearing a free slot does too (the IDE does that when another editor takes
 ## the slot), so an undo never gives a slot to a second editor.
 ## Records are kept as long as the model can still undo or redo their step.
@@ -39,6 +41,7 @@ type
     id: int
     before, after: Slots
     live: set[0 .. BookmarkSlots - 1]
+    move: LinesMove                      ## the step is this Alt+Up/Down alone
 
   Bookmarks* = ref object
     code: CodeEdit
@@ -50,6 +53,7 @@ type
     havePending: bool
     spliced: bool                        ## the slots were moved by `splice`
     move: LinesMove                      ## an Alt+Up/Down about to happen
+    changeMove: LinesMove                ## the change is that Alt+Up/Down
 
 func shifted(l, first, oldN, newN: int): int =
   ## The rule of nimvcl's `markersChanged` (a change that is not an edit).
@@ -64,6 +68,13 @@ func movedLine(l: int, mv: LinesMove): int =
   if l in mv.first .. mv.last: l + (if mv.up: -nb else: nb)
   elif l in mv.nbFirst .. mv.nbLast: l + (if mv.up: blk else: -blk)
   else: l
+
+func reversed(mv: LinesMove): LinesMove =
+  ## The Alt+Up/Down that takes the lines back where `mv` found them.
+  let blk = mv.last - mv.first + 1
+  let nb = mv.nbLast - mv.nbFirst + 1
+  if mv.up: (true, mv.nbFirst + blk, mv.last, mv.nbFirst, mv.nbFirst + blk - 1, true)
+  else: (true, mv.first, mv.first + nb - 1, mv.first + nb, mv.nbLast, false)
 
 func splicedLine*(l: int, a, b: CodePos, repl: string): int =
   ## Where the text between `a` and `b` being replaced by `repl` takes line
@@ -104,6 +115,7 @@ proc splice(b: Bookmarks, a, z: CodePos, repl: string) =
     if c == '\n': inc k
   let isMove = mv.active and a.col == 0 and k == z.line - a.line and
                a.line == (if mv.up: mv.nbFirst else: mv.first)
+  if isMove: b.changeMove = mv
   for i in 0 ..< BookmarkSlots:
     let l = b.lines[i]
     if l < 0: continue
@@ -123,25 +135,36 @@ proc stepDone(b: Bookmarks) =
   let m = b.code.model
   let u = m.undoTopId
   let r = m.redoTopId
+  proc restore(st: StepSlots, to: Slots, mv: LinesMove) =
+    # the slots of the record go back; one set by hand since moves with its
+    # line, as the step moved the lines (the edit undo or redo makes replaces
+    # them all, which moves no slot)
+    for i in 0 ..< BookmarkSlots:
+      if i in st.live: b.lines[i] = to[i]
+      elif mv.active and b.pending[i] >= 0: b.lines[i] = movedLine(b.pending[i], mv)
   if r != 0 and r == b.prevUndo and u != b.prevUndo:          # step `r` undone
     let j = b.findStep(r)
     if j >= 0:
-      for i in b.steps[j].live: b.lines[i] = b.steps[j].before[i]
+      let st = b.steps[j]
+      restore(st, st.before, if st.move.active: st.move.reversed else: st.move)
   elif u != 0 and u != b.prevUndo and u <= b.maxSeen:         # step `u` redone
     let j = b.findStep(u)
     if j >= 0:
-      for i in b.steps[j].live: b.lines[i] = b.steps[j].after[i]
+      let st = b.steps[j]
+      restore(st, st.after, st.move)
   elif u != 0 and u > b.maxSeen:                              # a new step
     var keep = b.steps.len                                    # the redo branch is gone
     while keep > 0 and b.steps[keep - 1].id > b.prevUndo: dec keep
     b.steps.setLen keep
     b.steps.add StepSlots(id: u, before: b.pending, after: b.lines,
-                          live: {0 .. BookmarkSlots - 1})
+                          live: {0 .. BookmarkSlots - 1}, move: b.changeMove)
     if b.steps.len > 2 * MaxStepRecords:                      # older steps are gone from the model
       b.steps = b.steps[b.steps.len - MaxStepRecords .. ^1]
   elif u != 0:                                                # more edits in the same step
     let j = b.findStep(u)
-    if j >= 0: b.steps[j].after = b.lines
+    if j >= 0:
+      b.steps[j].after = b.lines
+      b.steps[j].move.active = false                          # not a move alone any more
 
 proc syncMarkers(b: Bookmarks) =
   ## The bookmark markers are put where the slots are, and only there.
@@ -186,6 +209,7 @@ proc newBookmarks*(code: CodeEdit): Bookmarks =
       for i in 0 ..< BookmarkSlots:
         if b.lines[i] >= 0: b.lines[i] = shifted(b.lines[i], first, oldN, newN)
     b.havePending = false
+    b.changeMove.active = false
     b.prevUndo = m.undoTopId
     b.maxSeen = max(b.maxSeen, max(b.prevUndo, m.redoTopId))
     b.syncMarkers())

@@ -1254,6 +1254,37 @@ suite "bookmarks through multi-hunk reloads, undo and redo":
     check not ed.code.hasMarker(3, MarkerKind.mkBookmark)   # no marker left behind on c
     check ed.orphanFree
 
+  test "a slot set by hand on moved lines follows them through undo and redo of the move":
+    let (ed, _) = addUnit("l0\nl1\nl2\nl3\nl4\n")
+    proc on(slot: int): string =
+      let l = ed.bookmarks.lineOf(slot)
+      if l < 0: "-" else: ed.code.lineAt(l)
+    ed.code.caretPos = (2, 0)
+    ed.code.moveLineUp()                             # Alt+Up: l2 above l1
+    check ed.code.text == "l0\nl2\nl1\nl3\nl4\n"
+    ed.bookmarks.set(6, 1)                           # set after the move, on l2
+    ed.bookmarks.set(7, 2)                           # on l1
+    check ed.code.undo()
+    check ed.code.text == "l0\nl1\nl2\nl3\nl4\n"
+    check on(6) == "l2" and on(7) == "l1"
+    check ed.code.redo()
+    check on(6) == "l2" and on(7) == "l1"
+    check ed.orphanFree
+    ed.code.select((1, 0), (2, 1))                   # l2 and l1 go below l3
+    ed.code.moveLineDown()
+    check ed.code.text == "l0\nl3\nl2\nl1\nl4\n"
+    ed.bookmarks.set(8, 3)                           # on l1
+    ed.bookmarks.set(9, 1)                           # on l3
+    check ed.code.undo()
+    check ed.code.text == "l0\nl2\nl1\nl3\nl4\n"
+    check on(6) == "l2" and on(7) == "l1" and on(8) == "l1" and on(9) == "l3"
+    check ed.code.undo()
+    check on(6) == "l2" and on(7) == "l1" and on(8) == "l1" and on(9) == "l3"
+    check ed.code.redo() and ed.code.redo()
+    check ed.code.text == "l0\nl3\nl2\nl1\nl4\n"
+    check on(6) == "l2" and on(7) == "l1" and on(8) == "l1" and on(9) == "l3"
+    check ed.orphanFree
+
   test "a slot taken in another editor is not brought back by an undo here":
     # slots are one for the whole IDE: an undo must never give a slot to a second editor
     let (a, _) = addUnit("a\nb\nc\n")
