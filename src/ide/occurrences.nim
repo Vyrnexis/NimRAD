@@ -485,8 +485,9 @@ proc planRenameFallback*(activeFile, activeSrc: string, line, col: int, newName:
   ##   may be passed as a named argument anywhere), declared once at the
   ##   routine's body indent (not in an inner block, no top-level same-name
   ##   symbol, no shadowing, not self-referencing its own initializer, never
-  ##   used as a field / named argument): its occurrences from the declaration
-  ##   to the end of the routine (members after a dot are not it and stay);
+  ##   used as a field / named argument, and the new name not used unqualified
+  ##   in that stretch): its occurrences from the declaration to the end of the
+  ##   routine (members after a dot are not it and stay);
   ## Anything else gives `ambiguous` with the reason in `err` and no plans:
   ## the caller lists the usages for review instead of guessing.
   if not isValidNimIdent(newName):
@@ -525,8 +526,13 @@ proc planRenameFallback*(activeFile, activeSrc: string, line, col: int, newName:
     var toks: seq[IdentTok]
     for tok in lexIdentTokens(activeLines, max(0, sym.line), sym.scopeTo):
       # after a dot it is a member of some value, never this local
-      if sameIdent(tok.name, oldName) and not isPrecededByDot(activeLines[tok.line], tok.col):
-        toks.add tok
+      if isPrecededByDot(activeLines[tok.line], tok.col): continue
+      if sameIdent(tok.name, oldName): toks.add tok
+      # The new name already used here (a routine of the system module, a global)
+      # would be captured by the renamed local.
+      elif sameIdent(tok.name, newName):
+        unsure "'" & newName & "' is already used in this routine (line " & $(tok.line + 1) &
+               "); the renamed local would capture it"
     let initEnd = declInitEndLine(activeLines, sym)
     for tok in toks:
       if tok.line in sym.line .. initEnd and not isDeclTok(activeLines[sym.line], sym, tok):
