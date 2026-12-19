@@ -253,6 +253,22 @@ suite "test explorer":
     check ide.testTree.nodes[tb].stage == ""
     check not ide.messages.tests.stopButton.enabled
 
+  test "a script that prints unittest-looking lines is judged by its exit code":
+    writeFile(root / "proj" / "tests" / "tfake.nim",
+              "echo \"[Suite] Fake\"\necho \"  [FAILED] x\"\necho \"[FAILED] y\"\n")
+    ide.refreshTests()
+    let fk = ide.testTree.findFile("tests/tfake.nim")
+    check fk >= 0 and not ide.testTree.nodes[fk].usesUnittest
+    check ide.startTests(@[RunSelector(fileId: fk, whole: true)])
+    check ide.waitTests(180)
+    check ide.testTree.nodes[fk].exitCode == 0
+    check ide.testTree.derivedState(fk) == tsPassed
+    check ide.testTree.nodes[fk].children.len == 0       # nothing taken for a test
+    check "[FAILED] y" in ide.testTree.nodes[fk].log.join("\n")
+    check ide.testTree.failedSelectors().allIt(it.fileId != fk)
+    removeFile root / "proj" / "tests" / "tfake.nim"
+    ide.refreshTests()
+
   test "refresh keeps the results and the rows":
     let ta = ide.testTree.findFile("tests/ta.nim")
     let row = ide.messages.tests.rowOf(ta)

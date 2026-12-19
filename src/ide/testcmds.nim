@@ -93,11 +93,16 @@ proc runBuilt(ide: IdeForm, sel: RunSelector, exe: string) =
   ide.testTree.startRun(fid, "running")
   ide.testStageStart = epochTime()
   let own = ide.ownFile()
+  # only a file that uses unittest prints what the parser reads; another
+  # program's output (a script that echoes `[FAILED] x`) is just output and its
+  # exit code is its result
+  let parses = ide.testTree.nodes[fid].usesUnittest
   let onLines = proc(lines: seq[string]) =
     if ide.testCurrent.fileId != fid: return
     ide.testTree.addLog(fid, lines)
-    for l in lines:
-      for ev in ide.testParser.feed(l, own): ide.testTree.applyEvent(fid, ev)
+    if parses:
+      for l in lines:
+        for ev in ide.testParser.feed(l, own): ide.testTree.applyEvent(fid, ev)
     ide.syncTests()
   let onExit = proc(code: int) =
     if ide.testCurrent.fileId != fid: return
