@@ -1321,7 +1321,11 @@ proc restore*(s: ProjectSnapshot, p: Project, created: openArray[string] = []): 
   try:
     let now = p.diskProject
     if now != s.project and now.text == p.savedBytes:     # only what this change wrote
-      if s.project.exists: writeFileAtomic(p.filePath, s.project.text)
+      if s.project.exists:
+        let path = p.filePath
+        writeFileAtomicGuarded(path, s.project.text, proc(): string =
+          if fileHolds(path, now.text): ""
+          else: "changed since the project was updated; the newer file was kept")
       elif fileExists(p.filePath): removeFile p.filePath
   except CatchableError as e: result.add p.filePath.extractFilename & ": " & e.msg
   p.units = s.units
