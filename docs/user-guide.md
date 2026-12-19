@@ -127,7 +127,8 @@ the text of the form file (see "Form files").
   the selection.
 * **Right-click context menu** on any component or on the form surface gives
   direct access to **Cut**, **Copy**, **Paste**, **Delete**, **Bring to Front**,
-  **Send to Back**, **Align...**, **Size...**, **Tab Order...**, **Revert to
+  **Send to Back**, **Align...**, **Size...**, **Tab Order...**,
+  **Designer Preview and Accessibility...**, **Revert to
   Inherited** (on inherited components), **Toggle Form/Unit
   (`F12`)** and **Toggle Form/Text (`Alt+F12`)**.
 * **Edit > Align...** aligns the selected controls to the first one selected (left sides,
@@ -137,6 +138,35 @@ the text of the form file (see "Form files").
   among the siblings of the selected control (the form's own controls when the form is
   selected) with Move Up and Move Down; the order is saved as `tabOrder`. These changes of
   geometry undo with Edit > Undo; the tab order does not.
+* With the designer active, choose **Component > Designer Preview and Accessibility...**,
+  right-click the form, or type `>designer preview` in Quick Open. The preview
+  uses a read-only copy including unsaved changes. It leaves the form file,
+  undo history and IDE zoom alone.
+  * Choose **100%**, **125%**, **150%** or **200%** to scale the whole form
+    and check pixel rounding. Select **Text only** to enlarge fonts inside
+    fixed-size controls and spot clipping. Auto-sized controls still adjust.
+    Under **Captions**, try **+30%** or **+50%** to mix accented letters
+    and full-width CJK characters into longer captions. Check wrapping,
+    automatic sizing and nearby controls. A tab strip warning means the
+    captions need scrolling to fit. For custom clickable controls without
+    a known text area, the check uses the full client rectangle and may
+    miss clipping caused by internal padding or icons.
+  * The list flags clipped captions, overlapping siblings, controls outside
+    their parent, blank buttons, and duplicate `&` shortcuts across the form.
+    The list names the first visible, enabled control to claim the shortcut
+    in depth-first order. Inactive pages contribute their selectable tab
+    headers, but their contents only claim shortcuts while active.
+    Write `&&` for a literal ampersand. Give a label with a shortcut a usable
+    `focusControl`.
+  * Review hidden or disabled controls and parents, missing Tab stops,
+    and ties between nonzero tab orders. Negative values are valid. Child
+    order breaks ties, including the default zero values.
+  * Select a row to highlight a visible control. Press **Enter**, double-click
+    the row or choose **Go to Component** to select it in the designer and
+    Object TreeView. A jump opens the containing tab while the selection
+    stays on that page. The saved startup tab stays unchanged. Hidden
+    controls stay hidden. **Esc** closes the preview
+    without changing the selection.
 * Non-visual components (Timer, ImageList, ActionList, MainMenu, PopupMenu)
   appear as small tiles on the form.
 * **File > New Form** adds `unitN.nim` / `unitN.nif` to the project and to the

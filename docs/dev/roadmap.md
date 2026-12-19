@@ -91,6 +91,12 @@ Turn each reproduction into a failing regression test first, including the two s
 **Required before either release.** Once feature work is complete, review the full codebases of both nimvcl and NimRAD. Hold both version bumps, tags and releases until both reviews are complete and all release blockers are fixed and verified.
 
 - [ ] Review nimvcl in full.
+  Known nimvcl issues found during this cycle's feature reviews:
+  - Assertion failures inside dialog handlers and `modalLoopProc` are swallowed, so tests still exit 0 unless `Application.reraiseDefects` is set.
+  - `MarkerStash` treats an identical edit as a redo, so breakpoints and other markers can land on the wrong line.
+  - The marker stash keeps at most 64 entries, so Undo after deleting more separately marked lines restores only 64 breakpoints.
+  - The regex matcher silently gives up on very long lines. It records an internal `aborted` flag but does not expose it, so NimRAD's Replace in Files uses a line-length heuristic instead.
+  - `CodeEdit` has no public way to cancel a pending key chord. NimRAD feeds a plain F12 to end one.
 - [ ] Review NimRAD in full, including its integration with the proposed nimvcl release.
 - [ ] Record the commits reviewed, findings by severity, fixes, deferred items and remaining risks. Review subsequent changes and rerun both full test suites and relevant benchmarks before tagging.
 
@@ -120,7 +126,7 @@ The proposals below follow the reliability work. Each milestone describes the fi
 | Then | Branching undo | Preview and restore alternate edit branches while protecting coordinated project edits. | Large |
 | Next | Git Changes | Review staged, unstaged and unsaved changes and stage or unstage selected paths. | Medium–large |
 | Done | Incremental language server sync | Benchmark traffic, negotiate sync mode and verify reconstructed text across edits and reconnects. Merged in NimRAD #23. | Medium |
-| Then | Designer preview and accessibility checks | Preview different scales and longer captions. Flag clipping, missing keyboard paths and duplicate mnemonics. Jump to each affected component. | Medium–large |
+| Done | Designer preview and accessibility checks | Preview different scales and longer captions. Flag clipping, missing keyboard paths and duplicate mnemonics. Jump to each affected component. | Medium–large |
 | Next | Named build and run profiles | After R5, switch among Debug, Release and custom profiles with separate outputs, caches, flags and arguments. Show the exact executable beside Run. Pin favourites and rerun the last profile. | Medium |
 | Then | Test explorer | Reuse R16's separate results model. Discover tests, run a file, rerun failures and jump to assertions while retaining build output and stable result rows. | Medium |
 | Done | Commands in Quick Open | Typing `>` lists IDE commands with their shortcuts and runs the one chosen. Already in place (`quickopen`, also Shift+Ctrl+P). | Small |
