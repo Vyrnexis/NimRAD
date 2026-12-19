@@ -362,6 +362,27 @@ suite "files removed outside the IDE":
     check fileExists(nimP)
     ide.pickFile = nil
 
+  test "Locate never replaces a file that came back while the picker was open":
+    vanish()
+    errors.setLen 0
+    let copy = root / "stale-copy.nim"
+    writeFile(copy, "# the located copy\n")
+    let theirs = "# restored by a branch switch\n"
+    ide.askMissing = proc(unitName: string, files: seq[string]): MissingChoice = mcLocate
+    ide.pickFile = proc(title: string, filters: seq[(string, string)]): string =
+      if title.endsWith(nimP.extractFilename):
+        writeFile(nimP, theirs)               # it is back before the user chose
+        copy
+      else: ""
+    check not ide.trySave(ed)
+    ide.pickFile = nil
+    check readFile(nimP) == theirs
+    check errors.len == 1 and "on disk again" in errors[0]
+    check not fileExists(nimP & ".tmp")
+    for f in walkFiles(nimP.parentDir / "*.tmp"): check false
+    errors.setLen 0
+    removeFile nimP                           # as the next tests expect it
+
   test "Close drops the tab without writing anything":
     let n = ide.editors.len
     vanish()

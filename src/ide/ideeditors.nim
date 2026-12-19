@@ -10,6 +10,7 @@ import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
           projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker,
           lspcmds, osshell, formatter, formatjob, navhistory, colorswatch, occurrences, gitdiff,
           recentfiles, breadcrumbs, fuzzy, formfile, filewatch, recoverycmds, changebatch]
+from ./fileio import writeFileAtomicNew
 from ./gitchangespanel import resetPanel
 from ./gitchangesworker import resetGitChangesWorker
 from ./quickopen import QuickOpenItem, QuickOpenKind
@@ -1402,7 +1403,11 @@ proc resolveMissing*(ide: IdeForm, ed: UnitEditor): bool =
       if src.len == 0: return false
       try:
         createDir f.parentDir
-        copyFile(src, f)
+        # Staged beside the destination and published only while nothing is
+        # there: the file may have come back (a branch switch) while the picker was open.
+        if not writeFileAtomicNew(f, readFile(src)):
+          ide.fail f.extractFilename & " is on disk again (kept as it is): not replaced by the located copy"
+          return false
       except CatchableError as e:
         ide.fail "Cannot restore " & f.extractFilename & ": " & e.msg
         return false
