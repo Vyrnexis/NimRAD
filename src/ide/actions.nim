@@ -13,7 +13,7 @@ type
   ActId* = enum
     aNewApp, aNewForm, aNewInheritedForm, aOpenProject, aSave, aSaveAs, aSaveProjectAs, aSaveAll,
     aCompareSaved, aCompareHead, aLocalHistory, aRevealFile, aClose, aExit,
-    aUndo, aRedo, aCut, aCopy, aPaste, aDelete, aSelectAll, aCodeComplete, aCodeTemplate, aParamHints, aFormatUnit, aRevertProp, aRevertComponent, aAlignDlg, aSizeDlg, aTabOrder,
+    aUndo, aRedo, aUndoBranches, aCut, aCopy, aPaste, aDelete, aSelectAll, aCodeComplete, aCodeTemplate, aParamHints, aFormatUnit, aRevertProp, aRevertComponent, aAlignDlg, aSizeDlg, aTabOrder,
     aFind, aReplace, aFindNext, aFindInFiles, aReplaceInFiles, aQuickOpen, aFileSymbols, aRecentFiles, aGotoLine, aGotoDef, aFindUsages, aRenameSymbol, aIntroduceVar, aExtractProc, aNavBack, aNavForward, aFindUnit, aQuickFix,
     aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewGitChanges, aViewTerminal, aViewTerminalHistory, aViewClipboard, aViewExplorer, aViewPalette, aMaximizeEditor, aResetLayout, aToggleView, aSplitView, aSwapSplitPanes, aViewFormAsText, aTheme,
     aViewUnits, aViewForms,
@@ -49,6 +49,7 @@ const defs: array[ActId, ActDef] = [
   (aExit, "E&xit", "Quit the IDE", "Alt+F4", icExit),
   (aUndo, "&Undo", "Undo", "Ctrl+Z", icUndo),
   (aRedo, "&Redo", "Redo", "Shift+Ctrl+Z", icRedo),
+  (aUndoBranches, "Undo &Branches...", "Preview and restore alternate edit branches that an edit after Undo discarded", "", -1),
   (aCut, "Cu&t", "Cut", "Ctrl+X", icCut),
   (aCopy, "&Copy", "Copy", "Ctrl+C", icCopy),
   (aPaste, "&Paste", "Paste", "Ctrl+V", icPaste),

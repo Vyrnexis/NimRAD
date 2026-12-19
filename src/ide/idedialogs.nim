@@ -474,6 +474,32 @@ proc showHistoryDefault*(owner: Form, title: string, rows: seq[HistoryRow],
   withModal(r.form):
     discard
 
+proc showBranchesDefault*(owner: Form, title: string, rows: seq[BranchRow],
+                          act: proc(i: int, a: UndoBranchAction): ActResult) =
+  ## Preview keeps the list open. Restore closes it: the list is out of date then.
+  let r = newRowDialog(owner, title,
+    "Texts that an edit after Undo discarded, newest first. Restoring is one undo step.",
+    [("Abandoned", 150), ("Lines", 70), ("Restoring changes", 150), ("", 260)],
+    ["&Preview", "&Restore"])
+  r.form.constraints = constraints(minWidth = 570, minHeight = 260)
+  for row in rows:
+    let it = r.lv.items.add(row.time)
+    it.subItems.add row.lines
+    it.subItems.add row.change
+    it.subItems.add row.note
+  if rows.len > 0: r.lv.itemIndex = 0
+  proc run(a: UndoBranchAction) =
+    let k = r.lv.itemIndex
+    if k < 0 or k >= rows.len: return
+    let res = act(k, a)
+    if res.msg.len > 0: r.status.caption = res.msg
+    if res.ok and a == ubRestore: r.form.modalResult = mrOk
+  r.buttons[0].onClick = proc(s: Control) = run(ubPreview)
+  r.buttons[1].onClick = proc(s: Control) = run(ubRestore)
+  r.lv.onDblClick = proc(s: Control) = run(ubPreview)
+  withModal(r.form):
+    discard
+
 proc radioColumn(d: Form, title: string, items: openArray[string], left, top, width: float32,
                  selected: int): seq[RadioButton] =
   let box = newGroupBox(d, title, left, top, width, 24 + 28 * items.len.float32 + 8)

@@ -5,7 +5,7 @@
 import std/[unittest, os, strutils, times]
 import nimvcl
 import ide/[mainform, project, uniteditor, session, bookmarks, ideform, codecmds, changebatch,
-            branchcmds, lspproto, fileio, occurrences]
+            branchcmds, lspproto, fileio, occurrences, actions, gitdiff]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -279,3 +279,86 @@ suite "undo branches and coordinated edits":
     check not ed2.branches.inExcursion
     ed2.type0 "c"
     check ed2.branches.count == n
+
+suite "Edit > Undo Branches":
+  var rows: seq[BranchRow]
+  var asked = 0
+  var act: proc(i: int, a: UndoBranchAction): ActResult
+  var diffs: seq[string]
+  ide.showBranches = proc(title: string, r: seq[BranchRow], a: proc(i: int, a: UndoBranchAction): ActResult) =
+    inc asked
+    rows = r
+    act = a
+  ide.showDiff = proc(file, caption: string, data: sink LineDiff) = diffs.add caption
+
+  test "the command is enabled for code and lists the branches, newest first":
+    let u = addUnit("one\ntwo\n")
+    let ed = u.ed
+    ide.refreshActions()
+    check ide.acts[aUndoBranches].enabled
+    asked = 0
+    ide.acts[aUndoBranches].execute()
+    check asked == 0                                # nothing to list yet
+    ed.type0 "a"
+    check ide.trySave(ed)
+    ed.code.undo()
+    ed.type0 "b"
+    ed.type0 "c"
+    ed.code.undo()
+    ed.type0 "d"
+    ide.acts[aUndoBranches].execute()
+    check asked == 1
+    check rows.len == 2
+    check rows[0].note == ""                         # "cbone" was never saved
+    check rows[1].note == "saved version"
+    check rows[0].lines == "3" and rows[1].lines == "3"
+    check rows[0].change == "+1 -1 lines" and rows[1].change == "+1 -1 lines"
+    check rows[0].time.len == 19
+
+  test "Preview compares and changes nothing, Restore is one undo step":
+    let u = addUnit("one\ntwo\n")
+    let ed = u.ed
+    ed.type0 "a"
+    ed.code.undo()
+    ed.type0 "b"
+    let text = ed.code.text
+    let steps = ed.code.model.undoTopId
+    asked = 0
+    diffs.setLen 0
+    ide.acts[aUndoBranches].execute()
+    check asked == 1 and rows.len == 1
+    check act(0, ubPreview).ok
+    check diffs.len == 1 and "Undo branch" in diffs[0]
+    check ed.code.text == text and ed.code.model.undoTopId == steps
+    check act(0, ubRestore).ok
+    check ed.code.text == "aone\ntwo\n"
+    ed.code.undo()
+    check ed.code.text == text
+    check not act(5, ubRestore).ok
+
+  test "a branch that cannot be restored is listed as preview only":
+    let batchFirst = dir / "pv1.nim"
+    let batchSecond = dir / "pv2.nim"
+    writeFile(batchFirst, "echo token\n")
+    writeFile(batchSecond, "echo token\n")
+    for p in [batchFirst, batchSecond]: doAssert ide.addToProject(p)
+    let tab = ide.editorOf("pv2")
+    if tab != nil: doAssert ide.closeEditor(tab, promptSave = false)
+    let ed = ide.openUnit("pv1")
+    ed.showCode()
+    ide.changeHistory.setLen 0
+    let plans = @[FileRenamePlan(file: batchFirst, edits: @[TextEditSpan(line: 0, col: 5, endLine: 0, endCol: 10, newText: "item")]),
+                  FileRenamePlan(file: batchSecond, edits: @[TextEditSpan(line: 0, col: 5, endLine: 0, endCol: 10, newText: "item")])]
+    check ide.applyRenamePlans(plans, "token", "item") == (2, 2)
+    ide.stepHistory(ed, redo = false)                # the rename, in both files
+    ed.type0 "x"                                     # discards the rename's redo: a branch
+    check ed.branches.count == 1 and ed.branches.branches[0].coordinated
+    asked = 0
+    diffs.setLen 0
+    ide.acts[aUndoBranches].execute()
+    check asked == 1 and rows.len == 1
+    check rows[0].note == "preview only: project-wide change"
+    check act(0, ubPreview).ok and diffs.len == 1
+    let r = act(0, ubRestore)
+    check not r.ok and "several files" in r.msg
+    check ed.code.text == "xecho token\n"
