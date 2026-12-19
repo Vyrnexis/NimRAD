@@ -29,9 +29,7 @@ type
     maxText*: int         ## a text over this is never kept
     maxOps*: int          ## splices of one change that are recorded
     maxMarks*: int        ## coordinated steps remembered per editor (more than the
-                          ## history can hold: see `undoSteps`)
-    undoSteps*: int       ## the undo steps the editors' models keep (nimvcl's default,
-                          ## 10,000): a step older than that many newer ones is gone
+                          ## history can hold: the model's `maxUndoSteps`)
 
   UndoBranch* = ref object
     serial*: int          ## 1, 2, ... in the order the branches were abandoned
@@ -76,7 +74,7 @@ type
 
 func defaultBranchLimits*(): BranchLimits =
   BranchLimits(maxBranches: 10, maxBytes: 8 * 1024 * 1024, maxText: 4 * 1024 * 1024,
-               maxOps: 2000, maxMarks: 10_000, undoSteps: 10_000)
+               maxOps: 2000, maxMarks: 10_000)
 
 var branchLimits*: BranchLimits = defaultBranchLimits()
   ## The limits the editors use; tests lower them.
@@ -172,7 +170,7 @@ proc retire(k: BranchKeeper, base, top: int) =
 
 proc dropMarks(k: BranchKeeper) =
   ## Too many marks: the oldest go. A step is out of the editor's history once
-  ## `undoSteps` newer steps are in it, so a mark is dropped only for that
+  ## the model's `maxUndoSteps` newer steps are in it, so a mark is dropped only for that
   ## reason; when the marks kept cannot prove it, the branches that may hold
   ## the step refuse to restore (`lostMark`).
   let keep = max(branchLimits.maxMarks, 1)
@@ -184,7 +182,7 @@ proc dropMarks(k: BranchKeeper) =
   var later = initHashSet[int]()
   for i in cut ..< k.marks.len:
     if not k.marks[i].diskOnly and k.marks[i].id > newest: later.incl k.marks[i].id
-  if later.len < branchLimits.undoSteps: k.lostMark = min(k.lostMark, oldest)
+  if later.len < k.code.model.maxUndoSteps: k.lostMark = min(k.lostMark, oldest)
   k.marks = k.marks[cut .. ^1]
 
 proc spanLen(m: CodeModel, a, z: CodePos): int =
