@@ -462,7 +462,7 @@ suite "config files and the build mode":
     check ide.run()
     check ide.waitIdle(120)
     check "mode=release" in ide.messages.output.text         # the file is what makes Debug a release build
-    let notes = ide.noteCaptions().filterIt("defines release" in it)
+    let notes = ide.noteCaptions().filterIt("may enable release mode" in it)
     check notes.len == 1 and "'nim.cfg' line 2" in notes[0] and "Debug" in notes[0]
     # the cache of the profile is its own: the command line wins over nim.cfg
     check dirExists(proj.dir / "build" / "debug" / "nimcache")
@@ -471,7 +471,7 @@ suite "config files and the build mode":
     check ide.selectBuildProfile(ReleaseProfileId)
     check ide.run()
     check ide.waitIdle(120)
-    check ide.noteCaptions().allIt("defines release" notin it)
+    check ide.noteCaptions().allIt("may enable release mode" notin it)
     check ide.closeProject()
     ide.close()
 

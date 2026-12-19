@@ -6,7 +6,7 @@ import nimvcl
 import std/[os, strutils, sequtils]
 import ./[testmodel, buildcheck, cmdargs, terminalpanel, project, formfile, icons, ideconfig, messagespanel, uniteditor, mainfile,
           ideform, ideeditors, lspcmds, codecmds, projlock, nimsuggest, osshell, navhistory, recentfiles,
-          recoverycmds, restorecmds]
+          recoverycmds, restorecmds, fileio]
 
 proc lockDir(ide: IdeForm): string =
   if ide.projectLockDir.len > 0: ide.projectLockDir else: defaultLockDir()
@@ -302,11 +302,14 @@ proc addToProject*(ide: IdeForm, path: string): bool =
   let nfm = file.changeFileExt(NifExt)
   let (ok, mainEd) = ide.beforeMainEdit()
   if not ok: return false
+  # one step: the unit, the project file and the main file all change, or none
+  # does (a file someone else saved meanwhile is kept, see `recordWrites`)
+  let p = ide.project
+  var snap = p.takeSnapshot(@[p.mainPath])
   try:
     if file.splitFile.ext != ".nim": raise newException(ProjectError, file & " is not a .nim file")
     if not fileExists(file): raise newException(ProjectError, "no such file: " & file)
     if not validName(name): raise newException(ProjectError, "bad unit name " & name)
-    if name == ide.project.name: raise newException(ProjectError, name & " is the program file")
     var u: ProjectUnit
     if fileExists(nfm):
       let formType = formTypeOfNfm(nfm)
@@ -315,16 +318,20 @@ proc addToProject*(ide: IdeForm, path: string): bool =
       u = ide.project.addUnit(name, file, nfm, true, formType, ide.project.ancestorUnitOf(nfm))
     else:
       u = ide.project.addUnit(name, file)
-    ide.project.save()
-    if not ide.project.addToMain(u) and fileExists(ide.project.mainPath) and
-       not readFile(ide.project.mainPath).hasBlock(ImportsBlock):
+    p.save()
+    let edited = p.addToMain(u)
+    if edited: snap.recordWrites(@[p.mainPath])
+    elif fileExists(p.mainPath) and not readFile(p.mainPath).hasBlock(ImportsBlock):
       ide.say "The main file has no nimrad markers: import " & name & " there yourself"
     ide.afterMainEdit(mainEd)
     ide.refreshProject()
     discard ide.openUnit(name)
     result = true
   except CatchableError as e:
-    ide.fail "Cannot add " & path & ": " & e.msg
+    let failed = snap.restore(p)
+    ide.afterMainEdit(mainEd)
+    ide.refreshProject()
+    ide.fail "Cannot add " & path & ": " & e.msg & undoneNote(failed)
 
 proc addFontFile*(ide: IdeForm, path: string): bool =
   ## Project > Add Font File: copies the font into `<project>/fonts/`, records it
@@ -332,18 +339,31 @@ proc addFontFile*(ide: IdeForm, path: string): bool =
   if ide.project == nil: return false
   let (ok, mainEd) = ide.beforeMainEdit()
   if not ok: return false
+  # one step: the copied file, the project file and the main file all change, or
+  # none does (a file someone else saved meanwhile is kept, see `recordWrites`)
+  let p = ide.project
+  var snap = p.takeSnapshot(@[p.mainPath])
+  let fontsDir = p.dir / "fonts"
+  let dest = fontsDir / path.extractFilename
+  let hadFile = fileExists(dest)
+  let hadDir = dirExists(fontsDir)
   try:
-    let f = ide.project.addFontFile(path)
-    ide.project.save()
-    ide.project.registerFonts()
-    if not ide.project.syncFontsBlock() and fileExists(ide.project.mainPath) and
-       not readFile(ide.project.mainPath).hasBlock(ImportsBlock):
+    let f = p.addFontFile(path)
+    p.save()
+    let edited = p.syncFontsBlock()
+    if edited: snap.recordWrites(@[p.mainPath])
+    elif fileExists(p.mainPath) and not readFile(p.mainPath).hasBlock(ImportsBlock):
       ide.say "The main file has no nimrad markers: register " & f.file & " there yourself"
+    p.registerFonts()
     ide.afterMainEdit(mainEd)
     ide.say "Added font " & f.family & " (" & f.style & ")"
     result = true
   except CatchableError as e:
-    ide.fail "Cannot add " & path & ": " & e.msg
+    # the copy is this command's own file: it goes, the folder too when it made it
+    let failed = snap.restore(p, if hadFile: @[] else: @[dest])
+    if not hadDir: discard removeEmptyDir(fontsDir)
+    ide.afterMainEdit(mainEd)
+    ide.fail "Cannot add " & path & ": " & e.msg & undoneNote(failed)
 
 proc removeFont*(ide: IdeForm, file = ""): bool =
   ## Project > Remove Font: takes a font out of the project, out of the main
@@ -442,6 +462,24 @@ proc collectUnitFiles(p: Project, u: ProjectUnit): seq[string] =
     let nfmPath = p.nfmPathOf(u)
     if nfmPath.len > 0 and fileExists(nfmPath): result.add nfmPath
 
+proc trashBlocker(p: Project, u: ProjectUnit, files: openArray[string]): string =
+  ## Why a file of the unit must not go to the Trash ("" when none must): it is
+  ## the program file, the project file, or a file another unit still uses.
+  ## Compared by file identity, whatever the unit's own name says.
+  for f in files:
+    let key = fileKey(f)
+    var why = ""
+    if fileKey(p.mainPath) == key: why = "the program file"
+    elif fileKey(p.filePath) == key: why = "the project file"
+    else:
+      for o in p.units:
+        if o.name == u.name: continue
+        if fileKey(p.nimPathOf(o)) == key or
+           (o.nfmPath.len > 0 and fileKey(p.nfmPathOf(o)) == key):
+          why = "also used by unit " & o.name
+          break
+    if why.len > 0: return f.extractFilename & " is " & why
+
 proc deleteUnitToTrash*(ide: IdeForm, unitName = ""): bool =
   ## Removes a unit from the project (`.nimproj` and main file) and moves its
   ## existing `.nim` (and the form file of a form unit) files to the OS Trash / Recycle
@@ -457,11 +495,19 @@ proc deleteUnitToTrash*(ide: IdeForm, unitName = ""): bool =
   if target.len == 0: return false
   var u: ProjectUnit
   if not ide.validateUnitRemovable(target, u): return false
+  let blocked = ide.project.trashBlocker(u, ide.project.collectUnitFiles(u))
+  if blocked.len > 0:
+    ide.fail "Cannot delete " & target & ": " & blocked & "."
+    return false
   if ide.askTrash == nil or not ide.askTrash(target, ide.project.collectUnitFiles(u)):
     return false
   let ed = ide.editorOf(target)
   if not ide.removeUnitFromProject(u, ed): return false
   let files = ide.project.collectUnitFiles(u)  # saving may have created a file
+  let blockedNow = ide.project.trashBlocker(u, files)   # the unit is out of the project now
+  if blockedNow.len > 0:
+    ide.fail target & " was removed from the project, but its files stay: " & blockedNow & "."
+    return false
   var trashErrors, failedFiles: seq[string]
   for f in files:
     try:
@@ -516,9 +562,15 @@ proc convertFormsToNif*(ide: IdeForm, atOpen = false): bool =
   try:
     res = ide.project.convertFormsToNif()
   except CatchableError as e:
-    ide.messages.addNote("Convert Forms to NIF failed; nothing was changed:", icError)
+    # a failed undo is named by `failedAndRolledBack`: then files may differ from before
+    let notUndone = "Could not put back:" in e.msg
+    ide.messages.addNote(if notUndone:
+        "Convert Forms to NIF failed and could not be fully undone; check these files:"
+      else: "Convert Forms to NIF failed; nothing was changed:", icError)
     for line in e.msg.splitLines: ide.messages.addNote("  " & line, icError)
-    ide.fail "Cannot convert the forms: " & e.msg.splitLines[0]
+    ide.fail (if notUndone: "Cannot convert the forms, and the change could not be undone completely: "
+              else: "Cannot convert the forms: ") & e.msg.splitLines[0] &
+             (if notUndone: " (see Messages for the files to check)" else: "")
     return false
   # editors and the project tree hold the old form files: reopen the project
   # (the open units come back)
@@ -583,7 +635,7 @@ proc applyOptions*(ide: IdeForm, o: ProjectOptions) =
   let modeChanged = p.importAll != o.importAll
   if modeChanged:
     if not ide.saveAll(): return       # unsaved edits go to disk before the files are rewritten
-  let snap = if modeChanged: p.takeSnapshot(p.sourceFiles) else: ProjectSnapshot()
+  var snap = if modeChanged: p.takeSnapshot(p.sourceFiles) else: ProjectSnapshot()
   let prevOutputDir = p.outputDir
   let prevNimFlags = p.nimFlags
   let prevDefines = p.defines
@@ -619,6 +671,7 @@ proc applyOptions*(ide: IdeForm, o: ProjectOptions) =
     p.importAll = o.importAll
     try:
       changed = p.rewriteImports()      # all or nothing
+      snap.recordWrites changed         # what a later undo may put back
     except CatchableError as e:
       restoreOptions()
       ide.fail "Cannot change the import mode: " & e.msg

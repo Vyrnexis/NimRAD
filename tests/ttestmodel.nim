@@ -182,6 +182,38 @@ suite "results":
     check t.derivedState(t.findTest(fa, "A", "one")) == tsPassed
     check t.nodes[fa].stage == ""
 
+  test "a rerun that is stopped keeps the failure of the last run":
+    var t = sample()
+    let fa = t.findFile("tests/ta.nim")
+    t.applyEvent(fa, res("A", "one", tsPassed))
+    let compileError = TestFailure(file: "/p/tests/ta.nim", line: 2, col: 1, text: "Error: x")
+    t.queue fa
+    t.beginFileRun fa
+    t.failCompile(fa, @[compileError])
+    t.finishRun(fa, -1, 0, false, noLeft, compiled = false)
+    check t.derivedState(fa) == tsFailed and t.failedSelectors().len == 1
+    # Rerun Failed starts, then Stop before the compile ends
+    t.queue fa
+    t.beginFileRun fa
+    t.startRun(fa, "compiling")
+    t.finishRun(fa, -1, 0, true, noLeft, compiled = false)
+    check t.nodes[fa].failures == @[compileError]
+    check t.nodes[fa].aborted
+    check t.derivedState(fa) == tsFailed
+    check t.failedSelectors().len == 1                        # Rerun Failed still finds it
+    check t.nodes[fa].stage == ""
+    # a run that completes replaces the record
+    t.queue fa
+    t.beginFileRun fa
+    t.applyEvent(fa, res("A", "one", tsPassed))
+    t.finishRun(fa, 0, 5, false, noLeft)
+    check t.nodes[fa].failures.len == 0 and not t.nodes[fa].aborted
+    # and a stop after that does not bring the old failure back
+    t.queue fa
+    t.beginFileRun fa
+    t.finishRun(fa, -1, 0, true, noLeft, compiled = false)
+    check t.nodes[fa].failures.len == 0
+
   test "stop puts queued and running nodes back":
     var t = sample()
     let fa = t.findFile("tests/ta.nim")

@@ -294,5 +294,97 @@ suite "R4 move unit to trash":
     check "# saved code before partial trash" in ed.code.text
     check ide.closeProject()
 
+suite "file identity of units":
+  test "Add to Project refuses the program file, however it is named":
+    doAssert ide.newApplication(root / "IdentProj", "IdentProj")
+    let p = ide.project
+    p.mainFile = "start.nim"
+    writeFile(p.dir / "start.nim", "echo 1\n")
+    resetHooks()
+    check not ide.addToProject(p.dir / "start.nim")
+    check errors.len == 1 and "program file" in errors[0]
+    check p.findUnit("start") < 0
+    when defined(posix):
+      createSymlink(p.dir / "start.nim", p.dir / "alias.nim")
+      resetHooks()
+      check not ide.addToProject(p.dir / "alias.nim")     # one file under another name
+      check p.findUnit("alias") < 0
+    writeFile(p.dir / "helper.nim", "proc h*(): int = 1\n")
+    check ide.addToProject(p.dir / "helper.nim")
+    when defined(posix):
+      createSymlink(p.dir / "helper.nim", p.dir / "twin.nim")
+      resetHooks()
+      check not ide.addToProject(p.dir / "twin.nim")
+      check errors.len == 1 and "unit helper" in errors[0]
+      check p.findUnit("twin") < 0
+
+  test "a project file that lists the program file or a file twice does not load":
+    let p = ide.project
+    check p.fileClash("start.nim") == "the program file"
+    p.units.add ProjectUnit(name: "sneaky", nimPath: "start.nim")
+    p.save()
+    expect ProjectError: discard loadProject(p.filePath)
+    p.units.setLen p.units.len - 1
+    p.units.add ProjectUnit(name: "dup", nimPath: "helper.nim")
+    p.save()
+    expect ProjectError: discard loadProject(p.filePath)
+    p.units.setLen p.units.len - 1
+
+  test "Delete Unit never trashes the program file, the project file or a shared file":
+    let p = ide.project
+    p.units.add ProjectUnit(name: "sneaky", nimPath: "start.nim")
+    resetHooks()
+    check not ide.deleteUnitToTrash("sneaky")
+    check trashAsks.len == 0 and trashed.len == 0
+    check errors.len == 1 and "program file" in errors[0]
+    check fileExists(p.dir / "start.nim") and p.findUnit("sneaky") >= 0
+    p.units[^1] = ProjectUnit(name: "sneaky", nimPath: "IdentProj.nimproj")
+    resetHooks()
+    check not ide.deleteUnitToTrash("sneaky")
+    check trashed.len == 0 and errors.len == 1 and "project file" in errors[0]
+    p.units[^1] = ProjectUnit(name: "sneaky", nimPath: "helper.nim")
+    resetHooks()
+    check not ide.deleteUnitToTrash("sneaky")
+    check trashed.len == 0 and errors.len == 1 and "unit helper" in errors[0]
+    check fileExists(p.dir / "helper.nim")
+    p.units.setLen p.units.len - 1
+    check ide.closeProject()
+
+when defined(posix):
+  import std/posix
+
+suite "adding is one step":
+  test "a main file that cannot be written leaves the unit unregistered everywhere":
+    when defined(posix):
+      if getuid() == 0:
+        skip()
+      else:
+        doAssert ide.newApplication(root / "TxProj", "TxProj")
+        let p = ide.project
+        # the program file lives in a folder that cannot be written; the project file can
+        createDir p.dir / "sub"
+        let main = p.dir / "sub" / "TxProj.nim"
+        moveFile(p.dir / "TxProj.nim", main)
+        p.mainFile = "sub/TxProj.nim"
+        p.save()
+        let projectBefore = readFile(p.filePath)
+        let mainBefore = readFile(main)
+        writeFile(p.dir / "helper.nim", "proc h*(): int = 1\n")
+        check chmod((p.dir / "sub").cstring, 0o555.Mode) == 0
+        resetHooks()
+        check not ide.addToProject(p.dir / "helper.nim")
+        check errors.len == 1 and "Cannot add" in errors[0]
+        check p.findUnit("helper") < 0                   # not left in memory
+        check readFile(p.filePath) == projectBefore      # nor in the project file
+        check readFile(main) == mainBefore
+        check chmod((p.dir / "sub").cstring, 0o755.Mode) == 0
+        resetHooks()
+        check ide.addToProject(p.dir / "helper.nim")     # a retry is not a duplicate
+        check errors.len == 0 and p.findUnit("helper") >= 0
+        check "import" in readFile(main) and "helper" in readFile(main)
+        check ide.closeProject()
+    else:
+      skip()
+
 discard ide.closeProject()
 removeDir root

@@ -4,7 +4,7 @@
 ## configured formatter via `proctree.runChildCapture`, and reading back the result.
 ## Zero UI imports; safe to call from any thread.
 
-import std/[os, strutils, atomics]
+import std/[os, strutils, atomics, tempfiles]
 import ./[proctree, toolchain]
 
 const
@@ -20,8 +20,6 @@ type
     text*: string
     error*: string
     cancelled*: bool       ## stopped through its `cancel` flag (`error` says so)
-
-var tmpSeq: Atomic[int]
 
 proc formatterName*(k: FormatterKind): string =
   case k
@@ -100,9 +98,17 @@ proc formatNimSource*(source: string, kind: FormatterKind, indent = 2,
         formatterName(kind) & " executable not found"
     return FormatResult(ok: false, text: source, error: msg)
 
-  let seqId = tmpSeq.fetchAdd(1)
-  let tmpDir = getTempDir()
-  let tmpFile = tmpDir / ("nimrad-fmt-" & $getCurrentProcessId() & "-" & $seqId & ".nim")
+  # The source goes into a folder only this job can enter (`createTempDir` makes
+  # it owner-only and fails rather than reuse a name), so a stale or planted file
+  # of a reused process id is never written through, and only what this job made
+  # is removed.
+  var tmpDir = ""
+  try:
+    tmpDir = createTempDir("nimrad-fmt-", "")
+  except CatchableError as e:
+    return FormatResult(ok: false, text: source,
+                        error: "Cannot create a private folder for " & formatterName(kind) & ": " & e.msg)
+  let tmpFile = tmpDir / "source.nim"
 
   try:
     writeFile(tmpFile, source)
@@ -130,7 +136,5 @@ proc formatNimSource*(source: string, kind: FormatterKind, indent = 2,
   except CatchableError as e:
     FormatResult(ok: false, text: source, error: e.msg)
   finally:
-    try:
-      if fileExists(tmpFile): removeFile(tmpFile)
-    except CatchableError:
-      discard
+    try: removeDir(tmpDir)
+    except CatchableError: discard

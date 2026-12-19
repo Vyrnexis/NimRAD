@@ -94,8 +94,7 @@ proc publish(ide: IdeForm, o: FindOptions, r: FindResult) =
   if r.walkLimit: summary.add ". Folder traversal limit reached. Some folders were omitted"
   if r.skipped > 0: summary.add ". " & $r.skipped & " files skipped (too big, binary or unreadable)"
   if r.skippedDirs > 0: summary.add ". " & $r.skippedDirs & " unreadable folders skipped"
-  if r.longLines > 0:
-    summary.add ". " & $r.longLines & " files skipped (a line too long for a regular expression)"
+  if r.gaveUp.len > 0: summary.add ". Incomplete: " & r.gaveUpText
   m.addSearchNote(summary, if r.incomplete: icWarning elif r.hits.len > 0: icSuccess else: icInfo)
   ide.say "Find in Files: " & summary
   if r.hits.len > 0: m.selectSearch 0

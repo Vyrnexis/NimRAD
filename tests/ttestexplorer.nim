@@ -300,6 +300,33 @@ test "same": check true
     check ide.messages.tests.rowOf(ta) == row
     check ide.stateOf("ta.nim") == tsPassed
 
+  test "a queued test replaced by a link out of the project is refused, not compiled":
+    when defined(posix):
+      let outside = root / "outside-tests"
+      createDir outside
+      let marker = outside / "marker"
+      writeFile(outside / "tevil.nim",
+                "static: writeFile(\"" & marker & ".compile\", \"x\")\n" &
+                "writeFile(\"" & marker & ".run\", \"x\")\n")
+      writeFile(root / "proj" / "tests" / "tlinked.nim", "echo \"fine\"\n")
+      ide.refreshTests()
+      let tb = ide.testTree.findFile("tests/tb.nim")
+      let linked = ide.testTree.findFile("tests/tlinked.nim")
+      check linked >= 0
+      check ide.startTests(@[RunSelector(fileId: tb, whole: true), RunSelector(fileId: linked, whole: true)])
+      # the first file is compiling: swap the second one now
+      removeFile root / "proj" / "tests" / "tlinked.nim"
+      createSymlink(outside / "tevil.nim", root / "proj" / "tests" / "tlinked.nim")
+      check ide.waitTests(600)
+      check not ide.testActive
+      check ide.stateOf("tb.nim") == tsPassed
+      check not fileExists(marker & ".compile") and not fileExists(marker & ".run")
+      check ide.stateOf("tlinked.nim") == tsFailed
+      check ide.testTree.nodes[linked].failures.len == 1
+      check "outside the project" in ide.testTree.nodes[linked].failures[0].text
+      removeFile root / "proj" / "tests" / "tlinked.nim"
+      ide.refreshTests()
+
   test "closing the project clears the tests":
     check ide.closeProject()
     check ide.testTree.files.len == 0

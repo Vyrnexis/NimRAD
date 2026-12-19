@@ -507,6 +507,32 @@ suite "syncNimCfg":
     check not p.syncNimCfg()
     check readFile(d / "nim.cfg") == cfg
 
+  test "never replaces an unrelated or optional path, and keeps trailing comments":
+    let d = root / "sync5"
+    let vcl = root / "fake-nimvcl5" / "src"
+    createDir d
+    createDir vcl
+    writeFile(vcl / "nimvcl.nim", "")
+    createDir root / "fake-nimvcl5-extras" / "src"
+    let p = Project(filePath: d / "s.nimproj", name: "s", nimvclPath: "../fake-nimvcl5/src")
+    # a missing optional dependency, a library that merely mentions the name,
+    # and a managed entry that is current, each with a trailing comment
+    let keep = "--path:\"../nimvcl-extras/src\" # optional, may be absent\n" &
+               "--path:../vendor/nimvcl_plugins/src\n" &
+               "--path:\"../fake-nimvcl5-extras/src\"  # not the core library\n" &
+               "--path:\"../fake-nimvcl5/src\" # the real one\n"
+    writeFile(d / "nim.cfg", keep)
+    check not p.syncNimCfg()
+    check readFile(d / "nim.cfg") == keep
+    # a stale managed entry is updated and its comment survives, quoted or not
+    writeFile(d / "nim.cfg", "--path:\"../old/nimvcl/src\" # core lib\n" &
+                             "  --path:../nimvcl-0.5.0/src\t# unquoted\n" &
+                             "--path:\"../nimvcl-extras/src\" # mine\n")
+    check p.syncNimCfg()
+    check readFile(d / "nim.cfg") == "--path:\"../fake-nimvcl5/src\" # core lib\n" &
+                                     "  --path:\"../fake-nimvcl5/src\"\t# unquoted\n" &
+                                     "--path:\"../nimvcl-extras/src\" # mine\n"
+
   test "returns false when nim.cfg does not exist":
     let d = root / "sync4"
     let vcl = root / "fake-nimvcl4" / "src"
@@ -516,5 +542,61 @@ suite "syncNimCfg":
     let p = Project(filePath: d / "s.nimproj", name: "s", nimvclPath: "../fake-nimvcl4/src")
     check not p.syncNimCfg()
     check not fileExists(d / "nim.cfg")
+
+suite "rollback errors":
+  test "an undo step that fails is named in the error that is raised":
+    let d = root / "undoerr"
+    createDir d
+    var undo: Undo
+    writeFile(d / "a.txt", "old")
+    undo.writeTracked(d / "a.txt", "new")
+    undo.add proc() = raise newException(OSError, "cannot restore b.txt")
+    undo.writeTracked(d / "c.txt", "created")
+    var msg = ""
+    try:
+      try: raise newException(ProjectError, "save failed")
+      except CatchableError as e: failedAndRolledBack(e, rollback undo)
+    except ProjectError as e: msg = e.msg
+    check msg.startsWith("save failed") and "Could not put back: cannot restore b.txt" in msg
+    check readFile(d / "a.txt") == "old"           # the steps around the failed one still ran
+    check not fileExists(d / "c.txt")
+    # nothing failed: the original error comes through untouched
+    var plain = ""
+    try:
+      try: raise newException(ProjectError, "save failed")
+      except CatchableError as e: failedAndRolledBack(e, rollback(@[]))
+    except ProjectError as e: plain = e.msg
+    check plain == "save failed"
+
+suite "snapshot rollback":
+  test "an undo puts back only what the change wrote, and keeps newer files":
+    let d = root / "snap"
+    createDir d
+    let p = Project(filePath: d / "s.nimproj", name: "s")
+    let (a, b, c, e) = (d / "a.nim", d / "b.nim", d / "c.nim", d / "e.nim")
+    for f in [a, b, c, e]: writeFile(f, "old " & f.extractFilename)
+    var snap = p.takeSnapshot([a, b, c, e])
+    writeFile(a, "rewritten a")           # the change wrote a, b and c, not e
+    writeFile(b, "rewritten b")
+    writeFile(c, "rewritten c")
+    snap.recordWrites [a, b, c]
+    writeFile(b, "someone else's b")       # saved meanwhile: a file the change wrote
+    writeFile(e, "someone else's e")       # saved meanwhile: a file it never touched
+    let failed = snap.restore(p)
+    check readFile(a) == "old a.nim"       # uncontested: rolled back
+    check readFile(c) == "old c.nim"
+    check readFile(b) == "someone else's b"
+    check readFile(e) == "someone else's e"
+    check failed.len == 1 and "b.nim" in failed[0]
+
+  test "without recorded writes the snapshot still restores every file it holds":
+    let d = root / "snap2"
+    createDir d
+    let p = Project(filePath: d / "s.nimproj", name: "s")
+    writeFile(d / "m.nim", "old")
+    let snap = p.takeSnapshot([d / "m.nim"])
+    writeFile(d / "m.nim", "new")
+    check snap.restore(p).len == 0
+    check readFile(d / "m.nim") == "old"
 
 removeDir root

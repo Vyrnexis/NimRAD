@@ -169,6 +169,27 @@ proc exerciseMissingNewFile() =
   removeFile(root / "base")
   doAssert unstagePathsSync(root, true, ["base"]).ok
 
+  # A staged modification of a tracked file deleted from disk: the index blob
+  # is the only copy of the edits, so reset to HEAD would destroy them.
+  git("reset", "-q", "--hard", "HEAD")
+  writeFile(root / "base", "staged edit that exists only in the index")
+  git("add", "--", "base")
+  removeFile(root / "base")
+  doAssert not unstagePathsSync(root, true, ["base"]).ok
+  doAssert git("show", ":base") == "staged edit that exists only in the index"
+  git("reset", "-q", "--hard", "HEAD")
+  # An ordinary staged deletion (index entry absent) may still be unstaged.
+  git("rm", "-q", "--", "base")
+  doAssert not fileExists(root / "base")
+  doAssert unstagePathsSync(root, true, ["base"]).ok
+  doAssert git("ls-files", "--", "base").strip == "base"
+  # Staged content identical to HEAD (nothing to lose) may be unstaged too.
+  removeFile(root / "base")
+  git("add", "-A", "--", "base")
+  git("reset", "-q", "--hard", "HEAD")
+  removeFile(root / "base")
+  doAssert unstagePathsSync(root, true, ["base"]).ok
+
   # A leftover index.lock explains itself and is never deleted automatically.
   writeFile(root / "locked", "x")
   writeFile(root / ".git" / "index.lock", "")
