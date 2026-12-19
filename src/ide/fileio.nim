@@ -2,6 +2,7 @@
 ## must not leave a truncated file behind.
 
 import std/[os, strutils, times]
+from std/unicode import nil
 when defined(posix): import std/posix
 
 proc toPosixPath*(path: string): string =
@@ -15,9 +16,11 @@ proc relPosix*(path, base: string): string =
 proc canonicalPath*(path: string): string =
   ## Absolute path with symlinks resolved; when `path` itself does not exist yet,
   ## resolves symlinks on its deepest existing parent directory.
-  var cur = normalizedPath(absolutePath(path))
-  try: return expandFilename(cur)
+  # The system resolves `..` after a link to the link's target, which a
+  # lexical normalisation first would get wrong for a path that exists.
+  try: return expandFilename(absolutePath(path))
   except OSError: discard
+  var cur = normalizedPath(absolutePath(path))
   var tail: seq[string]
   while cur.len > 0:
     let parent = parentDir(cur)
@@ -31,6 +34,38 @@ proc canonicalPath*(path: string): string =
       return normalizedPath(res)
     except OSError: discard
   normalizedPath(absolutePath(path))
+
+func pathKey*(path: string, caseInsensitive = defined(windows)): string =
+  ## The fallback identity of a canonical path that does not name an existing
+  ## file. Names are distinct unless the system is known to ignore case
+  ## (Windows): no Unicode normalisation is guessed, and macOS names that differ
+  ## only in case or accent form stay distinct until file ids say otherwise.
+  ## Prefer `fileKey`.
+  if caseInsensitive: unicode.toUpper(path) else: path
+
+proc canonicalKey(canonical: string): string =
+  try:
+    let id = getFileInfo(canonical).id
+    "\0" & $id.device & ":" & $id.file
+  except OSError:
+    pathKey(canonical)
+
+proc fileKey*(path: string): string =
+  ## The identity of the file `path` names, for everything that decides whether
+  ## two paths are one file (exclusions, editors, edit targets, membership):
+  ## device and file id (inode, or the volume and file index on Windows) when it
+  ## exists, otherwise `pathKey` of its canonical form.
+  canonicalKey(canonicalPath(path))
+
+proc isInside*(path, dir: string): bool =
+  ## Whether `path` is `dir` or lies inside it, comparing folders by `fileKey`.
+  let target = fileKey(dir)
+  var cur = canonicalPath(path)
+  while true:
+    if canonicalKey(cur) == target: return true
+    let parent = parentDir(cur)
+    if parent.len == 0 or parent == cur: return false
+    cur = parent
 
 proc osPath*(path: string): string =
   ## The file the system opens for `path`: its folder resolved the way the

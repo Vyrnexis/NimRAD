@@ -30,6 +30,59 @@ Undo and Redo must cover the whole rename, including closed files. Check every
 target first. A newer edit in another tab or an external disk change must never
 be overwritten. Keep ordinary editing and designer undo independent.
 
+## Coordinated history
+
+A change to several files is one shared step. In each open editor that takes
+part it sits at that editor's own native undo step. A Replace in Files that
+changes only closed files is anchored right after the native step that was on
+top in the active editor; with no active editor it belongs to the editor-less
+history. Applying one drops only the undone disk-only steps of the same
+anchor; the redo of other editors stays. Native step ids only grow, so they
+order native and shared steps.
+
+- Undo and Redo in an editor take native steps only while those are newer than
+  every shared step in that editor. The nearest shared step is a boundary that
+  native history never crosses, whatever happens to it.
+- A shared step reached from one editor must also be the next shared step in
+  every other open editor that takes part (a disk-only step counts in its
+  anchor editor). Otherwise nothing changes and the step that must go first is
+  reported; it is not offered to be forgotten.
+- A shared step runs only for all of its files or not at all. Each target is
+  checked against what the step recorded: closed files must still be closed and
+  hold the exact bytes, open files must still be the same editor and buffer.
+  Whether a hidden form text view would be offered for a new replacement does
+  not matter here.
+- A conflict that can be resolved (a file opened or closed, changed on disk, or
+  an editor changed) keeps the step. Nothing changes and the reason is shown.
+  Closing the file or reverting the change lets the same step run again.
+- A step that can never run again (a participant closed or lost its history,
+  or the editor no longer holds the step where it was recorded) is reported the
+  same way.
+- In both cases the user can choose "Undo (Redo) Only This File". This forgets
+  the shared step for every file and then steps this editor natively if no
+  other shared step is next. The other files stay as they are and keep their
+  own history. Cancel, the default, keeps the step. Nothing is ever forgotten
+  without that choice; the next shared step is never run by the same command.
+- Shared steps in one editor are ordered by their place in its history (the
+  native step id; a disk-only step right after its anchor), not by when they
+  were recorded: a disk-only step applied after Undo is redone first.
+- A form text target is also refused while the designer holds changes made
+  after the text view was last loaded from or built into the form: stepping the
+  text would bring back the old text and lose them on save.
+- Ctrl+Z and Ctrl+Y after Ctrl+K end the chord and step the shared history too.
+- While that question is open, a Replace in Files search that finishes waits:
+  its review opens after the answer, and a rename reply is dropped. The answer
+  applies only if the step is still in the history and still next in this
+  editor; otherwise nothing is forgotten.
+- Two paths are one file when the file system says so: an existing file is
+  identified by device and file id (inode, or volume and file index on
+  Windows), so links and differently spelled names agree. A path that does not
+  exist yet falls back to its canonical text, compared exactly, with case
+  folded only on Windows; no Unicode normalisation is guessed (on macOS such
+  names stay distinct until file ids say otherwise). One helper (`fileKey`, and `isInside` for folders) decides this
+  for exclusions, the output folder, project membership, editor lookup and step
+  participants alike.
+
 ## Verification
 
 - Cancel and compare the original buffer text, dirty state, undo history and disk bytes.

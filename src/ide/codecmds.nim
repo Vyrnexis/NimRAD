@@ -743,7 +743,7 @@ proc renameSymbol*(ide: IdeForm, request: RenameRequest = nil): bool {.discardab
     if answered or generation != ide.renameGeneration or project != ide.project or
        ed notin ide.editors: return
     answered = true
-    if not current() or modalForm() != nil:
+    if not current() or modalForm() != nil or ide.historyDialogs > 0:
       ide.say "Rename cancelled: the active editor changed or another dialog is open"
       return
     let err = if request == nil: lspLastRenameError() else: ""
