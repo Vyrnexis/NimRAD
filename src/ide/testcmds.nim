@@ -89,7 +89,7 @@ proc compileFailures(ide: IdeForm, log: seq[string]): seq[TestFailure] =
 proc runBuilt(ide: IdeForm, sel: RunSelector, exe: string) =
   let fid = sel.fileId
   let p = ide.project
-  ide.testParser = UnittestParser()
+  ide.testParser = UnittestParser(durations: ide.testTree.nodes[fid].usesUnittest2)
   ide.testTree.startRun(fid, "running")
   ide.testStageStart = epochTime()
   let own = ide.ownFile()

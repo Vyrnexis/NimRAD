@@ -70,8 +70,16 @@ suite "unittest output":
     check evs[7].output == @["hello from the test"]
     check evs[7].failures.len == 0
 
+  test "a name that looks like a time stays whole for std/unittest":
+    let (evs, _) = parse("[Suite] S\n  [OK] café (1s)\n  [OK] fast (0.01s)\n")
+    check evs[1].name == "café (1s)" and evs[1].durationMs == -1
+    check evs[2].name == "fast (0.01s)"
+
   test "durations of unittest2":
-    let (evs, _) = parse("[Suite] S\n  [OK] fast (0.01s)\n  [FAILED] slow (1.50s)\n  [OK] odd (name) (x)\n")
+    var p = UnittestParser(durations: true)
+    var evs: seq[TestEvent]
+    for l in "[Suite] S\n  [OK] fast (0.01s)\n  [FAILED] slow (1.50s)\n  [OK] odd (name) (x)\n".splitLines:
+      evs.add p.feed(l)
     check evs[1].name == "fast" and evs[1].durationMs == 10
     check evs[2].name == "slow" and evs[2].durationMs == 1500
     check evs[3].name == "odd (name) (x)" and evs[3].durationMs == -1

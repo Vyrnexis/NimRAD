@@ -18,7 +18,9 @@
 ## A program that stops without a status line (`require`, a crash, a kill)
 ## leaves its last lines in `leftover`.
 ##
-## `unittest2` prints ` (0.01s)` after the name: it becomes `durationMs`.
+## `unittest2` prints ` (0.01s)` after the name: with `durations` set it
+## becomes `durationMs` (std/unittest prints none, and a test may be called
+## `café (1s)`).
 
 import std/[strutils, parseutils]
 import ./messages
@@ -44,6 +46,7 @@ type
     output*: seq[string]   ## what the test printed
 
   UnittestParser* = object
+    durations*: bool           ## the output has ` (0.01s)` after names (unittest2); std/unittest prints none, so a name may end so
     suite: string
     failures: seq[TestFailure]
     output: seq[string]
@@ -121,7 +124,7 @@ proc statusLine(t: string, status: var TestState, name: var string): bool =
 
 proc takeEvent(p: var UnittestParser, reported: TestState, name: string): TestEvent =
   var ms = -1
-  let n = splitDuration(name, ms)
+  let n = if p.durations: splitDuration(name, ms) else: name
   # a check that fails in a helper proc is printed but does not mark its test
   # (`[OK]` follows it, and the program exits with 1): a test with failed
   # checks in its lines is failed

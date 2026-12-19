@@ -44,6 +44,7 @@ type
     declared*: bool           ## the last scan found it
     reported*: bool           ## a run reported it
     usesUnittest*: bool       ## files only
+    usesUnittest2*: bool      ## files only: the output has times after the names
     state*: TestState         ## own state (a test; a file without tests)
     prevState: TestState      ## what `queue` replaced
     durationMs*: int          ## -1 = unknown (files: the run, without the compile)
@@ -204,6 +205,7 @@ proc applyDiscovery*(t: var TestTree, found: seq[TestFile]) =
     seen.incl fid
     t.nodes[fid].declared = true
     t.nodes[fid].usesUnittest = f.usesUnittest
+    t.nodes[fid].usesUnittest2 = f.usesUnittest2
     # what this scan declares, to tell what vanished
     var declared = initHashSet[int]()
     for s in f.suites:

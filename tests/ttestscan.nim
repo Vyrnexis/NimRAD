@@ -59,6 +59,9 @@ test "top level":
     check scanSource("from std/unittest import test").usesUnittest
     check scanSource("import std/[os,\n  unittest]\n").usesUnittest
     check scanSource("import unittest2").usesUnittest
+    check scanSource("import unittest2").usesUnittest2
+    check scanSource("import std/[os,\n  unittest2]\n").usesUnittest2
+    check not scanSource("import unittest").usesUnittest2
     check not scanSource("import myunittests").usesUnittest
     check not scanSource("# import unittest\n").usesUnittest
 

@@ -36,6 +36,7 @@ type
     path*: string              ## absolute
     rel*: string               ## relative to the project folder, with `/`
     usesUnittest*: bool
+    usesUnittest2*: bool       ## imports `unittest2`, which prints the time of a test after its name
     scanned*: bool             ## false when the file was too big to read
     suites*: seq[DeclaredSuite]
     tests*: seq[DeclaredTest]
@@ -113,6 +114,17 @@ func mentionsUnittest(line: string): bool =
     if before notin IdentChars and c notin IdentChars: return true
     i += 1
 
+func mentionsUnittest2(line: string): bool =
+  var i = 0
+  while true:
+    i = line.find("unittest2", i)
+    if i < 0: return false
+    let before = if i == 0: ' ' else: line[i - 1]
+    let after = i + len("unittest2")
+    let c = if after >= line.len: ' ' else: line[after]
+    if before notin IdentChars and c notin IdentChars: return true
+    i += 1
+
 proc scanSource*(src: string): TestFile =
   ## The suites and tests `src` declares (`path` and `rel` are left empty).
   result.scanned = true
@@ -133,7 +145,9 @@ proc scanSource*(src: string): TestFile =
     if trimmed.len == 0 or trimmed[0] == '#': continue
     let indent = line.len - trimmed.len
     if importing:
-      if mentionsUnittest(trimmed): result.usesUnittest = true
+      if mentionsUnittest(trimmed):
+        result.usesUnittest = true
+        if mentionsUnittest2(trimmed): result.usesUnittest2 = true
       importing = trimmed.endsWith(",") or trimmed.endsWith("[")
       continue
     if indent <= suiteIndent:
@@ -141,7 +155,9 @@ proc scanSource*(src: string): TestFile =
       suiteIndent = -1
     if trimmed.startsWith("import ") or trimmed.startsWith("from ") or
        trimmed.startsWith("include "):
-      if mentionsUnittest(trimmed): result.usesUnittest = true
+      if mentionsUnittest(trimmed):
+        result.usesUnittest = true
+        if mentionsUnittest2(trimmed): result.usesUnittest2 = true
       importing = trimmed.endsWith(",") or trimmed.endsWith("[")
       continue
     var name: string
