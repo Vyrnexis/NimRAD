@@ -2186,10 +2186,12 @@ proc reloadFromDisk*(e: UnitEditor, nim = true, nfm = true, safe = false,
       if e.reloadCode(path, preserveUndo): result = true
   if nfm and e.fUnit.isForm and fileExists(e.project.nfmPathOf(e.fUnit)):
     var ok = true
+    var text, stamp: string          # `safe`: the one read that is validated, then built
     if safe:
       let path = e.project.nfmPathOf(e.fUnit)
       try:
-        let text = readFile(path)
+        stamp = fileStamp(path)      # before reading: a change meanwhile is noticed
+        text = readFile(path)
         releaseCopy(Obj(loadNfm(text, nil, newNfmOptions(strict = true), path)))
       except CatchableError as ex:
         ok = false
@@ -2199,7 +2201,24 @@ proc reloadFromDisk*(e: UnitEditor, nim = true, nfm = true, safe = false,
         e.say "cannot reload " & path.extractFilename & ": " & ex.msg
     if ok:
       var dropped = false
-      discard e.rebuildDesign("", true, false, dropped)
+      if safe:
+        # Built from the bytes that were validated; the baseline moves to them only
+        # when that worked. If not, the form on show is put back and stays the baseline.
+        let shown = e.designNfm
+        if e.rebuildDesign(text, false, false, dropped):
+          e.fNfmStamp = stamp
+          e.fNfmDigest = boundedDigest(text)
+          e.fNfmEol = if "\r\n" in text: "\r\n" else: "\n"
+          e.fFailedNfmStamp = ""
+        else:
+          ok = false
+          let why = e.loadError
+          e.fFailedNfmStamp = stamp
+          if shown.len > 0 and e.rebuildDesign(shown, false, true, dropped):
+            e.say "cannot reload " & e.project.nfmPathOf(e.fUnit).extractFilename & ": " & why
+      else:
+        discard e.rebuildDesign("", true, false, dropped)
+    if ok:
       e.syncLoadedImports()
       e.fDesignDirty = false
       e.fPendingNfm = ""

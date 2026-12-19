@@ -3,7 +3,8 @@
 ## a coding agent), one with unsaved edits keeps them and says so once.
 import std/[unittest, os, strutils, times]
 import nimvcl
-import ide/[mainform, project, uniteditor, session, bookmarks]
+import ide/[mainform, project, uniteditor, session, bookmarks, fileio]
+import std/sha1
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -100,6 +101,9 @@ suite "idle disk-change polling":
       if c.name == "Button9": inTree = true
     check inTree
     check ed.diskChanged == (nim: false, nfm: false)
+    # the baseline is the bytes that were validated and built, committed on success
+    check ed.diskStamps.nfm == fileStamp(nfmPath)
+    check ed.diskDigests.nfm == ($secureHash(readFile(nfmPath))).toLowerAscii
     check errors.len == 0
 
   test "a form file that cannot be loaded leaves the form alone":
