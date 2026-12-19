@@ -123,7 +123,7 @@ The proposals below follow the reliability work. Each milestone describes the fi
 | Done | Hover tooltips | After the pointer rests on an identifier for about 500 ms, show the language server's hover text (signature and doc comment) as a tooltip. Cancel the request when the pointer moves. Design reference: Kosmo's `application_editor.nim` hover handling (BSD-3). | Small–medium |
 | Done | Project health check | Identify the active Nim compiler, nimvcl source and version, SDL, formatter and language server. Link to settings and export a report with local paths redacted. Done in #15 (Tools > Project Health Check). | Small–medium |
 | Done | Quick Open preview | Highlight file and symbol destinations without changing tabs or navigation history. Merged in NimRAD #25. | Medium |
-| Then | External reload with undo | Map bookmarks through a bounded diff and preserve earlier undo steps for clean code files. | Medium |
+| Done | External reload with undo | Map bookmarks through a bounded diff and preserve earlier undo steps for clean code files. Clean reloads are one undo step, with a safe fallback to loading the file as a whole. Design in `design-editor-workflows.md`; `src/ide/reloaddiff.nim`, `tests/treloadundo.nim`. | Medium |
 | Then | Branching undo | Preview and restore alternate edit branches while protecting coordinated project edits. | Large |
 | Done | Git Changes | Review staged, unstaged and unsaved changes and stage or unstage selected paths. View > Git Changes; Git runs on a background worker. | Medium–large |
 | Done | Incremental language server sync | Benchmark traffic, negotiate sync mode and verify reconstructed text across edits and reconnects. Merged in NimRAD #23. | Medium |

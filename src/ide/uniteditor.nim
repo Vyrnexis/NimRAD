@@ -19,7 +19,9 @@ import std/[os, strutils, tables, sets, times, algorithm, math]
 import nimvcl
 import nimvcl/dsl/[props, props_std, nfm, nifform]
 import nimvcl/controls/[inspector, propeditors]
-import ./[project, codegen, fileio, formfile, nimsource, unitimports, bookmarks, sha1hex]
+import ./[project, codegen, fileio, formfile, nimsource, unitimports, bookmarks, sha1hex, reloaddiff,
+          foldkeeper]
+export reloaddiff.ReloadKind, reloaddiff.FallbackReason
 from ./ideconfig import DefaultTabWidth
 from ./fastsyms import FileSyms, extractNimSyms
 from ./wordindex import FileWordIndex, buildFileWordIndex
@@ -44,6 +46,11 @@ type
       ## the ancestor's handler.
     bookmarks*: Bookmarks
       ## the numbered bookmarks of the code view
+    lastReload*: tuple[kind: ReloadKind, reason: FallbackReason]
+      ## How the last reload of the code from disk went: `rkDiff` and
+      ## `rkNoChange` kept the undo history, `rkFallback` replaced the text
+      ## (the `reason` says why). Untouched when the reload was asked to
+      ## discard the history (`reloadFromDisk` without `preserveUndo`).
     loadError*: string
       ## Why the form could not be loaded ("" when fine); the unit then only
       ## has its code view and `save` leaves the form file alone.
@@ -102,6 +109,11 @@ type
     fNimStamp, fNfmStamp: string   ## size and time of the `.nim` / form file when read or last written
     fNimDigest, fNfmDigest: string ## their SHA-1 then ("" = larger than `DigestBytes`, or unknown)
     fDiskNotified: string          ## the disk stamps a conflict with unsaved edits was last reported for
+    fReloadSels: seq[Selection]    ## the carets a reload inside an enclosing undo group mapped,
+                                   ## for that group to restore once it is complete
+    fReloadFolds: seq[int]         ## the folds a reload inside an enclosing undo group kept (where it
+                                   ## put them), for that group to collapse again once it is complete
+    fFolds: FoldKeeper             ## the collapsed folds through undo and redo of a reload
     fGoneNotified: string          ## the vanished files the idle poll last asked about
     fBusy: bool                    ## ignore designer callbacks while rebuilding
 
@@ -426,22 +438,86 @@ proc posOf(s: string, off: int): CodePos =
 
 proc isCont(s: string, i: int): bool = i in 0 ..< s.len and (ord(s[i]) and 0xC0) == 0x80
 
+proc codeLines(m: CodeModel): seq[string] =
+  result = newSeqOfCap[string](m.lineCount)
+  for i in 0 ..< m.lineCount: result.add m.line(i)
+
+proc applyHunkEdits(m: CodeModel, hunks: openArray[LineHunk], newLines: seq[string],
+                    edited: var int): bool =
+  ## Turns the lines of the model into `newLines` with edits that leave the
+  ## selection alone, one set per hunk (`hunks` of `diffLines`; `edited` counts
+  ## the edits that changed something). The caller makes them one undo step
+  ## (inside a group) and sets the selection. False when a hunk would empty the
+  ## whole text: that is not a hunk; the lines before it are changed already.
+  let total = m.lineCount
+  var made = 0
+  defer: edited += made
+  proc newText(h: LineHunk, first, count: int): string =
+    for j in 0 ..< count:
+      if j > 0: result.add '\n'
+      result.add newLines[h.newStart + first + j]
+  proc put(a, b: CodePos, repl: string) =
+    # an edit that changes nothing is fine; whatever went wrong shows in the final comparison
+    if m.replaceInGroup(a, b, repl): inc made
+  for i in countdown(hunks.high, 0):       # bottom to top: the lines above keep their numbers
+    let h = hunks[i]
+    let s = h.oldStart
+    let common = min(h.oldCount, h.newCount)
+    # Each hunk is made of edits whose undo moves the markers (bookmarks) back
+    # to where they were: first the lines that are replaced one for one (the
+    # markers stay on their lines), then the lines that are added or removed
+    # at the end of the block (added after, removed whole).
+    if common > 0:
+      put((s, 0), (s + common - 1, m.lineLen(s + common - 1)), h.newText(0, common))
+    if h.newCount > common:                 # lines added before old line `s + oldCount`
+      let rest = h.newText(common, h.newCount - common)
+      let p = s + h.oldCount
+      if p < total: put((p, 0), (p, 0), rest & "\n")
+      else:                                 # after the last line
+        let a: CodePos = (total - 1, m.lineLen(total - 1))
+        put(a, a, "\n" & rest)
+    elif h.oldCount > common:               # lines removed, `newCount` of the block stay
+      let first = s + common                # the first line to go
+      if s + h.oldCount < total: put((first, 0), (s + h.oldCount, 0), "")
+      elif first > 0:                       # the last lines, and the break before them
+        put((first - 1, m.lineLen(first - 1)), m.docEnd, "")
+      else:
+        return false                        # the whole text: not a hunk
+  true
+
 proc setCodeText(e: UnitEditor, newText: string) =
-  ## Makes the editor hold `newText` by replacing only the span that differs
-  ## (one undo step, the line ending of the file is kept).
+  ## Makes the editor hold `newText` as one undo step (the line ending of the
+  ## file is kept). The lines that differ are replaced hunk by hunk, so the
+  ## markers and bookmarks of the lines between them stay where they are; the
+  ## caret follows its line. A change that cannot be told in hunks replaces the
+  ## one span that differs.
   if e.isExternal: return
   let old = e.fCode.text
   if old == newText: return
-  let m = min(old.len, newText.len)
-  var a = 0
-  while a < m and old[a] == newText[a]: inc a
-  while a > 0 and (old.isCont(a) or newText.isCont(a)): dec a
-  var b = 0
-  while b < m - a and old[old.len - 1 - b] == newText[newText.len - 1 - b]: inc b
-  while b > 0 and newText.isCont(newText.len - b): dec b
-  # one undo step; the caret and selection stay where they were
-  e.fCode.replaceRange(posOf(old, a), posOf(old, old.len - b),
-                       newText[a ..< newText.len - b], keepSelection = true)
+  let m = e.fCode.model
+  let oldLines = m.codeLines
+  let newLines = newText.split('\n')
+  let d = diffLines(oldLines, newLines)
+  if d.reason == frNone and d.hunks.len > 0 and
+     applyWork(d.hunks, oldLines.len) <= reloadLimits.maxApplyWork:
+    let was = m.selection
+    var edited = 0
+    m.withGroup:
+      if m.applyHunkEdits(d.hunks, newLines, edited):
+        m.setSelection(sel(mapPos(d.hunks, was.anchor, newLines),
+                           mapPos(d.hunks, was.caret, newLines)))
+    e.fCode.touched(follow = false)
+  let now = e.fCode.text                   # whatever the hunks did not bring: the span that differs
+  if now != newText:
+    let m = min(now.len, newText.len)
+    var a = 0
+    while a < m and now[a] == newText[a]: inc a
+    while a > 0 and (now.isCont(a) or newText.isCont(a)): dec a
+    var b = 0
+    while b < m - a and now[now.len - 1 - b] == newText[newText.len - 1 - b]: inc b
+    while b > 0 and newText.isCont(newText.len - b): dec b
+    e.fCode.replaceRange(posOf(now, a), posOf(now, now.len - b),
+                         newText[a ..< newText.len - b], keepSelection = true)
   e.checkModified()
 
 proc editCode*(e: UnitEditor, change: proc(src: string): string): bool {.discardable.} =
@@ -1804,11 +1880,120 @@ proc rebuildDesign(e: UnitEditor, text: string, fromFile, tolerant: bool,
     e.fCode.visible = false
     e.fFormText.visible = true
 
-proc reloadCode(e: UnitEditor, path: string): bool =
+proc mergeSelections(list: seq[Selection]): seq[Selection] =
+  ## The selections (the primary one first) with those that overlap or start at
+  ## the same place merged into one, the way the code editor merges its carets
+  ## (`CodeEdit.addCaret`): the primary one first, then the others in document
+  ## order. A merged selection keeps the direction of the primary one when it
+  ## takes part, else that of the first one.
+  if list.len <= 1: return list
+  func pc(a, b: CodePos): int = (if a.line != b.line: cmp(a.line, b.line) else: cmp(a.col, b.col))
+  var idx = newSeq[int](list.len)
+  for i in 0 ..< idx.len: idx[i] = i
+  idx.sort(proc(x, y: int): int =
+    result = pc(list[x].startPos, list[y].startPos)
+    if result == 0: result = pc(list[x].endPos, list[y].endPos))
+  var res: seq[Selection]
+  var pri = 0
+  for k in idx:
+    let s = list[k]
+    if res.len > 0 and (pc(s.startPos, res[^1].endPos) < 0 or s.startPos == res[^1].startPos):
+      let prev = res[^1]
+      let lo = prev.startPos
+      let hi = if pc(prev.endPos, s.endPos) >= 0: prev.endPos else: s.endPos
+      let fwd = if k == 0: pc(s.anchor, s.caret) <= 0 else: pc(prev.anchor, prev.caret) <= 0
+      res[^1] = if fwd: sel(lo, hi) else: sel(hi, lo)
+      if k == 0: pri = res.high
+    else:
+      res.add s
+      if k == 0: pri = res.high
+  result = @[res[pri]]
+  for i, s in res:
+    if i != pri: result.add s
+
+proc survivingFolds(e: UnitEditor, plan: ReloadPlan): seq[int] =
+  ## The collapsed fold headers that the plan keeps, where it takes them.
+  if e.fCode.foldMap == nil: return
+  for l in e.fCode.foldMap.collapsedLines:
+    if survives(plan.hunks, l): result.add plan.mapLine(l)
+
+proc applyReloadPlan(e: UnitEditor, plan: ReloadPlan): bool =
+  ## Turns the code into the file's lines with the plan's hunks as ONE undo
+  ## step (an earlier history stays; undo leaves the old text unsaved) and
+  ## marks the result saved. The caret and the selections move to the lines
+  ## that survive (the secondary carets too, which undo and redo bring back with
+  ## the step), the markers and numbered bookmarks follow their lines with
+  ## the edit. False (nothing left changed) if the text did not come out as
+  ## planned.
+  let m = e.fCode.model
+  let hunks = plan.hunks
+  # the primary selection first, then the secondary carets (the model holds only the
+  # primary one unless an edit with several carets is the latest thing that happened)
+  var sels = @[m.selection]
+  for x in e.fCode.extraCarets: sels.add sel(x.anchor, x.pos)
+  let multi = sels.len > 1
+  if multi: m.setSelections(sels)             # what undo brings back
+  for s in sels.mitems:
+    s = sel(plan.mapPos(s.anchor), plan.mapPos(s.caret))
+  sels = mergeSelections(sels)                 # what redo brings back, as the editor shows it
+  var edited = 0
+  var failed = false
+  # Every hunk is an edit of its own, and the fold map follows each one with a
+  # pass over the whole text (its line caches are spliced, the regions rebuilt
+  # for the caret): with thousands of hunks the IDE would freeze. The map is
+  # dropped while the hunks go in and built once at the end, and the regions
+  # that were collapsed (on lines that survive) are collapsed again.
+  let folding = e.fCode.folding
+  var collapsed: seq[int]
+  if folding:
+    if e.fCode.foldMap != nil: collapsed = e.fCode.foldMap.collapsedLines
+    e.fCode.folding = false
+  var ok = false
+  defer:
+    if folding:
+      e.fCode.folding = true
+      if collapsed.len > 0:
+        var lines: seq[int]
+        for l in collapsed:
+          if not ok: lines.add l                        # undone: the old text is back
+          elif survives(hunks, l): lines.add plan.mapLine(l)
+        var seen: seq[int]                              # no caret is ever hidden
+        if ok:
+          for c in sels: seen.add c.caret.line
+        else:
+          seen.add m.caret.line
+          for x in e.fCode.extraCarets: seen.add x.pos.line
+        e.fCode.refold(lines, seen)
+        if ok and m.inGroup: e.fReloadFolds = lines     # the group collapses them once it is complete
+  m.withGroup:
+    failed = not m.applyHunkEdits(hunks, plan.newLines, edited)
+    if not failed: m.setSelections(sels)
+  ok = not failed and m.lineCount == plan.newLines.len
+  if ok:
+    for i in 0 ..< m.lineCount:
+      if m.line(i) != plan.newLines[i]:
+        ok = false
+        break
+  if not ok:
+    if edited > 0: discard m.undo()           # the step the group made
+    return false
+  e.fFolds.record(m.undoTopId, hunks, plan.oldLineCount, plan.newLines.len)
+  if m.inGroup:                                # more edits join the step: the group restores them
+    e.fReloadSels = sels
+  elif multi:                                  # the edit dropped the extras: put them back
+    for i in 1 ..< sels.len: e.fCode.addCaret(sels[i].caret, sels[i].anchor)
+  m.markSaved()
+  true
+
+proc reloadCode(e: UnitEditor, path: string, preserveUndo = false): bool =
   ## Re-reads the code view from `path`; the caret, scroll position and
   ## numbered bookmarks stay where they were, as far as the new text has them.
-  ## Undo history is cleared by the reload. False (nothing changed) when the
-  ## file cannot be read.
+  ## Undo history is cleared by the reload, except with `preserveUndo` for
+  ## clean, writable code: then a bounded line diff (`reloaddiff`) is applied
+  ## as one undo step, so Undo brings the previous (now unsaved) text back and
+  ## earlier steps stay. A changed encoding or line ending style, a file too
+  ## large or too different, or a diff that takes too long still loads the file
+  ## as a whole. False (nothing changed) when the file cannot be read.
   let pos = e.fCode.caretPos
   let sx = e.fCode.scrollPosX
   let sy = e.fCode.scrollPosY
@@ -1816,9 +2001,30 @@ proc reloadCode(e: UnitEditor, path: string): bool =
   for s in 0 ..< BookmarkSlots:
     savedMarks[s] = if e.bookmarks != nil: e.bookmarks.lineOf(s) else: -1
   let stamp = fileStamp(path)             # before reading: a change meanwhile is noticed
+  var keep: seq[int]                      # collapsed folds that a fallback keeps
   var data: string
   try: data = readFile(path)              # once: the digest is of the bytes the editor holds
   except IOError, OSError: return false
+  if preserveUndo and not e.isExternal and not e.fCode.readOnly and not e.fCode.modified:
+    let m = e.fCode.model
+    let plan = planReload(m.codeLines, data,
+                          TextFormat(bom: m.hasBom, crlf: m.lineEnding == leCRLF,
+                                     mixed: m.mixedEndings))
+    e.lastReload = (plan.kind, plan.reason)
+    var kept = plan.kind == rkNoChange
+    if plan.kind == rkDiff:
+      kept = e.applyReloadPlan(plan)
+      if not kept:
+        e.lastReload = (rkFallback, frNone)
+        keep = e.survivingFolds(plan)       # the plan still says where the folds go
+    if kept:
+      e.generatedStubs.clear()
+      e.fNimStamp = stamp
+      e.fNimDigest = boundedDigest(data)
+      if plan.kind == rkDiff:
+        e.fCode.touched(follow = false)
+        e.fCode.scrollTo(sx, sy)
+      return true
   e.fCode.text = data
   e.generatedStubs.clear()
   e.fNimStamp = stamp
@@ -1833,10 +2039,12 @@ proc reloadCode(e: UnitEditor, path: string): bool =
   var col = clamp(pos.col, 0, text.len)
   while col > 0 and text.isCont(col): dec col
   e.fCode.caretPos = (line, col)
+  e.fCode.refold(keep, [line])
   e.fCode.scrollTo(sx, sy)
   true
 
-proc reloadFromDisk*(e: UnitEditor, nim = true, nfm = true, safe = false): bool {.discardable.} =
+proc reloadFromDisk*(e: UnitEditor, nim = true, nfm = true, safe = false,
+                     preserveUndo = false): bool {.discardable.} =
   ## Re-reads the `.nim` (when `nim`) and the form file (when `nfm`), dropping the
   ## unsaved changes of what is read (an external editor re-reads its file, if it
   ## is still there). The caret and the scroll position of the code stay. True
@@ -1848,6 +2056,10 @@ proc reloadFromDisk*(e: UnitEditor, nim = true, nfm = true, safe = false): bool 
   ## tried first: one that cannot be loaded (half written by another program)
   ## leaves the form as it is, with a message, instead of dropping to the code
   ## view with a `loadError`.
+  ##
+  ## The undo history of the code goes with the reload, unless `preserveUndo`
+  ## asks for the reload to be one more undo step (`reloadCode`; only clean,
+  ## writable code of a project unit keeps it, never an external file).
   if e.isExternal:
     if nim and fileExists(e.externalPath) and e.reloadCode(e.externalPath):
       e.fDiskNotified = ""
@@ -1857,7 +2069,7 @@ proc reloadFromDisk*(e: UnitEditor, nim = true, nfm = true, safe = false): bool 
   if nim:
     let path = e.project.nimPathOf(e.fUnit)
     if fileExists(path):
-      if e.reloadCode(path): result = true
+      if e.reloadCode(path, preserveUndo): result = true
   if nfm and e.fUnit.isForm and fileExists(e.project.nfmPathOf(e.fUnit)):
     var ok = true
     if safe:
@@ -1899,12 +2111,64 @@ proc reloadCleanFromDisk*(e: UnitEditor): tuple[nim, nfm: bool] =
   let nfmOk = ch.nfm and not e.designModified
   if not (nimOk or nfmOk): return
   if nimOk and not nfmOk:
-    result.nim = e.reloadFromDisk(nim = true, nfm = false)
+    result.nim = e.reloadFromDisk(nim = true, nfm = false, preserveUndo = true)
   elif nfmOk and not nimOk:
     result.nfm = e.reloadFromDisk(nim = false, nfm = true, safe = true)
   else:
-    result.nim = e.reloadFromDisk(nim = true, nfm = false)
-    result.nfm = e.reloadFromDisk(nim = false, nfm = true, safe = true)
+    # Both files changed. The imports of the unit then follow the form file (a
+    # program that edits both may not have written them): that edit joins the
+    # step the .nim diff made, so one undo takes both back. The imports are not
+    # on disk, so the code stays modified - in every state of that step.
+    # The carets the diff mapped (or, for a .nim with the same bytes, the carets
+    # as they are) are restored (and recorded for redo) once the import edits
+    # are made too: they follow those edits, and an edit drops the
+    # editor's secondary carets.
+    let m = e.fCode.model
+    var sels: seq[Selection]
+    var folds: seq[int]                      # the collapsed headers once the step is complete
+    var foldsKept = false
+    m.withGroup:
+      e.fReloadSels.setLen 0
+      e.fReloadFolds.setLen 0
+      result.nim = e.reloadFromDisk(nim = true, nfm = false, preserveUndo = true)
+      let kept = result.nim and e.lastReload.kind in {rkDiff, rkNoChange}
+      if kept and e.lastReload.kind == rkDiff:
+        sels = move e.fReloadSels
+        folds = move e.fReloadFolds
+        foldsKept = e.fCode.foldMap != nil
+      elif kept:                             # the same text: the carets as they are
+        if e.fCode.foldMap != nil:
+          folds = e.fCode.foldMap.collapsedLines
+          foldsKept = true
+        sels = @[m.selection]
+        for x in e.fCode.extraCarets: sels.add sel(x.anchor, x.pos)
+        if sels.len > 1: m.setSelections(sels)   # what undo of the import edits brings back
+      e.fReloadSels.setLen 0
+      let onDisk = m.codeLines
+      result.nfm = e.reloadFromDisk(nim = false, nfm = true, safe = true)
+      let now = m.codeLines
+      if kept and now != onDisk:
+        let d = diffLines(onDisk, now)       # the import lines: a few hunks at the top
+        if d.reason == frNone:
+          e.fFolds.record(m.undoTopId, d.hunks, onDisk.len, now.len)
+          var through: seq[int]              # the folds map through the import hunks too
+          for l in folds:
+            if survives(d.hunks, l): through.add mapLine(d.hunks, l, now.len)
+          folds = through
+          for s in sels.mitems:
+            s = sel(mapPos(d.hunks, s.anchor, now), mapPos(d.hunks, s.caret, now))
+          sels = mergeSelections(sels)
+        # The save point of the diff step is the file, and the imports joined
+        # that step: it is no save point any more. Without a diff the imports are
+        # a step of their own and undoing it is the file again.
+        if e.lastReload.kind == rkDiff: e.fCode.modified = true
+        e.checkModified()
+      if sels.len > 0: m.setSelections(sels)  # what redo brings back
+    if foldsKept:                            # the edits of the step dropped the folds they touched
+      var seen: seq[int]
+      for s in m.selections: seen.add s.caret.line
+      e.fCode.refold(folds, seen, replace = true)
+    for i in 1 ..< sels.len: e.fCode.addCaret(sels[i].caret, sels[i].anchor)
 
 proc pendingDesign*(e: UnitEditor): string =
   ## The form file text of the form's unsaved changes ("" when there are none), as
@@ -2164,6 +2428,7 @@ proc newUnitEditor*(project: Project, unitName: string, parent: Container): Unit
   ed.tabWidth = DefaultTabWidth
   e.fCode = ed
   e.bookmarks = newBookmarks(ed)
+  e.fFolds = newFoldKeeper(ed)
   e.loadCode()
   ed.onModifiedChanged = proc(s: Control) = e.checkModified()
   # the designer

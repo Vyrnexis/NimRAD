@@ -13,7 +13,7 @@ Reuse the [review window and transaction](design-review-changes.md). Check match
 ## Navigation and reload
 
 - Preview the Quick Open destination with a highlighted line and nearby code. Prefer unsaved text. Defer disk access until selection settles, bound reads and ignore stale replies. Esc leaves navigation history, recent files, tabs and caret unchanged. Keep command search and small windows compact.
-- Reload a clean externally edited code file through a bounded diff. Map bookmarks and the caret to surviving lines. Treat reload as one undo group and mark the new text saved. Undo leaves the previous text unsaved. Keep conflict handling for dirty files. Fall back safely for encoding changes, excessive differences and timeouts.
+- Reload a clean externally edited code file through a bounded diff. Map bookmarks, collapsed folds and the carets to surviving lines, and keep the folds through undo and redo of the reload. Treat reload as one undo group and mark the new text saved. Undo leaves the previous text unsaved. Keep conflict handling for dirty files. Fall back safely for encoding changes, excessive differences and timeouts.
 - Expose alternate undo branches with a bounded history and a preview. Keep the saved version identifiable. Never replay part of a coordinated project edit. Verify branch selection, pruning, reload, save, close and reopening with multiple participants. Keep crash recovery and local history independent.
 
 ## Project tools

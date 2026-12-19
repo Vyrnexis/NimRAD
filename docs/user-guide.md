@@ -928,7 +928,12 @@ polling). Files outside the project, such as external `[RO]` tabs, are still pol
 seconds, and a slow 30-second safety poll catches missed events. Outside edits and branch switches are
 picked up immediately: an unmodified `.nim`, form file (`.nif`), or `[RO]` tab reloads
 automatically from disk (preserving caret, scroll, and numbered bookmarks, and rebasing open
-inherited forms when an ancestor form file changes); a tab with unsaved edits keeps your changes
+inherited forms when an ancestor form file changes). A code file you had not edited is reloaded as
+one undo step: Undo brings the previous text back (unsaved), the steps before it stay, and the
+caret and numbered bookmarks follow the lines that survive; a bookmark on a line the other program
+removed returns with Undo. A different BOM or line ending style, invalid UTF-8, a very large or
+very different file, or a comparison that takes too long loads the file as a whole and clears the
+undo history. A tab with unsaved edits keeps your changes
 and notifies you once in the status bar; and a loaded file removed on disk prompts you to
 **Recreate**, **Locate**, or **Close** it instead of silently recreating it.
 
