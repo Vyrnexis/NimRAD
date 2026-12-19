@@ -232,18 +232,31 @@ proc resolveDestination*(path: string): string =
     except OSError: cur = cand
   if windows: cur.replace('/', '\\') else: cur
 
+proc splitFolder*(path: string, windowsStyle = defined(windows)): tuple[dir, name: string] =
+  ## `path` as the folder to open and the name in it. A root stays a root:
+  ## `C:\copy.nim` is in `C:\` (not in `C:`, the current folder of drive C), `/x` in
+  ## `/`, `\\server\share\x` in `\\server\share\`. A bare name is in `.`.
+  var cut = -1
+  let seps = if windowsStyle: PathSeps else: {'/', DirSep, AltSep}
+  for i in countdown(path.high, 0):
+    if path[i] in seps:
+      cut = i
+      break
+  if cut < 0:
+    if windowsStyle and path.len >= 2 and path[1] == ':' and path[0] in {'a' .. 'z', 'A' .. 'Z'}:
+      return (path[0 .. 1], path[2 .. ^1])              # `C:name`: drive-relative, as written
+    return (".", path)
+  let upTo = splitRoot(path[0 .. cut], windowsStyle)
+  let dir = if upTo.root.len > 0 and upTo.rest.len == 0: path[0 .. cut]  # the separator that closes a root
+            else: path[0 ..< cut]
+  (dir, path[cut + 1 .. ^1])
+
 proc osPath*(path: string): string =
   ## The file the system opens for `path`: its folder resolved the way the
   ## system does it (links first, then `..`, which a lexical normalisation
   ## gets wrong after a link), and the name in it. Raises OSError when the
   ## folder is not there.
-  var cut = -1
-  for i in countdown(path.high, 0):
-    if path[i] in {'/', DirSep, AltSep}:
-      cut = i
-      break
-  let dir = if cut < 0: "." elif cut == 0: path[0 .. 0] else: path[0 ..< cut]
-  let name = path[cut + 1 .. ^1]
+  let (dir, name) = splitFolder(path)
   when defined(posix):
     var buf = newString(4096)
     if realpath(dir.cstring, buf.cstring) == nil: raiseOSError(osLastError(), dir)

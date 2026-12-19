@@ -177,6 +177,20 @@ suite "writeFileAtomic":
     check stripExtendedPrefix("\\\\?\\UNC\\server\\share\\a") == "\\\\server\\share\\a"
     check stripExtendedPrefix("C:\\proj") == "C:\\proj"
 
+  test "a file in a root stays in that root (not in the drive's current folder)":
+    check splitFolder("C:\\copy.nim", true) == ("C:\\", "copy.nim")
+    check splitFolder("c:/copy.nim", true) == ("c:/", "copy.nim")
+    check splitFolder("C:\\a\\b.nim", true) == ("C:\\a", "b.nim")
+    check splitFolder("C:copy.nim", true) == ("C:", "copy.nim")
+    check splitFolder("\\\\server\\share\\x.nim", true) == ("\\\\server\\share\\", "x.nim")
+    check splitFolder("\\\\server\\share\\d\\x.nim", true) == ("\\\\server\\share\\d", "x.nim")
+    check splitFolder("\\\\?\\C:\\x.nim", true) == ("\\\\?\\C:\\", "x.nim")
+    check splitFolder("\\x.nim", true) == ("\\", "x.nim")
+    check splitFolder("/x", false) == ("/", "x")
+    check splitFolder("/a/b", false) == ("/a", "b")
+    check splitFolder("b", false) == (".", "b")
+    check splitFolder("a/b", false) == ("a", "b")
+
   test "destinations compare by root and components, case-insensitively where the file system is":
     check sameDestination("C:\\Proj\\Build\\Debug", "c:/proj/BUILD/debug", true, true)
     check not sameDestination("C:\\Proj\\Build", "c:/proj/BUILD", false, true)
