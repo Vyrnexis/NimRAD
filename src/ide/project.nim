@@ -1499,9 +1499,10 @@ proc renameProject*(p: Project, newName: string,
 proc nextFormNumber(p: Project): int =
   result = 1
   while true:
-    var used = false
+    let key = styleKey("unit" & $result)
+    var used = p.name.styleKey == key
     for u in p.units:
-      if u.name.styleKey == styleKey("unit" & $result) or
+      if u.name.styleKey == key or
          u.formType.styleKey == styleKey("Form" & $result): used = true
     if not used and not fileExists(p.dir / ("unit" & $result & ".nim")) and
          not fileExists(p.dir / ("unit" & $result & NifExt)): return

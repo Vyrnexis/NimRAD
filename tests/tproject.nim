@@ -649,6 +649,12 @@ suite "snapshot rollback":
     check failed.len == 1 and "m.nim" in failed[0]
 
 suite "the program's name is reserved":
+  test "automatic form numbering skips the program name even with a different main file":
+    let p = newApplicationProject(root / "numbering", "unit2")
+    moveFile(p.mainPath, p.dir / "start.nim")
+    p.mainFile = "start.nim"
+    check p.newFormUnit().name == "unit3"
+
   test "no unit takes the project's name, whichever file is the program":
     let d = root / "reserved"
     createDir d
