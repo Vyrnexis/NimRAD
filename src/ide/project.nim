@@ -1300,9 +1300,8 @@ proc restore*(s: ProjectSnapshot, p: Project, created: openArray[string] = []): 
   ## before the replacement): a file someone else saved meanwhile is kept and
   ## named in the result, as is anything else that could not be put back.
   for f in created:
-    if fileExists(f):
-      try: removeFile f
-      except CatchableError as e: result.add f.extractFilename & ": " & e.msg
+    let failure = p.removeOwnWrite(f)
+    if failure.len > 0: result.add failure
   for (file, ex, content) in s.files:
     let f = file                               # a copy: the guard below captures it
     try:
@@ -1541,8 +1540,11 @@ proc createFormUnit(p: Project, unit, form, ancestor, nimSrc, formSrc: string): 
   var undo: Undo
   try:
     let formPath = p.dir / unit & NifExt
-    undo.writeTracked(p.dir / unit & ".nim", nimSrc)
+    let nimPath = p.dir / unit & ".nim"
+    undo.writeTracked(nimPath, nimSrc)
+    p.recordWrite(nimPath, nimSrc)
     undo.writeTracked(formPath, formSrc)
+    p.recordWrite(formPath, formSrc)
     result = p.addUnit(unit, unit & ".nim", unit & NifExt, true, form, ancestor)
     p.addToMain(result)
   except CatchableError as e:
