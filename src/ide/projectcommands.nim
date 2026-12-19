@@ -608,7 +608,7 @@ proc applyOptions*(ide: IdeForm, o: ProjectOptions) =
   let modeChanged = p.importAll != o.importAll
   if modeChanged:
     if not ide.saveAll(): return       # unsaved edits go to disk before the files are rewritten
-  let snap = if modeChanged: p.takeSnapshot(p.sourceFiles) else: ProjectSnapshot()
+  var snap = if modeChanged: p.takeSnapshot(p.sourceFiles) else: ProjectSnapshot()
   let prevOutputDir = p.outputDir
   let prevNimFlags = p.nimFlags
   let prevDefines = p.defines
@@ -644,6 +644,7 @@ proc applyOptions*(ide: IdeForm, o: ProjectOptions) =
     p.importAll = o.importAll
     try:
       changed = p.rewriteImports()      # all or nothing
+      snap.recordWrites changed         # what a later undo may put back
     except CatchableError as e:
       restoreOptions()
       ide.fail "Cannot change the import mode: " & e.msg

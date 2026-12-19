@@ -517,4 +517,35 @@ suite "syncNimCfg":
     check not p.syncNimCfg()
     check not fileExists(d / "nim.cfg")
 
+suite "snapshot rollback":
+  test "an undo puts back only what the change wrote, and keeps newer files":
+    let d = root / "snap"
+    createDir d
+    let p = Project(filePath: d / "s.nimproj", name: "s")
+    let (a, b, c, e) = (d / "a.nim", d / "b.nim", d / "c.nim", d / "e.nim")
+    for f in [a, b, c, e]: writeFile(f, "old " & f.extractFilename)
+    var snap = p.takeSnapshot([a, b, c, e])
+    writeFile(a, "rewritten a")           # the change wrote a, b and c, not e
+    writeFile(b, "rewritten b")
+    writeFile(c, "rewritten c")
+    snap.recordWrites [a, b, c]
+    writeFile(b, "someone else's b")       # saved meanwhile: a file the change wrote
+    writeFile(e, "someone else's e")       # saved meanwhile: a file it never touched
+    let failed = snap.restore(p)
+    check readFile(a) == "old a.nim"       # uncontested: rolled back
+    check readFile(c) == "old c.nim"
+    check readFile(b) == "someone else's b"
+    check readFile(e) == "someone else's e"
+    check failed.len == 1 and "b.nim" in failed[0]
+
+  test "without recorded writes the snapshot still restores every file it holds":
+    let d = root / "snap2"
+    createDir d
+    let p = Project(filePath: d / "s.nimproj", name: "s")
+    writeFile(d / "m.nim", "old")
+    let snap = p.takeSnapshot([d / "m.nim"])
+    writeFile(d / "m.nim", "new")
+    check snap.restore(p).len == 0
+    check readFile(d / "m.nim") == "old"
+
 removeDir root

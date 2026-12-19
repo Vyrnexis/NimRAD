@@ -1244,6 +1244,8 @@ type ProjectSnapshot* = object
   units: seq[ProjectUnit]
   project: tuple[exists: bool, text: string]
   savedBytes, savedModel: string
+  tracked: bool                      ## `recordWrites` was called: see `restore`
+  output: Table[string, string]      ## path -> the bytes the change itself wrote
 
 proc takeSnapshot*(p: Project, paths: openArray[string]): ProjectSnapshot =
   for f in paths:
@@ -1254,15 +1256,35 @@ proc takeSnapshot*(p: Project, paths: openArray[string]): ProjectSnapshot =
   result.savedBytes = p.savedBytes
   result.savedModel = p.savedModel
 
+proc recordWrites*(s: var ProjectSnapshot, written: openArray[string]) =
+  ## Call right after the change wrote `written` (and nothing else of the
+  ## snapshot): their bytes now are the change's own output. From then on
+  ## `restore` puts back only these files, and only while they still hold that
+  ## output; a file saved by someone else in the meantime is left as it is.
+  s.tracked = true
+  for f in written:
+    try:
+      if fileExists(f): s.output[f] = readFile(f)
+    except CatchableError: discard
+
 proc restore*(s: ProjectSnapshot, p: Project, created: openArray[string] = []): seq[string] =
   ## Puts the files, the `.nimproj` and the units back; `created` are files the
-  ## change made that did not exist. Gives what could not be put back.
+  ## change made that did not exist. Gives what could not be put back, which
+  ## includes a file that holds something other than what the change wrote
+  ## (when `recordWrites` told which files that is): that newer file is kept.
   for f in created:
     if fileExists(f):
       try: removeFile f
       except CatchableError as e: result.add f.extractFilename & ": " & e.msg
   for (f, ex, content) in s.files:
     try:
+      if s.tracked:
+        if f notin s.output: continue          # the change never wrote it
+        let now = if fileExists(f): readFile(f) else: ""
+        if now == content and ex: continue     # already as it was
+        if not fileExists(f) or now != s.output[f]:
+          result.add f.extractFilename & ": changed since the project was updated; the newer file was kept"
+          continue
       if ex:
         if not fileExists(f) or readFile(f) != content: writeFileAtomic(f, content)
       elif fileExists(f): removeFile f
