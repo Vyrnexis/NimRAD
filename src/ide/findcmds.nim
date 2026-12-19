@@ -43,7 +43,7 @@ proc searchInput*(ide: IdeForm, o: FindOptions, keepMatches = false,
     let dirty = ed.modified and (ed.code.modified or i < 0 or not ed.isForm)
     if snapshot != nil or dirty:
       let path = if i >= 0: p.nimPathOf(p.units[i])
-                 elif ed.unitName == p.name: p.mainPath
+                 elif ide.isMainEditor(ed): p.mainPath
                  else: ""
       if snapshot != nil: snapshot.remember(path, ed)
       let model = ed.code.model

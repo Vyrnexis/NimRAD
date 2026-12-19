@@ -172,7 +172,7 @@ when defined(windows):
   proc getFinalPathNameByHandleW(h: Handle, buf: pointer, n: int32, flags: int32): int32 {.
     stdcall, dynlib: "kernel32", importc: "GetFinalPathNameByHandleW".}
 
-  proc physicalPath(path: string): string =
+  proc physicalPath*(path: string): string =
     ## The folder or file `path` really is: links and junctions followed, the
     ## names spelled as the file system has them (`expandFilename` does neither
     ## for a junction). Raises OSError when it is not there.
@@ -189,7 +189,7 @@ when defined(windows):
     if n <= 0 or n >= buf.len: raiseOSError(osLastError(), path)
     stripExtendedPrefix($cast[WideCString](addr buf[0]))
 else:
-  proc physicalPath(path: string): string = expandFilename(path)
+  proc physicalPath*(path: string): string = expandFilename(path)
 
 proc joinSlash(dir, name: string): string =
   if dir.endsWith('/'): dir & name else: dir & "/" & name

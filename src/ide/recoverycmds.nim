@@ -365,7 +365,7 @@ proc historySources*(ide: IdeForm, unit: string): seq[tuple[root, unit: string]]
   ## the program's (a unit given a name the program had before is another
   ## unit than that program).
   if ide.project == nil: return
-  let program = unit == ide.project.name
+  let program = unit == ide.project.mainEditorName
   var seen: seq[string]
   var todo = @[(ide.projectRecoveryDir, unit)]
   while todo.len > 0 and seen.len < 64:

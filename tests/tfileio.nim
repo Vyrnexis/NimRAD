@@ -236,6 +236,11 @@ suite "writeFileAtomic":
     check not insideDestination("/Proj/a", "/proj", false, false)
     check insideDestination("/proj/a/../b", "/proj", false, false)
 
+  test "physical resolution refuses an unresolved path even inside an existing folder":
+    let missing = dir / "missing-test.nim"
+    expect OSError: discard physicalPath(missing)
+    check sameDestination(resolveDestination(missing), physicalPath(dir) / "missing-test.nim")
+
   when defined(posix):
     test "resolution resumes after a missing folder and `..`":
       let base = dir / "resume"
@@ -254,6 +259,8 @@ suite "writeFileAtomic":
       check execShellCmd("mklink /J \"" & junction & "\" \"" & (base / "real") & "\" > nul") == 0
       defer:                                    # removeDir cannot delete a junction
         discard removeDirectoryW(newWideCString(junction))
+      writeFile(base / "real" / "test.nim", "discard")
+      check sameDestination(physicalPath(junction / "test.nim"), physicalPath(base / "real" / "test.nim"))
       let viaJunction = resolveDestination(junction / "out")
       let viaReal = resolveDestination(base / "real" / "out")
       check sameDestination(viaJunction, viaReal)

@@ -119,6 +119,8 @@ type
     outputs: Table[string, string]  ## path -> the bytes the project edits wrote since the last `takeSnapshot`
     name*: string
     mainFile*: string
+    mainAlias: string    ## separate editor and recovery key for a legacy name collision
+    unitNameWarning*: string
     units*: seq[ProjectUnit]
     fonts*: seq[ProjectFont]
     outputDir*: string
@@ -636,11 +638,14 @@ proc styleClash(p: Project, name: string, ignore = -1): int =
     if i != ignore and u.name.styleKey == name.styleKey: return i
   -1
 
+proc mainEditorName*(p: Project): string =
+  ## Normally the project name. Keep the alias stable while a legacy project
+  ## is open, even if the conflicting unit is removed or renamed.
+  if p.mainAlias.len > 0: p.mainAlias else: p.name
+
 proc reserveProgramName(p: Project, name: string) =
-  ## The program's editor is opened by the project's name (`openMain`), so no unit
-  ## may have it, whatever file it is in: a unit `App` beside a program file
-  ## `start.nim` would be opened instead of the program. (Only new names are
-  ## refused here; a project that already has such a unit still loads.)
+  ## Reserve the program's editor name for new units. Older projects with a
+  ## collision still load using a separate editor name for the program.
   if p.name.len > 0 and name.styleKey == p.name.styleKey:
     raise newException(ProjectError, "the name " & name & " is the project's name (the program); " &
                        "choose another unit name")
@@ -652,19 +657,19 @@ proc taken(p: Project, i: int, name: string): ref ProjectError =
 
 proc unitOfFile*(p: Project, file: string): string =
   ## The unit whose `.nim` is `file` ("" when none is); the program file gives
-  ## the project's name (what the IDE opens it by). Paths are compared as text;
+  ## the program's editor name. Paths are compared as text;
   ## only a file that is not found that way is compared by `fileKey`.
   proc find(f: string): string =
     for u in p.units:
       if p.nimPathOf(u) == f: return u.name
-    if p.mainPath == f: return p.name
+    if p.mainPath == f: return p.mainEditorName
   if file.len == 0: return ""
   result = find(normalizedPath(absolutePath(file)))
   if result.len == 0:
     let key = fileKey(file)
     for u in p.units:
       if fileKey(p.nimPathOf(u)) == key: return u.name
-    if fileKey(p.mainPath) == key: return p.name
+    if fileKey(p.mainPath) == key: return p.mainEditorName
 
 proc unitOfFormFile*(p: Project, file: string): string =
   ## The form unit whose form file is `file` ("" when none is). Compared like
@@ -824,6 +829,14 @@ proc loadProject*(path: string): Project =
           raise newException(ProjectError, abs & " lists " & u.nimPath & " as the unit " & u.name &
                              ", but that file is already " & fileIs)
         result.units.add u
+  let programClash = result.styleClash(result.name)
+  if programClash >= 0:
+    let unit = result.units[programClash]
+    result.unitNameWarning = "Unit " & unit.name & " shares the project name. Rename the unit " &
+      "to avoid ambiguity. View Source opens " & result.mainFile & "."
+    # A dash cannot occur in a new unit identifier. Also skip hand-written names.
+    result.mainAlias = result.name & "-main"
+    while result.findUnit(result.mainAlias) >= 0: result.mainAlias.add '-'
   if j.hasKey("classImports") and j["classImports"].kind == JObject:
     for c, m in j["classImports"]:
       if m.kind == JString and c.len > 0 and m.getStr.len > 0: result.classImports.add (c, m.getStr)
@@ -1300,9 +1313,8 @@ proc restore*(s: ProjectSnapshot, p: Project, created: openArray[string] = []): 
   ## before the replacement): a file someone else saved meanwhile is kept and
   ## named in the result, as is anything else that could not be put back.
   for f in created:
-    if fileExists(f):
-      try: removeFile f
-      except CatchableError as e: result.add f.extractFilename & ": " & e.msg
+    let failure = p.removeOwnWrite(f)
+    if failure.len > 0: result.add failure
   for (file, ex, content) in s.files:
     let f = file                               # a copy: the guard below captures it
     try:
@@ -1322,7 +1334,11 @@ proc restore*(s: ProjectSnapshot, p: Project, created: openArray[string] = []): 
   try:
     let now = p.diskProject
     if now != s.project and now.text == p.savedBytes:     # only what this change wrote
-      if s.project.exists: writeFileAtomic(p.filePath, s.project.text)
+      if s.project.exists:
+        let path = p.filePath
+        writeFileAtomicGuarded(path, s.project.text, proc(): string =
+          if fileHolds(path, now.text): ""
+          else: "changed since the project was updated; the newer file was kept")
       elif fileExists(p.filePath): removeFile p.filePath
   except CatchableError as e: result.add p.filePath.extractFilename & ": " & e.msg
   p.units = s.units
@@ -1489,6 +1505,8 @@ proc renameProject*(p: Project, newName: string,
     p.mainFile = oldMainFile
     # Atomic save leaves no partial file. A new target may belong to another writer.
     failedAndRolledBack(e, rollback undo)
+  p.mainAlias = ""
+  p.unitNameWarning = ""
   if fileExists(oldProj) and not (fileExists(newProj) and sameFile(oldProj, newProj)):
     try: removeFile oldProj
     except OSError: discard      # renamed already: a leftover file is no failure
@@ -1496,9 +1514,10 @@ proc renameProject*(p: Project, newName: string,
 proc nextFormNumber(p: Project): int =
   result = 1
   while true:
-    var used = false
+    let key = styleKey("unit" & $result)
+    var used = p.name.styleKey == key
     for u in p.units:
-      if u.name.styleKey == styleKey("unit" & $result) or
+      if u.name.styleKey == key or
          u.formType.styleKey == styleKey("Form" & $result): used = true
     if not used and not fileExists(p.dir / ("unit" & $result & ".nim")) and
          not fileExists(p.dir / ("unit" & $result & NifExt)): return
@@ -1541,8 +1560,11 @@ proc createFormUnit(p: Project, unit, form, ancestor, nimSrc, formSrc: string): 
   var undo: Undo
   try:
     let formPath = p.dir / unit & NifExt
-    undo.writeTracked(p.dir / unit & ".nim", nimSrc)
+    let nimPath = p.dir / unit & ".nim"
+    undo.writeTracked(nimPath, nimSrc)
+    p.recordWrite(nimPath, nimSrc)
     undo.writeTracked(formPath, formSrc)
+    p.recordWrite(formPath, formSrc)
     result = p.addUnit(unit, unit & ".nim", unit & NifExt, true, form, ancestor)
     p.addToMain(result)
   except CatchableError as e:
