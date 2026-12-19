@@ -103,20 +103,33 @@ suite "undo branches in the editor":
   test "bookmarks and markers follow their lines through a restore, undone with it":
     let u = addUnit("a\nb\nc\nd\ne\n")
     let ed = u.ed
-    ed.code.insertAt((4, 0), "#")                 # an edit below the bookmarks
-    ed.code.insertAt((1, 1), "!")
+    ed.code.insertAt((0, 0), "N\nM\n")             # two lines in, ...
+    discard ed.code.model.replace((3, 0), (4, 0), "", ekOther)   # ... "b" out
     let tip = ed.code.text
+    check tip == "N\nM\na\nc\nd\ne\n"
     ed.code.undo()
     ed.code.undo()
     ed.code.insertAt((0, 1), "?")                 # abandons `tip`
-    ed.bookmarks.set(0, 3)
-    ed.bookmarks.set(1, 0)
+    check ed.code.text == "a?\nb\nc\nd\ne\n"
+    ed.bookmarks.set(0, 2)                        # c
+    ed.bookmarks.set(1, 4)                        # e
+    ed.code.addMarker(3, MarkerKind.mkBreakpoint) # d
+    ed.code.addMarker(4, MarkerKind.mkBreakpoint) # e
+    proc where(): array[4, int] =
+      [ed.bookmarks.lineOf(0), ed.bookmarks.lineOf(1),
+       ed.code.markerLines(MarkerKind.mkBreakpoint)[0],
+       ed.code.markerLines(MarkerKind.mkBreakpoint)[1]]
+    check where() == [2, 4, 3, 4]
     check ide.restoreBranch(ed, ed.branches.branches[0].serial).ok
     check ed.code.text == tip
-    check ed.bookmarks.lineOf(0) == 3
-    check ed.bookmarks.lineOf(1) == 0
-    ed.code.undo()
-    check ed.bookmarks.lineOf(0) == 3
+    check where() == [3, 5, 4, 5]                 # c, e, d, e: two lines in, one out
+    check ed.code.markerLines(MarkerKind.mkBreakpoint).len == 2
+    ed.code.undo()                                # the restore, as one step
+    check ed.code.text == "a?\nb\nc\nd\ne\n"
+    check where() == [2, 4, 3, 4]
+    ed.code.redo()
+    check ed.code.text == tip
+    check where() == [3, 5, 4, 5]
 
   test "the saved text stays identifiable":
     let u = addUnit("s\n")
