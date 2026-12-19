@@ -73,7 +73,7 @@ type
     edits*: seq[TextEditSpan]
     formText*: bool
     folderTarget*: bool            ## allow non-unit sources inside the project folder
-  ChangeBatch* = ref object
+  ChangeBatch* = ref object of RootObj
     project*: Project
     targets*: seq[ChangeTarget]
     count*: int
@@ -162,6 +162,15 @@ type
     haCompare      ## compare the version with the current buffer
     haRestore      ## the version replaces the editor's text (one undo step, unsaved)
     haSaveCopy     ## write the version beside the original
+
+  UndoBranchAction* = enum
+    ## What the Undo Branches window does with one branch.
+    ubPreview      ## compare the branch with the current text
+    ubRestore      ## the branch replaces the editor's text (one undo step, unsaved)
+
+  BranchRow* = object
+    ## One undo branch in the Undo Branches window (display texts).
+    time*, lines*, change*, note*: string
 
   HistoryRow* = object
     ## One version in the Local History window (display texts).
@@ -446,6 +455,8 @@ type
       ## Read-only side-by-side comparison with explicit left/right captions.
     showHistory*: proc(title: string, rows: seq[HistoryRow], act: proc(i: int, a: HistoryAction): ActResult)
       ## The Local History window of one unit: its versions, newest first.
+    showBranches*: proc(title: string, rows: seq[BranchRow], act: proc(i: int, a: UndoBranchAction): ActResult)
+      ## The Undo Branches window of one editor: its branches, newest first.
     pickSavePath*: proc(title, suggested: string): string
       ## Asks where to write a copy, starting at `suggested`; "" when cancelled. Without
       ## a hook `suggested` is used as it is.
