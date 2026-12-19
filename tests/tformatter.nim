@@ -44,6 +44,30 @@ suite "formatter":
     check rBad.text == invalid
     check rBad.error.len > 0
 
+  test "the source is written into a private folder that is removed afterwards":
+    when defined(posix):
+      let dir = getTempDir() / ("nimrad-fmt-private-" & $getCurrentProcessId())
+      createDir dir
+      defer: removeDir dir
+      let script = dir / "fakefmt.sh"
+      let seen = dir / "seen.txt"
+      writeFile(script, "#!/bin/sh\nd=$(dirname \"$1\")\n" &
+                        "{ stat -c %a \"$d\"; cat \"$1\"; echo \"$d\"; } > " & quoteShell(seen) & "\nexit 0\n")
+      setFilePermissions(script, {fpUserRead, fpUserWrite, fpUserExec})
+      # a stale file at the old predictable name must be neither used nor removed
+      let stale = getTempDir() / ("nimrad-fmt-" & $getCurrentProcessId() & "-0.nim")
+      writeFile(stale, "stale")
+      defer: removeFile stale
+      let r = formatNimSource("echo 1\n", fkNph, exeOverride = script)
+      check r.ok
+      check readFile(stale) == "stale"
+      let lines = readFile(seen).splitLines
+      check lines[0] == "700"
+      check lines[1] == "echo 1"
+      check not dirExists(lines[2])        # the job's own folder is gone
+    else:
+      skip()
+
   test "compileArgs styleCheck option":
     let tmpDir = getTempDir() / ("nimrad-fmt-builder-" & $getCurrentProcessId())
     createDir tmpDir
