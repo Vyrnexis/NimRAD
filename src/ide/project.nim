@@ -61,17 +61,19 @@
 ## Files of a new project come from `templates/` (read at compile time) with
 ## `${placeholder}` substitution.
 
-import std/[json, os, strutils, sequtils, tables, times]
+import std/[algorithm, json, os, strutils, sequtils, tables, times]
 import nimvcl/graphics/[font, context]
 import nimvcl/dsl/[nfmsyntax, nifform, props]
-import ./[codegen, fileio, formfile, mainfile, nimsource, nimvclpath, sdllink, unitimports]
+import ./[buildprofiles, codegen, fileio, formfile, mainfile, nimsource, nimvclpath, sdllink, unitimports]
+export buildprofiles
 
 const
   ProjectExt* = ".nimproj"
   FormatVersion* = 1          ## of the `.nimproj` file
   KnownKeys = ["formatVersion", "name", "mainFile", "units", "fonts", "outputDir", "nimFlags",
                "defines", "title", "version", "runArgs", "nimvclPath", "autoImports", "importAll",
-               "classImports"]
+               "classImports", "buildProfiles", "activeProfile", "lastRunProfile",
+               "retiredProfileIds", "defaultProfile"]
   UnitKeys = ["name", "nim", "nfm", "isForm", "formType", "ancestor"]
   FontKeys = ["file", "family", "style"]
   tmplMain = staticRead("../../templates/main.nim.tmpl")
@@ -82,6 +84,11 @@ const
   tmplInhForm = staticRead("../../templates/inherited.nif.tmpl")
 
 type
+  UnusedProfileEntry = tuple[after: string, node: JsonNode, why: string]
+    ## `after`: ID of the usable profile before the entry in the file ("" = first).
+    ## `why`: for an entry that would be a valid profile on its own, why it is not
+    ## used; written into it as `IgnoredEntryKey` ("" for a malformed entry)
+
   ProjectError* = object of CatchableError
   ProjectConflict* = object of ProjectError
 
@@ -123,6 +130,16 @@ type
     autoImports*: bool   ## add a missing `import nimvcl/...` by itself when a build fails for it
     importAll*: bool     ## units and the program import `nimvcl` (slower builds), not the prelude and the control imports
     classImports*: seq[(string, string)]  ## (class, module) of classes from outside the project
+    buildProfiles*: seq[BuildProfile]     ## named build/run profiles (empty = built-in Debug & Release defaults)
+    activeProfile*: string                ## stable ID of the active profile ("" = DefaultProfileId); personal, kept in the user settings (not the `.nimproj`)
+    lastRunProfile*: string               ## stable ID of the last-run profile ("" = none yet); personal, kept in the user settings
+    retiredProfileIds*: seq[string]       ## IDs of deleted custom profiles: never handed out again
+    approvedDestinations*: seq[string]    ## resolved output/nimcache folders outside the project this user allowed; personal, kept in the user settings (not the `.nimproj`)
+    unusedProfileEntries: seq[UnusedProfileEntry] ## buildProfiles entries that could not be used: reported on load and written back untouched, after the profile they followed
+    rawBuildProfiles: JsonNode            ## a `buildProfiles` value that is not a list: kept and written back as it is (nil otherwise)
+    defaultProfile*: string               ## shared: the profile a user with no state of their own starts with ("" = Debug)
+    migratedActiveProfile*: string        ## set by loadProject: profile that keeps the legacy effective mode (until the user chooses one)
+    profileWarning*: string               ## problems found with the profiles when the project was opened (reported by the IDE)
     classScan: Table[string, ClassScan]   ## the classes each unit file provides, by path
     extra: JsonNode      ## the fields of the file this version does not know, kept for `save`
 
@@ -173,10 +190,426 @@ proc nimvclSrc*(p: Project): string =
   if p.nimvclPath.len > 0: p.resolve(p.nimvclPath) else: detectNimvclPath()
 
 proc mainPath*(p: Project): string = p.resolve(p.mainFile)
-proc outputPath*(p: Project): string = p.resolve(p.outputDir)
+
+# ------------------------------------------------------------------ profiles
+
+proc profiles*(p: Project): seq[BuildProfile] =
+  ## All build profiles of `p` (built-in Debug and Release always included).
+  if p.buildProfiles.len == 0: defaultBuildProfiles()
+  else: p.buildProfiles
+
+proc ensureProfiles*(p: Project) =
+  ## Materializes and normalizes `p.buildProfiles` so built-in Debug and
+  ## Release always exist before mutating profiles.
+  if p.buildProfiles.len == 0:
+    p.buildProfiles = defaultBuildProfiles()
+  else:
+    p.buildProfiles = normalizeBuildProfiles(p.buildProfiles)
+
+proc findProfile*(p: Project, id: string): int =
+  ## Index of profile `id` in `p.profiles`, or -1.
+  if id.len == 0: return -1
+  for i, prof in p.profiles:
+    if prof.id == id: return i
+  -1
+
+proc profileById*(p: Project, id: string): tuple[found: bool, prof: BuildProfile] =
+  let list = p.profiles
+  for prof in list:
+    if prof.id == id: return (true, prof)
+  (false, BuildProfile())
+
+proc activeProfileId*(p: Project): string =
+  ## Stable ID of the active build profile (defaults to `DefaultProfileId`).
+  let wanted = if p.activeProfile.len > 0: p.activeProfile else: DefaultProfileId
+  if p.findProfile(wanted) >= 0: wanted else: DefaultProfileId
+
+proc activeBuildProfile*(p: Project): BuildProfile =
+  ## Active `BuildProfile` of `p` (falls back to built-in Debug).
+  let id = p.activeProfileId
+  let got = p.profileById(id)
+  if got.found: got.prof else: defaultDebugProfile()
+
+proc baseOutputPath*(p: Project): string =
+  ## The project's base output directory (`p.outputDir`).
+  p.resolve(p.outputDir)
+
+proc rawDestination(p: Project, rel: string): string =
+  ## A stored path made absolute without `..` being folded away (a symlink in
+  ## front of it would make that wrong); see `fileio.resolveDestination`.
+  if rel.isAbsolute or p.dir.len == 0: rel
+  else: p.dir & "/" & rel      # `/` would fold `link/..` lexically
+
+proc destinationOutput(p: Project, prof: BuildProfile): string =
+  resolveDestination(
+    if prof.outputDir.len > 0: p.rawDestination(prof.outputDir)
+    else: p.rawDestination(p.outputDir) & "/" & prof.id)
+
+proc destinationNimcache(p: Project, prof: BuildProfile): string =
+  resolveDestination(
+    if prof.nimcacheDir.len > 0: p.rawDestination(prof.nimcacheDir)
+    else: p.destinationOutput(prof) / "nimcache")
+
+proc profileOutputPath*(p: Project, prof: BuildProfile): string =
+  ## Isolated output directory for `prof`: the one resolved destination (links
+  ## followed) that validation checks and the compiler is told to use.
+  p.destinationOutput(prof)
+
+proc profileNimcachePath*(p: Project, prof: BuildProfile): string =
+  ## Isolated nimcache directory for `prof` (the same resolved destination
+  ## that validation checks).
+  p.destinationNimcache(prof)
+
+proc profileExePath*(p: Project, prof: BuildProfile): string =
+  ## Exact target executable path for `prof`.
+  p.profileOutputPath(prof) / (p.mainFile.splitFile.name.addFileExt(ExeExt))
+
+proc profileWorkingDir*(p: Project, prof: BuildProfile): string =
+  ## Working directory used when running `prof`.
+  if prof.workingDir.len > 0: p.resolve(prof.workingDir)
+  else: p.dir
+
+proc profileRunArgs*(p: Project, prof: BuildProfile): seq[string] =
+  ## Combined structured arguments passed to the executable for `prof`
+  ## (project-level `runArgs` followed by profile-specific `runArgs`).
+  p.runArgs & prof.runArgs
+
+proc profileDisplayExe*(p: Project, prof: BuildProfile): string =
+  ## Target executable path formatted for UI display: relative to the project
+  ## folder (with `/` separators) when inside it, else the full normalized path.
+  let exe = p.profileExePath(prof)
+  let root = canonicalPath(p.dir)       # same spelling as the target (Windows long names)
+  if p.dir.len > 0:
+    try:
+      let rel = relPosix(canonicalPath(exe), root)
+      if rel.len > 0 and not rel.startsWith(".."):
+        return rel
+    except ValueError, OSError:
+      discard
+  toPosixPath(exe)
+
+proc allProfileIgnoredDirs*(p: Project): seq[string] =
+  ## Base output directory plus every profile's output and nimcache directories
+  ## so building one profile never invalidates another profile's up-to-date stamp.
+  proc addUnique(acc: var seq[string], path: string) =
+    if path.len == 0: return
+    let np = normalizedPath(path)
+    for existing in acc:
+      if sameDestination(existing, np): return
+    acc.add np
+  addUnique(result, p.baseOutputPath)
+  for prof in p.profiles:
+    addUnique(result, p.profileOutputPath(prof))
+    addUnique(result, p.profileNimcachePath(prof))
+
+proc isApprovedDestination(p: Project, path: string, extra: openArray[string]): bool =
+  for a in p.approvedDestinations:
+    if sameDestination(a, path): return true
+  for a in extra:
+    if sameDestination(a, path): return true
+
+type OutsideDestination* = tuple[path, profile, what: string]
+  ## A resolved output or nimcache folder of a profile that is outside the project.
+
+proc outsideDestinations*(p: Project, list: openArray[BuildProfile],
+                          includeApproved = false): seq[OutsideDestination] =
+  ## The resolved output and nimcache folders of `list` that lie outside the
+  ## project and that this user has not approved (every one with
+  ## `includeApproved`), each folder once.
+  let projDir = resolveDestination(p.dir)
+  for raw in list:
+    let prof = sanitizeProfilePaths(raw)
+    for (path, what) in [(p.destinationOutput(prof), "output folder"),
+                         (p.destinationNimcache(prof), "nimcache folder")]:
+      if insideDestination(path, projDir): continue
+      if not includeApproved and p.isApprovedDestination(path, []): continue
+      if result.anyIt(sameDestination(it.path, path)): continue
+      result.add (path, prof.name, what)
+
+proc pruneApprovedDestinations*(p: Project, list: openArray[BuildProfile], keepStale: int) =
+  ## Drops the oldest approved folders that `list` does not build into until at
+  ## most `keepStale` remain in all. A folder `list` uses is always kept: a cap
+  ## on those would block the build and ask for the same approval for ever.
+  let needed = p.outsideDestinations(list, includeApproved = true).mapIt(it.path)
+  var room = max(0, keepStale - needed.len)      # stale ones that may stay
+  var kept: seq[string]
+  for i in countdown(p.approvedDestinations.high, 0):      # newest first
+    let a = p.approvedDestinations[i]
+    if needed.anyIt(sameDestination(it, a)):
+      kept.add a
+    elif room > 0:
+      kept.add a
+      dec room
+  kept.reverse
+  p.approvedDestinations = kept
+
+proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile],
+                              extraApproved: openArray[string] = [],
+                              allowedRetired: openArray[string] = []): string =
+  ## Validates a set of profiles for `p`. Returns "" when valid, or an
+  ## actionable error message explaining what needs to be fixed. Folders are
+  ## compared after symlinks are resolved, so two spellings (or a link) of one
+  ## folder count as the same folder; every output and nimcache folder of every
+  ## profile must be its own, and inside the project unless this user approved
+  ## that resolved folder (`approvedDestinations`, or `extraApproved` to ask
+  ## what would be valid once they are). `allowedRetired` names IDs of deleted
+  ## profiles that may still appear (the snapshot of a build in progress).
+  if list.len == 0:
+    return "At least one build profile is required."
+  if p.rawBuildProfiles != nil and not isDefaultProfileSet(list):
+    return "The buildProfiles field of " & p.filePath.extractFilename & " is not a list, so the " &
+           "profiles cannot be changed. Fix it in the file and reopen the project."
+  var seenIds: seq[string]
+  var seenNames: seq[string]
+  type Dest = tuple[path, profile, what: string]
+  var dests: seq[Dest]
+  let projDir = resolveDestination(p.dir)
+  var sources = @[resolveDestination(p.mainPath)]      # a destination may not hold these
+  for u in p.units:
+    if u.nimPath.len > 0: sources.add resolveDestination(p.resolve(u.nimPath))
+  for raw in list:
+    let prof = sanitizeProfilePaths(raw)
+    if not isValidProfileId(prof.id):
+      return "Build profile '" & prof.name & "' has an invalid ID '" & prof.id & "'."
+    if prof.id in seenIds:
+      return "Duplicate build profile ID '" & prof.id & "'."
+    if prof.id in p.retiredProfileIds and prof.id notin allowedRetired:
+      return "Build profile ID '" & prof.id & "' belonged to a deleted profile and cannot be " &
+             "used again. Give the profile another name."
+    seenIds.add prof.id
+    if prof.name.len == 0:
+      return "Build profile '" & prof.id & "' must have a non-empty name."
+    for prev in seenNames:
+      if cmpIgnoreCase(prev, prof.name) == 0:
+        return "Duplicate build profile name '" & prof.name & "'."
+    seenNames.add prof.name
+    if prof.buildMode == bmDebug:
+      for f in prof.compilerArgs.joinedOptions:
+        if selectsReleaseBuild(f):
+          return "Profile '" & prof.name & "' is a Debug profile but its flag '" & f &
+                 "' builds in release mode. Set the profile's build mode to Release or Custom, " &
+                 "or remove the flag."
+    let dangling = danglingOptionError(prof.compilerArgs, "the compiler flags of profile '" & prof.name & "'")
+    if dangling.len > 0: return dangling
+    for g in prof.compilerArgs.optionGroups:
+      if g.len == 1 and not g[0].strip.startsWith("-"):
+        return "The compiler flags of profile '" & prof.name & "' contain '" & g[0] &
+               "', which is not an option: the compiler would take it as the project file. " &
+               "Remove it."
+    for f in prof.compilerArgs.joinedOptions:
+      if isOutputFlag(f):
+        return "Remove '" & f & "' from profile '" & prof.name &
+               "' compiler flags. NimRAD must compile a linked executable and launch it separately."
+      if isNimcacheFlag(f):
+        return "Remove '" & f & "' from profile '" & prof.name &
+               "' compiler flags. Set the profile's Nimcache folder instead."
+    for (path, what) in [(p.destinationOutput(prof), "output folder"),
+                         (p.destinationNimcache(prof), "nimcache folder")]:
+      if sameDestination(path, projDir) or sources.anyIt(insideDestination(it, path)):
+        return "The " & what & " of profile '" & prof.name & "' (" & toPosixPath(path) &
+               ") is the project folder or holds the project's sources. Use a folder of " &
+               "its own, such as build/" & prof.id & "."
+      if not insideDestination(path, projDir) and not p.isApprovedDestination(path, extraApproved):
+        let derived = (what == "output folder" and prof.outputDir.len == 0) or
+                      (what == "nimcache folder" and prof.nimcacheDir.len == 0)
+        return "The " & what & " of profile '" & prof.name & "' (" & toPosixPath(path) &
+               ") is outside the project folder. " &
+               (if derived: "Use an output folder inside the project (Project > Options), "
+                else: "Use a folder inside the project, ") &
+               "or allow this folder when Compile or Run asks (your own choice, kept in your settings; " &
+               "NimRAD asks again if the folder resolves somewhere else)."
+      dests.add (path, prof.name, what)
+  for i in 0 ..< dests.len:
+    for j in i + 1 ..< dests.len:
+      if not sameDestination(dests[i].path, dests[j].path): continue
+      let (a, b) = (dests[i], dests[j])
+      if a.profile == b.profile:
+        return "Profile '" & a.profile & "' uses the same folder (" & toPosixPath(a.path) &
+               ") for its output and its nimcache. They need separate folders."
+      if a.what == b.what:
+        return "Profile '" & b.profile & "' shares its " & b.what & " with '" & a.profile &
+               "' (" & toPosixPath(a.path) & "). Each profile needs its own isolated " & b.what & "."
+      return "The " & a.what & " of profile '" & a.profile & "' and the " & b.what &
+             " of profile '" & b.profile & "' are the same folder (" & toPosixPath(a.path) &
+             "). Each profile needs its own isolated output and nimcache folders."
+
+proc effectiveProfiles*(p: Project, prof: BuildProfile): seq[BuildProfile] =
+  ## The profiles a build of `prof` really goes by: the project's, with the
+  ## entry of `prof`'s ID replaced by `prof` itself (a snapshot taken when the
+  ## build started, or an explicit profile), or `prof` added when the project
+  ## no longer has it (deleted while the build ran). Validation has to look at
+  ## this set, not at the project's list alone.
+  var found = false
+  for q in p.profiles:
+    if q.id == prof.id:
+      result.add prof
+      found = true
+    else:
+      result.add q
+  if not found:
+    var extra = prof
+    extra.name = nextProfileName(result, prof.name)    # a new name of someone else must not block it
+    result.add extra
+
+const BlockedPrefix = "Builds are blocked until this is fixed: "
+
+proc refreshBlockedNotice*(p: Project) =
+  ## Brings the "builds are blocked" line of `profileWarning` up to date with
+  ## the profiles as they validate now (also after this user's approvals are known).
+  var lines: seq[string]
+  for l in p.profileWarning.splitLines:
+    if l.len > 0 and not l.startsWith(BlockedPrefix): lines.add l
+  let invalid = p.validateProjectProfiles(p.profiles)
+  if invalid.len > 0: lines.add BlockedPrefix & invalid
+  p.profileWarning = lines.join("\n")
+
+proc setActiveProfile*(p: Project, id: string): bool =
+  ## Switches the active profile to `id`. Returns false if `id` does not exist.
+  if p.findProfile(id) < 0: return false
+  p.ensureProfiles()
+  p.activeProfile = id
+  true
+
+proc addBuildProfile*(p: Project, name: string, buildMode = bmCustom,
+                      outputDir = "", nimcacheDir = "",
+                      compilerArgs: seq[string] = @[],
+                      runArgs: seq[string] = @[],
+                      workingDir = "", favourite = false,
+                      id = ""): BuildProfile =
+  ## Adds a custom build profile with a stable unique ID and isolated paths.
+  ## Raises `ProjectError` when validation fails.
+  p.ensureProfiles()
+  let cleanName = name.strip
+  if id.strip in p.retiredProfileIds:
+    raise newException(ProjectError, "Build profile ID '" & id.strip &
+                       "' belonged to a deleted profile and cannot be reused.")
+  let profId = if id.len > 0: id.strip
+               else: nextProfileId(p.buildProfiles, cleanName, p.retiredProfileIds)
+  result = sanitizeProfilePaths(BuildProfile(
+    id: profId,
+    name: cleanName,
+    builtin: false,
+    buildMode: buildMode,
+    outputDir: outputDir,
+    nimcacheDir: nimcacheDir,
+    compilerArgs: compilerArgs,
+    runArgs: runArgs,
+    workingDir: workingDir,
+    favourite: favourite
+  ))
+  var next = p.buildProfiles
+  next.add result
+  let err = p.validateProjectProfiles(next)
+  if err.len > 0: raise newException(ProjectError, err)
+  p.buildProfiles = next
+
+proc updateBuildProfile*(p: Project, prof: BuildProfile): bool =
+  ## Updates an existing profile matching `prof.id` (preserving its stable ID).
+  ## Raises `ProjectError` when validation fails.
+  p.ensureProfiles()
+  let idx = p.findProfile(prof.id)
+  if idx < 0: return false
+  var updated = sanitizeProfilePaths(prof)
+  updated.builtin = isBuiltinProfileId(updated.id)
+  var next = p.buildProfiles
+  next[idx] = updated
+  let err = p.validateProjectProfiles(next)
+  if err.len > 0: raise newException(ProjectError, err)
+  p.buildProfiles = next
+  true
+
+proc retireProfileIds*(p: Project, ids: openArray[string]) =
+  ## Remembers deleted profile IDs so `nextProfileId` never reuses them.
+  for id in ids:
+    if id.len > 0 and not isBuiltinProfileId(id) and id notin p.retiredProfileIds:
+      p.retiredProfileIds.add id
+
+proc deleteBuildProfile*(p: Project, id: string): tuple[deleted, wasActive: bool, removedName: string] =
+  ## Deletes custom profile `id` (built-in Debug/Release cannot be deleted).
+  ## If `id` was the active profile, falls back cleanly to `DefaultProfileId`.
+  if isBuiltinProfileId(id): return (false, false, "")
+  p.ensureProfiles()
+  let idx = p.findProfile(id)
+  if idx < 0: return (false, false, "")
+  let removedName = p.buildProfiles[idx].name
+  let wasActive = p.activeProfileId == id
+  p.retireProfileIds([id])
+  p.buildProfiles.delete(idx)
+  if wasActive:
+    p.activeProfile = DefaultProfileId
+  (true, wasActive, removedName)
+
+proc toggleProfileFavourite*(p: Project, id: string): tuple[ok, favourite: bool] =
+  ## Toggles the favourite pin of profile `id`.
+  p.ensureProfiles()
+  let idx = p.findProfile(id)
+  if idx < 0: return (false, false)
+  p.buildProfiles[idx].favourite = not p.buildProfiles[idx].favourite
+  (true, p.buildProfiles[idx].favourite)
+
+proc addUniqueFlags(args: var seq[string], flags: seq[string], skipPlainRelease: bool) =
+  for f in flags:
+    if skipPlainRelease and f.isReleaseDefine: continue
+    if f notin args: args.add f
+
+proc migrateModeFlags*(p: Project): string =
+  ## Moves build-mode flags (`-d:release`, `-d:danger`, `-d:debug`) and
+  ## optimisation flags (`--opt:*`) out of the project-wide `nimFlags`, where
+  ## they would apply to every profile (a Debug build silently compiling in
+  ## release): release defines go to the Release profile, debug defines to the
+  ## Debug profile. Only a release define makes a legacy project a release
+  ## build (`--opt:speed` leaves `defined(release)` false), so it keeps doing
+  ## so by default: Release becomes the profile in use until the user chooses
+  ## one (`migratedActiveProfile`). `--opt:*` stays an optimisation setting on
+  ## the profile the legacy builds now run as (Release when it was a release
+  ## build, else Debug), without any mode change.
+  ## Returns the notice for the user ("" when nothing moved).
+  var parts = splitModeFlags(p.nimFlags)
+  # the conditional defines are flags too: `release` there would also hit every profile
+  var keptDefines: seq[string]
+  for d in p.defines:
+    case modeFlagKind("-d:" & d)
+    of mfRelease: parts.release.add "-d:" & d
+    of mfDebug: parts.debug.add "-d:" & d
+    of mfOptimize, mfNone: keptDefines.add d
+  if parts.release.len == 0 and parts.debug.len == 0 and parts.optimize.len == 0: return ""
+  p.ensureProfiles()
+  p.nimFlags = parts.kept
+  p.defines = keptDefines
+  let ri = p.findProfile(ReleaseProfileId)
+  let di = p.findProfile(DefaultProfileId)
+  let optId = if parts.release.len > 0: ReleaseProfileId else: DefaultProfileId
+  if parts.release.len > 0:
+    p.buildProfiles[ri].compilerArgs.addUniqueFlags(parts.release,
+      skipPlainRelease = p.buildProfiles[ri].buildMode == bmRelease)
+    p.migratedActiveProfile = ReleaseProfileId
+    p.defaultProfile = ReleaseProfileId      # saved with the project: every user starts with it
+  if parts.debug.len > 0:
+    p.buildProfiles[di].compilerArgs.addUniqueFlags(parts.debug, skipPlainRelease = false)
+  if parts.optimize.len > 0:
+    let oi = p.findProfile(optId)
+    p.buildProfiles[oi].compilerArgs.addUniqueFlags(parts.optimize, skipPlainRelease = false)
+  var moved: seq[string]
+  if parts.release.len > 0: moved.add "'" & parts.release.join(" ") & "' to Release"
+  if parts.debug.len > 0: moved.add "'" & parts.debug.join(" ") & "' to Debug"
+  if parts.optimize.len > 0:
+    moved.add "'" & parts.optimize.join(" ") & "' to " & (if optId == ReleaseProfileId: "Release" else: "Debug") &
+              " (an optimisation setting: it does not make the profile a release build)"
+  result = "Build-mode flags moved from the project flags to the build profiles: " &
+           moved.join(" and ") & ". "
+  if parts.release.len > 0:
+    result.add "Release is the active profile so Run keeps building as before"
+    if parts.debug.len > 0:
+      result.add " (the project had both release and debug flags: release took effect, " &
+                 "the debug flags now apply to Debug only)"
+    result.add "; Debug builds in debug mode. "
+  result.add "Save the project to keep this change."
+
+proc outputPath*(p: Project): string = p.profileOutputPath(p.activeBuildProfile)
+proc nimcachePath*(p: Project): string = p.profileNimcachePath(p.activeBuildProfile)
 proc exePath*(p: Project): string =
-  ## Where `nim c` puts the program: `<outputDir>/<main file stem>`.
-  p.outputPath / (p.mainFile.splitFile.name.addFileExt(ExeExt))
+  ## Where `nim c` puts the program for the active build profile.
+  p.profileExePath(p.activeBuildProfile)
 proc nimPathOf*(p: Project, u: ProjectUnit): string = p.resolve(u.nimPath)
 proc nfmPathOf*(p: Project, u: ProjectUnit): string =
   if u.nfmPath.len > 0: p.resolve(u.nfmPath) else: ""
@@ -248,6 +681,12 @@ proc addExtra(rec, extra: JsonNode) =
     for k, v in extra:
       if not rec.hasKey(k): rec[k] = v
 
+proc written(e: UnusedProfileEntry): JsonNode =
+  ## The entry as saved: as it was, plus the note that it was set aside.
+  if e.why.len == 0 or e.node.kind != JObject or e.node.hasKey(IgnoredEntryKey): return e.node
+  result = e.node.copy
+  result[IgnoredEntryKey] = %e.why
+
 proc toJson*(p: Project): JsonNode =
   var us = newJArray()
   for u in p.units:
@@ -271,6 +710,27 @@ proc toJson*(p: Project): JsonNode =
     result["classImports"] = ci
   if p.autoImports: result["autoImports"] = %true
   if p.importAll: result["importAll"] = %true
+  if p.defaultProfile.len > 0 and p.defaultProfile != DefaultProfileId:
+    result["defaultProfile"] = %p.defaultProfile
+  if p.retiredProfileIds.len > 0:
+    result["retiredProfileIds"] = %p.retiredProfileIds
+  if p.rawBuildProfiles != nil:
+    result["buildProfiles"] = p.rawBuildProfiles    # not a list: the file's own value, as it was
+  elif not isDefaultProfileSet(p.buildProfiles) or p.unusedProfileEntries.len > 0:
+    var ps = newJArray()
+    var placed = newSeq[bool](p.unusedProfileEntries.len)
+    proc placeAfter(id: string) =
+      for i, e in p.unusedProfileEntries:
+        if not placed[i] and e.after == id:
+          placed[i] = true
+          ps.add e.written                 # kept as it was, where it was, so saving never loses it
+    placeAfter("")
+    for prof in p.profiles:
+      ps.add profileToJson(prof)
+      placeAfter(prof.id)
+    for i, e in p.unusedProfileEntries:    # the profile it followed is gone
+      if not placed[i]: ps.add e.written
+    result["buildProfiles"] = ps
   result.addExtra p.extra
 
 proc projectModified*(p: Project): bool =
@@ -350,8 +810,62 @@ proc loadProject*(path: string): Project =
       let f = ProjectFont(file: toPosixPath(e.str("file", "")), family: e.str("family", ""),
                           style: e.str("style", "regular"), extra: e.unknownKeys(FontKeys))
       if f.file.len > 0 and f.family.len > 0: result.fonts.add f
+  if j.hasKey("retiredProfileIds") and j["retiredProfileIds"].kind == JArray:
+    for e in j["retiredProfileIds"]:
+      if e.kind == JString and isValidProfileId(e.getStr.strip):
+        result.retireProfileIds([e.getStr.strip])
+  if j.hasKey("defaultProfile") and j["defaultProfile"].kind == JString:
+    result.defaultProfile = j["defaultProfile"].getStr.strip
+  var profileIssues: seq[string]
+  if j.hasKey("buildProfiles") and j["buildProfiles"].kind == JArray:
+    var loadedProfiles: seq[BuildProfile]
+    var seenIds: seq[string]
+    var lastUsed = ""
+    var n = 0
+    for e in j["buildProfiles"]:
+      inc n
+      let parsed = profileFromJson(e)
+      var issue = ""
+      var why = ""
+      if not parsed.ok:
+        issue = "is malformed (" & parsed.reason & "); it is ignored and kept in the file as it is."
+      elif parsed.prof.id in result.retiredProfileIds:
+        why = "uses the ID of a deleted profile"
+        issue = "uses the ID '" & parsed.prof.id & "' of a deleted profile; it is ignored and " &
+                "kept in the file as it is."
+      elif parsed.prof.id in seenIds:
+        why = "repeats the ID of an earlier entry"
+        issue = "repeats the ID '" & parsed.prof.id & "'; the first entry is used and this one " &
+                "is kept in the file as it is."
+      elif e.hasKey(IgnoredEntryKey):
+        # set aside by an earlier save (its duplicate or deleted twin may be gone since):
+        # it stays unused until the note is removed from the file
+        why = if e[IgnoredEntryKey].kind == JString and e[IgnoredEntryKey].getStr.len > 0:
+                e[IgnoredEntryKey].getStr
+              else: "set aside earlier"
+        issue = "was set aside (" & why & "); it is ignored and kept in the file as it is. " &
+                "Remove its field '" & IgnoredEntryKey & "' to use it."
+      if issue.len > 0:
+        profileIssues.add "Build profile entry " & $n & " " & issue
+        result.unusedProfileEntries.add (lastUsed, e, why)
+      else:
+        seenIds.add parsed.prof.id
+        lastUsed = parsed.prof.id
+        loadedProfiles.add parsed.prof
+    result.buildProfiles = normalizeBuildProfiles(loadedProfiles)
+  elif j.hasKey("buildProfiles"):
+    profileIssues.add "The buildProfiles field is not a list; it is ignored and kept in the file as it is. " &
+      "Fix it in the file (and reopen the project) before editing the build profiles."
+    result.rawBuildProfiles = j["buildProfiles"]
   result.savedBytes = raw
   result.savedModel = result.toJson.pretty & "\n"
+  # after savedModel: the project counts as modified until the migrated flags are saved
+  let migrated = result.migrateModeFlags()
+  if migrated.len > 0: profileIssues.add migrated
+  # the folders the profiles build into must be usable as they stand: say so now,
+  # not when the first build fails (a build is refused until this is fixed)
+  result.profileWarning = profileIssues.join("\n")
+  result.refreshBlockedNotice()
 
 # ------------------------------------------------------------------- editing
 

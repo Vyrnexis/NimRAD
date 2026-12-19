@@ -3,7 +3,7 @@
 ## Display hits are per line. Opt in to exact matches only for consumers that
 ## need to retain the original bytes of matching sources.
 
-import std/[os, algorithm, strutils, sets, atomics, tables]
+import std/[os, algorithm, strutils, sets, atomics, tables, sequtils]
 import nimvcl/controls/[codemodel, search]
 import ./[project, gitignore, fileio]
 
@@ -46,7 +46,8 @@ type
 
   SearchInput* = object
     options: FindOptions
-    dir, outputDir: string
+    dir: string
+    ignoredDirs: seq[string]
     units: seq[string]
     buffers: seq[SearchBuffer]
     bufferBytes: int
@@ -105,7 +106,7 @@ proc searchInput*(p: Project, o: FindOptions, keepMatches = false): SearchInput 
     for u in p.units: result.units.add p.nimPathOf(u)
   of fsFolder:
     result.dir = p.dir
-    result.outputDir = normalizedPath(p.outputPath)
+    result.ignoredDirs = p.allProfileIgnoredDirs
 
 proc replaceWith*(input: var SearchInput, replacement: string) =
   ## An empty replacement is a deletion, distinct from a search for spans.
@@ -183,8 +184,9 @@ proc enumerate(input: SearchInput, status: var FindResult, cancel: CancelFlag): 
     var walked = 0
     let root = if input.dir.len == 0: "." else: input.dir
     let top = canonical(root)
+    var ignored: HashSet[string]
+    for path in input.ignoredDirs: ignored.incl pathKey(canonical(path))
     let (rootIgn, lead) = workspaceIgnores(top)
-    let outKey = if input.outputDir.len > 0: fileKey(input.outputDir) else: ""
     proc keyOf(rel: string): string =
       if lead.len == 0: rel elif rel.len == 0: lead else: lead & "/" & rel
     type Entry = tuple[kind: PathComponent, name: string]
@@ -236,8 +238,8 @@ proc enumerate(input: SearchInput, status: var FindResult, cancel: CancelFlag): 
         if ign.len > 0 and isIgnored(ign, keyOf(childRel), isDir): continue
         let path = dir / name
         if isDir:
-          if outKey.len > 0 and fileKey(path) == outKey: continue
           let nextReal = if kind == pcDir: realDir / name else: canonical(path)
+          if pathKey(nextReal) in ignored: continue
           walk(path, nextReal, childRel, ign, depth + 1, acc, info)
         elif acc.len >= MaxFiles:
           info.fileLimit = true
@@ -248,9 +250,9 @@ proc enumerate(input: SearchInput, status: var FindResult, cancel: CancelFlag): 
     walk(root, top, "", rootIgn, 0, result, status)
     for path in missing.values:
       if cancel.stopped or status.fileLimit or status.walkLimit: break
-      # The output folder is skipped as in the walk (never the top itself).
+      # The profiles' output and cache folders are skipped as in the walk (never the top itself).
       if isSourceExt(extractFilename(path)) and path.isInside(top) and
-         (outKey.len == 0 or outKey == fileKey(top) or not path.isInside(input.outputDir)):
+         not input.ignoredDirs.anyIt(fileKey(it) != fileKey(top) and path.isInside(it)):
         if result.len >= MaxFiles:
           status.fileLimit = true
           break

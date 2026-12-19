@@ -17,7 +17,7 @@ proc build(p: Project): CompileResult =
 suite "project file":
   test "save and load round trip":
     let p = Project(filePath: root / "rt" / "rt.nimproj", name: "rt", mainFile: "rt.nim",
-                    outputDir: "build", nimFlags: @["-d:release", "--opt:size"],
+                    outputDir: "build", nimFlags: @["--threads:on", "--hint:XDeclaredButNotUsed:off"],
                     runArgs: @["--x", "a b"], nimvclPath: "../nimvcl/src")
     createDir root / "rt"
     discard p.addUnit("u1", root / "rt" / "sub" / "u1.nim", "sub/u1.nif")
@@ -25,7 +25,7 @@ suite "project file":
     p.save()
     let q = loadProject(p.filePath)
     check q.name == "rt" and q.mainFile == "rt.nim" and q.outputDir == "build"
-    check q.nimFlags == @["-d:release", "--opt:size"]
+    check q.nimFlags == @["--threads:on", "--hint:XDeclaredButNotUsed:off"]
     check q.runArgs == @["--x", "a b"]
     check q.units.len == 2
     check q.units[0].nimPath == "sub/u1.nim"        # stored relative
