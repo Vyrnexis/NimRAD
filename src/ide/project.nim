@@ -619,6 +619,15 @@ proc findUnit*(p: Project, name: string): int =
     if u.name == name: return i
   -1
 
+proc fileClash*(p: Project, nimPath: string): string =
+  ## What the unit file `nimPath` already is in the project, compared by file
+  ## identity (symlinks, spelling and case-insensitive systems included, not by
+  ## name): "the program file", the name of the unit that uses it, or "".
+  let key = fileKey(p.resolve(nimPath))
+  if fileKey(p.mainPath) == key: return "the program file"
+  for u in p.units:
+    if fileKey(p.nimPathOf(u)) == key: return "the file of unit " & u.name
+
 proc styleClash(p: Project, name: string, ignore = -1): int =
   ## The unit (other than number `ignore`) whose name is the same identifier to Nim as
   ## `name` (`unit1`, `unit_1`), or -1. `loadProject` refuses such a pair.
@@ -800,6 +809,10 @@ proc loadProject*(path: string): Project =
           let o = result.units[clash]
           raise newException(ProjectError, abs & " lists the unit " & u.name &
                              (if o.name == u.name: " twice" else: " and " & o.name & ", the same name to Nim"))
+        let fileIs = result.fileClash(u.nimPath)
+        if fileIs.len > 0:
+          raise newException(ProjectError, abs & " lists " & u.nimPath & " as the unit " & u.name &
+                             ", but that file is already " & fileIs)
         result.units.add u
   if j.hasKey("classImports") and j["classImports"].kind == JObject:
     for c, m in j["classImports"]:
@@ -874,6 +887,14 @@ proc addUnit*(p: Project, name, nimPath: string, nfmPath = "", isForm = false,
   ## Registers a unit (paths absolute or relative to the project folder).
   let clash = p.styleClash(name)
   if clash >= 0: raise p.taken(clash, name)
+  let fileIs = p.fileClash(nimPath)
+  if fileIs.len > 0:
+    raise newException(ProjectError, nimPath & " is already " & fileIs)
+  if nfmPath.len > 0:
+    let key = fileKey(p.resolve(nfmPath))
+    for u in p.units:
+      if u.nfmPath.len > 0 and fileKey(p.nfmPathOf(u)) == key:
+        raise newException(ProjectError, nfmPath & " is already the form file of unit " & u.name)
   result = ProjectUnit(name: name, nimPath: p.relativeTo(nimPath),
                        nfmPath: (if nfmPath.len > 0: p.relativeTo(nfmPath) else: ""),
                        isForm: isForm or nfmPath.len > 0, formType: formType,

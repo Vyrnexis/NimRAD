@@ -6,7 +6,7 @@ import nimvcl
 import std/[os, strutils, sequtils]
 import ./[testmodel, buildcheck, cmdargs, terminalpanel, project, formfile, icons, ideconfig, messagespanel, uniteditor, mainfile,
           ideform, ideeditors, lspcmds, codecmds, projlock, nimsuggest, osshell, navhistory, recentfiles,
-          recoverycmds, restorecmds]
+          recoverycmds, restorecmds, fileio]
 
 proc lockDir(ide: IdeForm): string =
   if ide.projectLockDir.len > 0: ide.projectLockDir else: defaultLockDir()
@@ -306,7 +306,6 @@ proc addToProject*(ide: IdeForm, path: string): bool =
     if file.splitFile.ext != ".nim": raise newException(ProjectError, file & " is not a .nim file")
     if not fileExists(file): raise newException(ProjectError, "no such file: " & file)
     if not validName(name): raise newException(ProjectError, "bad unit name " & name)
-    if name == ide.project.name: raise newException(ProjectError, name & " is the program file")
     var u: ProjectUnit
     if fileExists(nfm):
       let formType = formTypeOfNfm(nfm)
@@ -442,6 +441,24 @@ proc collectUnitFiles(p: Project, u: ProjectUnit): seq[string] =
     let nfmPath = p.nfmPathOf(u)
     if nfmPath.len > 0 and fileExists(nfmPath): result.add nfmPath
 
+proc trashBlocker(p: Project, u: ProjectUnit, files: openArray[string]): string =
+  ## Why a file of the unit must not go to the Trash ("" when none must): it is
+  ## the program file, the project file, or a file another unit still uses.
+  ## Compared by file identity, whatever the unit's own name says.
+  for f in files:
+    let key = fileKey(f)
+    var why = ""
+    if fileKey(p.mainPath) == key: why = "the program file"
+    elif fileKey(p.filePath) == key: why = "the project file"
+    else:
+      for o in p.units:
+        if o.name == u.name: continue
+        if fileKey(p.nimPathOf(o)) == key or
+           (o.nfmPath.len > 0 and fileKey(p.nfmPathOf(o)) == key):
+          why = "also used by unit " & o.name
+          break
+    if why.len > 0: return f.extractFilename & " is " & why
+
 proc deleteUnitToTrash*(ide: IdeForm, unitName = ""): bool =
   ## Removes a unit from the project (`.nimproj` and main file) and moves its
   ## existing `.nim` (and the form file of a form unit) files to the OS Trash / Recycle
@@ -457,11 +474,19 @@ proc deleteUnitToTrash*(ide: IdeForm, unitName = ""): bool =
   if target.len == 0: return false
   var u: ProjectUnit
   if not ide.validateUnitRemovable(target, u): return false
+  let blocked = ide.project.trashBlocker(u, ide.project.collectUnitFiles(u))
+  if blocked.len > 0:
+    ide.fail "Cannot delete " & target & ": " & blocked & "."
+    return false
   if ide.askTrash == nil or not ide.askTrash(target, ide.project.collectUnitFiles(u)):
     return false
   let ed = ide.editorOf(target)
   if not ide.removeUnitFromProject(u, ed): return false
   let files = ide.project.collectUnitFiles(u)  # saving may have created a file
+  let blockedNow = ide.project.trashBlocker(u, files)   # the unit is out of the project now
+  if blockedNow.len > 0:
+    ide.fail target & " was removed from the project, but its files stay: " & blockedNow & "."
+    return false
   var trashErrors, failedFiles: seq[string]
   for f in files:
     try:

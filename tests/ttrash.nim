@@ -294,5 +294,61 @@ suite "R4 move unit to trash":
     check "# saved code before partial trash" in ed.code.text
     check ide.closeProject()
 
+suite "file identity of units":
+  test "Add to Project refuses the program file, however it is named":
+    doAssert ide.newApplication(root / "IdentProj", "IdentProj")
+    let p = ide.project
+    p.mainFile = "start.nim"
+    writeFile(p.dir / "start.nim", "echo 1\n")
+    resetHooks()
+    check not ide.addToProject(p.dir / "start.nim")
+    check errors.len == 1 and "program file" in errors[0]
+    check p.findUnit("start") < 0
+    when defined(posix):
+      createSymlink(p.dir / "start.nim", p.dir / "alias.nim")
+      resetHooks()
+      check not ide.addToProject(p.dir / "alias.nim")     # one file under another name
+      check p.findUnit("alias") < 0
+    writeFile(p.dir / "helper.nim", "proc h*(): int = 1\n")
+    check ide.addToProject(p.dir / "helper.nim")
+    when defined(posix):
+      createSymlink(p.dir / "helper.nim", p.dir / "twin.nim")
+      resetHooks()
+      check not ide.addToProject(p.dir / "twin.nim")
+      check errors.len == 1 and "unit helper" in errors[0]
+      check p.findUnit("twin") < 0
+
+  test "a project file that lists the program file or a file twice does not load":
+    let p = ide.project
+    check p.fileClash("start.nim") == "the program file"
+    p.units.add ProjectUnit(name: "sneaky", nimPath: "start.nim")
+    p.save()
+    expect ProjectError: discard loadProject(p.filePath)
+    p.units.setLen p.units.len - 1
+    p.units.add ProjectUnit(name: "dup", nimPath: "helper.nim")
+    p.save()
+    expect ProjectError: discard loadProject(p.filePath)
+    p.units.setLen p.units.len - 1
+
+  test "Delete Unit never trashes the program file, the project file or a shared file":
+    let p = ide.project
+    p.units.add ProjectUnit(name: "sneaky", nimPath: "start.nim")
+    resetHooks()
+    check not ide.deleteUnitToTrash("sneaky")
+    check trashAsks.len == 0 and trashed.len == 0
+    check errors.len == 1 and "program file" in errors[0]
+    check fileExists(p.dir / "start.nim") and p.findUnit("sneaky") >= 0
+    p.units[^1] = ProjectUnit(name: "sneaky", nimPath: "IdentProj.nimproj")
+    resetHooks()
+    check not ide.deleteUnitToTrash("sneaky")
+    check trashed.len == 0 and errors.len == 1 and "project file" in errors[0]
+    p.units[^1] = ProjectUnit(name: "sneaky", nimPath: "helper.nim")
+    resetHooks()
+    check not ide.deleteUnitToTrash("sneaky")
+    check trashed.len == 0 and errors.len == 1 and "unit helper" in errors[0]
+    check fileExists(p.dir / "helper.nim")
+    p.units.setLen p.units.len - 1
+    check ide.closeProject()
+
 discard ide.closeProject()
 removeDir root
