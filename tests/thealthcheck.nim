@@ -171,7 +171,7 @@ suite "healthcheck gathering":
     check lspRow.settingsHint == hstLsp
 
   when defined(posix):
-    test "a bare custom compiler in the current directory resolves like a build":
+    test "a bare custom compiler in the current directory is not used, like a build":
       let root = getTempDir() / ("nimrad-hc-cwd-" & $getCurrentProcessId())
       removeDir root
       createDir root
@@ -182,8 +182,10 @@ suite "healthcheck gathering":
       writeFile(root / "nimrad-cwd-nim", "#!/bin/sh\necho 'Nim Compiler Version 9.9.9'\n")
       setFilePermissions(root / "nimrad-cwd-nim", {fpUserRead, fpUserWrite, fpUserExec})
       setCurrentDir root
-      check resolveConfiguredNim("nimrad-cwd-nim") == getCurrentDir() / "nimrad-cwd-nim"
-      check runChildCapture("nimrad-cwd-nim", [], "").ok
+      # Bare names resolve through PATH only, never the working directory.
+      check resolveConfiguredNim("nimrad-cwd-nim") == ""
+      check resolveConfiguredNim("./nimrad-cwd-nim") == getCurrentDir() / "nimrad-cwd-nim"
+      check runChildCapture("./nimrad-cwd-nim", [], "").ok
 
   test "honours project nimvclPath override and flags invalid override as missing":
     let root = getTempDir() / ("nimrad-hc-proj-" & $getCurrentProcessId())
