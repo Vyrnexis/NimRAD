@@ -1077,6 +1077,34 @@ file, readable by you only):
   off nothing is written. Saved in `settings.json` as `recoveryEnabled`,
   `historyEnabled`, `historyMaxVersions`, `historyMaxDays` and `historyMaxMB`.
 
+### Undo branches
+
+An edit after Undo normally throws away what you had undone. NimRAD keeps that
+text as a branch instead. **Edit > Undo Branches...** (also in the Command
+Palette) lists the branches of the current code editor, newest first: when it
+was abandoned, its number of lines, what restoring it would change
+(`+3 -2 lines`) and whether it was the saved version of the file.
+
+* **Preview** opens the same side-by-side comparison as Compare with Saved: the
+  branch on the left, the editor on the right. Nothing is changed.
+* **Restore** puts the branch's text into the editor as one undo step (unsaved).
+  Bookmarks and markers follow their lines. Undo brings back the text you had
+  before, and the steps you could still redo become a branch of their own, so
+  switching back and forth loses nothing.
+
+Restore is refused, and Preview stays available, for a branch that holds a
+change to several files (a rename or Replace in Files that Undo took back in the
+other files too): putting it back in one file would replay only part of it. It
+is also refused while such a change made after the branch is still applied;
+undo that change first. A branch holds the whole text, so it stays usable after
+the older undo steps are trimmed.
+
+At most 10 branches and 8 MB of text are kept per editor, the oldest first, and
+a text over 4 MB is not kept. Branches live as long as the tab: closing the file,
+loading it again (a reload that has to replace the whole text) or quitting
+drops them, and they are never written to recovery copies or local history.
+Forms in the designer and read-only files have none.
+
 ## Keyboard shortcuts
 
 | Keys | Command |
