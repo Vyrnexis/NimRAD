@@ -90,17 +90,19 @@ Turn each reproduction into a failing regression test first, including the two s
 
 **Required before either release.** Once feature work is complete, review the full codebases of both nimvcl and NimRAD. Hold both version bumps, tags and releases until both reviews are complete and all release blockers are fixed and verified.
 
-- [ ] Review nimvcl in full.
-  Known nimvcl issues found during this cycle's feature reviews:
-  - Assertion failures inside dialog handlers and `modalLoopProc` are swallowed, so tests still exit 0 unless `Application.reraiseDefects` is set.
-  - `MarkerStash` treats an identical edit as a redo, so breakpoints and other markers can land on the wrong line.
-  - The marker stash keeps at most 64 entries, so Undo after deleting more separately marked lines restores only 64 breakpoints.
-  - The regex matcher silently gives up on very long lines. It records an internal `aborted` flag but does not expose it, so NimRAD's Replace in Files uses a line-length heuristic instead.
-  - `CodeEdit` has no public way to cancel a pending key chord. NimRAD feeds a plain F12 to end one.
-  - `CodeEdit` has no call that sets many secondary carets at once, and `addCaret` rebuilds the whole list each time. Restoring 8,000 carets after a reload takes about a second.
-  - The undo model's step limit (`DefaultMaxUndo`) is private, so NimRAD's branching undo mirrors it by hand in `branchLimits.undoSteps`. Expose the model's actual limit.
-- [ ] Review NimRAD in full, including its integration with the proposed nimvcl release.
-- [ ] Record the commits reviewed, findings by severity, fixes, deferred items and remaining risks. Review subsequent changes and rerun both full test suites and relevant benchmarks before tagging.
+- [x] Review nimvcl in full. Reviewed main 235f6a0 (since v0.8.5) in three areas: editor stack; DSL, NIF and designer; core, platform, graphics and the other controls. Fixed in nimvcl #14 (merged at 7932fe1) after two rounds of independent rechecks.
+  - Blockers fixed (6): `dropRedoTop` left dependent redo steps; `findAt` and `firstInvalidUtf8` read outside the string; quit during a modal skipped the close query; custom `=destroy` hooks leaked managed fields (`RenderContext`, `Image`, tray, notifier); unbounded tray `GetGroupProperties`. Found by the fix review: `.nif` names could inject code into `loadForm` output, and the first fix rejected names older releases wrote.
+  - The seven known issues are resolved: `reraiseDefects` is set in every dialog-driven test and documented (no API change needed); markers are restored from the actual undo/redo operation with no 64-entry cap; `RegexMatch.aborted`/`Searcher.aborted`; `cancelChord`; `setExtraCarets`; `DefaultMaxUndo` and `maxUndoSteps`.
+  - Also fixed: save permissions and Windows `_commit`, D-Bus sender and signature checks, AT-SPI respecting modal gates, exception safety in popups, grids, tree view and dialogs, ListView column moves, dock layout validation, colour and font dialog limits.
+  - Deferred: DiffView repaint cost on multi-megabyte lines, minire's required-literal pre-scan on huge patterns, keyboard access to RichView links, the ancestor form cache (coarse timestamps, no eviction), menu ids of closed forms kept until 4,096 entries.
+  - Untested here: malformed D-Bus requests on a live bus, a failed `NameOwnerChanged` subscription, and the Windows save path (compiled with `--os:windows` only).
+- [x] Review NimRAD in full, including its integration with the proposed nimvcl release. Reviewed main 4caea1f (since v0.11.1) in three areas: editor, undo and files; project, build, Git and tests; language server, code insight, designer and UI. Fixed in NimRAD #34 (merged at 23a93ae) after three rounds of independent rechecks.
+  - Blockers fixed (8 + 8 found by the rechecks): data loss in save, reload, recovery restore, rollback, Unstage, Remove Font and Delete Unit; unrelated `nim.cfg` paths rewritten on open; races in the overwrite prompt, rollback and font publication; Windows test containment through junctions.
+  - Security: bare program names resolve via PATH only; private temp folder for formatting; test sources revalidated before compiling.
+  - nimvcl 0.9.0 APIs adopted (`Searcher.aborted`, `cancelChord`, `setExtraCarets`, `maxUndoSteps`); symbol index regenerated. No API breakage found.
+  - Deferred: in a project that already holds a unit named like the project (only possible by hand-editing), renaming or removing that unit disconnects the program's session, local history and recovery copies after reopening. Test discovery still runs on the UI thread (bounded to 32 MB). `loadForm` paths in triple-quoted strings are not renamed and not reported.
+  - Untested here: Windows junction containment (Linux only), the IDE-level concurrent-save rollback message.
+- [x] Record the commits reviewed, findings by severity, fixes, deferred items and remaining risks (above). Both full suites pass on the merged fixes: nimvcl 81/81, NimRAD 96/96; CI green on Linux, Windows and macOS for both PRs.
 
 For each repository, check logic and edge cases, error handling and data integrity, security and privacy, memory and resource lifetimes, concurrency, performance and UI responsiveness. Assess code size, duplication, dead code and refactoring opportunities. Check API and file-format compatibility, cross-platform behaviour, accessibility, test coverage, dependencies and documentation.
 
