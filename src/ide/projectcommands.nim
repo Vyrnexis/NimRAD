@@ -344,7 +344,6 @@ proc addFontFile*(ide: IdeForm, path: string): bool =
   let snap = p.takeSnapshot(@[p.mainPath])
   let fontsDir = p.dir / "fonts"
   let dest = fontsDir / path.extractFilename
-  let hadFile = fileExists(dest)
   let hadDir = dirExists(fontsDir)
   try:
     let f = p.addFontFile(path)
@@ -357,8 +356,13 @@ proc addFontFile*(ide: IdeForm, path: string): bool =
     ide.say "Added font " & f.family & " (" & f.style & ")"
     result = true
   except CatchableError as e:
-    # the copy is this command's own file: it goes, the folder too when it made it
-    let failed = snap.restore(p, if hadFile: @[] else: @[dest])
+    # the copy is this command's own file, removed only while it is still the bytes
+    # it wrote (a file someone else made at that name stays); the folder goes too
+    # when it made it and nothing else is in it
+    var failed: seq[string]
+    let kept = p.removeOwnWrite(dest)
+    if kept.len > 0: failed.add kept
+    failed.add snap.restore(p)
     if not hadDir: discard removeEmptyDir(fontsDir)
     ide.afterMainEdit(mainEd)
     ide.fail "Cannot add " & path & ": " & e.msg & undoneNote(failed)

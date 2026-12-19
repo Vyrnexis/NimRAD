@@ -1079,7 +1079,13 @@ proc addFontFile*(p: Project, path: string): ProjectFont =
       raise newException(ProjectError, "the project already has " & info.family & " (" & style &
                          ") in " & f.file & "; remove it first to use " & path.extractFilename)
   createDir p.dir / "fonts"
-  if not inPlace: copyFile(path, dest)
+  if not inPlace:
+    # published as a new file only: a copy someone else made at this name meanwhile
+    # is never replaced, and the bytes written are what a rollback may remove again
+    let bytes = readFile(path)
+    if not writeFileAtomicNew(dest, bytes):
+      raise newException(ProjectError, rel & " already exists in the project")
+    p.outputs[dest] = bytes
   result = ProjectFont(file: rel, family: info.family, style: style)
   p.fonts = p.fonts.filterIt(it.file != rel)
   p.fonts.add result
@@ -1266,6 +1272,16 @@ proc recordWrite*(p: Project, path, content: string) =
   ## edits of the main file and of the imports do this): `content` is the exact
   ## output. `restore` puts a file back only while it still holds that output.
   p.outputs[path] = content
+
+proc removeOwnWrite*(p: Project, path: string): string =
+  ## Takes a file the change made (`recordWrite`) away again, but only while it
+  ## still holds exactly that output. "" when it is gone or was never written by
+  ## the change (nothing is touched then), else why it was kept or not removed.
+  if path notin p.outputs or not fileExists(path): return ""
+  if not fileHolds(path, p.outputs[path]):
+    return path.extractFilename & ": changed since it was made; the newer file was kept"
+  try: removeFile path
+  except CatchableError as e: return path.extractFilename & ": " & e.msg
 
 proc restore*(s: ProjectSnapshot, p: Project, created: openArray[string] = []): seq[string] =
   ## Puts the files, the `.nimproj` and the units back; `created` are files the

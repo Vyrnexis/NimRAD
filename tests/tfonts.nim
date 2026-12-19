@@ -6,7 +6,7 @@ import std/[unittest, os, strutils, json, sequtils]
 when defined(posix): import std/posix
 import nimvcl
 import nimvcl/controls/inspector
-import ide/[mainform, session, project, builder, mainfile, uniteditor, actions, idedialogs]
+import ide/[mainform, session, project, builder, mainfile, uniteditor, actions, idedialogs, fileio]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -246,5 +246,40 @@ suite "adding a font is one step":
         check ide.closeProject()
     else:
       skip()
+
+suite "adding a font never replaces or removes another's file":
+  test "a copy made at that name meanwhile is kept":
+    check ide.newApplication(root / "raceapp", "RaceApp")
+    let p = ide.project
+    let dest = p.dir / "fonts" / srcFont.extractFilename
+    let n = errors.len
+    atomicWriteHook = proc(path: string) =
+      if path == dest:
+        atomicWriteHook = nil
+        writeFile(dest, "someone else's font")     # a competing creator, after the preflight
+    check not ide.addFontFile(srcFont)
+    atomicWriteHook = nil
+    check errors.len == n + 1
+    check readFile(dest) == "someone else's font"
+    check p.fonts.len == 0
+    removeFile dest
+
+  test "a font replaced before the rollback is not removed":
+    let p = ide.project
+    let dest = p.dir / "fonts" / srcFont.extractFilename
+    let n = errors.len
+    atomicWriteHook = proc(path: string) =
+      if path == p.mainPath:
+        atomicWriteHook = nil
+        writeFile(dest, "replaced after the copy")
+        raise newException(IOError, "main file refused")
+    check not ide.addFontFile(srcFont)
+    atomicWriteHook = nil
+    check errors.len == n + 1
+    check "replaced after the copy" == readFile(dest)
+    check "changed since it was made" in errors[^1]
+    check p.fonts.len == 0
+    removeFile dest
+    check ide.closeProject()
 
 removeDir root
