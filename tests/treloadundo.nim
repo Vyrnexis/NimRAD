@@ -299,6 +299,10 @@ ide.showWindow(1000, 700)
 
 var errors: seq[string]
 ide.showError = proc(text: string) = errors.add text
+# A multi-file step that cannot be stepped together asks; the tests keep the step.
+ide.askForgetStep = proc(text, choice: string): bool =
+  errors.add text
+  false
 ide.askSave = proc(unitName: string): SaveChoice = scCancel
 ide.askMissing = proc(unitName: string, files: seq[string]): MissingChoice = mcCancel
 
