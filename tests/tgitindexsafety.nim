@@ -93,10 +93,11 @@ proc exerciseRedirectedGitDir() =
     r.output
   let work = base / "work"
   createDir(work)
-  git(work, "init", "-q", "--separate-git-dir=" & (base / "real.git"))
+  # Git for Windows hides a `.git` file by default, and a hidden file cannot be rewritten
+  git(work, "-c", "core.hideDotFiles=false", "init", "-q", "--separate-git-dir=" & (base / "real.git"))
   let other = base / "other"
   createDir(other)
-  git(other, "init", "-q", "--separate-git-dir=" & (base / "other.git"))
+  git(other, "-c", "core.hideDotFiles=false", "init", "-q", "--separate-git-dir=" & (base / "other.git"))
   removeFile(other / ".git")
   let realGit = base / "real.git"
   let otherGit = base / "other.git"
