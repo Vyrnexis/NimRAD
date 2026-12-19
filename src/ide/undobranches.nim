@@ -1,0 +1,249 @@
+## Alternate undo branches of one code editor. See "Branching undo design" in
+## docs/dev/design-editor-workflows.md.
+##
+## A `CodeModel` drops its redo steps when an edit follows an Undo. This keeps
+## the text those steps led to, as a branch, without any help from the model and
+## without undoing or redoing anything in the editor:
+##
+## * The first Undo away from the newest state starts an *excursion*. The
+##   splices of that Undo are recorded (`onSplice` runs before each one), and
+##   applying their inverses to a copy of the lines gives the text before the
+##   Undo (the *tip*). Which step an Undo or Redo was is told by the model's step
+##   ids (`undoTopId` / `redoTopId`), the way `bookmarks` does it.
+## * Redo back to the newest state ends the excursion. An edit that starts while
+##   the excursion holds redo steps discards them: the tip becomes a branch.
+## * A load (no splice) clears everything; the history is gone.
+##
+## Branches are bounded (`branchLimits`), live as long as the editor and are
+## written nowhere. A branch that holds a step of a coordinated project edit is
+## flagged (`coordinated`): the IDE tells the keeper about those steps with
+## `noteCoordinated`, and refuses to restore such a branch (see `changebatch`).
+
+import std/[times, strutils]
+import nimvcl
+
+type
+  BranchLimits* = object
+    maxBranches*: int     ## kept per editor, the oldest go first
+    maxBytes*: int        ## text kept per editor
+    maxText*: int         ## a text over this is never kept
+    maxOps*: int          ## splices of one change that are recorded
+
+  UndoBranch* = ref object
+    serial*: int          ## 1, 2, ... in the order the branches were abandoned
+    text*: string         ## the lines of the branch joined by "\n"
+    lineCount*: int
+    stamp*: Time          ## when the branch was abandoned
+    base*: int            ## the step the editor was at when it branched off (0: none)
+    saved*: bool          ## the branch was the saved text of the file
+    coordinated*: bool    ## it holds a step of a project-wide edit
+
+  Splice = object
+    a, z: CodePos
+    repl, removed: string
+
+  Mark = tuple[id: int, diskOnly: bool]
+
+  Excursion = object
+    active: bool
+    text: string
+    tip: int              ## the undo step on top when it started
+    saved: bool
+
+  BranchKeeper* = ref object
+    code: CodeEdit
+    list: seq[UndoBranch]          ## oldest first
+    bytes: int
+    nextSerial: int
+    ex: Excursion
+    ops: seq[Splice]
+    opsBytes: int
+    opsLost: bool
+    spliced: bool
+    prevUndo, maxSeen: int
+    modified: bool
+    marks: seq[Mark]
+    skipped: int
+
+const MaxMarks = 1000
+
+func defaultBranchLimits*(): BranchLimits =
+  BranchLimits(maxBranches: 10, maxBytes: 8 * 1024 * 1024, maxText: 4 * 1024 * 1024,
+               maxOps: 2000)
+
+var branchLimits*: BranchLimits = defaultBranchLimits()
+  ## The limits the editors use; tests lower them.
+
+func count*(k: BranchKeeper): int = k.list.len
+func skipped*(k: BranchKeeper): int =
+  ## Excursions whose text was too large or too complex to keep.
+  k.skipped
+
+func branches*(k: BranchKeeper): seq[UndoBranch] =
+  ## The kept branches, newest first.
+  for i in countdown(k.list.high, 0): result.add k.list[i]
+
+func inExcursion*(k: BranchKeeper): bool = k.ex.active
+
+proc codeLines(m: CodeModel): seq[string] =
+  result = newSeqOfCap[string](m.lineCount)
+  for i in 0 ..< m.lineCount: result.add m.line(i)
+
+proc join(lines: openArray[string]): string =
+  var total = 0
+  for l in lines: total += l.len + 1
+  result = newStringOfCap(total)
+  for i, l in lines:
+    if i > 0: result.add '\n'
+    result.add l
+
+proc spliceLines(lines: var seq[string], a, z: CodePos, text: string): bool =
+  ## Replaces [a, z) of `lines` by `text` ("\n" separated). False (nothing
+  ## changed) when the positions do not fit.
+  if a.line notin 0 ..< lines.len or z.line notin a.line ..< lines.len or
+     a.col < 0 or a.col > lines[a.line].len or z.col < 0 or z.col > lines[z.line].len or
+     (a.line == z.line and z.col < a.col):
+    return false
+  var parts: seq[string]
+  var start = 0
+  while true:
+    let i = text.find('\n', start)
+    if i < 0:
+      parts.add text[start .. ^1]
+      break
+    parts.add text[start ..< i]
+    start = i + 1
+  let head = lines[a.line][0 ..< a.col]
+  let tail = lines[z.line][z.col .. ^1]
+  parts[0] = head & parts[0]
+  parts[^1].add tail
+  if a.line == z.line and parts.len == 1:
+    lines[a.line] = move parts[0]
+  else:
+    lines[a.line .. z.line] = parts
+  true
+
+proc reset(k: BranchKeeper) =
+  k.list.setLen 0
+  k.bytes = 0
+  k.ex = Excursion()
+  k.marks.setLen 0
+
+proc prune(k: BranchKeeper) =
+  while k.list.len > 0 and (k.list.len > branchLimits.maxBranches or
+                            k.bytes > branchLimits.maxBytes):
+    k.bytes -= k.list[0].text.len
+    k.list.delete 0
+
+proc isCoordinated(k: BranchKeeper, base, tip: int): bool =
+  for (id, diskOnly) in k.marks:
+    if diskOnly:
+      if id >= base and id < tip: return true
+    elif id > base and id <= tip: return true
+
+proc startExcursion(k: BranchKeeper, tip: int) =
+  ## An Undo of the newest state just happened: what was there is the tip.
+  let m = k.code.model
+  var size = 0
+  for i in 0 ..< m.lineCount: size += m.lineLen(i) + 1
+  if k.opsLost or size > branchLimits.maxText:
+    inc k.skipped
+    return
+  var lines = m.codeLines
+  for i in countdown(k.ops.high, 0):
+    let o = k.ops[i]
+    if not lines.spliceLines(o.a, insertionEnd(o.a, o.repl), o.removed):
+      inc k.skipped
+      return
+  let text = join(lines)
+  if text.len > branchLimits.maxText:
+    inc k.skipped
+    return
+  k.ex = Excursion(active: true, text: text, tip: tip, saved: not k.modified)
+
+proc commit(k: BranchKeeper, base: int) =
+  ## The redo steps of the excursion were discarded by an edit.
+  let ex = move k.ex
+  k.ex = Excursion()
+  if join(k.code.model.codeLines) == ex.text: return   # the same text again: nothing was lost
+  var i = 0
+  while i < k.list.len:                     # one branch per text
+    if k.list[i].text == ex.text:
+      k.bytes -= k.list[i].text.len
+      k.list.delete i
+    else: inc i
+  inc k.nextSerial
+  var n = 1
+  for c in ex.text:
+    if c == '\n': inc n
+  k.list.add UndoBranch(serial: k.nextSerial, text: ex.text, lineCount: n, stamp: getTime(),
+                        base: base, saved: ex.saved,
+                        coordinated: k.isCoordinated(base, ex.tip))
+  k.bytes += ex.text.len
+  k.prune()
+
+proc changed(k: BranchKeeper) =
+  let m = k.code.model
+  let u = m.undoTopId
+  let r = m.redoTopId
+  if not k.spliced:                         # a load: no undo brings anything back
+    k.reset()
+  elif r != 0 and r == k.prevUndo and u != k.prevUndo:       # step `r` undone
+    if not k.ex.active: k.startExcursion(k.prevUndo)
+  elif u != 0 and u != k.prevUndo and u <= k.maxSeen:        # step `u` redone
+    if r == 0: k.ex = Excursion()            # the newest state again
+  elif u != 0 and u > k.maxSeen:                             # a new step
+    if k.ex.active: k.commit(k.prevUndo)
+  k.spliced = false
+  k.ops.setLen 0
+  k.opsBytes = 0
+  k.opsLost = false
+  k.prevUndo = u
+  k.maxSeen = max(k.maxSeen, max(u, r))
+
+proc newBranchKeeper*(code: CodeEdit): BranchKeeper =
+  let k = BranchKeeper(code: code, modified: code.modified)
+  let m = code.model
+  k.prevUndo = m.undoTopId
+  k.maxSeen = max(k.prevUndo, m.redoTopId)
+  let inner = m.onSplice                   # the editor's own markers keep moving
+  m.onSplice = proc(a, z: CodePos, repl: string) =
+    k.spliced = true
+    if not k.ex.active and not k.opsLost:
+      if k.ops.len >= branchLimits.maxOps or k.opsBytes > branchLimits.maxText:
+        k.opsLost = true
+        k.ops.setLen 0
+      else:
+        let removed = m.textBetween(a, z)
+        k.opsBytes += removed.len + repl.len
+        k.ops.add Splice(a: a, z: z, repl: repl, removed: removed)
+    if inner != nil: inner(a, z, repl)
+  discard m.addChangeListener(proc(first, oldN, newN: int) = k.changed())
+  k
+
+proc noteModified*(k: BranchKeeper, modified: bool) =
+  ## The editor's unsaved state changed (a save, or an edit). Tells the keeper
+  ## whether the text an Undo leaves was the saved text.
+  k.modified = modified
+
+proc noteCoordinated*(k: BranchKeeper, stepId: int, diskOnly = false) =
+  ## The editor took part in a coordinated edit: its native step `stepId`, or,
+  ## for an edit of closed files only (`diskOnly`), the step it follows.
+  k.marks.add (stepId, diskOnly)
+  if k.marks.len > 2 * MaxMarks: k.marks = k.marks[k.marks.len - MaxMarks .. ^1]
+
+proc cancelExcursion*(k: BranchKeeper) =
+  ## The redo steps were dropped without a change (a failed coordinated edit was
+  ## rolled back): they are not a branch.
+  k.ex = Excursion()
+
+proc find*(k: BranchKeeper, serial: int): UndoBranch =
+  for b in k.list:
+    if b.serial == serial: return b
+
+proc drop*(k: BranchKeeper, serial: int) =
+  for i in 0 ..< k.list.len:
+    if k.list[i].serial == serial:
+      k.bytes -= k.list[i].text.len
+      k.list.delete i
+      return
