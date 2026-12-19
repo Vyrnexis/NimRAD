@@ -1242,6 +1242,7 @@ type ProjectSnapshot* = object
   ## disk, and the units.
   files: seq[tuple[path: string, existed: bool, content: string]]
   units: seq[ProjectUnit]
+  fonts: seq[ProjectFont]
   project: tuple[exists: bool, text: string]
   savedBytes, savedModel: string
   tracked: bool                      ## `recordWrites` was called: see `restore`
@@ -1252,6 +1253,7 @@ proc takeSnapshot*(p: Project, paths: openArray[string]): ProjectSnapshot =
     let ex = fileExists(f)
     result.files.add (f, ex, if ex: readFile(f) else: "")
   result.units = p.units
+  result.fonts = p.fonts
   result.project = p.diskProject
   result.savedBytes = p.savedBytes
   result.savedModel = p.savedModel
@@ -1296,6 +1298,7 @@ proc restore*(s: ProjectSnapshot, p: Project, created: openArray[string] = []): 
       elif fileExists(p.filePath): removeFile p.filePath
   except CatchableError as e: result.add p.filePath.extractFilename & ": " & e.msg
   p.units = s.units
+  p.fonts = s.fonts
   p.savedBytes = s.savedBytes
   p.savedModel = s.savedModel
 

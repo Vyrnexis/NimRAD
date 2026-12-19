@@ -350,5 +350,41 @@ suite "file identity of units":
     p.units.setLen p.units.len - 1
     check ide.closeProject()
 
+when defined(posix):
+  import std/posix
+
+suite "adding is one step":
+  test "a main file that cannot be written leaves the unit unregistered everywhere":
+    when defined(posix):
+      if getuid() == 0:
+        skip()
+      else:
+        doAssert ide.newApplication(root / "TxProj", "TxProj")
+        let p = ide.project
+        # the program file lives in a folder that cannot be written; the project file can
+        createDir p.dir / "sub"
+        let main = p.dir / "sub" / "TxProj.nim"
+        moveFile(p.dir / "TxProj.nim", main)
+        p.mainFile = "sub/TxProj.nim"
+        p.save()
+        let projectBefore = readFile(p.filePath)
+        let mainBefore = readFile(main)
+        writeFile(p.dir / "helper.nim", "proc h*(): int = 1\n")
+        check chmod((p.dir / "sub").cstring, 0o555.Mode) == 0
+        resetHooks()
+        check not ide.addToProject(p.dir / "helper.nim")
+        check errors.len == 1 and "Cannot add" in errors[0]
+        check p.findUnit("helper") < 0                   # not left in memory
+        check readFile(p.filePath) == projectBefore      # nor in the project file
+        check readFile(main) == mainBefore
+        check chmod((p.dir / "sub").cstring, 0o755.Mode) == 0
+        resetHooks()
+        check ide.addToProject(p.dir / "helper.nim")     # a retry is not a duplicate
+        check errors.len == 0 and p.findUnit("helper") >= 0
+        check "import" in readFile(main) and "helper" in readFile(main)
+        check ide.closeProject()
+    else:
+      skip()
+
 discard ide.closeProject()
 removeDir root

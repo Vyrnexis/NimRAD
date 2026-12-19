@@ -3,6 +3,7 @@
 ## built program smoke-runs with a label using the family; the Object
 ## Inspector offers Bundled / Project / System families.
 import std/[unittest, os, strutils, json, sequtils]
+when defined(posix): import std/posix
 import nimvcl
 import nimvcl/controls/inspector
 import ide/[mainform, session, project, builder, mainfile, uniteditor, actions, idedialogs]
@@ -215,5 +216,35 @@ suite "removing a font":
     check "noto sans mono" in registeredFontFamilies()
     check ide.closeProject()
     check "noto sans mono" notin registeredFontFamilies()
+
+suite "adding a font is one step":
+  test "a main file that cannot be written takes the copy and the entry back":
+    when defined(posix):
+      if getuid() == 0:
+        skip()
+      else:
+        check ide.newApplication(root / "txapp", "TxApp")
+        let p = ide.project
+        createDir p.dir / "sub"
+        let main = p.dir / "sub" / "TxApp.nim"
+        moveFile(p.dir / "TxApp.nim", main)
+        p.mainFile = "sub/TxApp.nim"
+        p.save()
+        let projectBefore = readFile(p.filePath)
+        let mainBefore = readFile(main)
+        check chmod((p.dir / "sub").cstring, 0o555.Mode) == 0
+        let n = errors.len
+        check not ide.addFontFile(srcFont)
+        check errors.len == n + 1
+        check p.fonts.len == 0
+        check not dirExists(p.dir / "fonts")             # the copy and the folder it made
+        check readFile(p.filePath) == projectBefore
+        check readFile(main) == mainBefore
+        check chmod((p.dir / "sub").cstring, 0o755.Mode) == 0
+        check ide.addFontFile(srcFont)                   # a retry works
+        check p.fonts.len == 1 and fileExists(p.dir / "fonts" / "NotoSansMono-Regular.ttf")
+        check ide.closeProject()
+    else:
+      skip()
 
 removeDir root
