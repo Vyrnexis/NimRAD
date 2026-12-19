@@ -993,6 +993,40 @@ by default, saved in `settings.json` as `recordTerminalHistory`,
   History**, **Clear All**) do the same. Turning recording off does not erase
   what was already recorded: clear it as well.
 
+## Git Changes
+
+**View > Git Changes** opens a panel that lists what differs in the project's Git
+repository, in three groups:
+
+* **Staged** - HEAD against the index (what the next commit would contain).
+* **Unstaged** - the index against the files on disk, including untracked files.
+* **Unsaved** - the text in open editors against the file on disk.
+
+Select an entry and choose **Compare Diff** (or double-click) for a side-by-side
+view of that pair. **Refresh** re-reads Git status and the open editors; the panel
+also refreshes by itself when it is visible. Git runs in the background, so the
+IDE does not wait for it.
+
+**Stage Selected** stages the on-disk copy of the selected Unstaged files and
+**Unstage Selected** removes the selected Staged files from the index; the files
+on disk are never touched. Staging never saves an editor: if a staged file has
+unsaved edits, the status line says that only the on-disk copy was staged. Save
+first to stage the edits. A staged rename is unstaged on both of its paths.
+
+NimRAD refuses an operation instead of risking your work:
+
+* Unstaging a new file whose only copy is in the index because it is missing on
+  disk (including the new side of a staged rename). Restore the file first.
+* A path that has become a folder, or a folder that has become a file, or a
+  parent path that is a tracked file. Resolve it in Git.
+* Submodules. Their changes are not supported; use Git directly.
+* A repository that changed since the last refresh (HEAD, location or `.git`
+  redirect). Refresh and try again.
+
+Index changes may take up to a minute. If one fails because `.git/index.lock`
+exists, another Git command may still be running; if none is, delete that file
+yourself and retry. NimRAD never deletes it.
+
 ## Recovery and local history
 
 NimRAD keeps two kinds of copies of your work, both outside the project folder

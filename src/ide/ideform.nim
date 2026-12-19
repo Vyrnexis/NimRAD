@@ -22,6 +22,7 @@ from ./quickopen import QuickOpenItem
 from ./navhistory import NavHistory
 from ./recentfiles import RecentFiles
 from ./gitdiff import GitLineKind
+from ./gitchangespanel import GitChangesPanel
 from ./occurrences import TextEditSpan
 
 proc versionOf(nimble: string): string {.compileTime.} =
@@ -237,6 +238,14 @@ type
     ## whether that profile was edited or renamed since its last run.
     id*, name*, exePath*, fingerprint*: string
 
+  GitChangesPendingOp* = object
+    ## Active or queued stage/unstage mutation tracked on the UI thread for
+    ## per-path deduplication and toolbar/menu state.
+    opId*: int
+    isStage*: bool
+    repoRoot*: string
+    paths*: seq[string]
+
   IdeForm* = ref object of Form
     settings*: Settings
     settingsFile*: string
@@ -264,12 +273,13 @@ type
     onCodeEdit*: proc(ed: UnitEditor)    ## hook for auto-popup code completion
     onCancelAutoComplete*: proc()        ## cancels pending auto-completion on tab switch
     site*: DockSite
-    pnlTree*, pnlInspector*, pnlProject*, pnlMessages*, pnlEditors*, pnlTodo*, pnlTerminal*, pnlClipboard*, pnlExplorer*, pnlPalette*: DockPanel
+    pnlTree*, pnlInspector*, pnlProject*, pnlMessages*, pnlEditors*, pnlTodo*, pnlGitChanges*, pnlTerminal*, pnlClipboard*, pnlExplorer*, pnlPalette*: DockPanel
     objTree*: TreeView
     inspector*: ObjectInspector
     projectTree*: ProjectTree
     messages*: MessagesPanel
     todo*: TodoPanel
+    gitChanges*: GitChangesPanel
     terminal*: TerminalPanel
     clipboard*: ClipPanel
     explorer*: CodeExplorer
@@ -294,6 +304,21 @@ type
     checkingDiskChanges*: bool  ## re-entrancy guard around `checkDiskChanges`
     diskCheckRuns*: int         ## total disk-check passes executed (for tests/diagnostics)
     todoDirty*: bool            ## the To-Do List is out of date (shown again at the next idle)
+    gitChangesDirty*: bool      ## the Git Changes panel is out of date (refreshed at next idle when visible)
+    gitIndexPath*: string       ## the index file of the repository the panel last showed
+    gitIndexStamp*: string      ## its size/time when that status was requested
+    gitIndexPolledAt*: float    ## monotonic seconds of the last index look (0 = never)
+    gitChangesGen*: int         ## monotonic generation invalidating stale Git Changes worker replies
+    gitChangesClosed*: bool     ## true once the IDE window is closing/closed; suppresses late updates
+    gitChangesStatusInFlight*: bool   ## true while an async Git Changes status refresh is in flight
+    gitChangesStatusReqId*: int       ## worker reqId of the latest status refresh for this IDE
+    gitChangesDiffInFlight*: bool     ## true while an async Git Changes diff load is in flight
+    gitChangesDiffReqId*: int         ## worker reqId of the latest diff load for this IDE
+    gitChangesOpsInFlight*: int       ## count of active/queued stage or unstage mutations
+    gitChangesPendingOps*: seq[GitChangesPendingOp] ## active/queued mutations for per-path dedup
+    gitChangesBatchUnsaved*: seq[string] ## unsaved paths warned during current uninterrupted stage burst
+    gitChangesExe*: string      ## optional Git executable override ("" = "git"; used by tests)
+    gitChangesTimeoutMs*: int   ## optional Git timeout override in ms (<= 0 = default; used by tests)
     pages*: PageControl
     status*: StatusBar
     lastCaretEd: UnitEditor
@@ -417,6 +442,8 @@ type
     compareGeneration*: int  ## Invalidates late Git comparisons.
     showDiff*: proc(file, caption: string, data: sink LineDiff)
       ## Read-only comparison of a version with the current editor.
+    showDiffPair*: proc(title, leftCaption, rightCaption, fileName: string, data: sink LineDiff)
+      ## Read-only side-by-side comparison with explicit left/right captions.
     showHistory*: proc(title: string, rows: seq[HistoryRow], act: proc(i: int, a: HistoryAction): ActResult)
       ## The Local History window of one unit: its versions, newest first.
     pickSavePath*: proc(title, suggested: string): string

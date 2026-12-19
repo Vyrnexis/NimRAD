@@ -10,6 +10,8 @@ import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
           projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker,
           lspcmds, osshell, formatter, formatjob, navhistory, colorswatch, occurrences, gitdiff,
           recentfiles, breadcrumbs, fuzzy, formfile, filewatch, recoverycmds, changebatch]
+from ./gitchangespanel import resetPanel
+from ./gitchangesworker import resetGitChangesWorker
 from ./quickopen import QuickOpenItem, QuickOpenKind
 from ./lspclient import lspReady
 from ./toolchain import toolchainWarming
@@ -447,7 +449,7 @@ proc toggleMaximizeEditor*(ide: IdeForm) =
   ## Shift+Ctrl+F12: hides every docked panel (Focus Mode); again restores the
   ## exact prior docking layout (splits, proportions, and visibility).
   let panels = [ide.pnlProject, ide.pnlPalette, ide.pnlInspector, ide.pnlTree,
-                ide.pnlMessages, ide.pnlTodo, ide.pnlTerminal, ide.pnlClipboard, ide.pnlExplorer]
+                ide.pnlMessages, ide.pnlTodo, ide.pnlGitChanges, ide.pnlTerminal, ide.pnlClipboard, ide.pnlExplorer]
   if not ide.focusMode:
     ide.focusSavedLayout = ide.site.saveLayout()
     ide.focusSavedPanels.setLen(0)
@@ -475,7 +477,7 @@ proc resetLayout*(ide: IdeForm) =
   ide.focusSavedPanels.setLen(0)
   discard ide.site.loadLayoutEx(ide.defaultLayout)
   for p in ide.site.panels:
-    if p.state == dpHidden and p notin [ide.pnlTodo, ide.pnlTerminal, ide.pnlClipboard, ide.pnlExplorer]: p.show()   # these stay closed until asked for
+    if p.state == dpHidden and p notin [ide.pnlTodo, ide.pnlGitChanges, ide.pnlTerminal, ide.pnlClipboard, ide.pnlExplorer]: p.show()   # these stay closed until asked for
 
 proc saveLayout*(ide: IdeForm) =
   ## Stores the docking layout in the settings (and writes them).
@@ -610,6 +612,20 @@ proc clearGitState*(ide: IdeForm) =
   ide.gitBranch = ""
   ide.setPart(spGit, "")
   ide.gitDiffs.clear()
+  ide.gitChangesDirty = true
+  # Outstanding Git Changes replies belong to the closed project: drop them,
+  # and discard queued stage/unstage requests so they cannot still change the
+  # old repository's index after the project was closed.
+  resetGitChangesWorker()
+  inc ide.gitChangesGen
+  ide.gitIndexPath = ""
+  ide.gitIndexStamp = ""
+  ide.gitChangesStatusInFlight = false
+  ide.gitChangesDiffInFlight = false
+  ide.gitChangesOpsInFlight = 0
+  ide.gitChangesPendingOps.setLen(0)
+  ide.gitChangesBatchUnsaved.setLen(0)
+  if ide.gitChanges != nil: ide.gitChanges.resetPanel()
   for ed in ide.editors:
     ed.code.clearMarkers(MarkerKind.mkUser2)
 
@@ -942,6 +958,7 @@ proc refreshActions*(ide: IdeForm) =
   a[aViewTree].checked = ide.pnlTree.state != dpHidden
   a[aViewMessages].checked = ide.pnlMessages.state != dpHidden
   a[aViewTodo].checked = ide.pnlTodo.state != dpHidden
+  a[aViewGitChanges].checked = ide.pnlGitChanges != nil and ide.pnlGitChanges.state != dpHidden
   a[aViewTerminal].checked = ide.pnlTerminal != nil and ide.pnlTerminal.state != dpHidden
   a[aViewTerminalHistory].checked = ide.terminal != nil and ide.terminal.historyList.visible
   a[aViewClipboard].checked = ide.pnlClipboard != nil and ide.pnlClipboard.state != dpHidden
@@ -1047,10 +1064,12 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
   ed.onSelectionChanged = proc(e: UnitEditor) = ide.selectionChanged()
   ed.onModifiedChanged = proc(e: UnitEditor) =
     ide.actionsDirty = true
+    ide.gitChangesDirty = true
     ide.updateTabs()
     ide.updateStatus()
   ed.onDesignChanged = proc(e: UnitEditor) =
     ide.actionsDirty = true       # not the tree: it shows names and classes, see onStructureChanged
+    ide.gitChangesDirty = true
     ide.updateTabs()
   ed.onStructureChanged = proc(e: UnitEditor) = ide.treeDirty = true   # components added, removed, renamed, moved
   ed.onMessage = proc(e: UnitEditor, msg: string) = ide.say msg
@@ -1346,6 +1365,7 @@ proc saveEditor*(ide: IdeForm, ed: UnitEditor) =
   ide.recoveryForget ed           # the saved text is on disk now
   ide.recordHistory ed
   ide.todoDirty = true
+  ide.gitChangesDirty = true
   ide.refreshGitDiff ed
   ide.lspNotifySaved ed
   if wasModified and ide.settings.checkOnSave and not lspReady():
@@ -1467,6 +1487,7 @@ proc checkDiskChanges*(ide: IdeForm, force = false, onlyPaths: seq[string] = @[]
       else:
         ide.todoDirty = true
         ide.lspNotifySaved ed
+      ide.gitChangesDirty = true
       if ide.outlineEd == ed: ide.outlineVersion = -1   # the Code Explorer follows at the next idle
       ide.treeDirty = true
       ide.actionsDirty = true
@@ -1522,6 +1543,7 @@ proc flushFileWatch*(ide: IdeForm) =
     discard ide.checkDiskChanges(force = true, onlyPaths = paths)
   if gitChanged:
     ide.refreshGitBranch()
+  ide.gitChangesDirty = true
 
 proc onFileWatchBatch*(ide: IdeForm, batch: WatchBatch) =
   ## UI-thread consumer for dmon batches: merges paths and arms/restarts the
@@ -1672,9 +1694,12 @@ proc closeEditor*(ide: IdeForm, ed: UnitEditor, promptSave = true): bool =
       of scCancel: return false
       of scSave:
         if not ide.trySave(ed): return false     # a failed save counts as Cancel
-      of scDiscard: ide.todoDirty = true         # the unsaved text no longer counts
+      of scDiscard:
+        ide.todoDirty = true         # the unsaved text no longer counts
+        ide.gitChangesDirty = true
     else:
       ide.todoDirty = true
+      ide.gitChangesDirty = true
   if ide.bound == ed:
     dismissPopups()
     if ed.hasDesigner: ed.designer.cancelCreate()
@@ -1771,6 +1796,7 @@ proc saveAll*(ide: IdeForm): bool {.discardable.} =
 
 proc refreshProject*(ide: IdeForm) =
   ide.todoDirty = true
+  ide.gitChangesDirty = true
   ide.projectTree.refresh(ide.project)
   ide.refreshBuildProfiles()
   ide.updateCaption()

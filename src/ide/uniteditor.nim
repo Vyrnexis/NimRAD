@@ -90,7 +90,8 @@ type
     fDesignGen: int                ## bumped whenever the design surface is torn down or built
     fDesignEdits: int              ## bumped by every change of the designed form (`touchDesign`)
     fTextSync: (int, int)          ## (`fDesignEdits`, `fDesignGen`) when the text view last matched the form
-    fLastModified: bool
+    fLastCodeModified: bool        ## last reported unsaved state of the code ...
+    fLastFormModified: bool        ## ... and, separately, of the form
     fNames: Table[Component, string]
     fExtra: Component              ## selected through the tree, outside the designer
       ## the handler an event had before the Object Inspector changes it
@@ -294,9 +295,14 @@ proc diskStamps*(e: UnitEditor): tuple[nim, nfm: string] =
   (e.fNimStamp, e.fNfmStamp)
 
 proc checkModified(e: UnitEditor) =
-  let m = e.modified
-  if m != e.fLastModified:
-    e.fLastModified = m
+  ## Reports a change of the code's or of the form's unsaved state. The two are
+  ## tracked apart: when the code is already unsaved, the form turning unsaved
+  ## (or the reverse) still changes which files have unsaved edits.
+  let code = not e.isExternal and e.fCode.modified
+  let form = not e.isExternal and e.designModified
+  if code != e.fLastCodeModified or form != e.fLastFormModified:
+    e.fLastCodeModified = code
+    e.fLastFormModified = form
     if e.onModifiedChanged != nil: e.onModifiedChanged(e)
 
 proc touchDesign(e: UnitEditor) =
@@ -2173,7 +2179,8 @@ proc newUnitEditor*(project: Project, unitName: string, parent: Container): Unit
       ed.visible = false
       e.fDesigner.select(Control(e.fBody))
     e.syncLoadedImports()
-  e.fLastModified = e.modified       # the import sync may have changed the code
+  e.fLastCodeModified = not e.isExternal and e.fCode.modified   # the import sync may have changed the code
+  e.fLastFormModified = not e.isExternal and e.designModified
 
 proc newExternalEditor*(parent: Container, filePath: string, title = ""): UnitEditor =
   ## A read-only code view (alClient in `parent`) of `filePath`, a file outside
@@ -2207,4 +2214,5 @@ proc newExternalEditor*(parent: Container, filePath: string, title = ""): UnitEd
   ed.highlighter = newNimHighlighter()
   ed.fileName = path
   ed.readOnly = true
-  e.fLastModified = false
+  e.fLastCodeModified = false
+  e.fLastFormModified = false

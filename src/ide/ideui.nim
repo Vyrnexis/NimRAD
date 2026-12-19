@@ -7,7 +7,8 @@ import nimvcl/dsl/[props, props_std]
 import ./[bookmarks, project, messages, ideconfig, icons, actions, palette,
           projecttree, messagespanel, todopanel, terminalpanel, clippanel, codeexplorer, uniteditor, quickfix,
           ideform, idedialogs, ideeditors, designcmds, treereorder, projectcommands, buildcontroller,
-          quickfixes, findcmds, codecmds, outlinecmds, lspcmds, navhistory, healthcheck, restorecmds, comparecmds]
+          quickfixes, findcmds, codecmds, outlinecmds, lspcmds, navhistory, healthcheck, restorecmds, comparecmds,
+          gitchanges, gitchangespanel, gitchangescmds]
 
 proc setDark*(ide: IdeForm, dark: bool) =
   ide.settings.theme = if dark: "dark" else: "light"
@@ -251,6 +252,7 @@ proc connectActions*(ide: IdeForm) =
   on aViewTree: ide.toggleDockPanel(ide.pnlTree)
   on aViewMessages: ide.toggleDockPanel(ide.pnlMessages)
   on aViewTodo: ide.toggleTodo()
+  on aViewGitChanges: ide.toggleGitChanges()
   on aViewTerminal:
     if ide.pnlTerminal.state == dpHidden:
       ide.pnlTerminal.show()
@@ -402,7 +404,7 @@ proc buildMenu*(ide: IdeForm) =
     toggles.addAct a[ActId(ord(aToggleBookmark0) + i)]
     gotos.addAct a[ActId(ord(aGotoBookmark0) + i)]
   let view = m.addItem("&View")
-  for id in [aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewTerminal, aViewTerminalHistory, aViewClipboard, aViewExplorer, aViewPalette]: view.addAct a[id]
+  for id in [aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewGitChanges, aViewTerminal, aViewTerminalHistory, aViewClipboard, aViewExplorer, aViewPalette]: view.addAct a[id]
   view.addAct a[aMaximizeEditor]
   view.addSeparator()
   view.addAct a[aToggleView]
@@ -780,6 +782,13 @@ proc buildDocking*(ide: IdeForm) =
   ide.todo.onJump = proc(file: string, line: int) = discard ide.jumpTo(file, line, 1)
   ide.todo.onRefresh = proc() = ide.refreshTodos()
 
+  ide.gitChanges = newGitChangesPanel(nil, ide.ideIcons)
+  ide.gitChanges.onRefresh = proc() = ide.refreshGitChanges(manual = true)
+  ide.gitChanges.onStage = proc(entries: seq[GitChangeEntry]) = discard ide.stageGitChanges(entries)
+  ide.gitChanges.onUnstage = proc(entries: seq[GitChangeEntry]) = discard ide.unstageGitChanges(entries)
+  ide.gitChanges.onDiff = proc(entry: GitChangeEntry) = discard ide.compareGitChange(entry)
+  ide.gitChanges.onOpenFile = proc(entry: GitChangeEntry) = discard ide.openGitChangeFile(entry)
+
   ide.terminal = newTerminalPanel(nil)
   ide.terminal.workDir = proc(): string =
     if ide.project != nil: ide.project.dir else: getCurrentDir()
@@ -843,6 +852,9 @@ proc buildDocking*(ide: IdeForm) =
   ide.pnlTodo = mk("todo", "To-Do List", ide.todo.root, icHint)
   site.dock(ide.pnlTodo, ide.pnlMessages)
   ide.pnlTodo.hide()
+  ide.pnlGitChanges = mk("gitchanges", "Git Changes", ide.gitChanges.root, icToggle)
+  site.dock(ide.pnlGitChanges, ide.pnlMessages)
+  ide.pnlGitChanges.hide()
   ide.pnlTerminal = mk("terminal", "Terminal", ide.terminal.root, icMessagesIc)
   site.dock(ide.pnlTerminal, ide.pnlMessages)
   ide.pnlTerminal.hide()

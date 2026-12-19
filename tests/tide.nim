@@ -12,12 +12,12 @@ import nimvcl
 import nimvcl/dsl/props
 import nimvcl/controls/inspector
 import ide/[mainform, session, project, builder, ideconfig, uniteditor, messagespanel,
-            messages, palette, actions, projecttree, mainfile, icons, buildcheck, bookmarks, findinfiles, findjob, codepicker, lspcmds, lspproto, ideform]
+            messages, palette, actions, projecttree, mainfile, icons, buildcheck, bookmarks, findinfiles, findjob, codepicker, lspcmds, lspproto, ideform, fileio]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
 
-let root = expandFilename(getTempDir()) / ("nimrad-ide-" & $getCurrentProcessId())
+let root = canonicalPath(getTempDir()) / ("nimrad-ide-" & $getCurrentProcessId())
 removeDir root
 createDir root
 

@@ -134,6 +134,7 @@ proc activateProject(ide: IdeForm) =
   if not ide.restoreOpenUnits() and ide.project.units.len > 0:
     discard ide.openUnit(ide.project.units[0].name)
   ide.refreshGitBranch()
+  ide.gitChangesDirty = true
   discard ide.startFileWatch()
   ide.startHistoryCleanup()      # retention, off the UI thread
   ide.offerRecovery()            # what an earlier run that stopped unexpectedly left
