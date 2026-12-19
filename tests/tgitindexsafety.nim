@@ -2,6 +2,7 @@
 ## of the panel's own status parser.
 import std/[os, tempfiles, strutils]
 import ide/[gitchanges, proctree, fileio]
+when defined(windows): import std/winlean
 
 proc exercise() =
   let root = canonicalPath(createTempDir("nimrad-index-", ""))
@@ -93,16 +94,19 @@ proc exerciseRedirectedGitDir() =
     r.output
   let work = base / "work"
   createDir(work)
-  # Git for Windows hides a `.git` file by default, and a hidden file cannot be rewritten
-  git(work, "-c", "core.hideDotFiles=false", "init", "-q", "--separate-git-dir=" & (base / "real.git"))
+  git(work, "init", "-q", "--separate-git-dir=" & (base / "real.git"))
   let other = base / "other"
   createDir(other)
-  git(other, "-c", "core.hideDotFiles=false", "init", "-q", "--separate-git-dir=" & (base / "other.git"))
+  git(other, "init", "-q", "--separate-git-dir=" & (base / "other.git"))
   removeFile(other / ".git")
   let realGit = base / "real.git"
   let otherGit = base / "other.git"
   let dotGit = work / ".git"
   let toReal = readFile(dotGit)
+  proc setDotGit(text: string) =
+    when defined(windows):                      # Git for Windows hides the `.git` file,
+      discard setFileAttributesW(newWideCString(dotGit), FILE_ATTRIBUTE_NORMAL)  # and a hidden file cannot be rewritten
+    writeFile(dotGit, text)
   let toOther = "gitdir: " & otherGit & "\n"
   proc cachedNames(gitDir: string): string =
     git(base, "--git-dir=" & gitDir, "ls-files", "--cached").strip
@@ -112,10 +116,10 @@ proc exerciseRedirectedGitDir() =
   doAssert snap.state == grsReady and snap.gitDir == realGit.normalizedPath
 
   # 1. Redirected before the mutation: the captured Git directory disagrees.
-  writeFile(dotGit, toOther)
+  setDotGit(toOther)
   doAssert not stageEntriesSync(snap, snap.unstaged).ok
   doAssert cachedNames(realGit).len == 0 and cachedNames(otherGit).len == 0
-  writeFile(dotGit, toReal)
+  setDotGit(toReal)
 
   # 2. Redirected after the preflight, while `git add` is starting: the
   #    mutation is pinned to the captured directory and still lands there.
