@@ -34,6 +34,7 @@ type
     onModifiedChanged*: proc(e: UnitEditor)
     onDesignChanged*: proc(e: UnitEditor)
       ## The form was edited (any change, also when it was modified before).
+    onFormTextEdit*: proc()
     onStructureChanged*: proc(e: UnitEditor)
       ## The set or the names of the components changed (the Object TreeView follows).
     onMessage*: proc(e: UnitEditor, msg: string)
@@ -95,6 +96,7 @@ type
     fUnsavedNfm: string            ## the form text of a save that did not reach the disk whole
     fDesignGen: int                ## bumped whenever the design surface is torn down or built
     fDesignEdits: int              ## bumped by every change of the designed form (`touchDesign`)
+    fTextSync: (int, int)          ## (`fDesignEdits`, `fDesignGen`) when the text view last matched the form
     fLastModified: bool
     fNames: Table[Component, string]
     fExtra: Component              ## selected through the tree, outside the designer
@@ -279,6 +281,11 @@ proc activeCode*(e: UnitEditor): CodeEdit =
 proc designGen*(e: UnitEditor): int = e.fDesignGen
   ## Changes every time the designed form is torn down or built again: the
   ## components of an earlier generation are freed (see `refreshTree`).
+
+proc designAheadOfText*(e: UnitEditor): bool =
+  ## The designed form changed after the text view was last loaded from it or
+  ## built into it: stepping the text view's history would hide those changes.
+  e.fFormText != nil and (e.fDesignEdits, e.fDesignGen) != e.fTextSync
 
 proc changeKey*(e: UnitEditor): tuple[code, design, gen, text, pending: int] =
   ## Changes whenever the unsaved state of the editor may have changed: the
@@ -2238,7 +2245,10 @@ proc ensureFormText(e: UnitEditor): CodeEdit =
     ed.folding = false
     ed.highlightCurrentLine = false
     ed.visible = false
-    ed.onChange = proc(s: Control) = e.checkModified()
+    ed.onKeyDown = e.code.onKeyDown
+    ed.onChange = proc(s: Control) =
+      e.checkModified()
+      if e.onFormTextEdit != nil: e.onFormTextEdit()
     e.fFormText = ed
   e.fFormText
 
@@ -2249,6 +2259,7 @@ proc loadFormText(e: UnitEditor, text: string) =
   inc e.fBaseGen
   ed.text = text
   ed.modified = false
+  e.fTextSync = (e.fDesignEdits, e.fDesignGen)
   e.checkModified()
 
 proc refreshFormText(e: UnitEditor) =
@@ -2326,6 +2337,7 @@ proc applyText(e: UnitEditor, reveal = true): bool =
   e.fFormText.modified = false
   e.refreshInspector()
   if keepDirty: e.touchDesign() else: e.checkModified()
+  e.fTextSync = (e.fDesignEdits, e.fDesignGen)
   if e.onSelectionChanged != nil: e.onSelectionChanged(e)
   true
 

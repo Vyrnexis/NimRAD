@@ -1,6 +1,6 @@
 ## Workspace transactions with real editors and files, including failures at
 ## the atomic write boundary. No language server or interactive dialogs.
-import std/[assertions, os, osproc, strutils, tables, times]
+import std/[assertions, os, osproc, sequtils, strutils, tables, times]
 import nimvcl
 import ide/[mainform, session, ideform, uniteditor, codecmds, fileio, occurrences, gitdiff, lspproto, lspclient, project, changebatch, proctree]
 
@@ -8,10 +8,15 @@ let root = canonicalPath(getTempDir()) / ("nimrad-review-" & $getCurrentProcessI
 removeDir root
 createDir root
 Application.init()
+Application.reraiseDefects = true  # an assertion in a callback must fail the test
 let ide = newIdeForm(settingsFile = root / "settings.json")
 ide.showWindow(1200, 760)
 var errors: seq[string]
 ide.showError = proc(msg: string) = errors.add msg
+var forget = false   # the answer when a multi-file step cannot be stepped together
+ide.askForgetStep = proc(text, choice: string): bool =
+  errors.add text
+  forget
 ide.askSave = proc(name: string): SaveChoice = scDiscard
 let dir = root / "Demo"
 doAssert ide.newApplication(dir, "Demo")
@@ -112,10 +117,6 @@ block ordinaryAndSharedHistory:
   changed()
 
 block blockedAndFailedUndo:
-  writeFile(first, "newer")
-  ide.editUndo()
-  doAssert readFile(first) == "newer" and ed.code.text == "echo item\n"
-  writeFile(first, raw.replace("token", "item"))
   atomicWriteHook = proc(path: string) =
     if path == second: raise newException(IOError, "disk full")
   ide.editUndo()
@@ -123,10 +124,6 @@ block blockedAndFailedUndo:
   atomicWriteHook = nil
   ide.editUndo()
   unchanged()
-  writeFile(second, "newer")
-  ide.editRedo()
-  doAssert readFile(second) == "newer" and ed.code.text == src
-  writeFile(second, other)
   atomicWriteHook = proc(path: string) =
     if path == second: raise newException(IOError, "disk full during redo")
   ide.editRedo()
@@ -137,6 +134,74 @@ block blockedAndFailedUndo:
   changed()
   ide.editUndo()
   unchanged()
+
+block conflictsKeepTheStep:
+  # A conflict that can be resolved keeps the coordinated step: nothing changes,
+  # native history never steps across it, and the step works once resolved.
+  errors.setLen 0
+  ide.editRedo()
+  changed()
+  writeFile(first, "newer")
+  ide.editUndo()
+  doAssert "file changed on disk" in errors[^1] and ide.changeHistory.len == 1
+  doAssert readFile(first) == "newer" and ed.code.text == "echo item\n"
+  writeFile(first, raw.replace("token", "item"))   # the external change is reverted
+  ide.editUndo()
+  unchanged()
+  # Undo, open a participant that was closed, Redo: the step waits for it to close.
+  let opened = ide.openUnit("second")
+  opened.showCode()
+  discard ide.openUnit("unit1")
+  ide.activeControl = ed.code
+  ide.pressKey('y'.key, {ssCtrl})
+  doAssert "editor opened or closed" in errors[^1]
+  unchanged()
+  doAssert "token" in opened.code.text and ide.changeHistory.len == 1
+  doAssert ide.closeEditor(opened, promptSave = false)
+  ide.pressKey('y'.key, {ssCtrl})
+  changed()
+  # Keeping the external change is an explicit choice: undo only this file.
+  writeFile(first, "newer")
+  forget = true
+  ide.editUndo()
+  forget = false
+  doAssert "Resolve the conflict" in errors[^1]
+  doAssert ed.code.text == src and ide.changeHistory.len == 0
+  doAssert readFile(first) == "newer" and readFile(second) == other.replace("token", "item")
+  ide.editRedo()                                   # now an ordinary step of this file
+  doAssert ed.code.text == "echo item\n" and readFile(first) == "newer"
+  ide.editUndo()
+  doAssert ed.code.text == src
+  writeFile(first, raw)
+  writeFile(second, other)
+  errors.setLen 0
+
+block closedParticipantNeedsAChoice:
+  # A participant closed with its part: the step can never run again. Undo in
+  # the survivor asks every time, and only the user's choice steps this file.
+  let peer = ide.openUnit("second")
+  peer.showCode()
+  discard ide.openUnit("unit1")
+  ide.activeControl = ed.code
+  doAssert apply() == (3, 4)
+  doAssert ide.closeEditor(peer, promptSave = false)
+  doAssert ide.changeHistory.len == 1 and ide.changeHistory[0].detached
+  ide.editUndo()
+  ide.editUndo()
+  doAssert errors.len == 2 and errors.allIt("lost its history" in it and "no longer" in it)
+  doAssert ed.code.text == "echo item\n" and ide.changeHistory.len == 1
+  forget = true
+  ide.editUndo()
+  forget = false
+  doAssert ed.code.text == src and ide.changeHistory.len == 0
+  doAssert readFile(first) == raw.replace("token", "item") and readFile(second) == other
+  ide.editRedo()
+  doAssert ed.code.text == "echo item\n"
+  ide.editUndo()
+  doAssert ed.code.text == src and errors.len == 3
+  writeFile(first, raw)
+  errors.setLen 0
+  ide.openUnit("unit1").showCode()
 
 block consecutiveRenames:
   doAssert apply() == (3, 4)
@@ -496,7 +561,7 @@ block detachOnReloadAndClearPayload:
   ed.code.text = src
   ide.openUnit("unit1").showCode()
 
-block chordSkipsCoordinatedHistory:
+block chordKeepsCoordinatedHistory:
   doAssert apply() == (3, 4)
   changed()
   ide.activeControl = ed.code
@@ -504,12 +569,7 @@ block chordSkipsCoordinatedHistory:
   doAssert ed.code.inChord
   ide.pressKey('z'.key, {ssCtrl})
   doAssert not ed.code.inChord
-  # Coordinated stepHistory did not run while in Ctrl+K chord
-  doAssert readFile(first) == raw.replace("token", "item")
-  doAssert readFile(second) == other.replace("token", "item")
-  # Restore clean state
-  discard ed.code.redo()
-  ide.editUndo()
+  # Ctrl+Z after Ctrl+K is no chord: the whole shared step is undone
   unchanged()
 
 block loneCrAndOpenEditorBom:
@@ -551,19 +611,19 @@ block loneCrAndOpenEditorBom:
 
 block lazyClosedFileSnapshots:
   let sources = ide.renameSources()
-  doAssert sources[active].loaded and sources[active].target.before == src
-  doAssert not sources[first].loaded and sources[first].target.before.len == 0
-  doAssert not sources[second].loaded and sources[second].target.before.len == 0
+  doAssert sources[fileKey(active)].loaded and sources[fileKey(active)].target.before == src
+  doAssert not sources[fileKey(first)].loaded and sources[fileKey(first)].target.before.len == 0
+  doAssert not sources[fileKey(second)].loaded and sources[fileKey(second)].target.before.len == 0
   # Server edit touching active + first lazily loads first, leaving second unloaded.
   let partial = LspWorkspaceEdit(files: @[edits.files[0], edits.files[1]])
   let batch = ide.serverRename(sources, partial, "token", "item", ed,
                                IdentSpan(line: 0, col: 5, endCol: 10))
   doAssert batch.targets.len == 2
-  doAssert sources[first].loaded and sources[first].target.before == raw
-  doAssert not sources[second].loaded and sources[second].target.before.len == 0
+  doAssert sources[fileKey(first)].loaded and sources[fileKey(first)].target.before == raw
+  doAssert not sources[fileKey(second)].loaded and sources[fileKey(second)].target.before.len == 0
   # Stale disk detection catches same-size mtime change on a lazily loaded closed file.
   let sources2 = ide.renameSources()
-  doAssert not sources2[second].loaded
+  doAssert not sources2[fileKey(second)].loaded
   let modifiedSameSize = other.replace("echo", "ECHO")
   doAssert modifiedSameSize.len == other.len
   writeFile(second, modifiedSameSize)

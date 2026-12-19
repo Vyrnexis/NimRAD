@@ -6,6 +6,7 @@ if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
 
 Application.init()
+Application.reraiseDefects = true
 
 suite "idedialogs":
   test "gutter picker applies a preset only on OK":
@@ -30,6 +31,31 @@ suite "idedialogs":
     chosen = initial
     check askColorDefault(chosen, chosen)
     check chosen == DefaultColorPresets[1]
+
+  test "the multi-file step dialog shows all of its text and keeps Cancel as default":
+    let prevLoop = modalLoopProc
+    defer: modalLoopProc = prevLoop
+    var checked = false
+    modalLoopProc = proc(d: Form) =
+      d.syncMetrics()
+      discard d.paintIfDirty()
+      var buttons: seq[Control]
+      var text: Label
+      for c in d.children:
+        if c of Label: text = Label(c)
+        elif c of Button: buttons.add c
+      check text != nil and text.height >= text.preferredSize.h and text.height > 40
+      for b in buttons:
+        check b.top >= text.top + text.height and b.top + b.height <= d.height
+      check d.activeControl != nil and d.activeControl.caption == "Cancel"
+      Application.dispatch(PlatformEvent(kind: ekKeyDown, windowId: d.win.id, key: keyEnter))
+      check d.modalResult == mrCancel
+      checked = true
+    check not askForgetStepDefault("Cannot undo changes: first.nim: file changed on disk\n\n" &
+      "The change to 2 files is kept as one step. Resolve the conflict and try again, or " &
+      "undo only this file. The other files stay as they are and keep their own history.",
+      "Undo Only This File")
+    check checked
 
   test "shortcutEntries covers IDE actions, bookmarks collapsed, and editor bindings":
     let entries = shortcutEntries()
