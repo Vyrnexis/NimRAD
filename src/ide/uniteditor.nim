@@ -1999,6 +1999,12 @@ proc survivingFolds(e: UnitEditor, plan: ReloadPlan): seq[int] =
   for l in e.fCode.foldMap.collapsedLines:
     if survives(plan.hunks, l): result.add plan.mapLine(l)
 
+proc restoreExtras(code: CodeEdit, sels: seq[Selection]) =
+  ## The secondary carets of `sels` (the primary one is its first), in one pass.
+  var extras = newSeqOfCap[ExtraCaret](max(sels.len - 1, 0))
+  for i in 1 ..< sels.len: extras.add ExtraCaret(pos: sels[i].caret, anchor: sels[i].anchor)
+  code.setExtraCarets(extras)
+
 proc applyReloadPlan(e: UnitEditor, plan: ReloadPlan): bool =
   ## Turns the code into the file's lines with the plan's hunks as ONE undo
   ## step (an earlier history stays; undo leaves the old text unsaved) and
@@ -2063,7 +2069,7 @@ proc applyReloadPlan(e: UnitEditor, plan: ReloadPlan): bool =
   if m.inGroup:                                # more edits join the step: the group restores them
     e.fReloadSels = sels
   elif multi:                                  # the edit dropped the extras: put them back
-    for i in 1 ..< sels.len: e.fCode.addCaret(sels[i].caret, sels[i].anchor)
+    e.fCode.restoreExtras(sels)
   m.markSaved()
   true
 
@@ -2251,7 +2257,7 @@ proc reloadCleanFromDisk*(e: UnitEditor): tuple[nim, nfm: bool] =
       var seen: seq[int]
       for s in m.selections: seen.add s.caret.line
       e.fCode.refold(folds, seen, replace = true)
-    for i in 1 ..< sels.len: e.fCode.addCaret(sels[i].caret, sels[i].anchor)
+    e.fCode.restoreExtras(sels)
 
 proc pendingDesign*(e: UnitEditor): string =
   ## The form file text of the form's unsaved changes ("" when there are none), as
