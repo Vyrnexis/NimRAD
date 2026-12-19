@@ -1,4 +1,4 @@
-import std/unittest
+import std/[unittest, strutils]
 import ide/occurrences
 
 suite "isValidNimIdent":
@@ -184,6 +184,28 @@ suite "planRenameFallback and applyTextEdits":
       "proc beta(): int =\n" &
       "  let count = 2\n" &
       "  count * 2\n"
+
+  test "a destination name already used in the routine is never captured":
+    let src =
+      "proc alpha(): int =\n" &
+      "  let amount = 1\n" &
+      "  echo amount, \" \", len(\"abc\")\n" &
+      "  amount\n"
+    let p = planRenameFallback("a.nim", src, 1, 6, "len")
+    check not p.ok and p.ambiguous and p.plans.len == 0 and "len" in p.err
+    # a member of another value with that spelling is not a capture
+    let member =
+      "proc alpha(o: Obj): int =\n" &
+      "  let amount = 1\n" &
+      "  amount + o.len\n"
+    check planRenameFallback("a.nim", member, 1, 6, "len").ok
+    # a use before the declaration, outside its scope, cannot be captured
+    let before =
+      "proc alpha(): int =\n" &
+      "  echo len(\"x\")\n" &
+      "  let amount = 1\n" &
+      "  amount\n"
+    check planRenameFallback("a.nim", before, 2, 6, "len").ok
 
   test "parameters, inner block locals, self-referencing initializers, and top-level shadows never bypass review":
     # 1. Parameters may be passed as named arguments anywhere

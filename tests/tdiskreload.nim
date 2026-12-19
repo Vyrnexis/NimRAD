@@ -116,6 +116,14 @@ suite "idle disk-change polling":
     check "Button9" in names
     check ide.checkDiskChanges(force = true) == 0        # not tried again until it changes
     check ide.editors.find(ed) >= 0
+    # The rejected file is still foreign: saving a form edit must notice it.
+    check ed.viewFormAsText()
+    ed.formText.text = ed.formText.text.replace("\"Hi\"", "\"Mine\"")
+    ed.formText.modified = true
+    check ed.viewFormAsForm() and ed.designModified
+    check nfmPath.extractFilename in ed.changedOnDisk
+    check not ed.diskChanged.nfm                         # (retry suppression only)
+    ed.reloadFromDisk(nim = false, nfm = true)           # discard the edit again
     rewrite(nfmPath, good)                                # the other program finished
     check ide.checkDiskChanges(force = true) == 1
     check ed.designGen > gen
@@ -353,6 +361,27 @@ suite "files removed outside the IDE":
     discard ide.trySave(ed)
     check fileExists(nimP)
     ide.pickFile = nil
+
+  test "Locate never replaces a file that came back while the picker was open":
+    vanish()
+    errors.setLen 0
+    let copy = root / "stale-copy.nim"
+    writeFile(copy, "# the located copy\n")
+    let theirs = "# restored by a branch switch\n"
+    ide.askMissing = proc(unitName: string, files: seq[string]): MissingChoice = mcLocate
+    ide.pickFile = proc(title: string, filters: seq[(string, string)]): string =
+      if title.endsWith(nimP.extractFilename):
+        writeFile(nimP, theirs)               # it is back before the user chose
+        copy
+      else: ""
+    check not ide.trySave(ed)
+    ide.pickFile = nil
+    check readFile(nimP) == theirs
+    check errors.len == 1 and "on disk again" in errors[0]
+    check not fileExists(nimP & ".tmp")
+    for f in walkFiles(nimP.parentDir / "*.tmp"): check false
+    errors.setLen 0
+    removeFile nimP                           # as the next tests expect it
 
   test "Close drops the tab without writing anything":
     let n = ide.editors.len

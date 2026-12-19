@@ -10,6 +10,7 @@ import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
           projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker,
           lspcmds, osshell, formatter, formatjob, navhistory, colorswatch, occurrences, gitdiff,
           recentfiles, breadcrumbs, fuzzy, formfile, filewatch, recoverycmds, changebatch]
+from ./fileio import writeFileAtomicNew
 from ./gitchangespanel import resetPanel
 from ./gitchangesworker import resetGitChangesWorker
 from ./quickopen import QuickOpenItem, QuickOpenKind
@@ -1109,10 +1110,7 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
        ssCtrl in shift and ssAlt notin shift and
        ssSuper notin shift and key in ['z'.key, 'y'.key]:
       # Ctrl+Z after Ctrl+K is no chord either: CodeEdit would undo natively.
-      if c.inChord:
-        # End the chord with a key CodeEdit does nothing else with.
-        var done = keyF12
-        c.doKeyDown(done, {})
+      if c.inChord: c.cancelChord()
       ide.stepHistory(ed, redo = ssShift in shift or key == 'y'.key)
       key = Key(0)
     elif c.inChord: return
@@ -1211,12 +1209,14 @@ proc externalKey(path: string): string =
   when defined(windows) or defined(macosx): real.toLowerAscii
   else: real
 
-proc openExternalFile*(ide: IdeForm, filePath: string, title = ""): UnitEditor =
+proc openExternalFile*(ide: IdeForm, filePath: string, title = "",
+                       content = "", preloaded = false): UnitEditor =
   ## Opens (or activates) a read-only tab of a file outside the project (a
   ## nimvcl or standard library unit); nil when the file is not there or cannot
   ## be read. A file that is a unit of the project opens as that unit. The same
   ## file is one tab, whichever way its path is spelled. `title` replaces the
-  ## tab's usual `<file> [RO]` label.
+  ## tab's usual `<file> [RO]` label. With `preloaded` the tab shows `content`, the
+  ## bytes the caller already read and checked, instead of reading the file again.
   if filePath.len == 0 or not fileExists(filePath): return nil
   let path = normalizedPath(absolutePath(filePath))
   let unit = ide.unitOfFile(path)
@@ -1236,7 +1236,7 @@ proc openExternalFile*(ide: IdeForm, filePath: string, title = ""): UnitEditor =
   let sheet = newTabSheet(ide.pages, label)
   var ed: UnitEditor
   try:
-    ed = newExternalEditor(sheet, path, label)
+    ed = newExternalEditor(sheet, path, label, content, preloaded)
   except CatchableError as e:
     sheet.free()
     ide.fail "Cannot open " & path & ": " & e.msg
@@ -1363,8 +1363,16 @@ proc saveEditor*(ide: IdeForm, ed: UnitEditor) =
   let wasModified = ed.modified
   # Snapshot before the ancestor changes. UnitEditor applies pending form text
   # before it reconciles handler bindings and code.
-  let kids = if ed.isForm and ed.mayWriteForm: ide.openDescendants(ed.unitName) else: @[]
-  ed.save()
+  var kids = if ed.isForm and ed.mayWriteForm: ide.openDescendants(ed.unitName) else: @[]
+  var saveErr: ref CatchableError
+  try: ed.save()
+  except CatchableError as e: saveErr = e
+  if kids.len > 0 and ed.formPublished:
+    # The form file is on disk, so the descendants inherit from it now, whether or not
+    # the rest of the save (the code) reached the disk: a retry writes no form again.
+    for (k, pending) in kids: k.rebaseOnAncestor(pending)
+    kids.setLen 0
+  if saveErr != nil: raise saveErr
   let broken = ed.savedIntact
   if broken.len > 0:              # those files stay unsaved, and so does their copy
     raise newException(IOError, broken)
@@ -1402,7 +1410,11 @@ proc resolveMissing*(ide: IdeForm, ed: UnitEditor): bool =
       if src.len == 0: return false
       try:
         createDir f.parentDir
-        copyFile(src, f)
+        # Staged beside the destination and published only while nothing is
+        # there: the file may have come back (a branch switch) while the picker was open.
+        if not writeFileAtomicNew(f, readFile(src)):
+          ide.fail f.extractFilename & " is on disk again (kept as it is): not replaced by the located copy"
+          return false
       except CatchableError as e:
         ide.fail "Cannot restore " & f.extractFilename & ": " & e.msg
         return false
@@ -1663,6 +1675,7 @@ proc trySave*(ide: IdeForm, ed: UnitEditor): bool =
      not ide.askOverwrite(changed.join(" and ") & " changed on disk. Overwrite?")):
     ide.say "Not saved: " & changed.join(" and ") & " changed on disk"
     return false
+  if changed.len > 0: ed.acceptDiskState()   # what the answer covered; later changes still stop the save
   try:
     ide.saveEditor(ed)
     result = true

@@ -7,7 +7,7 @@ import headless
 import nimvcl
 import nimvcl/dsl/props
 import nimvcl/controls/inspector
-import ide/[project, builder, uniteditor, mainform, actions, session]
+import ide/[project, builder, uniteditor, mainform, actions, session, fileio]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -213,7 +213,6 @@ suite "same handler name in ancestor and descendant":
     check "proc Button1Click(self: Form1" in e1.code.text
     e1.code.text = e1.code.text.replace("proc Button1Click(self: Form1, sender: Control) =\n  discard",
       "var trace*: seq[string]\n\nproc Button1Click*(self: Form1, sender: Control) =\n  trace.add \"F1\"")
-    e1.code.saveToFile(root / "ovr" / "unit1.nim")
     e1.save()
     let u2 = p.newInheritedFormUnit("unit1")
     p.save()
@@ -651,6 +650,28 @@ suite "an ancestor that is saved while its descendants are open":
     check not a.modified and not d.modified
     check Button(d.comp("Button1")).caption == "Five"
 
+  test "the form reached the disk but the code write failed: the descendant still takes the new ancestor":
+    ide.saveAll()
+    check not a.modified and not d.modified
+    d.setOn("Button1", "left", pvFloat(270))                # the descendant's own override
+    a.setOn("Button1", "caption", pvString("Partial"))
+    a.code.insertAt((0, 0), "# unsaved code\n")
+    check a.designModified and a.code.modified
+    atomicWriteHook = proc(path: string) =
+      if path.endsWith("unit1.nim"): raise newException(IOError, "disk full (test)")
+    expect IOError: ide.saveEditor(a)
+    atomicWriteHook = nil
+    check "Partial" in nfm("unit1")                         # the form is published
+    check a.code.modified                                   # the code is not
+    check Button(d.comp("Button1")).caption == "Partial"    # inherited state followed
+    check Control(d.comp("Button1")).left == 270            # its own override stays
+    check d.designModified
+    check ide.trySave(a)                                    # the retry writes the code only
+    check not a.modified
+    check Button(d.comp("Button1")).caption == "Partial"
+    check Control(d.comp("Button1")).left == 270
+    ide.saveAll()
+
   test "an override of something the ancestor no longer has is dropped, with a message":
     d.setOn("Label1", "caption", pvString("Mine"))
     check d.designModified
@@ -674,6 +695,8 @@ suite "an ancestor that is saved while its descendants are open":
     d.save()
     check "Label1" notin nfm("unit2")
     d.onMessage = hooked             # `said` does not outlive this test
+    writeFile(root / "live" / "unit1.nif", text)   # the ancestor's file as it was ...
+    a.reloadFromDisk(nim = false, nfm = true)      # ... and its editor takes it (no stale baseline)
 
   test "after a rebase the Object Inspector edits the new designer (undoable)":
     a.setOn("Button1", "caption", pvString("Six"))

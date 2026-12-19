@@ -333,8 +333,8 @@ suite "undo branches":
     var one: RootRef
     new one
     branchLimits.maxMarks = 3
-    branchLimits.undoSteps = 3                   # three newer steps push `one` out
     let r = rig("a")
+    r.ed.model.maxUndoSteps = 3                  # three newer steps push `one` out
     r.manyEdits(one, 8)
     check r.k.count == 1
     check not r.k.branches[0].coordinated
