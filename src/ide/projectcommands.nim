@@ -4,7 +4,7 @@
 
 import nimvcl
 import std/[os, strutils, sequtils]
-import ./[buildcheck, cmdargs, terminalpanel, project, formfile, icons, ideconfig, messagespanel, uniteditor, mainfile,
+import ./[testmodel, buildcheck, cmdargs, terminalpanel, project, formfile, icons, ideconfig, messagespanel, uniteditor, mainfile,
           ideform, ideeditors, lspcmds, codecmds, projlock, nimsuggest, osshell, navhistory, recentfiles,
           recoverycmds, restorecmds]
 
@@ -75,6 +75,9 @@ proc closeProject*(ide: IdeForm): bool =
   if not ide.closeAllEditors(): return false
   discard ide.messages.requestSearch()  # invalidate Find Usages and cancel Find in Files
   ide.messages.clearSearchRows()
+  ide.testTree = TestTree()
+  ide.testProject = nil
+  ide.messages.tests.clear()
   ide.recoveryReset()
   resetAutoComplete()
   ide.stopFileWatch()

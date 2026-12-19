@@ -37,13 +37,19 @@
 ## counts or the quick fixes. `beginSearch` starts a search and gives its number;
 ## a reply for an older number is stale (`isCurrentSearch`). F8 (`jumpNext`) goes
 ## through the page that is shown, else through the other one.
+##
+## Test results have a page of their own too, "Tests" (`tests`, see `testpanel`):
+## neither a build nor a search touches it, and a test run never touches the
+## build messages or the output.
 
 import std/[os, strutils]
 import nimvcl
-import ./[messages, icons, quickfix]
+import ./[messages, icons, quickfix, testpanel]
+export testpanel
 
 const
   SearchPage* = 2            ## index of the "Search" page
+  TestsPage* = 3             ## index of the "Tests" page
   MaxOutputLines* = 5000     ## what the Output tab keeps
   OutputTrimStep = 500       ## trimmed in steps, not line by line
 
@@ -75,6 +81,7 @@ type
     errorCount*, warningCount*: int
     cursor*: int               ## index into `msgs` of the message last jumped to, -1 none
     liveDiags*: seq[Message]   ## the live (language server) diagnostics, listed first
+    tests*: TestPanel          ## the "Tests" page: its own tree, never cleared by a build
     searchList*: ListView
     searchFilterEdit*: Edit
     cancelSearchButton*: Button
@@ -319,6 +326,8 @@ proc newMessagesPanel*(parent: Container, images: ImageList): MessagesPanel =
   let t1 = newTabSheet(p.root, "Messages")
   let t2 = newTabSheet(p.root, "Output")
   let t3 = newTabSheet(p.root, "Search")
+  let t4 = newTabSheet(p.root, "Tests")
+  p.tests = newTestPanel(t4, images)
 
   p.filterBar = newPanel(t1)
   p.filterBar.align = alTop
@@ -632,6 +641,7 @@ proc nextSearchJumpable*(p: MessagesPanel): int =
   -1
 
 proc showSearch*(p: MessagesPanel) = p.root.activePageIndex = SearchPage
+proc showTests*(p: MessagesPanel) = p.root.activePageIndex = TestsPage
 
 proc firstError*(p: MessagesPanel): int =
   ## Index into `msgs` of the first error with a location, or -1.

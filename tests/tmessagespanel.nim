@@ -2,7 +2,7 @@
 ## the context menu opens, so Quick Fix acts on that message.
 import std/[unittest, os, strutils]
 import nimvcl
-import ide/[messagespanel, messages, icons, quickfix]
+import ide/[testmodel, testscan, testparse, messagespanel, messages, icons, quickfix]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -591,3 +591,72 @@ suite "Messages context menus":
     om.items[3].click()
     check panel.output.lines.text.len == 0
     check panel.list.items.count == 1
+
+suite "Tests page":
+  # a page of its own: a build never touches it, and it keeps its rows
+  var tree: TestTree
+  let ta = TestFile(path: "/p/tests/ta.nim", rel: "tests/ta.nim", usesUnittest: true, scanned: true,
+                    suites: @[DeclaredSuite(name: "A", line: 2)],
+                    tests: @[DeclaredTest(suite: "A", name: "one", line: 3),
+                             DeclaredTest(suite: "A", name: "two", line: 5)])
+  tree.applyDiscovery(@[ta])
+  let tp = panel.tests
+  tp.sync tree
+  let fid = tree.findFile("tests/ta.nim")
+  let one = tree.findTest(fid, "A", "one")
+  let two = tree.findTest(fid, "A", "two")
+
+  test "the page is the fourth and shows the discovered tree":
+    check panel.root.pageCount == 4
+    check TestsPage == 3
+    check tp.rowOf(fid) != nil and tp.rowOf(one) != nil
+    check tp.summary.caption == "2 not run"
+    check tp.rowOf(one).imageIndex == icInfo
+
+  test "results update the rows in place and keep expansion and selection":
+    let row = tp.rowOf(one)
+    let suiteRow = tp.rowOf(tree.nodes[fid].children[0])
+    suiteRow.expanded = true
+    tp.select two
+    tree.applyEvent(fid, TestEvent(kind: ekResult, suite: "A", name: "one", status: tsPassed, durationMs: 12))
+    tree.applyEvent(fid, TestEvent(kind: ekResult, suite: "A", name: "two", status: tsFailed, durationMs: -1,
+                                   failures: @[TestFailure(file: "/p/tests/ta.nim", line: 6, col: 4, text: "Check failed: x\nx was 1")]))
+    tp.sync tree
+    check tp.rowOf(one) == row
+    check row.imageIndex == icSuccess and "12 ms" in row.text
+    check tp.rowOf(two).imageIndex == icError
+    check suiteRow.expanded
+    check tp.selectedNodeId() == two
+    check tp.rowOf(fid).imageIndex == icError
+    check tp.rowOf(fid).expanded                     # the file opened when it first failed
+    check tp.rowOf(two, 0) != nil and "ta.nim:6" in tp.rowOf(two, 0).text
+    check tp.summary.caption == "1 passed, 1 failed"
+    tp.showDetails tree
+    check "Check failed: x" in tp.details.text and "x was 1" in tp.details.text
+
+  test "a new test is added without losing the selection":
+    tree.applyEvent(fid, TestEvent(kind: ekResult, suite: "A", name: "dynamic", status: tsSkipped, durationMs: -1))
+    tp.sync tree
+    let dyn = tree.findTest(fid, "A", "dynamic")
+    check tp.rowOf(dyn) != nil
+    check tp.rowOf(dyn).imageIndex == icHint
+    check tp.selectedNodeId() == two
+    check tp.rowOf(tree.nodes[fid].children[0]).expanded
+
+  test "a double click calls onActivate with the failed check":
+    var got = (-9, -9)
+    tp.onActivate = proc(id, failure: int) = got = (id, failure)
+    tp.activate(two, 0)
+    check got == (two, 0)
+
+  test "a build does not touch the page":
+    panel.clear()
+    panel.addNote("Build succeeded")
+    check tp.rowOf(one) != nil
+    check tp.summary.caption.len > 0
+
+  test "busy state of the buttons":
+    tp.setBusy(true)
+    check tp.stopButton.enabled and not tp.runAllButton.enabled and not tp.rerunButton.enabled
+    tp.setBusy(false)
+    check not tp.stopButton.enabled and tp.runAllButton.enabled
