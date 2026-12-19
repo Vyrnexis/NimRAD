@@ -636,6 +636,15 @@ proc styleClash(p: Project, name: string, ignore = -1): int =
     if i != ignore and u.name.styleKey == name.styleKey: return i
   -1
 
+proc reserveProgramName(p: Project, name: string) =
+  ## The program's editor is opened by the project's name (`openMain`), so no unit
+  ## may have it, whatever file it is in: a unit `App` beside a program file
+  ## `start.nim` would be opened instead of the program. (Only new names are
+  ## refused here; a project that already has such a unit still loads.)
+  if p.name.len > 0 and name.styleKey == p.name.styleKey:
+    raise newException(ProjectError, "the name " & name & " is the project's name (the program); " &
+                       "choose another unit name")
+
 proc taken(p: Project, i: int, name: string): ref ProjectError =
   let o = p.units[i].name
   newException(ProjectError, "unit " & name & " already exists" &
@@ -886,6 +895,7 @@ proc loadProject*(path: string): Project =
 proc addUnit*(p: Project, name, nimPath: string, nfmPath = "", isForm = false,
               formType = "", ancestor = ""): ProjectUnit =
   ## Registers a unit (paths absolute or relative to the project folder).
+  p.reserveProgramName(name)
   let clash = p.styleClash(name)
   if clash >= 0: raise p.taken(clash, name)
   let fileIs = p.fileClash(nimPath)
@@ -1373,6 +1383,7 @@ proc renameUnit*(p: Project, oldName, newName: string) =
   let i = p.findUnit(oldName)
   if i < 0: raise newException(ProjectError, "no unit " & oldName)
   if newName == oldName: raise p.taken(i, newName)
+  p.reserveProgramName(newName)
   let clash = p.styleClash(newName, ignore = i)
   if clash >= 0: raise p.taken(clash, newName)
   var u = p.units[i]
@@ -1514,6 +1525,7 @@ proc unitAndForm(p: Project, name: string): tuple[unit, form: string] =
     if form.moduleOf.len > 0 or classByName(form) != nil:
       raise newException(ProjectError, "the form type " & form & " would hide the nimvcl class " &
                          form & "; choose another unit name")
+  p.reserveProgramName(unit)
   let clash = p.styleClash(unit)
   if clash >= 0: raise p.taken(clash, unit)
   if fileExists(p.dir / unit & ".nim") or fileExists(p.dir / unit & NifExt):

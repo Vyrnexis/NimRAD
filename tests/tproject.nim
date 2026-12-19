@@ -615,4 +615,20 @@ suite "snapshot rollback":
     check readFile(d / "m.nim") == "someone else's"
     check failed.len == 1 and "m.nim" in failed[0]
 
+suite "the program's name is reserved":
+  test "no unit takes the project's name, whichever file is the program":
+    let d = root / "reserved"
+    createDir d
+    let p = Project(filePath: d / "App.nimproj", name: "App", mainFile: "start.nim")
+    writeFile(d / "start.nim", "echo 1\n")
+    writeFile(d / "App.nim", "echo 2\n")           # not the program file, so no file clash
+    expect ProjectError: discard p.addUnit("App", d / "App.nim")
+    check p.units.len == 0
+    expect ProjectError: discard p.newFormUnit("App")
+    check not fileExists(d / "App.nif")              # nothing was written first
+    let u = p.addUnit("Helper", d / "Helper.nim")
+    writeFile(d / "Helper.nim", "echo 3\n")
+    expect ProjectError: p.renameUnit("Helper", "App")
+    check p.units.len == 1 and p.units[0].name == u.name
+
 removeDir root
