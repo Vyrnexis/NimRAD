@@ -52,7 +52,7 @@ proc restoreOpenUnits*(ide: IdeForm): bool {.discardable.} =
   for name in s.units:
     let i = ide.project.findUnit(name)
     let path = if i >= 0: ide.project.nimPathOf(ide.project.units[i])
-               elif name == ide.project.name: ide.project.mainPath
+               elif name == ide.project.mainEditorName: ide.project.mainPath
                else: ""
     if path.len > 0 and fileExists(path):
       let ed = ide.openUnit(name)
@@ -218,6 +218,9 @@ proc openProject*(ide: IdeForm, path: string): bool =
       ide.messages.addNote("Builds into the approved folders outside the project are allowed.", icInfo)
   else:
     ide.say "Opened project " & p.name
+  if p.unitNameWarning.len > 0:
+    ide.messages.addNote(p.unitNameWarning, icWarning)
+    ide.say p.unitNameWarning
   if p.nfmFormUnits.len > 0:
     # the retired .nfm forms cannot load: offer to convert them now. Declined, the
     # project stays open, the forms show the load error and Project > Convert Forms remains
@@ -845,10 +848,10 @@ proc manageBuildProfiles*(ide: IdeForm): bool {.discardable.} =
 
 proc chooseUnit(ide: IdeForm, title: string, formsOnly: bool): string =
   ## Asks which unit to open from the list; "" when cancelled. The program
-  ## file comes first in the Units list and is returned as the project name.
+  ## file comes first in the Units list and is returned by its editor name.
   var names, labels: seq[string]
   if not formsOnly:
-    names.add ide.project.name
+    names.add ide.project.mainEditorName
     labels.add ide.project.name & " (program)"
   for u in ide.project.units:
     if formsOnly and not u.isForm: continue

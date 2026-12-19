@@ -1173,17 +1173,21 @@ proc attachEditor(ide: IdeForm, ed: UnitEditor, sheet: TabSheet) =
   ide.pages.activePage = sheet
   ide.bindActive()
 
+proc mainEditor*(ide: IdeForm): UnitEditor =
+  for ed in ide.editors:
+    if ide.isMainEditor(ed): return ed
+
 proc openUnit*(ide: IdeForm, unitName: string): UnitEditor =
   ## Opens (or activates) the editor tab of a unit; nil when there is no such unit.
   if ide.project == nil: return nil
-  let i = ide.editorIndex(unitName)
+  let isMain = unitName == ide.project.mainEditorName and ide.project.findUnit(unitName) < 0
+  let i = if isMain: ide.editors.find(ide.mainEditor) else: ide.editorIndex(unitName)
   if i >= 0:
     ide.recordNav()
     ide.pages.activePageIndex = i
     ide.bindActive()
     return ide.editors[i]
   ide.recordNav()
-  let isMain = unitName == ide.project.name and ide.project.findUnit(unitName) < 0
   if ide.project.findUnit(unitName) < 0 and not isMain: return nil
   let sheet = newTabSheet(ide.pages, unitName)
   var ed: UnitEditor
@@ -1192,7 +1196,7 @@ proc openUnit*(ide: IdeForm, unitName: string): UnitEditor =
       # the program file is not a unit: the editor gets a one-unit project of its own
       let p = ide.project
       let shadow = Project(filePath: p.filePath, name: p.name, mainFile: p.mainFile,
-                           units: @[ProjectUnit(name: p.name, nimPath: p.mainFile)])
+                           units: @[ProjectUnit(name: unitName, nimPath: p.mainFile)])
       ed = newUnitEditor(shadow, unitName, sheet)
     else:
       ed = newUnitEditor(ide.project, unitName, sheet)
@@ -1248,10 +1252,7 @@ proc openExternalFile*(ide: IdeForm, filePath: string, title = "",
 proc openMain*(ide: IdeForm): UnitEditor =
   ## Project > View Source: the program file in the editor.
   if ide.project == nil: return nil
-  ide.openUnit(ide.project.name)
-
-proc mainEditor*(ide: IdeForm): UnitEditor =
-  if ide.project == nil: nil else: ide.editorOf(ide.project.name)
+  ide.openUnit(ide.project.mainEditorName)
 
 proc afterMainEdit*(ide: IdeForm, ed: UnitEditor) =
   if ed != nil: ed.reloadFromDisk()

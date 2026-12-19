@@ -115,7 +115,7 @@ proc unitFiles(ide: IdeForm, unit: string): tuple[nim, form: string] =
   let p = ide.project
   let i = p.findUnit(unit)
   if i >= 0: return (p.nimPathOf(p.units[i]), p.nfmPathOf(p.units[i]))
-  if unit == p.name: return (p.resolve(p.mainFile), "")
+  if unit == p.mainEditorName: return (p.resolve(p.mainFile), "")
 
 proc copyFits(ide: IdeForm, m: RecoveryManifest): string =
   ## "" when the copy was taken of the files the unit `m.unit` has now, else

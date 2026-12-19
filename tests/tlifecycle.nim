@@ -3,7 +3,7 @@
 import std/[unittest, os, strutils, algorithm]
 when defined(posix): import std/posix
 import nimvcl
-import ide/[mainform, project, projlock, osshell, projecttree, actions, session, uniteditor, fileio]
+import ide/[mainform, project, projlock, osshell, projecttree, actions, session, uniteditor, fileio, ideeditors, messagespanel]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -55,6 +55,35 @@ let extDir = root / "external"
 createDir extDir
 let extFile = extDir / "libmod.nim"
 writeFile(extFile, "## external file\nproc hello*() = discard\n")
+
+suite "legacy project names":
+  test "View Source and a same-named unit open separate files in either order":
+    let d = root / "legacy"
+    createDir d
+    let path = d / "App.nimproj"
+    writeFile(path, """{"name":"App","mainFile":"start.nim","units":[{"name":"App","nim":"App.nim"}]}""")
+    writeFile(d / "App.nim", "# unit\n")
+    writeFile(d / "start.nim", "# program\n")
+    require ide.openProject(path)
+    var warned = false
+    for i in 0 ..< ide.messages.list.items.count:
+      if "shares the project name" in ide.messages.list.items[i].caption: warned = true
+    check warned
+    let unit = ide.openUnit("App")
+    require unit != nil
+    check ide.mainEditor == nil
+    let main = ide.openMain()
+    require main != nil
+    check main != unit and main.code.text.startsWith("# program")
+    check ide.editorFilePath(main) == d / "start.nim"
+    check ide.pages.sheets()[ide.activeIndex].caption == "start.nim"
+    check ide.editorFilePath(unit) == d / "App.nim"
+    check ide.mainEditor == main
+    check ide.openUnit(ide.project.unitOfFile(d / "start.nim")) == main
+    check ide.closeEditor(unit)
+    check ide.openUnit("App").code.text.startsWith("# unit")
+    check ide.openMain() == main
+    check ide.closeProject()
 
 suite "project lock lifecycle":
   test "newApplication acquires lock and closeProject releases it":
