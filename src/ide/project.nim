@@ -1069,7 +1069,13 @@ proc deleteFontFile*(p: Project, f: ProjectFont) =
   if p.fonts.anyIt(it.file == f.file): return
   let path = p.resolve(f.file)
   let folder = p.dir / "fonts"
-  if path.parentDir == normalizedPath(folder) and fileExists(path):
+  # Only a real folder the project owns: a link (or junction) to a shared font
+  # library, a folder that resolves elsewhere, or a manifest entry that names
+  # something other than a font only loses its registration.
+  if path.parentDir == normalizedPath(folder) and fileExists(path) and
+     path.splitFile.ext.toLowerAscii in FontExts and
+     dirExists(folder) and not symlinkExists(folder) and
+     canonicalPath(folder) == canonicalPath(p.dir) / "fonts":
     removeFile path
     try:
       var left = false

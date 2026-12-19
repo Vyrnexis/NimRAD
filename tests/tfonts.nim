@@ -180,6 +180,28 @@ suite "removing a font":
     check not fileExists(p.dir / "fonts" / "NotoSansMono-Regular.ttf")
     check p.fonts.len == 0
 
+  test "a linked fonts folder or a non-font entry loses only its registration":
+    let p = ide.project
+    let shared = root / "shared-fonts"
+    createDir shared
+    writeFile(shared / "Shared.ttf", "x")
+    writeFile(shared / "notes.txt", "keep")
+    when defined(posix):
+      removeDir p.dir / "fonts"
+      createSymlink(shared, p.dir / "fonts")
+      p.fonts.add ProjectFont(file: "fonts/Shared.ttf", family: "Shared", style: "regular")
+      discard p.removeFont("fonts/Shared.ttf")
+      check fileExists(shared / "Shared.ttf")
+      removeFile p.dir / "fonts"
+    createDir p.dir / "fonts"
+    writeFile(p.dir / "fonts" / "notes.txt", "keep")
+    p.fonts.add ProjectFont(file: "fonts/notes.txt", family: "Notes", style: "regular")
+    discard p.removeFont("fonts/notes.txt")
+    check fileExists(p.dir / "fonts" / "notes.txt")
+    removeFile p.dir / "fonts" / "notes.txt"
+    removeDir p.dir / "fonts"
+    check p.fonts.len == 0
+
   test "the project builds without the font":
     ide.pickItem = pickItemDefault
     ide.project.syncFontsBlock()                 # the model-only removal above left the block
