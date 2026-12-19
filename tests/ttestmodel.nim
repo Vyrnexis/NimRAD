@@ -187,11 +187,36 @@ suite "results":
     let fa = t.findFile("tests/ta.nim")
     t.applyEvent(fa, res("A", "dyn1", tsPassed))
     t.beginFileRun fa
-    t.nodes[t.findTest(fa, "A", "dyn1")].reported = false     # a new run starts afresh
     t.applyEvent(fa, res("A", "one", tsPassed))
     t.forgetUnreported fa
     check t.findTest(fa, "A", "dyn1") < 0
     check t.findTest(fa, "A", "two") >= 0                     # declared: stays
+
+  test "a deleted test that failed before is gone after the next whole run, with its suite":
+    var t = sample()
+    let fa = t.findFile("tests/ta.nim")
+    t.applyEvent(fa, res("Old", "gone", tsFailed))            # not declared, reported by a run
+    t.applyEvent(fa, res("A", "one", tsPassed))
+    check t.failedSelectors().len == 1
+    t.queue fa
+    t.beginFileRun fa
+    t.applyEvent(fa, res("A", "one", tsPassed))
+    t.finishRun(fa, 0, 5, false, noLeft)
+    t.forgetUnreported fa
+    check t.findTest(fa, "Old", "gone") < 0
+    check t.failedSelectors().len == 0
+    check t.counts.failed == 0
+    check t.nodes[fa].children.len == 2                       # the suite "Old" is gone too
+
+  test "an aborted whole run does not drop what it did not get to":
+    var t = sample()
+    let fa = t.findFile("tests/ta.nim")
+    t.applyEvent(fa, res("Old", "late", tsFailed))
+    t.queue fa
+    t.beginFileRun fa
+    t.finishRun(fa, 1, 5, false, (failures: @[TestFailure(text: "crash")], output: @[]))
+    t.forgetUnreported fa
+    check t.findTest(fa, "Old", "late") >= 0
 
 suite "counts and labels":
   test "counts and the summary":

@@ -42,7 +42,8 @@ type
     path*: string             ## absolute path of the file the node is in
     line*: int                ## 1-based place of the declaration, 0 = unknown
     declared*: bool           ## the last scan found it
-    reported*: bool           ## a run reported it
+    reported*: bool           ## a run reported it (ever: a vanished test with a result stays)
+    seen: bool                ## the current run reported it (see `beginFileRun`)
     usesUnittest*: bool       ## files only
     usesUnittest2*: bool      ## files only: the output has times after the names
     state*: TestState         ## own state (a test; a file without tests)
@@ -371,6 +372,11 @@ proc beginFileRun*(t: var TestTree, fileId: int) =
   t.nodes[fileId].exitCode = -1
   t.nodes[fileId].compileMs = -1
   t.nodes[fileId].durationMs = -1
+  proc forget(t: var TestTree, id: int) =
+    for c in t.nodes[id].children:
+      t.nodes[c].seen = false
+      t.forget c
+  t.forget fileId
   t.touch fileId
 
 proc addLog*(t: var TestTree, fileId: int, lines: openArray[string]) =
@@ -396,6 +402,7 @@ proc applyEvent*(t: var TestTree, fileId: int, ev: TestEvent) =
   of ekResult:
     let id = t.upsertTest(fileId, ev.suite, ev.name)
     t.nodes[id].reported = true
+    t.nodes[id].seen = true
     t.nodes[id].state = ev.status
     t.nodes[id].durationMs = ev.durationMs
     t.nodes[id].failures = ev.failures
@@ -424,7 +431,7 @@ proc finishRun*(t: var TestTree, fileId: int, exitCode: int, runMs: int, cancell
   proc scan(t: TestTree, id: int, anyReported, anyFailed: var bool) =
     for c in t.nodes[id].children:
       if t.nodes[c].kind == nkTest:
-        if t.nodes[c].reported and t.nodes[c].state != tsQueued: anyReported = true
+        if t.nodes[c].seen: anyReported = true
         if t.nodes[c].state == tsFailed: anyFailed = true
       else: t.scan(c, anyReported, anyFailed)
   t.revert fid
@@ -466,17 +473,23 @@ proc cancelPending*(t: var TestTree) =
       t.touch id
 
 proc forgetUnreported*(t: var TestTree, fileId: int) =
-  ## After a whole run of the file: tests that the run did not report and the
-  ## sources do not declare are gone.
-  if not t.isAlive(fileId): return
+  ## After a whole run of the file that went to its end: tests that this run
+  ## did not report and the sources do not declare are gone (a program that
+  ## aborted may not have got to them).
+  if not t.isAlive(fileId) or t.nodes[fileId].aborted: return
   var gone: seq[int]
   proc visit(t: TestTree, id: int, gone: var seq[int]) =
     for c in t.nodes[id].children:
       if t.nodes[c].kind == nkTest:
-        if not t.nodes[c].declared and not t.nodes[c].reported: gone.add c
+        if not t.nodes[c].declared and not t.nodes[c].seen: gone.add c
       else: t.visit(c, gone)
   t.visit(fileId, gone)
   for id in gone: t.removeNode id
+  var empty: seq[int]
+  for c in t.nodes[fileId].children:
+    if t.nodes[c].kind == nkSuite and t.nodes[c].children.len == 0 and not t.nodes[c].declared:
+      empty.add c
+  for id in empty: t.removeNode id
 
 # -------------------------------------------------------------------- reruns
 
