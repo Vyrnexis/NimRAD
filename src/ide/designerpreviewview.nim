@@ -257,13 +257,27 @@ proc showDesignerPreview*(preview: Form): string =
     preview.relayoutAll()
     preview.layout()
     picture.setBounds(12, 12, preview.width * zoom, preview.height * zoom)
+    let previous = if rows.itemIndex in 0 ..< issues.len: issues[rows.itemIndex]
+                   else: PreviewIssue()
+    let hadPrevious = rows.itemIndex in 0 ..< issues.len
     issues.setLen(0)
     collectChecks(preview, issues)
     scroll.layoutIfNeeded()
     rows.beginUpdate()
     rows.clear()
     for issue in issues: rows.add issue.component & "    " & issue.message
-    if issues.len > 0: rows.itemIndex = 0
+    if issues.len > 0:
+      # keep the selected issue (same component and check, the exact message
+      # first: sizes in it change with the scale) instead of returning to row 0
+      var keep = 0
+      if hadPrevious:
+        var loose = -1
+        for i, it in issues:
+          if it.component == previous.component and it.check == previous.check:
+            if it.message == previous.message: (keep = i; loose = -2; break)
+            if loose < 0: loose = i
+        if loose >= 0: keep = loose
+      rows.itemIndex = keep
     rows.endUpdate()
     summary.caption = case issues.len
       of 0: "No issues found"
