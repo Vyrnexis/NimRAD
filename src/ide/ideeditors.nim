@@ -879,6 +879,7 @@ proc refreshActions*(ide: IdeForm) =
   a[aClose].enabled = ed != nil
   a[aUndo].enabled = ide.diskStepReady(false) or (writable and (not designer or ed.designer.canUndo))
   a[aRedo].enabled = ide.diskStepReady(true) or (writable and (not designer or ed.designer.canRedo))
+  a[aUndoBranches].enabled = writable and nimView
   a[aCut].enabled = writable and (not designer or hasCompSel)
   a[aCopy].enabled = ed != nil and (not designer or hasCompSel)
   a[aPaste].enabled = writable

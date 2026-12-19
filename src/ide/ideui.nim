@@ -7,7 +7,7 @@ import nimvcl/dsl/[props, props_std]
 import ./[bookmarks, project, messages, ideconfig, icons, actions, palette,
           projecttree, messagespanel, todopanel, terminalpanel, clippanel, codeexplorer, uniteditor, quickfix,
           ideform, idedialogs, ideeditors, designcmds, treereorder, projectcommands, buildcontroller,
-          quickfixes, findcmds, codecmds, outlinecmds, lspcmds, navhistory, healthcheck, restorecmds, comparecmds,
+          quickfixes, findcmds, codecmds, outlinecmds, lspcmds, navhistory, healthcheck, restorecmds, comparecmds, branchcmds,
           gitchanges, gitchangespanel, gitchangescmds, testcmds]
 
 proc setDark*(ide: IdeForm, dark: bool) =
@@ -210,6 +210,7 @@ proc connectActions*(ide: IdeForm) =
   on aCompareSaved: ide.compareSaved(ide.activeEditor)
   on aCompareHead: ide.compareHead(ide.activeEditor)
   on aLocalHistory: ide.showLocalHistory()
+  on aUndoBranches: ide.showUndoBranches()
   on aClose:
     let ed = ide.activeEditor
     if ed != nil: discard ide.closeEditor(ed)
@@ -373,7 +374,7 @@ proc buildMenu*(ide: IdeForm) =
   file.addSeparator()
   file.addAct a[aExit]
   let edit = m.addItem("&Edit")
-  for id in [aUndo, aRedo]: edit.addAct a[id]
+  for id in [aUndo, aRedo, aUndoBranches]: edit.addAct a[id]
   edit.addSeparator()
   for id in [aCut, aCopy, aPaste, aDelete]: edit.addAct a[id]
   edit.addSeparator()

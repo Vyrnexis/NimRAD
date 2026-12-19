@@ -32,11 +32,11 @@ from ./gitchangesworker import GitChangesReply, setGitChangesPoster, deliverGitC
                                shutdownGitChangesWorker
 from ./filewatch import setWatchPoster, deliverWatchSignal
 import ./[ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, quickopen, ideui,
-          recoverycmds, restorecmds, comparecmds, gitchanges, gitchangespanel, gitchangescmds]
+          recoverycmds, restorecmds, comparecmds, branchcmds, gitchanges, gitchangespanel, gitchangescmds]
 from ./localhistory import shutdownRetention
 from ./quickpreview import shutdownQuickPreview
 export ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, quickopen, ideui,
-       recoverycmds, restorecmds, comparecmds, gitchanges, gitchangespanel, gitchangescmds
+       recoverycmds, restorecmds, comparecmds, branchcmds, gitchanges, gitchangespanel, gitchangescmds
 
 proc postGitHeadReply(r: sink GitHeadReply) {.nimcall, gcsafe.} =
   runOnUi(r, deliverGitHead)
@@ -224,6 +224,8 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   ide.showDiffPair = showDiffPairDefault
   ide.showHistory = proc(title: string, rows: seq[HistoryRow], act: proc(i: int, a: HistoryAction): ActResult) =
     showHistoryDefault(ide, title, rows, act)
+  ide.showBranches = proc(title: string, rows: seq[BranchRow], act: proc(i: int, a: UndoBranchAction): ActResult) =
+    showBranchesDefault(ide, title, rows, act)
   ide.pickSavePath = pickSavePathDefault(ide)
   ide.askEditorOptions = proc(o: var EditorOptions): bool =
     var clear: proc(): string = nil
