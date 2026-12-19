@@ -1670,12 +1670,17 @@ proc trySave*(ide: IdeForm, ed: UnitEditor): bool =
   if ed.vanishedFiles.len > 0:
     # Recreate saves below; Locate, Close and Cancel write nothing
     if not ide.resolveMissing(ed): return false
-  let changed = ed.changedOnDisk
-  if changed.len > 0 and (ide.askOverwrite == nil or
-     not ide.askOverwrite(changed.join(" and ") & " changed on disk. Overwrite?")):
-    ide.say "Not saved: " & changed.join(" and ") & " changed on disk"
-    return false
-  if changed.len > 0: ed.acceptDiskState()   # what the answer covered; later changes still stop the save
+  # What the user is asked about is captured now and is all the answer covers:
+  # a change during the prompt, also to a file it did not name, stops the save.
+  let seen = ed.diskConflicts
+  if seen.len > 0:
+    var names: seq[string]
+    for c in seen: names.add c.path.extractFilename
+    let what = names.join(" and ")
+    if ide.askOverwrite == nil or not ide.askOverwrite(what & " changed on disk. Overwrite?"):
+      ide.say "Not saved: " & what & " changed on disk"
+      return false
+    ed.acceptDiskState(seen)
   try:
     ide.saveEditor(ed)
     result = true

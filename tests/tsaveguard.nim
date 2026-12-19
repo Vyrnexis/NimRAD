@@ -44,14 +44,68 @@ block sameSizeAndTime:
   theirs[theirs.high - 1] = if theirs[theirs.high - 1] == 'X': 'Y' else: 'X'
   writeFile(path, theirs)
   setLastModificationTime(path, fixed)
-  # the pre-check sees nothing (same size and time) ...
+  # the cheap pre-check sees nothing (same size and time) ...
   doAssert fileStamp(path) == ed.diskStamps.nim
   doAssert ed.changedOnDisk.len == 0
-  # ... the bytes still stop the save
+  # ... the bytes are compared before the user is asked, and they stop the save
   doAssert not ide.trySave(ed)
+  doAssert prompts.len == 1 and "unit1.nim changed on disk" in prompts[0]
   doAssert readFile(path) == theirs
   doAssert ed.modified
+  # an approved retry succeeds (it used to fail for good with "changed on disk")
+  answer = true
+  doAssert ide.trySave(ed)
+  doAssert prompts.len == 2
+  doAssert readFile(path).startsWith("# mine")
+  doAssert not ed.modified
+  doAssert errors.len == 0
+
+block changeDuringPrompt:
+  reset()
+  ed.code.insertAt((0, 0), "# mine\n")
+  writeFile(path, "# theirs\n")
+  setLastModificationTime(path, getLastModificationTime(path) + initDuration(seconds = 5))
+  let later = "# theirs, changed while the prompt was open\n"
+  ide.askOverwrite = proc(text: string): bool =
+    prompts.add text
+    writeFile(path, later)           # not what the answer was about
+    true
+  doAssert not ide.trySave(ed)
+  doAssert readFile(path) == later
+  doAssert ed.modified
   doAssert errors.len == 1 and "changed on disk" in errors[0]
+  ide.askOverwrite = proc(text: string): bool =
+    prompts.add text
+    answer
+
+block secondFileChangedDuringPrompt:
+  reset()
+  let u = ide.project.units[ide.project.findUnit("unit1")]
+  let nfmPath = ide.project.nfmPathOf(u)
+  let nfmOriginal = readFile(nfmPath)
+  doAssert ed.viewFormAsText()
+  ed.formText.text = ed.formText.text & " "
+  ed.formText.modified = true
+  doAssert ed.viewFormAsForm()
+  ed.code.insertAt((0, 0), "# mine\n")
+  writeFile(path, "# theirs\n")
+  setLastModificationTime(path, getLastModificationTime(path) + initDuration(seconds = 5))
+  let nfmLater = nfmOriginal & "\n; theirs, changed while the prompt was open\n"
+  ide.askOverwrite = proc(text: string): bool =
+    prompts.add text
+    doAssert "unit1.nfm" notin text   # the prompt did not name it
+    writeFile(nfmPath, nfmLater)
+    setLastModificationTime(nfmPath, getLastModificationTime(nfmPath) + initDuration(seconds = 9))
+    true
+  doAssert not ide.trySave(ed)
+  doAssert readFile(nfmPath) == nfmLater
+  doAssert readFile(path) == "# theirs\n"
+  doAssert ed.modified
+  ide.askOverwrite = proc(text: string): bool =
+    prompts.add text
+    answer
+  writeFile(nfmPath, nfmOriginal)
+  ed.reloadFromDisk(nim = true, nfm = true)
 
 block changeDuringFormat:
   reset()
