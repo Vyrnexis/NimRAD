@@ -8,7 +8,7 @@ suite "writeFileAtomic":
   let dir = createTempDir("nimrad-fileio", "")
   defer: removeDir dir
 
-  test "a new-only write never replaces a file (links, rename or claim, every way)":
+  test "a new-only write never replaces a file (links or rename; else it fails)":
     proc check1() =
       let f = dir / "only.txt"
       removeFile f
@@ -19,16 +19,24 @@ suite "writeFileAtomic":
         check not p.endsWith(".tmp")
     check1()
     when defined(posix):
-      linkFreePublishOnly = true           # a file system without hard links or no-replace rename
+      # a file system without hard links or no-replace rename: nothing can be
+      # published safely, so it fails and touches nothing (it used to claim the
+      # name and rename over the claim)
+      linkFreePublishOnly = true
       defer: linkFreePublishOnly = false
-      check1()
+      let f = dir / "only.txt"
+      check readFile(f) == "first"
+      expect IOError: discard writeFileAtomicNew(f, "second")
+      check readFile(f) == "first"
+      let fresh = dir / "fresh.txt"
+      expect IOError: discard writeFileAtomicNew(fresh, "x")
+      check not fileExists(fresh)
       let link = dir / "claimed-link.txt"
       createSymlink(dir / "nowhere", link)
-      check not writeFileAtomicNew(link, "x")
+      expect IOError: discard writeFileAtomicNew(link, "x")
       check symlinkExists(link) and not fileExists(dir / "nowhere")
-      # a failed publication releases its claim
-      let blocked = dir / "no-such-folder" / "f.txt"
-      expect CatchableError: discard writeFileAtomicNew(blocked, "x")
+      for k, p in walkDir(dir):
+        check not p.endsWith(".tmp")
 
   test "writes and replaces the content, leaving no temporary file":
     let f = dir / "a.txt"
