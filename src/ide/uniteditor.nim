@@ -108,6 +108,8 @@ type
     fDiskNotified: string          ## the disk stamps a conflict with unsaved edits was last reported for
     fReloadSels: seq[Selection]    ## the carets a reload inside an enclosing undo group mapped,
                                    ## for that group to restore once it is complete
+    fReloadFolds: seq[int]         ## the folds a reload inside an enclosing undo group kept (where it
+                                   ## put them), for that group to collapse again once it is complete
     fFolds: FoldKeeper             ## the collapsed folds through undo and redo of a reload
     fGoneNotified: string          ## the vanished files the idle poll last asked about
     fBusy: bool                    ## ignore designer callbacks while rebuilding
@@ -1949,6 +1951,7 @@ proc applyReloadPlan(e: UnitEditor, plan: ReloadPlan): bool =
           seen.add m.caret.line
           for x in e.fCode.extraCarets: seen.add x.pos.line
         e.fCode.refold(lines, seen)
+        if ok and m.inGroup: e.fReloadFolds = lines     # the group collapses them once it is complete
   m.withGroup:
     failed = not m.applyHunkEdits(hunks, plan.newLines, edited)
     if not failed: m.setSelections(sels)
@@ -2109,12 +2112,21 @@ proc reloadCleanFromDisk*(e: UnitEditor): tuple[nim, nfm: bool] =
     # editor's secondary carets.
     let m = e.fCode.model
     var sels: seq[Selection]
+    var folds: seq[int]                      # the collapsed headers once the step is complete
+    var foldsKept = false
     m.withGroup:
       e.fReloadSels.setLen 0
+      e.fReloadFolds.setLen 0
       result.nim = e.reloadFromDisk(nim = true, nfm = false, preserveUndo = true)
       let kept = result.nim and e.lastReload.kind in {rkDiff, rkNoChange}
-      if kept and e.lastReload.kind == rkDiff: sels = move e.fReloadSels
-      elif kept:                               # the same text: the carets as they are
+      if kept and e.lastReload.kind == rkDiff:
+        sels = move e.fReloadSels
+        folds = move e.fReloadFolds
+        foldsKept = e.fCode.foldMap != nil
+      elif kept:                             # the same text: the carets as they are
+        if e.fCode.foldMap != nil:
+          folds = e.fCode.foldMap.collapsedLines
+          foldsKept = true
         sels = @[m.selection]
         for x in e.fCode.extraCarets: sels.add sel(x.anchor, x.pos)
         if sels.len > 1: m.setSelections(sels)   # what undo of the import edits brings back
@@ -2126,6 +2138,10 @@ proc reloadCleanFromDisk*(e: UnitEditor): tuple[nim, nfm: bool] =
         let d = diffLines(onDisk, now)       # the import lines: a few hunks at the top
         if d.reason == frNone:
           e.fFolds.record(m.undoTopId, d.hunks, onDisk.len, now.len)
+          var through: seq[int]              # the folds map through the import hunks too
+          for l in folds:
+            if survives(d.hunks, l): through.add mapLine(d.hunks, l, now.len)
+          folds = through
           for s in sels.mitems:
             s = sel(mapPos(d.hunks, s.anchor, now), mapPos(d.hunks, s.caret, now))
           sels = mergeSelections(sels)
@@ -2135,6 +2151,10 @@ proc reloadCleanFromDisk*(e: UnitEditor): tuple[nim, nfm: bool] =
         if e.lastReload.kind == rkDiff: e.fCode.modified = true
         e.checkModified()
       if sels.len > 0: m.setSelections(sels)  # what redo brings back
+    if foldsKept:                            # the edits of the step dropped the folds they touched
+      var seen: seq[int]
+      for s in m.selections: seen.add s.caret.line
+      e.fCode.refold(folds, seen, replace = true)
     for i in 1 ..< sels.len: e.fCode.addCaret(sels[i].caret, sels[i].anchor)
 
 proc pendingDesign*(e: UnitEditor): string =
