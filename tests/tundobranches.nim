@@ -270,6 +270,36 @@ suite "undo branches":
     t.put(0, 0, "Y")
     check t.k.branches[0].coordinated
 
+  test "a branch records the coordinated edits of the history it left":
+    var one, two: RootRef
+    new one
+    new two
+    let r = rig("a")
+    r.put(0, 1, "b")
+    r.k.noteCoordinated(r.ed.model.undoTopId, owner = one)
+    r.put(0, 2, "c")
+    r.k.noteCoordinated(r.ed.model.undoTopId, owner = two)
+    r.put(0, 3, "d")
+    check r.ed.undo()
+    r.put(0, 3, "e")                             # leaves the history after `two`
+    check r.k.branches[0].ancestry == @[one, two]
+    check not r.k.branches[0].coordinated
+    check r.ed.undo()
+    check r.ed.undo()                            # back before `two`
+    r.put(0, 2, "f")
+    check r.k.branches[0].ancestry == @[one]
+    check r.k.branches[0].coordinated            # `two` is in the branch itself
+    # an edit of closed files follows the step it is anchored to
+    let t = rig("a")
+    t.put(0, 1, "b")
+    t.k.noteCoordinated(t.ed.model.undoTopId, diskOnly = true, owner = one)
+    t.put(0, 2, "c")
+    t.put(0, 3, "d")
+    check t.ed.undo()
+    t.put(0, 3, "e")
+    check t.k.branches[0].ancestry == @[one]
+    check not t.k.branches[0].coordinated
+
   test "discarded coordinated steps flag no later branch":
     let r = rig("a")
     r.put(0, 1, "b")

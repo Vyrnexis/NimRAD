@@ -37,12 +37,15 @@ type
     base*: int            ## the step the editor was at when it branched off (0: none)
     saved*: bool          ## the branch was the saved text of the file
     coordinated*: bool    ## it holds a step of a project-wide edit
+    ancestry*: seq[RootRef]
+      ## the project-wide edits (as `noteCoordinated` was told) that were applied
+      ## in the history the branch left
 
   Splice = object
     a, z: CodePos
     repl, removed: string
 
-  Mark = tuple[id: int, diskOnly: bool]
+  Mark = tuple[id: int, diskOnly: bool, owner: RootRef]
 
   Excursion = object
     active: bool
@@ -140,10 +143,16 @@ proc prune(k: BranchKeeper) =
     k.list.delete 0
 
 proc isCoordinated(k: BranchKeeper, base, tip: int): bool =
-  for (id, diskOnly) in k.marks:
+  for (id, diskOnly, _) in k.marks:
     if diskOnly:
       if id >= base and id < tip: return true
     elif id > base and id <= tip: return true
+
+proc ancestryOf(k: BranchKeeper, base: int): seq[RootRef] =
+  ## The edits whose steps lie in the history up to `base`.
+  for (id, diskOnly, owner) in k.marks:
+    if owner != nil and (if diskOnly: id < base else: id <= base) and owner notin result:
+      result.add owner
 
 proc retire(k: BranchKeeper, base, top: int) =
   ## The steps after `base` up to `top` left the history (an edit discarded
@@ -212,7 +221,7 @@ proc commit(k: BranchKeeper, base: int) =
     if c == '\n': inc n
   k.list.add UndoBranch(serial: k.nextSerial, text: ex.text, lineCount: n, stamp: getTime(),
                         base: base, saved: ex.saved,
-                        coordinated: k.isCoordinated(base, ex.tip))
+                        coordinated: k.isCoordinated(base, ex.tip), ancestry: k.ancestryOf(base))
   k.bytes += ex.text.len
   k.prune()
 
@@ -265,10 +274,11 @@ proc noteModified*(k: BranchKeeper, modified: bool) =
   ## whether the text an Undo leaves was the saved text.
   k.modified = modified
 
-proc noteCoordinated*(k: BranchKeeper, stepId: int, diskOnly = false) =
+proc noteCoordinated*(k: BranchKeeper, stepId: int, diskOnly = false, owner: RootRef = nil) =
   ## The editor took part in a coordinated edit: its native step `stepId`, or,
-  ## for an edit of closed files only (`diskOnly`), the step it follows.
-  k.marks.add (stepId, diskOnly)
+  ## for an edit of closed files only (`diskOnly`), the step it follows. `owner`
+  ## names the edit, for the `ancestry` of the branches that leave its history.
+  k.marks.add (stepId, diskOnly, owner)
   if k.marks.len > 2 * MaxMarks: k.marks = k.marks[k.marks.len - MaxMarks .. ^1]
 
 proc cancelExcursion*(k: BranchKeeper) =

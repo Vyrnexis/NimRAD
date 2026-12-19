@@ -229,6 +229,50 @@ suite "undo branches and coordinated edits":
     check ed.code.text == before
     check ed.branches.count == 1                 # still there, for a preview
 
+  test "a branch made after a rename waits while the rename is undone":
+    let batch = setup()
+    ed.type0 "#"
+    ide.stepHistory(ed, redo = false)            # the edit
+    ed.type0 "x"                                 # abandons "#echo item..."
+    check ed.branches.count == 1
+    let b = ed.branches.branches[0]
+    check b.text == "#echo item\nlet y = 1\n"
+    check not b.coordinated                      # the rename is before the branch
+    check b.ancestry.len == 1
+    check ide.branchRestoreBlock(ed, b) == ""    # applied in both files
+    ide.stepHistory(ed, redo = false)            # "x"
+    ide.stepHistory(ed, redo = false)            # the rename, in both files
+    check batch.undone
+    check readFile(secondPath) == "echo token\n"
+    check ed.code.text == "echo token\nlet y = 1\n"
+    let r = ide.restoreBranch(ed, b.serial)
+    check not r.ok
+    check "2 files" in r.msg
+    check ed.code.text == "echo token\nlet y = 1\n"   # not reapplied in this file alone
+    check readFile(secondPath) == "echo token\n"
+    check ed.branches.count == 1
+    # the rename is the same in both files again once it is redone
+    ide.stepHistory(ed, redo = true)
+    check not batch.undone
+    check ide.restoreBranch(ed, b.serial).ok
+    check ed.code.text == "#echo item\nlet y = 1\n"
+    check readFile(secondPath) == "echo item\n"
+
+  test "a branch keeps waiting when an edit discarded the undone rename":
+    let batch = setup()
+    ed.type0 "#"
+    ide.stepHistory(ed, redo = false)
+    ed.type0 "x"
+    let b = ed.branches.branches[0]
+    ide.stepHistory(ed, redo = false)
+    ide.stepHistory(ed, redo = false)
+    check batch.undone
+    ed.type0 "other "                            # discards the redo of the rename
+    check batch.detached
+    check ide.changeHistory.len == 0             # nothing left to undo or redo
+    check not ide.restoreBranch(ed, b.serial).ok
+    check readFile(secondPath) == "echo token\n"
+
   test "a rename in one file is an ordinary step: its branch restores":
     let u = addUnit("echo token\nlet y = 1\n")
     check ide.applyRenamePlans(@[FileRenamePlan(file: u.path, edits: @[span(5)])],

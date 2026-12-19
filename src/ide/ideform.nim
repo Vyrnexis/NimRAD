@@ -73,7 +73,7 @@ type
     edits*: seq[TextEditSpan]
     formText*: bool
     folderTarget*: bool            ## allow non-unit sources inside the project folder
-  ChangeBatch* = ref object
+  ChangeBatch* = ref object of RootObj
     project*: Project
     targets*: seq[ChangeTarget]
     count*: int

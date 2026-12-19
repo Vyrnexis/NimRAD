@@ -372,7 +372,7 @@ proc applyBatch*(ide: IdeForm, batch: ChangeBatch, writeClosed: ChangeWriter = n
       # One editor's change is a plain step of its history: only a change that
       # spans several targets is coordinated.
       if batch.targets.len > 1 and not t.formText and t.editor.branches != nil:
-        t.editor.branches.noteCoordinated(t.stepId)
+        t.editor.branches.noteCoordinated(t.stepId, owner = batch)
       hasEditor = true
   if not hasEditor and batch.replacement:
     # A selection may exclude every open editor. Record where this operation
@@ -384,7 +384,7 @@ proc applyBatch*(ide: IdeForm, batch: ChangeBatch, writeClosed: ChangeWriter = n
       batch.anchor.breakGroup()
       batch.anchorId = batch.anchor.undoTopId
       if ed.branches != nil and ed.code.model == batch.anchor:
-        ed.branches.noteCoordinated(batch.anchorId, diskOnly = true)
+        ed.branches.noteCoordinated(batch.anchorId, diskOnly = true, owner = batch)
     # A new step after this anchor replaces only the redo of the same anchor.
     for i in countdown(ide.changeHistory.high, 0):
       let old = ide.changeHistory[i]
@@ -577,11 +577,19 @@ proc branchRestoreBlock*(ide: IdeForm, ed: UnitEditor, b: UndoBranch): string =
   ## Why the text of the undo branch `b` must not replace the code of `ed`, or ""
   ## when it may. A coordinated edit is never replayed or taken away in one file
   ## alone: not when the branch holds a step of one (it is undone in the other
-  ## files), and not while one made after the branch left the history is still
-  ## applied (this file's part of it would go).
+  ## files), not when one the branch's history holds was undone since (its part
+  ## here would come back alone), and not while one made after the branch left
+  ## the history is still applied (this file's part of it would go).
   if b.coordinated:
     return "This branch holds a change to several files that is undone in the others. " &
            "It cannot be restored in this file alone."
+  for owner in b.ancestry:
+    # The branch's text holds this edit, so it must still be applied everywhere.
+    # The batch keeps its state when it left the history (undone steps whose redo
+    # an edit discarded, steps the user forgot).
+    if owner of ChangeBatch and ChangeBatch(owner).undone:
+      return "This branch holds a change to " & files(ChangeBatch(owner).targets.len) &
+             " that was undone. Redo it first, or compare the branch with the editor."
   for batch in ide.changeHistory:
     # A detached batch (a participant closed) is still applied in the others.
     if batch.undone: continue
