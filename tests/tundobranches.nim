@@ -199,6 +199,31 @@ suite "undo branches":
     t.put(0, 1, "z")
     check t.texts == @["ab"]
 
+  test "a splice over the text limit is counted before it is copied":
+    branchLimits.maxText = 100
+    let r = rig(repeat("x", 90) & "\n" & repeat("y", 90))
+    # what the model reports just before a splice: one huge deletion
+    r.ed.model.onSplice((0, 0), (1, 90), "")
+    check r.k.heldBytes == 0                    # nothing of it was copied
+    let small = rig("abc")
+    small.ed.model.onSplice((0, 0), (0, 2), "q")
+    check small.k.heldBytes == 3
+    # and the same through real edits: no branch, the excursion skipped
+    let t = rig(repeat("x", 150))
+    branchLimits.maxText = 100
+    t.cut((0, 0), (0, 150))
+    check t.ed.undo()
+    check t.k.skipped == 1
+    t.put(0, 0, "q")
+    check t.k.count == 0
+    # several splices that add up: the one that crosses the limit is not kept
+    branchLimits.maxText = 100
+    let u = rig(repeat("a", 60))
+    u.ed.model.onSplice((0, 0), (0, 60), "")
+    check u.k.heldBytes == 60
+    u.ed.model.onSplice((0, 0), (0, 60), "")
+    check u.k.heldBytes == 0                    # 60 + 60 > 100: lost, not kept
+
   test "the saved text is identifiable":
     let r = rig("a")
     r.put(0, 1, "b")

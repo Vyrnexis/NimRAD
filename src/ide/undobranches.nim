@@ -85,6 +85,9 @@ func branches*(k: BranchKeeper): seq[UndoBranch] =
   for i in countdown(k.list.high, 0): result.add k.list[i]
 
 func inExcursion*(k: BranchKeeper): bool = k.ex.active
+func heldBytes*(k: BranchKeeper): int =
+  ## Bytes of splice text recorded for the change in flight (0 once it is lost).
+  k.opsBytes
 
 proc codeLines(m: CodeModel): seq[string] =
   result = newSeqOfCap[string](m.lineCount)
@@ -142,6 +145,17 @@ proc isCoordinated(k: BranchKeeper, base, tip: int): bool =
       if id >= base and id < tip: return true
     elif id > base and id <= tip: return true
 
+proc spanLen(m: CodeModel, a, z: CodePos): int =
+  ## The bytes of [a, z) of the model, "\n" included, without copying them. -1
+  ## when the positions do not fit.
+  if a.line notin 0 ..< m.lineCount or z.line notin a.line ..< m.lineCount or
+     a.col < 0 or a.col > m.lineLen(a.line) or z.col < 0 or z.col > m.lineLen(z.line) or
+     (a.line == z.line and z.col < a.col):
+    return -1
+  if a.line == z.line: return z.col - a.col
+  result = m.lineLen(a.line) - a.col + 1 + z.col
+  for i in a.line + 1 ..< z.line: result += m.lineLen(i) + 1
+
 proc startExcursion(k: BranchKeeper, tip: int) =
   ## An Undo of the newest state just happened: what was there is the tip.
   let m = k.code.model
@@ -158,7 +172,9 @@ proc startExcursion(k: BranchKeeper, tip: int) =
   var lines = m.codeLines
   for i in countdown(k.ops.high, 0):
     let o = k.ops[i]
-    if not lines.spliceLines(o.a, insertionEnd(o.a, o.repl), o.removed):
+    size += o.removed.len - o.repl.len     # the inverse may grow the text: stop at the limit
+    if size > branchLimits.maxText or
+       not lines.spliceLines(o.a, insertionEnd(o.a, o.repl), o.removed):
       inc k.skipped
       k.ex = skipped
       return
@@ -219,9 +235,13 @@ proc newBranchKeeper*(code: CodeEdit): BranchKeeper =
   m.onSplice = proc(a, z: CodePos, repl: string) =
     k.spliced = true
     if not k.ex.active and not k.opsLost:
-      if k.ops.len >= branchLimits.maxOps or k.opsBytes > branchLimits.maxText:
+      # Count this splice before copying anything of it.
+      let n = m.spanLen(a, z)
+      if k.ops.len >= branchLimits.maxOps or n < 0 or
+         k.opsBytes + n + repl.len > branchLimits.maxText:
         k.opsLost = true
         k.ops.setLen 0
+        k.opsBytes = 0
       else:
         let removed = m.textBetween(a, z)
         k.opsBytes += removed.len + repl.len
