@@ -213,3 +213,18 @@ suite "Child guards and runChildCapture":
       for k in kids.mitems: codes.add k.waitChild()
       for c in codes: check c == 128 + 9
       check epochTime() - t0 < 10.0
+
+suite "findLaunchExe":
+  test "a bare name never resolves to a file in the working directory":
+    let dir = createTempDir("nimrad-launchexe-", "")
+    let old = getCurrentDir()
+    defer:
+      setCurrentDir old
+      removeDir dir
+    writeFile(dir / "nrx-cwd-only-tool", "#!/bin/sh\n")
+    when defined(posix):
+      setFilePermissions(dir / "nrx-cwd-only-tool", {fpUserExec, fpUserRead})
+    setCurrentDir dir
+    check findLaunchExe("nrx-cwd-only-tool") == ""
+    check findLaunchExe("./nrx-cwd-only-tool") == "./nrx-cwd-only-tool"
+    check findLaunchExe(dir / "nrx-cwd-only-tool").len > 0
