@@ -518,6 +518,9 @@ suite "syncNimCfg":
     # a missing optional dependency, a library that merely mentions the name,
     # and a managed entry that is current, each with a trailing comment
     let keep = "--path:\"../nimvcl-extras/src\" # optional, may be absent\n" &
+               "--path:\"../nimvcl-2extras/src\" # a version-like start is not enough\n" &
+               "--path:../nimvcl-0.8.0-extras/src\n" &
+               "--path:../nimvcl-1.x/src\n" &
                "--path:../vendor/nimvcl_plugins/src\n" &
                "--path:\"../fake-nimvcl5-extras/src\"  # not the core library\n" &
                "--path:\"../fake-nimvcl5/src\" # the real one\n"
@@ -528,6 +531,12 @@ suite "syncNimCfg":
     writeFile(d / "nim.cfg", "--path:\"../old/nimvcl/src\" # core lib\n" &
                              "  --path:../nimvcl-0.5.0/src\t# unquoted\n" &
                              "--path:\"../nimvcl-extras/src\" # mine\n")
+    check isNimvclFolderName("nimvcl") and isNimvclFolderName("nimvcl-0.8.0") and
+          isNimvclFolderName("nimvcl-0.6.0-deadbeef") and isNimvclFolderName("nimvcl-#head") and
+          isNimvclFolderName("nimvcl#v1.2")
+    check not isNimvclFolderName("nimvcl-2extras") and not isNimvclFolderName("nimvcl-0.8.0-extras") and
+          not isNimvclFolderName("nimvcl-") and not isNimvclFolderName("nimvcl-extras") and
+          not isNimvclFolderName("nimvcl-1..2")
     check p.syncNimCfg()
     check readFile(d / "nim.cfg") == "--path:\"../fake-nimvcl5/src\" # core lib\n" &
                                      "  --path:\"../fake-nimvcl5/src\"\t# unquoted\n" &

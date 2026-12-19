@@ -1828,6 +1828,29 @@ proc splitCfgPath(rest: string): tuple[value, trailing: string] =
   let v = head.strip(leading = false)
   (v.strip, head[v.len .. ^1] & t[cut .. ^1])
 
+proc isNimvclFolderName*(name: string): bool =
+  ## Whether a folder name is one the IDE (or nimble) gives a nimvcl package: `nimvcl`,
+  ## `nimvcl-0.8.0` (a version of numbers and dots), nimble's `nimvcl-0.8.0-<checksum>`
+  ## (the checksum is hex), and `nimvcl-#head` / `nimvcl#ref` (a branch or tag). The
+  ## whole name is checked: `nimvcl-2extras` or `nimvcl-0.8.0-extras` is somebody else's.
+  let n = name.toLowerAscii
+  if n == "nimvcl": return true
+  var rest: string
+  if n.startsWith("nimvcl-#"): rest = n["nimvcl-#".len .. ^1]
+  elif n.startsWith("nimvcl#"): rest = n["nimvcl#".len .. ^1]
+  if rest.len > 0:
+    return rest.allIt(it in {'a' .. 'z', '0' .. '9', '.', '_', '-'})
+  if not n.startsWith("nimvcl-"): return false
+  let tail = n["nimvcl-".len .. ^1]
+  let dash = tail.find('-')
+  let version = if dash < 0: tail else: tail[0 ..< dash]
+  let checksum = if dash < 0: "" else: tail[dash + 1 .. ^1]
+  if version.len == 0 or version[0] notin {'0' .. '9'} or version[^1] == '.': return false
+  for c in version:
+    if c notin {'0' .. '9', '.'}: return false
+  if version.contains(".."): return false
+  dash < 0 or (checksum.len >= 7 and checksum.allIt(it in {'0' .. '9', 'a' .. 'f'}))
+
 proc looksLikeNimvclSrc(resolved, raw: string): bool =
   ## Whether a `--path:` entry is the IDE's own nimvcl entry: a folder that holds
   ## `nimvcl.nim`, or (when it is gone, as after a move or an upgrade) one spelled
@@ -1837,9 +1860,7 @@ proc looksLikeNimvclSrc(resolved, raw: string): bool =
   var parts = raw.replace('\\', '/').split('/').filterIt(it.len > 0 and it != ".")
   if parts.len > 0 and parts[^1] == "src": parts.setLen parts.len - 1
   if parts.len == 0: return false
-  let owner = parts[^1].toLowerAscii
-  owner == "nimvcl" or
-    (owner.startsWith("nimvcl-") and owner.len > 7 and owner[7] in {'0' .. '9'})
+  isNimvclFolderName(parts[^1])
 
 proc syncNimCfg*(p: Project): bool =
   ## Refreshes a stale nimvcl `--path:` entry in `nim.cfg` to match `p.nimvclSrc`.
