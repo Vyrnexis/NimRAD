@@ -167,7 +167,7 @@ proc scanTestFile*(path, projectDir: string): TestFile =
 
 # --------------------------------------------------------------------- the walk
 
-proc collect(dir: string, depth: int, found: var seq[string], d: var Discovery) =
+proc collect(dir: string, depth: int, projectDir: string, found: var seq[string], d: var Discovery) =
   var entries: seq[tuple[kind: PathComponent, path: string]]
   try:
     for e in walkDir(dir): entries.add (e.kind, e.path)
@@ -180,13 +180,18 @@ proc collect(dir: string, depth: int, found: var seq[string], d: var Discovery) 
     case e.kind
     of pcFile, pcLinkToFile:
       if isTestFileName(name):
+        # a link to a file outside the project is not the project's test: the
+        # run would compile and execute someone else's code
+        if e.kind == pcLinkToFile and not isInside(e.path, projectDir):
+          inc d.skipped
+          continue
         if found.len >= MaxFiles:
           d.truncated = true
           return
         found.add e.path
     of pcDir:
       if depth < MaxDepth and not name.startsWith(".") and name.toLowerAscii notin SkippedFolders:
-        collect(e.path, depth + 1, found, d)
+        collect(e.path, depth + 1, projectDir, found, d)
         if d.truncated: return
     of pcLinkToDir: discard
 
@@ -197,8 +202,8 @@ proc discoverTests*(projectDir: string): Discovery =
   var paths: seq[string]
   for f in TestFolders:
     let dir = projectDir / f
-    if dirExists(dir):
-      collect(dir, 1, paths, result)
+    if dirExists(dir) and (not symlinkExists(dir) or isInside(dir, projectDir)):
+      collect(dir, 1, projectDir, paths, result)
   paths.sort(proc(a, b: string): int = cmp(a, b))
   for p in paths:
     result.files.add scanTestFile(p, projectDir)

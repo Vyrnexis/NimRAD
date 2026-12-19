@@ -110,4 +110,17 @@ suite "discovery":
       createSymlink(root / "other", root / "tests" / "linked")
       check discoverTests(root).files.allIt(not it.rel.startsWith("tests/linked"))
 
+  test "a link to a test file outside the project is skipped, one inside is kept":
+    when not defined(windows):
+      let outside = root / "outside-proj"
+      createDir outside
+      writeFile(outside / "tevil.nim", "import unittest\ntest \"x\": check true\n")
+      let proj = root / "linkproj"
+      createDir proj / "tests"
+      writeFile(proj / "tests" / "tgood.nim", "echo 1\n")
+      createSymlink(outside / "tevil.nim", proj / "tests" / "tevil.nim")
+      createSymlink(proj / "tests" / "tgood.nim", proj / "tests" / "tinside.nim")
+      let d = discoverTests(canonicalPath(proj))
+      check d.files.mapIt(it.rel) == @["tests/tgood.nim", "tests/tinside.nim"]
+
 removeDir root
