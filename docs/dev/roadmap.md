@@ -128,7 +128,7 @@ The proposals below follow the reliability work. Each milestone describes the fi
 | Done | Git Changes | Review staged, unstaged and unsaved changes and stage or unstage selected paths. View > Git Changes; Git runs on a background worker. | Medium–large |
 | Done | Incremental language server sync | Benchmark traffic, negotiate sync mode and verify reconstructed text across edits and reconnects. Merged in NimRAD #23. | Medium |
 | Done | Designer preview and accessibility checks | Preview different scales and longer captions. Flag clipping, missing keyboard paths and duplicate mnemonics. Jump to each affected component. | Medium–large |
-| Next | Named build and run profiles | After R5, switch among Debug, Release and custom profiles with separate outputs, caches, flags and arguments. Show the exact executable beside Run. Pin favourites and rerun the last profile. | Medium |
+| Done | Named build and run profiles | After R5, switch among Debug, Release and custom profiles with separate outputs, caches, flags and arguments. Show the exact executable beside Run. Pin favourites and rerun the last profile. | Medium |
 | Then | Test explorer | Reuse R16's separate results model. Discover tests, run a file, rerun failures and jump to assertions while retaining build output and stable result rows. | Medium |
 | Done | Commands in Quick Open | Typing `>` lists IDE commands with their shortcuts and runs the one chosen. Already in place (`quickopen`, also Shift+Ctrl+P). | Small |
 | Done | Colour and font pickers | Open the colour or font dialog from the Object Inspector with `...` or Ctrl+Enter. Editor swatches use the same colour picker. Merged in nimvcl #12 and NimRAD #21. | Small–medium |
