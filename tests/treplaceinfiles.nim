@@ -1,5 +1,6 @@
 ## Project replacement from worker snapshot to modal review and shared history.
 import std/[assertions, monotimes, os, sequtils, strutils, times]
+when defined(windows): import std/winlean
 import nimvcl
 import nimvcl/dsl/props
 import nimvcl/controls/inspector
@@ -558,7 +559,10 @@ block designViewWithoutTextIsSkipped:
   doAssert readFile(form) == diskForm & "\nMarkerX\n" and errors.len == 0
   writeFile(form, diskForm)
   ide.project.units[idx].nfmPath = oldNfm
-  removeFile(alias)
+  when defined(windows):                      # a folder link is a directory there
+    doAssert removeDirectoryW(newWideCString(alias)) != 0
+  else:
+    removeFile(alias)
   doAssert ide.closeEditor(fed, promptSave = false)
 
 block unmodifiedEditorsAreNotCopied:
