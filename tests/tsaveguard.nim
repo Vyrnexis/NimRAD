@@ -93,7 +93,7 @@ block secondFileChangedDuringPrompt:
   let nfmLater = nfmOriginal & "\n; theirs, changed while the prompt was open\n"
   ide.askOverwrite = proc(text: string): bool =
     prompts.add text
-    doAssert "unit1.nfm" notin text   # the prompt did not name it
+    doAssert nfmPath.extractFilename notin text   # the prompt did not name it
     writeFile(nfmPath, nfmLater)
     setLastModificationTime(nfmPath, getLastModificationTime(nfmPath) + initDuration(seconds = 9))
     true
@@ -159,6 +159,32 @@ block missingFileIsOnlyMade:
   doAssert readFile(path) == theirs
   doAssert ed.modified
   ide.askMissing = proc(name: string, files: seq[string]): MissingChoice = mcCancel
+
+block publishedFormReplacedBeforeCodeFails:
+  reset()
+  let u = ide.project.units[ide.project.findUnit("unit1")]
+  let nfmPath = ide.project.nfmPathOf(u)
+  let nfmOriginal = readFile(nfmPath)
+  doAssert ed.viewFormAsText()
+  ed.formText.text = ed.formText.text & " "
+  ed.formText.modified = true
+  doAssert ed.viewFormAsForm()
+  doAssert ed.designModified
+  ed.code.insertAt((0, 0), "# mine\n")
+  let foreign = nfmOriginal & "\n; another program replaced the form just after it was saved\n"
+  atomicWriteHook = proc(p: string) =
+    if p == path:
+      atomicWriteHook = nil
+      writeFile(nfmPath, foreign)
+      raise newException(IOError, "code write failed")
+  doAssert not ide.trySave(ed)
+  doAssert readFile(nfmPath) == foreign
+  doAssert ed.designModified            # the form was not on disk as saved: still unsaved
+  doAssert ed.modified
+  doAssert errors.len == 1 and "code write failed" in errors[0] and "unit1.nif on disk is not what was saved" in errors[0]
+  atomicWriteHook = nil
+  writeFile(nfmPath, nfmOriginal)
+  ed.reloadFromDisk(nim = true, nfm = true)
 
 atomicWriteHook = nil
 doAssert ide.closeProject()

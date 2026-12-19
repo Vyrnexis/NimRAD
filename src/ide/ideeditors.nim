@@ -1372,8 +1372,13 @@ proc saveEditor*(ide: IdeForm, ed: UnitEditor) =
     # the rest of the save (the code) reached the disk: a retry writes no form again.
     for (k, pending) in kids: k.rebaseOnAncestor(pending)
     kids.setLen 0
-  if saveErr != nil: raise saveErr
+  # Also after a failed save: a form file it did publish may have been replaced
+  # since, and its unsaved state is already cleared. Every file the save wrote is
+  # checked before the error leaves; those that are not intact stay unsaved.
   let broken = ed.savedIntact
+  if saveErr != nil:
+    if broken.len > 0: saveErr.msg.add "; " & broken
+    raise saveErr
   if broken.len > 0:              # those files stay unsaved, and so does their copy
     raise newException(IOError, broken)
   ide.recoveryForget ed           # the saved text is on disk now
