@@ -41,7 +41,8 @@ doAssert hits[1].file == root / "proj" / "nim.cfg" and hits[1].line == 3 and hit
 doAssert hits[2].file == root / "proj" / "config.nims"
 let notes = p.configOverrideNotes(defaultDebugProfile())
 doAssert notes.len == 3
-doAssert "defines release" in notes[1] and "'nim.cfg' line 3" in notes[1] and "Debug" in notes[1]
+doAssert "may enable release mode" in notes[1] and "'nim.cfg' line 3" in notes[1] and "Debug" in notes[1]
+doAssert "does not evaluate" notin notes[1]          # no condition around that line
 # the Release and Custom profiles are not told: the mode is theirs
 doAssert p.configOverrideNotes(defaultReleaseProfile()).len == 0
 doAssert p.configOverrideNotes(BuildProfile(id: "c", name: "C", buildMode: bmCustom)).len == 0
@@ -52,4 +53,19 @@ removeFile root / "proj" / "config.nims"
 writeFile(root / "proj" / "app.nim.cfg", "-d:danger\n")
 writeFile(root / "proj" / "app.nims", "--d:release\n")
 doAssert p.configModeDefines.len == 2
+# a define inside a condition NimRAD does not evaluate says so and names it
+writeFile(root / "proj" / "nim.cfg", "@if windows:\n  -d:release\n@end\n-d:danger\n")
+writeFile(root / "proj" / "config.nims", "when defined(macosx) and not defined(ci):\n  switch(\"define\", \"release\")\nelse:\n  --define:danger\nswitch(\"define\", \"danger\")\n")
+removeFile root / "proj" / "app.nim.cfg"
+removeFile root / "proj" / "app.nims"
+let cond = p.configModeDefines
+doAssert cond.len == 5, $cond
+doAssert cond[0].condition == "@if windows" and cond[0].line == 2, $cond[0]
+doAssert cond[1].condition == "" and cond[1].line == 4, $cond[1]
+doAssert cond[2].condition == "when defined(macosx) and not defined(ci)", $cond[2]
+doAssert cond[3].condition.startsWith("else (after when defined(macosx)"), $cond[3]
+doAssert cond[4].condition == "" and cond[4].line == 5, $cond[4]
+let condNotes = p.configOverrideNotes(defaultDebugProfile())
+doAssert "may enable release mode if its condition holds (@if windows;" in condNotes[0], condNotes[0]
+doAssert "if its condition" notin condNotes[1]
 removeDir root

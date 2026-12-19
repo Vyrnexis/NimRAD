@@ -111,6 +111,23 @@ suite "View Form as Text":
   test "enter, edit, apply, save, bad text":
     roundTrip()
 
+  test "an emptied form text that did not reach the disk whole stays unsaved":
+    let dir = root / "emptyform"
+    let proj = newApplicationProject(dir, "emptyform")
+    let path = dir / "unit1.nif"
+    let e = proj.open()
+    check e.viewFormAsText()
+    e.formText.text = ""
+    e.formText.modified = true
+    e.save()
+    check readFile(path) == ""
+    check not e.modified
+    e.keepUnsaved(path, "")               # the verification found another content there
+    check e.modified and e.designModified
+    e.save()                              # retried: the empty text is written again
+    check readFile(path) == ""
+    check not e.modified and not e.designModified
+
   test "F12 from the text view goes to the code; edits stay and apply on the way back":
     let proj = newApplicationProject(root / "f12", "f12")
     let e = proj.open()

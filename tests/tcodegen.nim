@@ -234,6 +234,12 @@ suite "imports":
   test "renameLoadFormPath":
     check renameLoadFormPath("loadForm Form1, \"unit1.nif\"\n", "unit1.nif", "main.nif") ==
       "loadForm Form1, \"main.nif\"\n"
+    check renameLoadFormPath("loadForm Form1, r\"sub\\unit1.nif\"\n", "sub\\unit1.nif", "sub\\main.nif") ==
+      "loadForm Form1, r\"sub\\main.nif\"\n"
+    check renameLoadFormPath("loadForm Form1, \"sub\\\\unit1.nif\"\n", "sub\\unit1.nif", "sub\\main.nif") ==
+      "loadForm Form1, \"sub\\\\main.nif\"\n"
+    check renameLoadFormPath("loadForm Form1, \"other.nif\"\n", "unit1.nif", "main.nif") ==
+      "loadForm Form1, \"other.nif\"\n"
 
 suite "procs the way the lexer sees them":
   const tricky = "loadForm Form1, \"unit1.nif\"\n\n" &

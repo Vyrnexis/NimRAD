@@ -116,6 +116,34 @@ suite "up to date":
     check build()
     check current()
 
+  test "a stamp or compiler record of the wrong shape is a cache miss, not a crash":
+    check build()
+    let args = p.compileArgs()
+    let sp = p.stampPath(args)
+    let good = readFile sp
+    for bad in ["[1, 2]", "42", "{}", "{\"version\": 2}",
+                good.replace("\"files\":", "\"files\": 7, \"x\":"),
+                good.replace("\"deps\":", "\"deps\": \"scalar\", \"x\":"),
+                good.replace("\"deps\":[", "\"deps\":[[], "),
+                good.replace("\"args\":[", "\"args\":[5, ")]:
+      writeFile sp, bad
+      check not current()
+      check build()                       # the snapshot reads the bad stamp too
+      check current()
+    # the compiler's list of read files: a one-element entry is refused, no stamp is written
+    let cj = sp.parentDir / "app.json"
+    check fileExists cj
+    let record = readFile cj
+    for bad in ["{\"depfiles\": [[\"only-a-path\"]]}", "{\"depfiles\": [7]}",
+                "{\"depfiles\": [[1, 2]]}"]:
+      writeFile cj, bad
+      let snap = p.takeSnapshot(args, "nim")
+      check not recordBuild(p, snap)
+      check not fileExists(sp)
+    writeFile cj, record
+    check build()
+    check current()
+
   test "hidden folders, nimcache and the output folder are not tracked":
     createDir dir / ".git"
     writeFile dir / ".git" / "HEAD", "ref\n"

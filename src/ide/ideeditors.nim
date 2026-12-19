@@ -10,6 +10,7 @@ import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
           projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker,
           lspcmds, osshell, formatter, formatjob, navhistory, colorswatch, occurrences, gitdiff,
           recentfiles, breadcrumbs, fuzzy, formfile, filewatch, recoverycmds, changebatch]
+from ./fileio import writeFileAtomicNew
 from ./gitchangespanel import resetPanel
 from ./gitchangesworker import resetGitChangesWorker
 from ./quickopen import QuickOpenItem, QuickOpenKind
@@ -1109,10 +1110,7 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
        ssCtrl in shift and ssAlt notin shift and
        ssSuper notin shift and key in ['z'.key, 'y'.key]:
       # Ctrl+Z after Ctrl+K is no chord either: CodeEdit would undo natively.
-      if c.inChord:
-        # End the chord with a key CodeEdit does nothing else with.
-        var done = keyF12
-        c.doKeyDown(done, {})
+      if c.inChord: c.cancelChord()
       ide.stepHistory(ed, redo = ssShift in shift or key == 'y'.key)
       key = Key(0)
     elif c.inChord: return
@@ -1175,17 +1173,21 @@ proc attachEditor(ide: IdeForm, ed: UnitEditor, sheet: TabSheet) =
   ide.pages.activePage = sheet
   ide.bindActive()
 
+proc mainEditor*(ide: IdeForm): UnitEditor =
+  for ed in ide.editors:
+    if ide.isMainEditor(ed): return ed
+
 proc openUnit*(ide: IdeForm, unitName: string): UnitEditor =
   ## Opens (or activates) the editor tab of a unit; nil when there is no such unit.
   if ide.project == nil: return nil
-  let i = ide.editorIndex(unitName)
+  let isMain = unitName == ide.project.mainEditorName and ide.project.findUnit(unitName) < 0
+  let i = if isMain: ide.editors.find(ide.mainEditor) else: ide.editorIndex(unitName)
   if i >= 0:
     ide.recordNav()
     ide.pages.activePageIndex = i
     ide.bindActive()
     return ide.editors[i]
   ide.recordNav()
-  let isMain = unitName == ide.project.name and ide.project.findUnit(unitName) < 0
   if ide.project.findUnit(unitName) < 0 and not isMain: return nil
   let sheet = newTabSheet(ide.pages, unitName)
   var ed: UnitEditor
@@ -1194,7 +1196,7 @@ proc openUnit*(ide: IdeForm, unitName: string): UnitEditor =
       # the program file is not a unit: the editor gets a one-unit project of its own
       let p = ide.project
       let shadow = Project(filePath: p.filePath, name: p.name, mainFile: p.mainFile,
-                           units: @[ProjectUnit(name: p.name, nimPath: p.mainFile)])
+                           units: @[ProjectUnit(name: unitName, nimPath: p.mainFile)])
       ed = newUnitEditor(shadow, unitName, sheet)
     else:
       ed = newUnitEditor(ide.project, unitName, sheet)
@@ -1211,12 +1213,14 @@ proc externalKey(path: string): string =
   when defined(windows) or defined(macosx): real.toLowerAscii
   else: real
 
-proc openExternalFile*(ide: IdeForm, filePath: string, title = ""): UnitEditor =
+proc openExternalFile*(ide: IdeForm, filePath: string, title = "",
+                       content = "", preloaded = false): UnitEditor =
   ## Opens (or activates) a read-only tab of a file outside the project (a
   ## nimvcl or standard library unit); nil when the file is not there or cannot
   ## be read. A file that is a unit of the project opens as that unit. The same
   ## file is one tab, whichever way its path is spelled. `title` replaces the
-  ## tab's usual `<file> [RO]` label.
+  ## tab's usual `<file> [RO]` label. With `preloaded` the tab shows `content`, the
+  ## bytes the caller already read and checked, instead of reading the file again.
   if filePath.len == 0 or not fileExists(filePath): return nil
   let path = normalizedPath(absolutePath(filePath))
   let unit = ide.unitOfFile(path)
@@ -1236,7 +1240,7 @@ proc openExternalFile*(ide: IdeForm, filePath: string, title = ""): UnitEditor =
   let sheet = newTabSheet(ide.pages, label)
   var ed: UnitEditor
   try:
-    ed = newExternalEditor(sheet, path, label)
+    ed = newExternalEditor(sheet, path, label, content, preloaded)
   except CatchableError as e:
     sheet.free()
     ide.fail "Cannot open " & path & ": " & e.msg
@@ -1248,10 +1252,7 @@ proc openExternalFile*(ide: IdeForm, filePath: string, title = ""): UnitEditor =
 proc openMain*(ide: IdeForm): UnitEditor =
   ## Project > View Source: the program file in the editor.
   if ide.project == nil: return nil
-  ide.openUnit(ide.project.name)
-
-proc mainEditor*(ide: IdeForm): UnitEditor =
-  if ide.project == nil: nil else: ide.editorOf(ide.project.name)
+  ide.openUnit(ide.project.mainEditorName)
 
 proc afterMainEdit*(ide: IdeForm, ed: UnitEditor) =
   if ed != nil: ed.reloadFromDisk()
@@ -1363,9 +1364,22 @@ proc saveEditor*(ide: IdeForm, ed: UnitEditor) =
   let wasModified = ed.modified
   # Snapshot before the ancestor changes. UnitEditor applies pending form text
   # before it reconciles handler bindings and code.
-  let kids = if ed.isForm and ed.mayWriteForm: ide.openDescendants(ed.unitName) else: @[]
-  ed.save()
+  var kids = if ed.isForm and ed.mayWriteForm: ide.openDescendants(ed.unitName) else: @[]
+  var saveErr: ref CatchableError
+  try: ed.save()
+  except CatchableError as e: saveErr = e
+  if kids.len > 0 and ed.formPublished:
+    # The form file is on disk, so the descendants inherit from it now, whether or not
+    # the rest of the save (the code) reached the disk: a retry writes no form again.
+    for (k, pending) in kids: k.rebaseOnAncestor(pending)
+    kids.setLen 0
+  # Also after a failed save: a form file it did publish may have been replaced
+  # since, and its unsaved state is already cleared. Every file the save wrote is
+  # checked before the error leaves; those that are not intact stay unsaved.
   let broken = ed.savedIntact
+  if saveErr != nil:
+    if broken.len > 0: saveErr.msg.add "; " & broken
+    raise saveErr
   if broken.len > 0:              # those files stay unsaved, and so does their copy
     raise newException(IOError, broken)
   ide.recoveryForget ed           # the saved text is on disk now
@@ -1402,7 +1416,11 @@ proc resolveMissing*(ide: IdeForm, ed: UnitEditor): bool =
       if src.len == 0: return false
       try:
         createDir f.parentDir
-        copyFile(src, f)
+        # Staged beside the destination and published only while nothing is
+        # there: the file may have come back (a branch switch) while the picker was open.
+        if not writeFileAtomicNew(f, readFile(src)):
+          ide.fail f.extractFilename & " is on disk again (kept as it is): not replaced by the located copy"
+          return false
       except CatchableError as e:
         ide.fail "Cannot restore " & f.extractFilename & ": " & e.msg
         return false
@@ -1658,11 +1676,17 @@ proc trySave*(ide: IdeForm, ed: UnitEditor): bool =
   if ed.vanishedFiles.len > 0:
     # Recreate saves below; Locate, Close and Cancel write nothing
     if not ide.resolveMissing(ed): return false
-  let changed = ed.changedOnDisk
-  if changed.len > 0 and (ide.askOverwrite == nil or
-     not ide.askOverwrite(changed.join(" and ") & " changed on disk. Overwrite?")):
-    ide.say "Not saved: " & changed.join(" and ") & " changed on disk"
-    return false
+  # What the user is asked about is captured now and is all the answer covers:
+  # a change during the prompt, also to a file it did not name, stops the save.
+  let seen = ed.diskConflicts
+  if seen.len > 0:
+    var names: seq[string]
+    for c in seen: names.add c.path.extractFilename
+    let what = names.join(" and ")
+    if ide.askOverwrite == nil or not ide.askOverwrite(what & " changed on disk. Overwrite?"):
+      ide.say "Not saved: " & what & " changed on disk"
+      return false
+    ed.acceptDiskState(seen)
   try:
     ide.saveEditor(ed)
     result = true

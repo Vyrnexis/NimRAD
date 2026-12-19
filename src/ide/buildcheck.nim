@@ -208,6 +208,34 @@ proc projectFiles(p: BuildPaths, args: seq[string], tooMany: var bool): seq[stri
 func toJson(f: FileStamp): JsonNode =
   %*{"path": f.path, "size": f.size, "mtime": f.mtime, "hash": f.hash}
 
+func kindAt(j: JsonNode, key: string): JsonNodeKind =
+  ## The kind of the field `key` of the object `j` (`JNull` when it is absent).
+  let v = j.getOrDefault(key)
+  if v == nil: JNull else: v.kind
+
+func isStampJson(j: JsonNode): bool =
+  ## One recorded file: an object with a string path and hash and integer size and mtime.
+  j != nil and j.kind == JObject and
+    j.kindAt("path") == JString and j.kindAt("hash") == JString and
+    j.kindAt("size") == JInt and j.kindAt("mtime") == JInt
+
+func allStamps(j: JsonNode, key: string): bool =
+  if j.kindAt(key) != JArray: return false
+  for e in j[key]:
+    if not e.isStampJson: return false
+  true
+
+func isStampFile(j: JsonNode): bool =
+  ## The whole stamp has the shape `recordBuild` writes; anything else (a file
+  ## edited by hand, cut off, or from a newer IDE) is a cache miss, never a crash.
+  if j == nil or j.kind != JObject: return false
+  if j.kindAt("version") != JInt or j.kindAt("nimExe") != JString or
+     j.kindAt("args") != JArray: return false
+  for a in j["args"]:
+    if a.kind != JString: return false
+  j.getOrDefault("compiler").isStampJson and j.getOrDefault("exe").isStampJson and
+    j.allStamps("deps") and j.allStamps("files")
+
 func fileStamp(j: JsonNode): FileStamp =
   FileStamp(path: j["path"].getStr, size: j["size"].getBiggestInt, mtime: j["mtime"].getBiggestInt,
             hash: j["hash"].getStr)
@@ -223,9 +251,11 @@ proc takeSnapshot*(p: BuildPaths, args: seq[string], nimExe: string): Snapshot =
   try:
     if sp.len > 0 and fileExists(sp):
       margin = getLastModificationTime(sp) - initDuration(seconds = 2)
-      for f in parseFile(sp)["files"]:
-        let st = f.fileStamp
-        if st.hash.len > 0 and st.mtime != NoTime: prev[pathKey(st.path)] = st
+      let old = parseFile(sp)
+      if old.isStampFile:
+        for f in old["files"]:
+          let st = f.fileStamp
+          if st.hash.len > 0 and st.mtime != NoTime: prev[pathKey(st.path)] = st
   except CatchableError: prev.clear()
   let marginNanos = nanos(margin)
   var hashed = 0'i64
@@ -307,6 +337,9 @@ proc recordBuild*(p: BuildPaths, snap: Snapshot): bool {.discardable.} =
     var verified = 0'i64
     let recentCut = nanos(snap.started - initDuration(seconds = 1))
     for d in j["depfiles"]:
+      # the compiler writes `[path, hash]`; anything else is not trusted
+      if d.kind != JArray or d.len < 2 or d[0].kind != JString or d[1].kind != JString:
+        return false
       let path = d[0].getStr
       var st = stampOf(path, d[1].getStr)
       if st.size < 0: return false                          # vanished during the build
@@ -343,6 +376,7 @@ proc isUpToDate*(p: BuildPaths, args: seq[string], nimExe: string): bool =
   if sp.len == 0 or not fileExists(sp) or not fileExists(p.exePath): return false
   try:
     let j = parseFile(sp)
+    if not j.isStampFile: return false
     if j["version"].getInt != StampVersion: return false
     if j["args"].getElems.mapIt(it.getStr) != args or j["nimExe"].getStr != nimExe: return false
     let comp = compilerFile(nimExe)

@@ -556,6 +556,31 @@ suite "sessions and whole copies":
     check act(0, raDiscard).ok
     doAssert ide.closeProject()
 
+  test "a copy is not restored into a read-only code view: it stays":
+    doAssert ide.newApplication(root / "ReadOnly", "ReadOnly")
+    let path = ide.project.filePath
+    let ed = ide.openUnit("unit1")
+    ed.code.insertAt((0, 0), "# only copy of this edit\n")
+    ide.recoveryFlush()
+    let dir = ide.projectRecoveryDir
+    check ide.copies.len == 1
+    ide.crash()
+    var act: proc(i: int, a: RecoverAction): ActResult
+    check ide.offered(path, act).len == 1
+    let e = ide.openUnit("unit1")
+    let before = e.code.text
+    e.code.readOnly = true
+    let r = act(0, raRestore)
+    check not r.ok and "read-only" in r.msg
+    check e.code.text == before
+    check ide.copies.len == 1                # nothing adopted, nothing deleted
+    check ide.recovered("unit1").startsWith("# only copy of this edit")
+    e.code.readOnly = false
+    check act(0, raRestore).ok
+    check e.code.text.startsWith("# only copy of this edit")
+    check dir == ide.projectRecoveryDir
+    doAssert ide.closeProject()
+
   test "an emptied form text is recovered":
     doAssert ide.newApplication(root / "Empty", "Empty")
     let path = ide.project.filePath
@@ -676,6 +701,43 @@ suite "sessions and whole copies":
     ed.code.insertAt((0, 0), "# three\n")
     ide.recoveryFlush()
     check not fileExists(dir / first.code.file)
+    doAssert ide.closeProject()
+
+  test "a renamed unit keeps its old copy until the copy under the new name is durable":
+    # An editor is never renamed in place by the commands; the state is made by hand:
+    # `ed` is the editor whose earlier copy (under "unit1") `old` wrote.
+    doAssert ide.newApplication(root / "RenCopy", "RenCopy")
+    let old = ide.openUnit("unit1")
+    old.code.insertAt((0, 0), "# kept through the rename\n")
+    ide.recoveryFlush()
+    check ide.copies.len == 1 and ide.copies[0].unit == "unit1"
+    let ed = ide.newForm()                   # its unit is not "unit1"
+    ed.code.insertAt((0, 0), "# renamed edit\n")
+    var doc = ide.recovery.docs[old]
+    doc.known = false                        # the editor's own text is not what the copy holds
+    doc.written = (-1, -1, -1, -1, -1)
+    ide.recovery.docs[ed] = doc
+    ide.recovery.docs.del old
+    let dir = ide.projectRecoveryDir
+    # the write of the copy under the new name fails: nothing of the old one may be gone
+    let before = atomicWriteHook
+    atomicWriteHook = proc(p: string) =
+      if (root / "recovery") in p: raise newException(IOError, "disk full (test)")
+    ide.recoveryFlush()
+    atomicWriteHook = before
+    check ide.copies.len == 1 and ide.copies[0].unit == "unit1"
+    check ide.recovered("unit1").startsWith("# kept through the rename")
+    # a copy whose folder sync failed does not retire it either
+    syncDirHook = proc(d: string): bool = d != dir
+    try: ide.recoveryFlush()
+    finally: syncDirHook = nil
+    check ide.copies.len == 2
+    # once a copy is durably there, the old name goes
+    ed.code.insertAt((0, 0), "# even more\n")
+    ide.recoveryFlush()
+    check ide.copies.len == 1 and ide.copies[0].unit == ed.unitName
+    check ide.recovered(ed.unitName).startsWith("# even more")
+    ide.recoveryForget ed
     doAssert ide.closeProject()
 
   test "a folder sync that fails deletes no earlier copy":

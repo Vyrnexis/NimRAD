@@ -191,6 +191,8 @@ type
     written*: EditKey           ## the key of the copy on disk
     hasCopy*: bool              ## a copy of this editor is on disk
     unit*: string               ## the unit name its copy was written under
+    retired*: seq[string]       ## earlier names of the unit whose copies go once the copy under
+                                ## the current name is durable (a rename keeps the old one till then)
     adopted*: seq[RecoveryManifest]  ## copies of ended sessions restored into it
     failures*: int              ## writes that failed in a row
     retryAt*: float             ## no write before this (monotonic seconds) after a failure
@@ -696,11 +698,11 @@ proc updateCaption*(ide: IdeForm) =
 
 proc isMainEditor*(ide: IdeForm, ed: UnitEditor): bool =
   ## The editor of the program file (it is not a unit of the project).
-  ide.project != nil and ed != nil and ed.unitName == ide.project.name and
-    ide.project.findUnit(ed.unitName) < 0
+  ide.project != nil and ed != nil and ed.project != nil and ed.project != ide.project and
+    ed.project.mainPath == ide.project.mainPath
 
 proc tabCaption*(ide: IdeForm, ed: UnitEditor): string =
-  (if ide.isMainEditor(ed): ed.unitName & ".nim" else: ed.unitName) &
+  (if ide.isMainEditor(ed): ide.project.mainFile.extractFilename else: ed.unitName) &
     (if ed.modified: "*" else: "")
 
 proc updateTabs*(ide: IdeForm) =
@@ -738,5 +740,5 @@ proc displayedProfileLabel*(ide: IdeForm): string =
 
 proc unitOfFile*(ide: IdeForm, file: string): string =
   ## The unit whose `.nim` is `file` ("" when it is not a unit of the project);
-  ## the program file gives the project's name (what `openUnit` accepts for it).
+  ## the program file gives the program's editor name.
   if ide.project == nil: "" else: ide.project.unitOfFile(file)

@@ -165,13 +165,18 @@ block limits:
             FindResult(walkLimit: true), FindResult(skippedDirs: 1), FindResult(fileLimit: true)]:
     doAssert r.incomplete and "Incomplete scan" in plan(r).review.notice
     doAssert r.sources.len == 0 and not plan(r).review.canApply
-  # nimvcl's matcher gives up on a very long line without saying so: such a
-  # file is reported and left out, never replaced in part.
+  # nimvcl's matcher gives up on a line it cannot search to the end and says so
+  # (`Searcher.aborted`): such a file is named with the line, and never replaced in part.
   let long = scan("aaa\n" & "a".repeat(700_000) & "\naaa\n", "^(a)+$", "x")
-  doAssert long.longLines == 1 and long.incomplete and long.sources.len == 0
-  doAssert "too long for a regular expression" in plan(long).review.notice
+  doAssert long.gaveUp.len == 1 and long.gaveUp[0].lines == @[2], $long.gaveUp
+  doAssert long.incomplete and long.sources.len == 0
+  doAssert "gave up on 1 file" in plan(long).review.notice and "line 2" in plan(long).review.notice
+  doAssert not plan(long).review.canApply
+  # every line it gave up on is named
+  let many = scan("aaa\n" & ("a".repeat(700_000) & "\n").repeat(2) & "aaa\n", "^(a)+$", "x")
+  doAssert many.gaveUp.len == 1 and many.gaveUp[0].lines == @[2, 3], $many.gaveUp
   doAssert scan("aaa\n" & "b".repeat(700_000) & "\naaa\n", "aaa", "x", regex = false).sources.len == 1
-  doAssert regexLineLimit("a{1000}") < regexLineLimit("a") and regexLineLimit("a\\{1000}") > 1000
+  doAssert not scan("aaa\n" & "b".repeat(700_000) & "\naaa\n", "^(a)+$", "x").incomplete  # a long line is no reason by itself
   when defined(posix):
     # A file with several names would lose the others on an atomic replace.
     createHardlink(scratch, root / "twin.nim")
@@ -181,6 +186,16 @@ block limits:
     doAssert plan(scan("token\n", "token", "x", regex = false)).review.files.len == 1
   let short = scan("aaa\nb\naaa\n", "^(a)+$", "x")
   doAssert short.sources.len == 1 and short.sources[0].spans.len == 2 and not short.incomplete
+  # one file the expression gave up on stops the whole replacement, not just that file
+  sample.units.add ProjectUnit(name: "other", nimPath: "other.nim")
+  writeFile(root / "other.nim", "aaa\n" & "a".repeat(700_000) & "\naaa\n")
+  let mixed = scan("aaa\nb\naaa\n", "^(a)+$", "x")
+  sample.units.setLen 0
+  removeFile(root / "other.nim")
+  doAssert mixed.gaveUp.len == 1 and mixed.sources.len == 1       # one scanned fully, one aborted
+  let refused = plan(mixed)
+  doAssert refused.review.files.len == 0 and not refused.review.canApply
+  doAssert "gave up on 1 file" in refused.review.notice
 
 Application.init()
 Application.reraiseDefects = true  # an assertion in a callback must fail the test

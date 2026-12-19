@@ -8,7 +8,7 @@
 ## processes a program spawned). The read end of the pipe then reaches its end,
 ## because nobody keeps the write end open any more.
 
-import std/[os, monotimes, times, atomics]
+import std/[os, monotimes, times, atomics, strutils]
 when defined(posix): import std/[posix, locks]
 elif defined(windows): import std/[winlean, locks]
 else: import std/[osproc, streams]
@@ -97,13 +97,26 @@ when defined(windows):
 
 proc findLaunchExe*(exe: string): string {.gcsafe.} =
   ## The program `startChild` runs for `exe`, "" when there is none. A bare
-  ## name ("nim") is looked up in PATH (findExe also tries the executable
-  ## suffixes of the platform), else it names a file in the current directory.
-  result = exe
-  if not (exe.isAbsolute or '/' in exe or '\\' in exe):
-    let found = findExe(exe)
-    if found.len > 0: result = found
-  if not fileExists(result): result = ""
+  ## name ("nim") is looked up in PATH only (with the executable suffixes of
+  ## the platform), never in the current directory; a name with a directory
+  ## part is taken as given.
+  if exe.len == 0: return ""
+  if exe.isAbsolute or '/' in exe or '\\' in exe:
+    return if fileExists(exe): exe else: ""
+  var exts: seq[string] = @[""]
+  when defined(windows):
+    for e in getEnv("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(';'):
+      if e.len > 0: exts.add e
+  for dir in getEnv("PATH").split(PathSep):
+    if dir.len == 0 or not dir.isAbsolute: continue  # "" / relative = cwd
+    for e in exts:
+      let cand = dir / (exe & e)
+      if fileExists(cand):
+        when defined(windows):
+          return cand
+        else:
+          if fpUserExec in getFilePermissions(cand): return cand
+  ""
 
 when defined(posix):
   when defined(macosx):

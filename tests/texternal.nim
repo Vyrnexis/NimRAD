@@ -55,6 +55,15 @@ suite "external read-only tabs":
     check ide.sheets[ide.editors.high].caption == "outside.nim [RO]"
     check errors.len == 0
 
+  test "a preloaded tab shows the bytes it was given, without reading the file again":
+    let other = extDir / "preloaded.nim"
+    writeFile(other, "# what is on disk now\n")
+    let ed = ide.openExternalFile(other, "kept [RO]", "# what was checked\r\n", preloaded = true)
+    check ed != nil and ed.isExternal and ed.code.readOnly
+    check ed.code.text == "# what was checked\n"
+    check not ed.modified
+    discard ide.closeEditor(ed)
+
   test "the same file again reuses the tab, however its path is spelled":
     let before = ide.editors.len
     let a = ide.openExternalFile(extFile)

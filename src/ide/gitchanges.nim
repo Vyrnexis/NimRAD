@@ -11,7 +11,7 @@
 ##   `git reset -q HEAD --`, and `git rm --cached -q --` (unborn HEAD).
 ##   Never saves editors, and never runs checkout/restore/reset --hard/discard.
 
-import std/[os, strutils, algorithm, sets, atomics]
+import std/[os, strutils, algorithm, sets, atomics, tables]
 import nimvcl/controls/linediff   # pure alignment: no SDL / UI state
 import ./[proctree, fileio, gitdiff]
 
@@ -830,17 +830,42 @@ proc unstagePathsSync*(repoRoot: string, hasHead: bool, repoPaths: openArray[str
       if not fileExists(file) and not symlinkExists(file): missing.add path
     if missing.len > 0:
       try:
-        let r = runChildCapture(gitExe, pinnedRepoArgs(repoRoot, gitDir) &
-          @["--literal-pathspecs", "ls-tree", "-rz", "--name-only", "HEAD", "--"] & missing,
+        let pinned = pinnedRepoArgs(repoRoot, gitDir)
+        let r = runChildCapture(gitExe, pinned &
+          @["--literal-pathspecs", "ls-tree", "-rz", "HEAD", "--"] & missing,
           repoRoot, timeoutMs = timeoutMs, maxBytes = 1024 * 1024,
           stdoutOnly = true, cancel = cancel)
-        if not r.ok or r.exitCode != 0:
+        let ri = runChildCapture(gitExe, pinned &
+          @["--literal-pathspecs", "ls-files", "-s", "-z", "--"] & missing,
+          repoRoot, timeoutMs = timeoutMs, maxBytes = 1024 * 1024,
+          stdoutOnly = true, cancel = cancel)
+        if not r.ok or r.exitCode != 0 or not ri.ok or ri.exitCode != 0:
           result.message = "Cannot verify the complete Git file list. No changes made."
           return
-        let inHead = r.output.split('\0').toHashSet
+        # path -> "mode sha" for HEAD (`<mode> blob <sha>\t<path>`) and for the
+        # index (`<mode> <sha> <stage>\t<path>`; stage != 0 marks a conflict).
+        var inHead, inIndex: Table[string, string]
+        for rec in r.output.split('\0'):
+          let tab = rec.find('\t')
+          if tab < 0: continue
+          let f = rec[0 ..< tab].splitWhitespace()
+          if f.len == 3: inHead[rec[tab + 1 .. ^1]] = f[0] & " " & f[2]
+        for rec in ri.output.split('\0'):
+          let tab = rec.find('\t')
+          if tab < 0: continue
+          let f = rec[0 ..< tab].splitWhitespace()
+          if f.len != 3: continue
+          let p = rec[tab + 1 .. ^1]
+          # Several entries (conflict stages) never match HEAD.
+          inIndex[p] = if f[2] == "0" and p notin inIndex: f[0] & " " & f[1] else: "conflict"
         for path in missing:
           if path notin inHead:
             result.message = "Cannot unstage a new file that is missing on disk: the index holds its only copy. Preserve its staged contents first."
+            return
+          # An absent index entry is an ordinary staged deletion. A different
+          # entry is staged content that reset would replace with the HEAD blob.
+          if path in inIndex and inIndex[path] != inHead[path]:
+            result.message = "Cannot unstage a file that is missing on disk while its staged contents differ from HEAD: the index holds the only copy. Preserve its staged contents first."
             return
       except CatchableError as e:
         result.message = "Cannot verify Git paths: " & e.msg

@@ -8,6 +8,36 @@ suite "writeFileAtomic":
   let dir = createTempDir("nimrad-fileio", "")
   defer: removeDir dir
 
+  test "a new-only write never replaces a file (links or rename; else it fails)":
+    proc check1() =
+      let f = dir / "only.txt"
+      removeFile f
+      check writeFileAtomicNew(f, "first")
+      check not writeFileAtomicNew(f, "second")
+      check readFile(f) == "first"
+      for k, p in walkDir(dir):
+        check not p.endsWith(".tmp")
+    check1()
+    when defined(posix):
+      # a file system without hard links or no-replace rename: nothing can be
+      # published safely, so it fails and touches nothing (it used to claim the
+      # name and rename over the claim)
+      linkFreePublishOnly = true
+      defer: linkFreePublishOnly = false
+      let f = dir / "only.txt"
+      check readFile(f) == "first"
+      expect IOError: discard writeFileAtomicNew(f, "second")
+      check readFile(f) == "first"
+      let fresh = dir / "fresh.txt"
+      expect IOError: discard writeFileAtomicNew(fresh, "x")
+      check not fileExists(fresh)
+      let link = dir / "claimed-link.txt"
+      createSymlink(dir / "nowhere", link)
+      expect IOError: discard writeFileAtomicNew(link, "x")
+      check symlinkExists(link) and not fileExists(dir / "nowhere")
+      for k, p in walkDir(dir):
+        check not p.endsWith(".tmp")
+
   test "writes and replaces the content, leaving no temporary file":
     let f = dir / "a.txt"
     writeFileAtomic(f, "one")
@@ -177,6 +207,20 @@ suite "writeFileAtomic":
     check stripExtendedPrefix("\\\\?\\UNC\\server\\share\\a") == "\\\\server\\share\\a"
     check stripExtendedPrefix("C:\\proj") == "C:\\proj"
 
+  test "a file in a root stays in that root (not in the drive's current folder)":
+    check splitFolder("C:\\copy.nim", true) == ("C:\\", "copy.nim")
+    check splitFolder("c:/copy.nim", true) == ("c:/", "copy.nim")
+    check splitFolder("C:\\a\\b.nim", true) == ("C:\\a", "b.nim")
+    check splitFolder("C:copy.nim", true) == ("C:", "copy.nim")
+    check splitFolder("\\\\server\\share\\x.nim", true) == ("\\\\server\\share\\", "x.nim")
+    check splitFolder("\\\\server\\share\\d\\x.nim", true) == ("\\\\server\\share\\d", "x.nim")
+    check splitFolder("\\\\?\\C:\\x.nim", true) == ("\\\\?\\C:\\", "x.nim")
+    check splitFolder("\\x.nim", true) == ("\\", "x.nim")
+    check splitFolder("/x", false) == ("/", "x")
+    check splitFolder("/a/b", false) == ("/a", "b")
+    check splitFolder("b", false) == (".", "b")
+    check splitFolder("a/b", false) == ("a", "b")
+
   test "destinations compare by root and components, case-insensitively where the file system is":
     check sameDestination("C:\\Proj\\Build\\Debug", "c:/proj/BUILD/debug", true, true)
     check not sameDestination("C:\\Proj\\Build", "c:/proj/BUILD", false, true)
@@ -191,6 +235,11 @@ suite "writeFileAtomic":
     check not insideDestination("C:\\proj\\..\\other", "C:\\proj", true, true)
     check not insideDestination("/Proj/a", "/proj", false, false)
     check insideDestination("/proj/a/../b", "/proj", false, false)
+
+  test "physical resolution refuses an unresolved path even inside an existing folder":
+    let missing = dir / "missing-test.nim"
+    expect OSError: discard physicalPath(missing)
+    check sameDestination(resolveDestination(missing), physicalPath(dir) / "missing-test.nim")
 
   when defined(posix):
     test "resolution resumes after a missing folder and `..`":
@@ -210,6 +259,8 @@ suite "writeFileAtomic":
       check execShellCmd("mklink /J \"" & junction & "\" \"" & (base / "real") & "\" > nul") == 0
       defer:                                    # removeDir cannot delete a junction
         discard removeDirectoryW(newWideCString(junction))
+      writeFile(base / "real" / "test.nim", "discard")
+      check sameDestination(physicalPath(junction / "test.nim"), physicalPath(base / "real" / "test.nim"))
       let viaJunction = resolveDestination(junction / "out")
       let viaReal = resolveDestination(base / "real" / "out")
       check sameDestination(viaJunction, viaReal)

@@ -431,7 +431,7 @@ proc handleServerRequest(id: JsonNode, meth: string, params: JsonNode) =
     var arr = newJArray()
     for _ in 0 ..< count: arr.add configJson()
     send makeResponse(id, arr)
-    becomeReady()
+    if gotInit: becomeReady()   # before the initialize reply the caps are unknown
   else:
     # window/workDoneProgress/create, client/registerCapability, ...
     send makeResponse(id, newJNull())

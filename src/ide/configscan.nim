@@ -15,11 +15,12 @@
 ## `--define: danger`, `switch("define", "release")`). An `@if` or `when` around
 ## the line is not evaluated, so a hit says the file *may* switch it on.
 
-import std/[os, strutils]
+import std/[os, strutils, sequtils]
 import ./[buildprofiles, fileio, project]
 
-type ConfigModeHit* = tuple[file: string, line: int, text: string]
-  ## A line of a config file that defines `release` or `danger`.
+type ConfigModeHit* = tuple[file: string, line: int, text: string, condition: string]
+  ## A line of a config file that defines `release` or `danger`. `condition` is
+  ## the `@if` / `when` text around it ("" when there is none): not evaluated.
 
 const MaxConfigSize = 1_000_000
 
@@ -87,6 +88,59 @@ proc definesModeInLine*(raw: string): bool =
   for (key, val) in parseNimOptions(if s.startsWith("-"): s else: "--" & s):
     return definesRelease(key, val)
 
+type CondFrame = tuple[indent: int, text: string]
+
+proc afterKeyword(s, kw: string): string =
+  ## `s` without the leading keyword and without the closing colon of a header.
+  result = s[kw.len .. ^1].strip
+  let c = result.find(':')
+  if c >= 0 and (c == result.high or result[c + 1] in {' ', '\t'}):
+    result = result[0 ..< c].strip
+  result = result.strip(chars = {':', ' '})
+
+proc updateConditions(stack: var seq[CondFrame], raw: string, nims: bool): string =
+  ## Follows the `@if` / `@elif` / `@else` / `@end` lines of a `.cfg` file, or
+  ## the `when` / `if` / `elif` / `else` blocks (by indentation) of a NimScript
+  ## file, as text only. Gives what encloses the line `raw`, outermost first,
+  ## its own header included when the line has a body after it.
+  let s = raw.withoutComment.strip
+  if s.len == 0: return stack.mapIt(it.text).join(" > ")
+  let first = s.splitWhitespace[0].normalize.strip(chars = {':'})
+  if not nims:
+    case first
+    of "@if": stack.add (0, "@if " & s.afterKeyword(s.splitWhitespace[0]))
+    of "@elif":
+      if stack.len > 0: stack[^1].text = "@elif " & s.afterKeyword(s.splitWhitespace[0]) &
+                                          " (after " & stack[^1].text & ")"
+    of "@else":
+      if stack.len > 0: stack[^1].text = "@else (after " & stack[^1].text & ")"
+    of "@end":
+      if stack.len > 0: stack.setLen stack.len - 1
+      return stack.mapIt(it.text).join(" > ")
+    else: discard
+    return stack.mapIt(it.text).join(" > ")
+  var indent = 0
+  while indent < raw.len and raw[indent] in {' ', '\t'}: inc indent
+  while stack.len > 0 and (stack[^1].indent > indent or
+        (stack[^1].indent == indent and first notin ["elif", "else"])):
+    stack.setLen stack.len - 1
+  let kw = s.splitWhitespace[0]
+  var header = ""
+  case first
+  of "when", "if": header = first & " " & s.afterKeyword(kw)
+  of "elif":
+    if stack.len > 0 and stack[^1].indent == indent:
+      header = "elif " & s.afterKeyword(kw) & " (after " & stack[^1].text & ")"
+      stack.setLen stack.len - 1
+  of "else":
+    if stack.len > 0 and stack[^1].indent == indent:
+      header = "else (after " & stack[^1].text & ")"
+      stack.setLen stack.len - 1
+  else: discard
+  if header.len > 0:
+    stack.add (indent, header)
+  result = stack.mapIt(it.text).join(" > ")
+
 proc configFilesOf(p: Project): seq[string] =
   ## The config files the compiler reads for `p`'s main file that can hold options.
   let userDir = getConfigDir() / "nim"
@@ -117,9 +171,12 @@ proc configModeDefines*(p: Project): seq[ConfigModeHit] =
     try:
       if not fileExists(f) or getFileSize(f) > MaxConfigSize: continue
       var n = 0
+      var stack: seq[CondFrame]
+      let nims = f.splitFile.ext.toLowerAscii == ".nims"
       for line in readFile(f).splitLines:
         inc n
-        if line.definesModeInLine: result.add (f, n, line.withoutComment.strip)
+        let condition = stack.updateConditions(line, nims)
+        if line.definesModeInLine: result.add (f, n, line.withoutComment.strip, condition)
     except CatchableError: discard
 
 proc configOverrideNotes*(p: Project, prof: BuildProfile): seq[string] =
@@ -129,8 +186,12 @@ proc configOverrideNotes*(p: Project, prof: BuildProfile): seq[string] =
   ## and a Custom profile leaves the mode to the flags and files.
   if prof.buildMode != bmDebug: return
   for h in p.configModeDefines:
+    let cond = if h.condition.len > 0:
+                 " if its condition holds (" & h.condition & "; NimRAD does not evaluate it)"
+               else: ""
     result.add "'" & h.file.extractFilename & "' line " & $h.line & " (" & h.text &
-      ") defines release, so profile '" & prof.name & "' builds in release mode as well, " &
-      "whatever its build mode says. NimRAD cannot undo it: remove the line from " &
-      toPosixPath(h.file) & " (or build with the Release profile). The nimcache and " &
+      ") may enable release mode" & cond & ", so profile '" & prof.name &
+      "' can build in release mode as well, whatever its build mode says. NimRAD cannot " &
+      "undo it: remove the line from " & toPosixPath(h.file) &
+      " if you do not want that (or build with the Release profile). The nimcache and " &
       "output folders of the profile are not affected by these files."

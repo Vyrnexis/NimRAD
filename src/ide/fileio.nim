@@ -172,7 +172,7 @@ when defined(windows):
   proc getFinalPathNameByHandleW(h: Handle, buf: pointer, n: int32, flags: int32): int32 {.
     stdcall, dynlib: "kernel32", importc: "GetFinalPathNameByHandleW".}
 
-  proc physicalPath(path: string): string =
+  proc physicalPath*(path: string): string =
     ## The folder or file `path` really is: links and junctions followed, the
     ## names spelled as the file system has them (`expandFilename` does neither
     ## for a junction). Raises OSError when it is not there.
@@ -189,7 +189,7 @@ when defined(windows):
     if n <= 0 or n >= buf.len: raiseOSError(osLastError(), path)
     stripExtendedPrefix($cast[WideCString](addr buf[0]))
 else:
-  proc physicalPath(path: string): string = expandFilename(path)
+  proc physicalPath*(path: string): string = expandFilename(path)
 
 proc joinSlash(dir, name: string): string =
   if dir.endsWith('/'): dir & name else: dir & "/" & name
@@ -232,18 +232,31 @@ proc resolveDestination*(path: string): string =
     except OSError: cur = cand
   if windows: cur.replace('/', '\\') else: cur
 
+proc splitFolder*(path: string, windowsStyle = defined(windows)): tuple[dir, name: string] =
+  ## `path` as the folder to open and the name in it. A root stays a root:
+  ## `C:\copy.nim` is in `C:\` (not in `C:`, the current folder of drive C), `/x` in
+  ## `/`, `\\server\share\x` in `\\server\share\`. A bare name is in `.`.
+  var cut = -1
+  let seps = if windowsStyle: PathSeps else: {'/', DirSep, AltSep}
+  for i in countdown(path.high, 0):
+    if path[i] in seps:
+      cut = i
+      break
+  if cut < 0:
+    if windowsStyle and path.len >= 2 and path[1] == ':' and path[0] in {'a' .. 'z', 'A' .. 'Z'}:
+      return (path[0 .. 1], path[2 .. ^1])              # `C:name`: drive-relative, as written
+    return (".", path)
+  let upTo = splitRoot(path[0 .. cut], windowsStyle)
+  let dir = if upTo.root.len > 0 and upTo.rest.len == 0: path[0 .. cut]  # the separator that closes a root
+            else: path[0 ..< cut]
+  (dir, path[cut + 1 .. ^1])
+
 proc osPath*(path: string): string =
   ## The file the system opens for `path`: its folder resolved the way the
   ## system does it (links first, then `..`, which a lexical normalisation
   ## gets wrong after a link), and the name in it. Raises OSError when the
   ## folder is not there.
-  var cut = -1
-  for i in countdown(path.high, 0):
-    if path[i] in {'/', DirSep, AltSep}:
-      cut = i
-      break
-  let dir = if cut < 0: "." elif cut == 0: path[0 .. 0] else: path[0 ..< cut]
-  let name = path[cut + 1 .. ^1]
+  let (dir, name) = splitFolder(path)
   when defined(posix):
     var buf = newString(4096)
     if realpath(dir.cstring, buf.cstring) == nil: raiseOSError(osLastError(), dir)
@@ -312,18 +325,48 @@ when defined(posix):
     ## Renames `tmp` over `path` in one step, or raises (never a copy).
     if c_rename(tmp.cstring, path.cstring) != 0: raiseOSError(osLastError(), path)
 
+  {.emit: """
+#include <errno.h>
+#include <stdio.h>
+#include <unistd.h>
+#include <sys/syscall.h>
+static int nimrad_rename_noreplace(const char* from, const char* to) {
+#if defined(__APPLE__)
+  return renamex_np(from, to, 0x00000004);          /* RENAME_EXCL */
+#elif defined(SYS_renameat2)
+  return (int)syscall(SYS_renameat2, -100, from, -100, to, 1u); /* AT_FDCWD, RENAME_NOREPLACE */
+#else
+  errno = ENOSYS;
+  return -1;
+#endif
+}
+""".}
+  proc c_renameNoReplace(a, b: cstring): cint {.importc: "nimrad_rename_noreplace", nodecl.}
+
+  var linkFreePublishOnly* = false
+    ## Tests only: publish as on a file system that has neither hard links nor a
+    ## no-replace rename.
+
   proc publishNew(tmp, path: string): bool =
-    ## Gives `tmp` the name `path` only when no file has it (a hard link,
-    ## which fails when the name is taken); false when it is taken. Where
-    ## the file system has no hard links, a rename after a look.
-    if posix.link(tmp.cstring, path.cstring) == 0:
-      discard posix.unlink(tmp.cstring)
-      return true
-    if errno == EEXIST: return false
-    if errno notin [EPERM, EOPNOTSUPP, ENOSYS, EXDEV]: raiseOSError(osLastError(), path)
-    if fileExists(path) or symlinkExists(path): return false
-    replaceFile(tmp, path)
-    true
+    ## Gives `tmp` the name `path` only when no file has it; false when it is
+    ## taken. A hard link (fails when the name is taken), else a rename that
+    ## refuses to replace (Linux `renameat2`, macOS `renamex_np`), else - on a
+    ## file system with neither - an `IOError`: nothing is published and nothing
+    ## else is touched.
+    if not linkFreePublishOnly:
+      if posix.link(tmp.cstring, path.cstring) == 0:
+        discard posix.unlink(tmp.cstring)
+        return true
+      if errno == EEXIST: return false
+      if errno notin [EPERM, EOPNOTSUPP, ENOSYS, EXDEV]: raiseOSError(osLastError(), path)
+      if c_renameNoReplace(tmp.cstring, path.cstring) == 0: return true
+      if errno == EEXIST: return false
+      if errno notin [EINVAL, EPERM, EOPNOTSUPP, ENOSYS, EXDEV]: raiseOSError(osLastError(), path)
+    # No way to publish without replacing: claiming the name first and renaming over
+    # the claim would let a competing replacement of the claim be overwritten (and
+    # its cleanup delete a file that is not ours). Refuse instead of risking a file.
+    raise newException(IOError, "cannot publish " & path & " as a new file: this file system " &
+                       "has neither hard links nor a rename that refuses to replace")
 elif defined(windows):
   import std/winlean
   proc c_open_osfhandle(h: int, flags: cint): cint {.importc: "_open_osfhandle", header: "<io.h>".}
@@ -411,8 +454,13 @@ proc syncDir*(dir: string): bool {.discardable.} =
 
 var tmpCounter = 0
 
+type WriteGuard* = proc(): string {.closure.}
+  ## Called right before a staged file replaces `path`: "" lets it, anything else
+  ## is why it must not (the write then raises `IOError` with that text).
+
 proc writeAtomic(path, content: string, private: bool, newOnly = false,
-                 compare = false, expected = ""): bool {.discardable.} =
+                 compare = false, expected = "",
+                 guard: WriteGuard = nil): bool {.discardable.} =
   ## Writes to a temporary file next to `path` and renames it over `path`. The
   ## file keeps its permissions, a symbolic link is written through (the link
   ## stays, its target is replaced), and the temporary name has the process id
@@ -466,6 +514,9 @@ proc writeAtomic(path, content: string, private: bool, newOnly = false,
       # Check as late as possible, after staging and syncing the new bytes.
       if compare and (canonicalPath(path) != path or readFile(path) != expected):
         raise newException(IOError, "file changed during write")
+      if guard != nil:
+        let why = guard()
+        if why.len > 0: raise newException(IOError, why)
       replaceFile(tmp, target)
       result = true
   except CatchableError:
@@ -481,6 +532,18 @@ proc writeFileAtomic*(path, content: string) =
 proc writeFileAtomicIfUnchanged*(path, content, expected: string) =
   ## Replace a canonical path only if it still holds the expected bytes.
   writeAtomic(path, content, false, compare = true, expected = expected)
+
+proc writeFileAtomicGuarded*(path, content: string, guard: WriteGuard) =
+  ## `writeFileAtomic`, but `guard` is asked once the new bytes are staged and
+  ## synced, immediately before the rename: it can refuse (see `WriteGuard`) when
+  ## the file is no longer the one the caller approved replacing.
+  writeAtomic(path, content, false, guard = guard)
+
+proc writeFileAtomicNew*(path, content: string): bool =
+  ## `writeFileAtomic` of a file that must not exist yet: false (and nothing
+  ## written) when `path` is taken, also by a file another process published at
+  ## the same moment.
+  writeAtomic(path, content, false, newOnly = true)
 
 proc writePrivateFile*(path, content: string) =
   ## See `writeAtomic`: the IDE's own storage (0600, links refused).

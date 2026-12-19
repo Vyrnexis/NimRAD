@@ -20,7 +20,7 @@ import std/[math, os, strutils]
 import nimvcl
 from sdl3 import Rect, getDisplayContentScale, getDisplayForRect,
                  getDisplayUsableBounds, getPrimaryDisplay
-import ./[project, ideconfig, icons, actions, palette, uniteditor, projlock, osshell]
+import ./[fileio, project, ideconfig, icons, actions, palette, uniteditor, projlock, osshell]
 from ./builder import shutdownBuilder
 from ./formatjob import shutdownFormatJob
 from ./findjob import shutdownFindJob
@@ -129,22 +129,19 @@ proc installErrorHandler*(ide: IdeForm) =
   ## Unhandled errors of event handlers are reported instead of ending the program.
   Application.onException = proc(e: ref Exception) = ide.reportUnhandled(e)
 
-proc normAbsPath(p: string): string {.inline.} =
-  if p.isAbsolute: normalizedPath(p) else: normalizedPath(absolutePath(p))
-
 proc lookupOpenBuffer*(ide: IdeForm, path: string): tuple[found: bool, text: string, unsaved: bool] =
   ## Returns the live in-memory buffer of an open editor matching `path`
   ## (including unsaved `.nim` code or `.nif`/`.nfm` form edits) with zero disk IO.
   if ide == nil or path.len == 0: return (false, "", false)
-  let target = normAbsPath(path)
+  let target = fileKey(path)   # symlinked spellings are one file
   for ed in ide.editors:
     let nimPath = ide.editorFilePath(ed)
-    if nimPath.len > 0 and cmpPaths(normAbsPath(nimPath), target) == 0:
+    if nimPath.len > 0 and fileKey(nimPath) == target:
       return (true, ed.code.text, ed.code.modified)
     if ed.isForm and not ed.isExternal:
       let watched = ed.watchedFiles
       if watched.len >= 2 and watched[1].len > 0 and
-         cmpPaths(normAbsPath(watched[1]), target) == 0:
+         fileKey(watched[1]) == target:
         let pending = ed.pendingFormText()
         if pending.len > 0:
           return (true, pending, true)
@@ -327,7 +324,6 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   ide.onCodeEdit = proc(ed: UnitEditor) = ide.onCodeEdited(ed)
   ide.onCancelAutoComplete = proc() = cancelAutoComplete()
   ide.onCloseQuery = proc(sender: Form, canClose: var bool) =
-    inc ide.compareGeneration
     # ask for every modified unit first (Cancel keeps the window open), then
     # save the chosen ones the way Save All does
     var chosen: seq[UnitEditor]
@@ -339,6 +335,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
           return
         of scSave: chosen.add e
         of scDiscard: discard
+    inc ide.compareGeneration            # only once the close is confirmed
     if not (ide.saveEditors(chosen) and ide.trySaveProject(closing = true)):
       canClose = false                   # a failed save counts as Cancel
       return

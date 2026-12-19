@@ -56,9 +56,19 @@ proc parseHunkSpan(s: string; startLine, count: var int): bool =
     return false
   startLine >= 0 and count >= 0
 
+const
+  MaxDiffEntries* = 200_000
+    ## The most changed lines a diff may mark: a hunk header is tiny but its count
+    ## is expanded line by line, so a diff that claims more is skipped whole.
+  MaxDiffLine = 100_000_000
+    ## Line numbers (and counts) beyond this are not a real file's.
+
 proc parseUnifiedZeroDiff*(output: string): Table[int, GitLineKind] =
   ## Parses `git diff --unified=0 --no-color` hunk headers into 0-based line kinds.
+  ## A diff with more than `MaxDiffEntries` marked lines, or with numbers no file
+  ## has, gives no marks at all (never a partial picture, never a huge table).
   result = initTable[int, GitLineKind]()
+  var expanded = 0
   for rawLine in output.splitLines:
     if not rawLine.startsWith("@@ -"): continue
     let closeIdx = rawLine.find(" @@", 4)
@@ -72,6 +82,10 @@ proc parseUnifiedZeroDiff*(output: string): Table[int, GitLineKind] =
     var oldStart, oldCount, newStart, newCount: int
     if not parseHunkSpan(oldPart, oldStart, oldCount): continue
     if not parseHunkSpan(newPart[1 .. ^1], newStart, newCount): continue
+    if newStart > MaxDiffLine or newCount > MaxDiffLine or oldCount > MaxDiffLine:
+      return initTable[int, GitLineKind]()
+    expanded += max(newCount, 1)
+    if expanded > MaxDiffEntries: return initTable[int, GitLineKind]()
 
     if oldCount == 0 and newCount > 0:
       let base = max(newStart - 1, 0)

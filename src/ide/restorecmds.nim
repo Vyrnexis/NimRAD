@@ -115,7 +115,7 @@ proc unitFiles(ide: IdeForm, unit: string): tuple[nim, form: string] =
   let p = ide.project
   let i = p.findUnit(unit)
   if i >= 0: return (p.nimPathOf(p.units[i]), p.nfmPathOf(p.units[i]))
-  if unit == p.name: return (p.resolve(p.mainFile), "")
+  if unit == p.mainEditorName: return (p.resolve(p.mainFile), "")
 
 proc copyFits(ide: IdeForm, m: RecoveryManifest): string =
   ## "" when the copy was taken of the files the unit `m.unit` has now, else
@@ -149,12 +149,24 @@ proc recoverAct*(ide: IdeForm, m: RecoveryManifest, a: RecoverAction): ActResult
     if m.hasForm and not (ed.isForm and ed.viewFormAsText()):
       return (false, "Cannot show the form of " & m.unit & " as text; use Save as Copy")
     var done: seq[string]
+    # Check before changing anything, and the result after: the copy is adopted
+    # (and its files may go) only when the editor holds exactly its texts.
+    if m.hasCode and ed.code.text != code and ed.code.readOnly:
+      return (false, "The code of " & m.unit & " is read-only; use Save as Copy")
+    if m.hasForm and ed.formText.text != form and ed.formText.readOnly:
+      return (false, "The form of " & m.unit & " is read-only; use Save as Copy")
     # a copy is the editor's text as it was (not file bytes): put back as is,
     # a U+FEFF it starts with included
     if m.hasCode:
       if ed.code.putText(code): done.add "code"
+      if ed.code.text != code:
+        return (false, "Cannot restore the code of " & m.unit &
+                "; the recovered copy is kept (use Save as Copy)")
     if m.hasForm:
       if ed.formText.putText(form): done.add "form"
+      if ed.formText.text != form:
+        return (false, "Cannot restore the form of " & m.unit &
+                "; the recovered copy is kept (use Save as Copy)")
     ide.recoveryAdopt(ed, m)
     # the window's own copy of the restored text first; only then does the
     # crashed session's copy go (kept when this copy cannot be written)
@@ -260,7 +272,8 @@ proc historyAct*(ide: IdeForm, ed: UnitEditor, v: HistoryVersion, a: HistoryActi
     var text: string
     let err = readVersion(v, text)
     if err.len > 0: return (false, err)
-    let tab = ide.openExternalFile(v.path, name & " @ " & formatLocalTime(v.time) & " [RO]")
+    let tab = ide.openExternalFile(v.path, name & " @ " & formatLocalTime(v.time) & " [RO]",
+                                   text, preloaded = true)   # the bytes just checked
     if tab == nil: return (false, "Cannot open the version")
     (true, "Opened " & name & " of " & formatLocalTime(v.time))
   of haCompare:
