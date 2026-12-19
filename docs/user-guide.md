@@ -462,12 +462,18 @@ run never clears them, and a build never clears the tests.
 * **Rerun Failed Tests.** Runs again only the tests that failed (as `Suite::test`
   arguments of the program), and the whole file when the file itself failed.
   The other rows keep what they had. **Run** on a suite or test runs only that.
+  A test outside any suite whose name a test in a suite shares (`same` and
+  `S::same`) is selected by its bare name, which matches both: the page says so
+  and runs both.
 * **Stable rows.** A rerun, a refresh and new results update the rows where they
   are: the selection, what is expanded and the scroll position stay. Rows of tests
   that were removed from the source disappear once they have no result.
 * **Limits.** Only `std/unittest` (and `unittest2`) output is read as tests; a
   program that sets `NIMTEST_OUTPUT_LVL` to hide passing tests shows only the
-  failures. Test files are found by name, not by building the project.
+  failures. Test files are found by name, not by building the project; a link to
+  a file outside the project is skipped, and a test build never writes below a
+  link that leads out of the profile's folders. A test name that ends like a time
+  (`parse (1s)`) is kept whole unless the file uses `unittest2`.
 
 ## Projects
 
