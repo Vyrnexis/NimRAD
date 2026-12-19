@@ -67,6 +67,7 @@ type
 
   Counts* = object
     passed*, failed*, skipped*, notRun*, pending*: int
+    filesFailed*: int         ## files that did not compile or whose program aborted (their tests, if any, are counted on their own)
 
   RunSelector* = object
     ## What to start for one file: all of it, or only the tests matching
@@ -291,12 +292,16 @@ proc counts*(t: TestTree): Counts =
       of tsQueued, tsRunning: inc c.pending
     else:
       for ch in n.children: t.visit(ch, c)
+    if n.kind == nkFile and n.children.len > 0 and n.state notin {tsQueued, tsRunning} and
+       (n.failures.len > 0 or n.aborted):
+      inc c.filesFailed
   for f in t.files: t.visit(f, result)
 
 func summary*(c: Counts): string =
   var parts: seq[string]
   if c.passed > 0: parts.add $c.passed & " passed"
   if c.failed > 0: parts.add $c.failed & " failed"
+  if c.filesFailed > 0: parts.add $c.filesFailed & (if c.filesFailed == 1: " file failed" else: " files failed")
   if c.skipped > 0: parts.add $c.skipped & " skipped"
   if c.pending > 0: parts.add $c.pending & " running"
   if c.notRun > 0: parts.add $c.notRun & " not run"

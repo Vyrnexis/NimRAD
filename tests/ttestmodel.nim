@@ -230,6 +230,25 @@ suite "counts and labels":
     check c.summary == "1 passed, 1 failed, 1 skipped, 1 not run"
     check Counts().summary == "No tests"
 
+  test "a file that did not compile or aborted is counted, not hidden behind old results":
+    var t = sample()
+    let fa = t.findFile("tests/ta.nim")
+    for (s, n) in [("A", "one"), ("A", "two"), ("B", "three")]: t.applyEvent(fa, res(s, n, tsPassed))
+    check t.counts.failed == 0 and t.counts.filesFailed == 0
+    t.queue fa
+    t.beginFileRun fa
+    t.failCompile(fa, @[TestFailure(file: "/p/tests/ta.nim", line: 2, col: 1, text: "Error: x")])
+    t.finishRun(fa, -1, 0, false, noLeft, compiled = false)
+    let c = t.counts
+    check c.passed == 3 and c.filesFailed == 1
+    check "1 file failed" in c.summary
+    t.beginFileRun fa                                        # the next run aborts
+    t.finishRun(fa, 1, 5, false, (failures: @[TestFailure(text: "crash")], output: @[]))
+    check t.counts.filesFailed == 1
+    t.beginFileRun fa
+    t.finishRun(fa, 0, 5, false, noLeft)
+    check t.counts.filesFailed == 0
+
   test "labels show times and stage":
     var t = sample()
     let fa = t.findFile("tests/ta.nim")
