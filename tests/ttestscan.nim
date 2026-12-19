@@ -1,5 +1,6 @@
 ## Test discovery: which files are tests and which suites and tests they declare.
 import std/[unittest, os, strutils, sequtils]
+when defined(posix): import std/posix
 import ide/[fileio, testscan]
 
 let root = canonicalPath(getTempDir()) / ("nimrad-testscan-" & $getCurrentProcessId())
@@ -132,5 +133,36 @@ suite "discovery":
       createSymlink(proj / "tests" / "tgood.nim", proj / "tests" / "tinside.nim")
       let d = discoverTests(canonicalPath(proj))
       check d.files.mapIt(it.rel) == @["tests/tgood.nim", "tests/tinside.nim"]
+
+suite "special files and the read budget":
+  test "a named pipe called like a test is skipped without being opened":
+    when defined(posix):
+      let proj = root / "fifoproj"
+      createDir proj / "tests"
+      writeFile(proj / "tests" / "tgood.nim", "echo 1\n")
+      check mkfifo((proj / "tests" / "tpipe.nim").cstring, 0o600) == 0
+      let pipe = proj / "tests" / "tpipe.nim"
+      check not isRegularFile(pipe) and isRegularFile(proj / "tests" / "tgood.nim")
+      # a reader of a pipe with no writer would block here for ever
+      let d = discoverTests(canonicalPath(proj))
+      check d.files.mapIt(it.rel) == @["tests/tgood.nim"]
+      check d.skipped == 1
+      check not scanTestFile(pipe, proj).scanned
+      # a link to a pipe is no better
+      createSymlink(pipe, proj / "tests" / "tlink.nim")
+      check discoverTests(canonicalPath(proj)).files.mapIt(it.rel) == @["tests/tgood.nim"]
+
+  test "one discovery reads a bounded number of bytes":
+    let proj = root / "budgetproj"
+    createDir proj / "tests"
+    let body = "import unittest\n" & " ".repeat(MaxScanSize - 100) & "\n"
+    let n = MaxScanTotal div body.len + 5
+    for i in 0 ..< n: writeFile(proj / "tests" / ("tfile" & align($i, 3, '0') & ".nim"), body)
+    let d = discoverTests(canonicalPath(proj))
+    check d.files.len == n                      # all are listed ...
+    let read = d.files.countIt(it.scanned)
+    check read * body.len <= MaxScanTotal + body.len    # ... but only so many are read
+    check read >= 1 and read < n
+    check not d.files[^1].scanned
 
 removeDir root

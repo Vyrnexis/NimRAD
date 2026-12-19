@@ -14,10 +14,12 @@
 
 import std/[os, strutils, algorithm]
 import ./fileio
+when defined(posix): import std/posix
 
 const
   TestFolders* = ["tests", "test"]
   MaxScanSize* = 1_000_000     ## a bigger file is listed but not read
+  MaxScanTotal* = 32_000_000   ## bytes read by one discovery; later files are listed but not read
   MaxFiles* = 2000
   MaxDepth* = 4
   SkippedFolders = ["nimcache", "node_modules", "build", "htmldocs"]
@@ -178,14 +180,50 @@ proc scanSource*(src: string): TestFile =
       result.tests.add DeclaredTest(suite: if indent > suiteIndent and suiteIndent >= 0: suiteName else: "",
                                     name: name, line: ln)
 
-proc scanTestFile*(path, projectDir: string): TestFile =
-  ## Reads and scans one file; a file that cannot be read or is too big is
-  ## returned with `scanned = false`.
-  var res = TestFile(scanned: false)
+proc isRegularFile*(path: string): bool =
+  ## Whether `path` (a link is followed) is an ordinary file: not a named pipe,
+  ## socket or device, which a read could wait on forever. Never opens it.
+  when defined(posix):
+    var st: Stat
+    stat(path.cstring, st) == 0 and S_ISREG(st.st_mode)
+  else:
+    try: getFileInfo(path).kind in {pcFile, pcLinkToFile}
+    except OSError: false
+
+proc readRegularBounded*(path: string, maxBytes: int, content: var string): bool =
+  ## Reads a regular file of at most `maxBytes` bytes into `content`. False for
+  ## anything else, a file that grew past the limit while being read included.
+  ## It is opened without waiting and checked after opening (not before), so a
+  ## file swapped for a pipe in between is not read either.
+  var f: File
+  when defined(posix):
+    let fd = posix.open(path.cstring, O_RDONLY or O_NONBLOCK)
+    if fd < 0: return false
+    var st: Stat
+    if fstat(fd, st) != 0 or not S_ISREG(st.st_mode) or st.st_size.int64 > maxBytes.int64:
+      discard posix.close(fd)
+      return false
+    if not open(f, FileHandle(fd), fmRead):
+      discard posix.close(fd)
+      return false
+  else:
+    if not isRegularFile(path) or not open(f, path, fmRead): return false
+  defer: close(f)
   try:
-    if getFileSize(path) <= MaxScanSize:
-      res = scanSource(readFile(path))
-  except CatchableError: discard
+    content = newString(maxBytes + 1)
+    let n = f.readBuffer(addr content[0], maxBytes + 1)
+    if n > maxBytes: return false
+    content.setLen n
+    true
+  except CatchableError:
+    false
+
+proc scanTestFile*(path, projectDir: string): TestFile =
+  ## Reads and scans one file; a file that cannot be read, is not an ordinary
+  ## file or is too big is returned with `scanned = false`.
+  var res = TestFile(scanned: false)
+  var text: string
+  if readRegularBounded(path, MaxScanSize, text): res = scanSource(text)
   res.path = path
   res.rel = relPosix(path, projectDir)
   res
@@ -210,6 +248,11 @@ proc collect(dir: string, depth: int, projectDir: string, found: var seq[string]
         if e.kind == pcLinkToFile and not isInside(e.path, projectDir):
           inc d.skipped
           continue
+        # a pipe, socket or device named like a test is no test, and a read of
+        # it could wait forever
+        if not isRegularFile(e.path):
+          inc d.skipped
+          continue
         if found.len >= MaxFiles:
           d.truncated = true
           return
@@ -230,5 +273,14 @@ proc discoverTests*(projectDir: string): Discovery =
     if dirExists(dir) and (not symlinkExists(dir) or isInside(dir, projectDir)):
       collect(dir, 1, projectDir, paths, result)
   paths.sort(proc(a, b: string): int = cmp(a, b))
+  var budget = MaxScanTotal
   for p in paths:
-    result.files.add scanTestFile(p, projectDir)
+    if budget <= 0:
+      # enough has been read: the rest is listed as a file that was not read
+      result.files.add TestFile(path: p, rel: relPosix(p, projectDir))
+      continue
+    let f = scanTestFile(p, projectDir)
+    result.files.add f
+    if f.scanned:
+      try: budget -= int(getFileSize(p))
+      except OSError: discard
