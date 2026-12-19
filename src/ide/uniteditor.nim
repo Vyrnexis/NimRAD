@@ -1791,6 +1791,14 @@ proc writeChecked(path, target, content, stamp, digest: string) =
     writeFileAtomicGuarded(target, content,
                            proc(): string = diskProblem(path, stamp, digest))
 
+proc formPublished*(e: UnitEditor): bool =
+  ## The last `save` put the form file on disk, and it holds exactly what was
+  ## written (also when a later write of the same save failed).
+  if e.isExternal or e.project == nil: return false
+  let nfm = e.project.nfmPathOf(e.fUnit)
+  for (f, content) in e.savedFiles:
+    if f == nfm and fileHolds(f, content): return true
+
 proc keepUnsaved*(e: UnitEditor, path, content: string) =
   ## `save` wrote `content` to `path`, but it is not on disk whole: that file
   ## stays unsaved with exactly that content (the code is the editor's text;

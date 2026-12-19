@@ -1364,8 +1364,16 @@ proc saveEditor*(ide: IdeForm, ed: UnitEditor) =
   let wasModified = ed.modified
   # Snapshot before the ancestor changes. UnitEditor applies pending form text
   # before it reconciles handler bindings and code.
-  let kids = if ed.isForm and ed.mayWriteForm: ide.openDescendants(ed.unitName) else: @[]
-  ed.save()
+  var kids = if ed.isForm and ed.mayWriteForm: ide.openDescendants(ed.unitName) else: @[]
+  var saveErr: ref CatchableError
+  try: ed.save()
+  except CatchableError as e: saveErr = e
+  if kids.len > 0 and ed.formPublished:
+    # The form file is on disk, so the descendants inherit from it now, whether or not
+    # the rest of the save (the code) reached the disk: a retry writes no form again.
+    for (k, pending) in kids: k.rebaseOnAncestor(pending)
+    kids.setLen 0
+  if saveErr != nil: raise saveErr
   let broken = ed.savedIntact
   if broken.len > 0:              # those files stay unsaved, and so does their copy
     raise newException(IOError, broken)
