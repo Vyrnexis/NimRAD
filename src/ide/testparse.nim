@@ -159,7 +159,10 @@ proc feed*(p: var UnittestParser, rawLine: string,
     return @[p.takeEvent(status, name)]
   var file, rest: string
   var ln, col = 0
-  if locate(t, file, ln, col, rest, wantColon = true):
+  if locate(t, file, ln, col, rest, wantColon = true) and
+     (rest.startsWith("Check failed") or rest.startsWith("Expect Failed")):
+    # only what std/unittest prints for a failed check or `expect`: the program's
+    # own `a.nim(2, 3): info` lines are output
     p.failures.add TestFailure(file: file, line: ln, col: col, text: clip(rest))
     p.inFailure = true
     p.failureIndent = indent

@@ -96,6 +96,12 @@ suite "unittest output":
     let l = p.leftover
     check l.failures.len == 1 and l.failures[0].line == 22
 
+  test "a program's own file(line, col): line is output, not a failure":
+    let (evs, _) = parse("[Suite] S\n  a.nim(2, 3): info\n  [OK] logged\n")
+    check evs.len == 2
+    check evs[1].status == tsPassed and evs[1].failures.len == 0
+    check evs[1].output == @["  a.nim(2, 3): info"]
+
   test "a new suite drops what was pending":
     let (evs, p) = parse("[Suite] A\nstray\n[Suite] B\n  [OK] t\n")
     check evs[2].output.len == 0
