@@ -116,7 +116,7 @@ suite "gitchanges porcelain-z parser":
 # -------------------------------------------------------------- real git tests
 
 suite "gitchanges real git repository model":
-  let root = createTempDir("nimrad-tgitchanges-", "")
+  let root = canonicalPath(createTempDir("nimrad-tgitchanges-", ""))
   defer: removeDir(root)
 
   test "missing git binary and non-git directory preserve unsaved buffers":
@@ -463,7 +463,7 @@ suite "gitchanges real git repository model":
 
 suite "Git Changes panel & IDE UI integration":
   test "View menu, Command Palette, 3-group diffs, non-saving stage warning, multi-select, and no destructive commands":
-    let root = createTempDir("nimrad-tgitchanges-ui-", "")
+    let root = canonicalPath(createTempDir("nimrad-tgitchanges-ui-", ""))
     defer: removeDir(root)
 
     Application.init()
@@ -750,7 +750,7 @@ suite "Git Changes panel selection and state":
 
 suite "Git Changes automatic refresh keeps warnings":
   test "an automatic refresh keeps a warning banner; the Refresh command clears it":
-    let root = createTempDir("nimrad-tgitchanges-warn-", "")
+    let root = canonicalPath(createTempDir("nimrad-tgitchanges-warn-", ""))
     defer: removeDir(root)
     Application.init()
     let ide = newIdeForm(settingsFile = root / "settings.json", diskCheckDelay = 3600)
@@ -775,7 +775,7 @@ suite "Git Changes automatic refresh keeps warnings":
 
 suite "Git Changes branch label":
   test "the branch label is cleared when the snapshot has no branch":
-    let root = createTempDir("nimrad-tgitchanges-branch-", "")
+    let root = canonicalPath(createTempDir("nimrad-tgitchanges-branch-", ""))
     defer: removeDir(root)
     Application.init()
     let ide = newIdeForm(settingsFile = root / "settings.json", diskCheckDelay = 3600)
@@ -809,7 +809,7 @@ suite "Git Changes branch label":
 
 suite "Git Changes code and form dirtiness":
   test "code and form unsaved rows follow their own dirtiness":
-    let root = createTempDir("nimrad-tgitchanges-dirty-", "")
+    let root = canonicalPath(createTempDir("nimrad-tgitchanges-dirty-", ""))
     defer: removeDir(root)
     Application.init()
     let ide = newIdeForm(settingsFile = root / "settings.json", diskCheckDelay = 3600)
@@ -850,7 +850,7 @@ suite "Git Changes code and form dirtiness":
 suite "Git Changes index watching in a parent repository":
   test "an index change of the discovered repository root refreshes the panel":
     if gitAvailable():
-      let root = createTempDir("nimrad-tgitchanges-parent-", "")
+      let root = canonicalPath(createTempDir("nimrad-tgitchanges-parent-", ""))
       defer: removeDir(root)
       Application.init()
       let ide = newIdeForm(settingsFile = root / "settings.json", diskCheckDelay = 3600)
@@ -894,7 +894,7 @@ suite "Git Changes closing a project drops queued index changes":
   test "a Stage queued behind a slow status never reaches the closed project's repository":
     when defined(posix):
       if gitAvailable():
-        let root = createTempDir("nimrad-tgitchanges-close-", "")
+        let root = canonicalPath(createTempDir("nimrad-tgitchanges-close-", ""))
         defer: removeDir(root)
         Application.init()
         let ide = newIdeForm(settingsFile = root / "settings.json", diskCheckDelay = 3600)
@@ -926,7 +926,7 @@ suite "Git Changes closing a project drops queued index changes":
 suite "Git Changes index changes revalidate the repository":
   test "a nested repository that lost its .git is not replaced by the parent repository":
     if gitAvailable():
-      let root = createTempDir("nimrad-tgitchanges-nested-", "")
+      let root = canonicalPath(createTempDir("nimrad-tgitchanges-nested-", ""))
       defer: removeDir(root)
       let outer = root / "outer"
       initTestRepo(outer)
@@ -969,7 +969,7 @@ suite "Git Changes index changes revalidate the repository":
 suite "Git Changes cancellation":
   test "a cancelled stage or unstage never starts and changes nothing":
     if gitAvailable():
-      let root = createTempDir("nimrad-tgitchanges-cancel-", "")
+      let root = canonicalPath(createTempDir("nimrad-tgitchanges-cancel-", ""))
       defer: removeDir(root)
       let repo = root / "repo"
       initTestRepo(repo)
@@ -991,7 +991,7 @@ suite "Git Changes index stamp of the first discovery":
   test "an external git add while the first status runs is noticed afterwards":
     when defined(posix):
       if gitAvailable():
-        let root = createTempDir("nimrad-tgitchanges-stamp-", "")
+        let root = canonicalPath(createTempDir("nimrad-tgitchanges-stamp-", ""))
         defer: removeDir(root)
         Application.init()
         let ide = newIdeForm(settingsFile = root / "settings.json", diskCheckDelay = 3600)
@@ -1022,7 +1022,7 @@ suite "Git Changes index stamp of the first discovery":
 
 suite "Git Changes dirtiness through real editor transitions":
   test "undo to saved, save and reload update the code and form rows separately":
-    let root = createTempDir("nimrad-tgitchanges-trans-", "")
+    let root = canonicalPath(createTempDir("nimrad-tgitchanges-trans-", ""))
     defer: removeDir(root)
     Application.init()
     let ide = newIdeForm(settingsFile = root / "settings.json", diskCheckDelay = 3600)

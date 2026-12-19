@@ -1,10 +1,10 @@
 ## Operate only on temporary repositories. Check index contents independently
 ## of the panel's own status parser.
 import std/[os, tempfiles, strutils]
-import ide/[gitchanges, proctree]
+import ide/[gitchanges, proctree, fileio]
 
 proc exercise() =
-  let root = createTempDir("nimrad-index-", "")
+  let root = canonicalPath(createTempDir("nimrad-index-", ""))
   defer: removeDir(root)
   proc git(args: varargs[string]): string {.discardable.} =
     let r = runChildCapture("git", args, root)
@@ -85,7 +85,7 @@ proc exerciseRedirectedGitDir() =
   ## A worktree whose `.git` file is pointed at another valid Git directory
   ## after the snapshot must neither pass the preflight nor be reachable by the
   ## mutation itself.
-  let base = createTempDir("nimrad-redirect-", "")
+  let base = canonicalPath(createTempDir("nimrad-redirect-", ""))
   defer: removeDir(base)
   proc git(dir: string, args: varargs[string]): string {.discardable.} =
     let r = runChildCapture("git", args, dir)
@@ -132,7 +132,7 @@ proc exerciseRedirectedGitDir() =
 proc exerciseMissingNewFile() =
   ## A staged new file (or the new side of a staged rename) deleted from disk
   ## exists only in the index; unstaging it with HEAD present must refuse.
-  let root = createTempDir("nimrad-missing-", "")
+  let root = canonicalPath(createTempDir("nimrad-missing-", ""))
   defer: removeDir(root)
   proc git(args: varargs[string]): string {.discardable.} =
     let r = runChildCapture("git", args, root)
@@ -173,7 +173,7 @@ proc exerciseMissingNewFile() =
 
 proc exerciseSubmodule() =
   ## A submodule pointer change is a directory on disk: refused, and says why.
-  let base = createTempDir("nimrad-submodule-", "")
+  let base = canonicalPath(createTempDir("nimrad-submodule-", ""))
   defer: removeDir(base)
   proc git(dir: string, args: varargs[string]): string {.discardable.} =
     let r = runChildCapture("git", @["-c", "protocol.file.allow=always",
