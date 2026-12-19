@@ -599,13 +599,45 @@ proc renameImport*(src, oldUnit, newUnit: string, dir = ""): string =
   s.applyEdits edits
   s.join
 
+proc literalValue(lit: string): tuple[ok, raw: bool, value: string] =
+  ## The text of a one-line string literal `"..."` or `r"..."`; not ok for
+  ## anything else (triple quotes, other escapes).
+  var body = lit
+  if body.len >= 1 and body[0] in {'r', 'R'}:
+    result.raw = true
+    body = body[1 .. ^1]
+  if body.len < 2 or body[0] != '"' or body[^1] != '"' or body.startsWith("\"\"\""):
+    return
+  body = body[1 ..< body.len - 1]
+  if result.raw:
+    if '"' in body.replace("\"\"", ""): return
+    result.value = body.replace("\"\"", "\"")
+  else:
+    var i = 0
+    while i < body.len:
+      if body[i] == '\\':
+        if i + 1 >= body.len or body[i + 1] notin {'\\', '"'}: return
+        result.value.add body[i + 1]
+        i += 2
+      else:
+        result.value.add body[i]
+        inc i
+  result.ok = true
+
 proc renameLoadFormPath*(src, oldNfm, newNfm: string): string =
-  ## Updates the file name in `loadForm Type, "old.nif"`.
+  ## Updates the file name in `loadForm Type, "old.nif"` (also `r"old.nif"`
+  ## and a plain literal with escaped backslashes); a literal in any other
+  ## spelling is left as it is.
   var s = split(src)
   let cls = classifyLines(s.lines)
   for i, line in s.lines:
     if cls[i] == lcCode and line.isLoadForm:
       let path = s.loadFormHeader(i).path
-      if path.len > 0 and s.text(path) == "\"" & oldNfm & "\"":
-        s.lines[path.line][path.start ..< path.start + path.len] = "\"" & newNfm & "\""
+      if path.len == 0: continue
+      let lit = literalValue(s.text(path))
+      if lit.ok and lit.value == oldNfm:
+        let repl =
+          if lit.raw and '"' notin newNfm: "r\"" & newNfm & "\""
+          else: "\"" & newNfm.replace("\\", "\\\\").replace("\"", "\\\"") & "\""
+        s.lines[path.line][path.start ..< path.start + path.len] = repl
   s.join
