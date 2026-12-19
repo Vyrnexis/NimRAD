@@ -16,12 +16,6 @@ const
   MaxSearchSpans* = 50_000
   MaxWalkEntries = 100_000            # bound sorted directory entries and visited set
   MaxWalkDepth = 128
-  RegexWork* = 500_000
-    ## Pattern size times line length a regular expression may search. nimvcl's
-    ## matcher gives up on a line silently when its backtracking stack (2M
-    ## entries) or step budget runs out, which is about program size times line
-    ## length; this stays well below. Lines longer than `regexLineLimit` are not
-    ## searched and the file is reported, never searched in part.
 
 type
   FindScope* = enum fsUnits, fsFolder
@@ -66,6 +60,11 @@ type
     original*: string        ## unmodified bytes for revalidation and splicing
     spans*: seq[FindSpan]
 
+  GaveUp* = tuple[file: string, lines: seq[int]]
+    ## A file whose result is incomplete because nimvcl's regex matcher ran out of
+    ## its step budget or stack on a line (`Searcher.aborted`): that line counted
+    ## as no match. `lines` are the 1-based lines it gave up on (the first few).
+
   FindResult* = object
     hits*: seq[FindHit]
     files*: int              ## files that have a hit
@@ -80,7 +79,7 @@ type
     sources*: seq[MatchedSource]   ## only with keepMatches, complete files only
     matchLimit*: bool              ## original bytes or span budget exhausted
     invalidSources*: int           ## matched, but repaired UTF-8 has no safe raw spans
-    longLines*: int                ## files with a line over `regexLineLimit`, not searched
+    gaveUp*: seq[GaveUp]           ## files where the regular expression gave up on a line
 
   TextOf* = proc(file: string, text: var string): bool
     ## Gives the text of a file that is not the one on disk (an edited unit);
@@ -284,28 +283,28 @@ proc readSource(path: string, text: var string): bool =
   except CatchableError:
     false
 
-func regexLineLimit*(pattern: string): int =
-  ## The longest line a regular expression `pattern` searches completely (see
-  ## `RegexWork`). A counted repetition `{n}` copies its body n times.
-  var rep = 1
-  var i = 0
-  while i < pattern.len:
-    if pattern[i] == '\\':
-      i += 2
-      continue
-    if pattern[i] == '{':
-      var n = 0
-      var j = i + 1
-      var counted = false
-      while j < pattern.len and pattern[j] in {'0'..'9', ','}:
-        if pattern[j] == ',': n = 0
-        elif n < RegexWork: n = n * 10 + (pattern[j].ord - '0'.ord)
-        counted = true
-        inc j
-      if counted and j < pattern.len and pattern[j] == '}':
-        rep = min(rep * max(n, 1), RegexWork)
-    inc i
-  max(1, RegexWork div max(1, pattern.len * rep))
+const MaxGaveUpLines = 10   ## lines named per file that the regex gave up on
+
+proc gaveUpLines(searcher: Searcher, model: CodeModel, cancel: CancelFlag): seq[int] =
+  ## The lines (1-based) a regex gives up on, found by searching them one by one
+  ## after `searcher.aborted` said the file has some. Stops after a few.
+  for l in 0 ..< model.lineCount:
+    if cancel.stopped or result.len >= MaxGaveUpLines: break
+    for _ in searcher.matches(model, (l, 0), (l, model.line(l).len)): discard
+    if searcher.aborted: result.add l + 1
+
+func gaveUpText*(r: FindResult): string =
+  ## "the regular expression gave up on 2 files (a.nim line 4, b.nim lines 1, 7)", or "".
+  if r.gaveUp.len == 0: return
+  var named: seq[string]
+  for g in r.gaveUp[0 ..< min(r.gaveUp.len, 3)]:
+    var at = g.file.extractFilename
+    if g.lines.len > 0:
+      at.add (if g.lines.len == 1: " line " else: " lines ") & g.lines.mapIt($it).join(", ")
+    named.add at
+  "the regular expression gave up on " & $r.gaveUp.len & (if r.gaveUp.len == 1: " file" else: " files") &
+    " (" & named.join("; ") & (if r.gaveUp.len > 3: "; ..." else: "") &
+    "): lines it could not search to the end count as no match"
 
 proc scan(input: SearchInput, files: seq[string], textOf: TextOf,
           cancel: CancelFlag): FindResult =
@@ -320,7 +319,6 @@ proc scan(input: SearchInput, files: seq[string], textOf: TextOf,
     return
   let index = input.bufferIndex(cancel)
   let model = newCodeModel()
-  let lineLimit = if o.regex: regexLineLimit(o.text) else: high(int)
   var retained, spanCount, replacementBytes: int
   for f in files:
     if cancel.stopped: break
@@ -344,15 +342,6 @@ proc scan(input: SearchInput, files: seq[string], textOf: TextOf,
       inc result.skipped
       continue
     let report = model.loadText(text)
-    if lineLimit < text.len:
-      var long = false
-      for l in 0 ..< model.lineCount:
-        if model.line(l).len > lineLimit:
-          long = true
-          break
-      if long:
-        inc result.longLines
-        continue
     inc result.scanned
     var lastLine = -1
     var spans: seq[FindSpan]
@@ -419,6 +408,11 @@ proc scan(input: SearchInput, files: seq[string], textOf: TextOf,
                            past: lineStart + mt.b.col, newText: move newText)
         inc spanCount
     if cancel.stopped or result.truncated: break
+    if searcher.aborted:
+      # the regex gave up on a line: what it found in this file is not all there
+      # is, so no plan is made from it (the hits stay in the list)
+      result.gaveUp.add (file: f, lines: gaveUpLines(searcher, model, cancel))
+      continue
     if spans.len > 0 and not result.matchLimit:
       retained += text.len
       result.sources.add MatchedSource(file: f,
@@ -456,7 +450,7 @@ func incomplete*(r: FindResult): bool =
   ## rows, but never partial span sets for a file in sources.
   r.cancelled or r.error.len > 0 or r.truncated or r.fileLimit or r.walkLimit or
     r.matchLimit or r.invalidSources > 0 or r.skipped > 0 or r.skippedDirs > 0 or
-    r.longLines > 0
+    r.gaveUp.len > 0
 
 proc findInFiles*(files: seq[string], o: FindOptions, textOf: TextOf = nil): FindResult =
   scan(SearchInput(options: o), files, textOf, nil)

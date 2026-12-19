@@ -165,13 +165,18 @@ block limits:
             FindResult(walkLimit: true), FindResult(skippedDirs: 1), FindResult(fileLimit: true)]:
     doAssert r.incomplete and "Incomplete scan" in plan(r).review.notice
     doAssert r.sources.len == 0 and not plan(r).review.canApply
-  # nimvcl's matcher gives up on a very long line without saying so: such a
-  # file is reported and left out, never replaced in part.
+  # nimvcl's matcher gives up on a line it cannot search to the end and says so
+  # (`Searcher.aborted`): such a file is named with the line, and never replaced in part.
   let long = scan("aaa\n" & "a".repeat(700_000) & "\naaa\n", "^(a)+$", "x")
-  doAssert long.longLines == 1 and long.incomplete and long.sources.len == 0
-  doAssert "too long for a regular expression" in plan(long).review.notice
+  doAssert long.gaveUp.len == 1 and long.gaveUp[0].lines == @[2], $long.gaveUp
+  doAssert long.incomplete and long.sources.len == 0
+  doAssert "gave up on 1 file" in plan(long).review.notice and "line 2" in plan(long).review.notice
+  doAssert not plan(long).review.canApply
+  # every line it gave up on is named
+  let many = scan("aaa\n" & ("a".repeat(700_000) & "\n").repeat(2) & "aaa\n", "^(a)+$", "x")
+  doAssert many.gaveUp.len == 1 and many.gaveUp[0].lines == @[2, 3], $many.gaveUp
   doAssert scan("aaa\n" & "b".repeat(700_000) & "\naaa\n", "aaa", "x", regex = false).sources.len == 1
-  doAssert regexLineLimit("a{1000}") < regexLineLimit("a") and regexLineLimit("a\\{1000}") > 1000
+  doAssert not scan("aaa\n" & "b".repeat(700_000) & "\naaa\n", "^(a)+$", "x").incomplete  # a long line is no reason by itself
   when defined(posix):
     # A file with several names would lose the others on an atomic replace.
     createHardlink(scratch, root / "twin.nim")
