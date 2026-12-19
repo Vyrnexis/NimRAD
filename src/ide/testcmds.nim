@@ -130,11 +130,13 @@ proc verifiedTestSource(ide: IdeForm, path: string): tuple[path, error: string] 
   let name = path.extractFilename
   try:
     if not fileExists(path): return ("", name & " is no longer there")
-    let canonical = canonicalPath(path)
-    if not isRegularFile(canonical): return ("", name & " is no longer an ordinary file")
-    if not isInside(canonical, canonicalPath(ide.project.dir)):
+    # the file the system really opens: every link and (on Windows) junction on
+    # the way followed (`canonicalPath` does not do that for a junction there)
+    let physical = resolveDestination(path)
+    if not isRegularFile(physical): return ("", name & " is no longer an ordinary file")
+    if not insideDestination(physical, resolveDestination(ide.project.dir)):
       return ("", name & " now leads outside the project; it was not compiled")
-    (canonical, "")
+    (physical, "")
   except CatchableError as e:
     ("", "Cannot check " & name & ": " & e.msg)
 
