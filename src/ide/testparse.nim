@@ -119,9 +119,13 @@ proc statusLine(t: string, status: var TestState, name: var string): bool =
       return name.len > 0
   false
 
-proc takeEvent(p: var UnittestParser, status: TestState, name: string): TestEvent =
+proc takeEvent(p: var UnittestParser, reported: TestState, name: string): TestEvent =
   var ms = -1
   let n = splitDuration(name, ms)
+  # a check that fails in a helper proc is printed but does not mark its test
+  # (`[OK]` follows it, and the program exits with 1): a test with failed
+  # checks in its lines is failed
+  let status = if reported == tsPassed and p.failures.len > 0: tsFailed else: reported
   result = TestEvent(kind: ekResult, suite: p.suite, name: n, status: status,
                      durationMs: ms, failures: move p.failures, output: move p.output)
   p.frames = @[]

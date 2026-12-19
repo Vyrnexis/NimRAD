@@ -1,5 +1,5 @@
 ## The result tree of the test explorer: stable nodes across discovery and runs.
-import std/[unittest, sequtils]
+import std/[unittest, sequtils, os, osproc, strutils]
 import ide/[testscan, testparse, testmodel]
 
 proc file(rel: string, unittest: bool, suites: seq[(string, string)]): TestFile =
@@ -272,3 +272,49 @@ suite "reruns":
     check t.detailText(t.findTest(fa, "A", "one")) == "/p/x.nim(3): Check failed\nprinted"
     t.addLog(fa, ["a", "b"])
     check t.detailText(fa) == "a\nb"
+
+suite "a real unittest program":
+  ## The output is what the installed compiler's std/unittest prints, not a copy.
+  proc runReal(name, source: string): tuple[lines: seq[string], code: int] =
+    let dir = getTempDir() / ("nimrad-ttestmodel-" & $getCurrentProcessId())
+    createDir dir
+    let src = dir / name & ".nim"
+    writeFile(src, source)
+    let exe = dir / name.addFileExt(ExeExt)
+    let c = execCmdEx("nim c --hints:off --warnings:off --verbosity:0 --nimcache:" & quoteShell(dir / "cache") &
+                      " -o:" & quoteShell(exe) & " " & quoteShell(src))
+    doAssert c.exitCode == 0, c.output
+    let r = execCmdEx(quoteShell(exe))
+    removeDir dir
+    (r.output.splitLines, r.exitCode)
+
+  test "a check that fails in a helper proc fails its test and is rerun":
+    let (lines, code) = runReal("thelper", """
+import std/unittest
+proc helper() =
+  check false
+suite "S":
+  test "same": discard
+  test "other": helper()
+test "same": check false
+""")
+    check code == 1
+    var tf = TestFile(path: "/p/tests/thelper.nim", rel: "tests/thelper.nim", usesUnittest: true, scanned: true)
+    tf.suites.add DeclaredSuite(name: "S", line: 5)
+    tf.tests.add DeclaredTest(suite: "S", name: "same", line: 6)
+    tf.tests.add DeclaredTest(suite: "S", name: "other", line: 7)
+    tf.tests.add DeclaredTest(suite: "", name: "same", line: 8)
+    var t: TestTree
+    t.applyDiscovery(@[tf])
+    let fid = t.files[0]
+    t.queue(fid)
+    t.beginFileRun(fid)
+    var p: UnittestParser
+    for l in lines:
+      for ev in p.feed(l): t.applyEvent(fid, ev)
+    t.finishRun(fid, code, 0, false, p.leftover)
+    check t.derivedState(t.findTest(fid, "S", "same")) == tsPassed
+    check t.derivedState(t.findTest(fid, "S", "other")) == tsFailed
+    check t.counts.failed == 2
+    let sel = t.failedSelectors()
+    check sel.len == 1 and "S::other" in sel[0].filters
