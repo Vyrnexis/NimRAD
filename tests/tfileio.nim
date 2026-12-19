@@ -1,6 +1,7 @@
 ## Atomic writes: content, permissions, symbolic links, no temporary file left.
 import std/[unittest, os, strutils, tempfiles]
 when defined(linux): import std/[posix, atomics]
+when defined(windows): import std/winlean
 import ide/fileio
 
 suite "writeFileAtomic":
@@ -202,6 +203,8 @@ suite "writeFileAtomic":
       createDir(base / "real")
       let junction = base / "junction"
       check execShellCmd("mklink /J \"" & junction & "\" \"" & (base / "real") & "\" > nul") == 0
+      defer:                                    # removeDir cannot delete a junction
+        discard removeDirectoryW(newWideCString(junction))
       let viaJunction = resolveDestination(junction / "out")
       let viaReal = resolveDestination(base / "real" / "out")
       check sameDestination(viaJunction, viaReal)
