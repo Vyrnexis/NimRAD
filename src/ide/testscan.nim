@@ -101,6 +101,14 @@ proc declarationOf(trimmed, keyword: string, name: var string): bool =
   if rest.startsWith(")"): rest = rest[1 .. ^1].strip
   rest.len > 0 and rest[0] == ':'
 
+func withoutComment(line: string): string =
+  ## `line` up to a `#` that is not inside a string literal.
+  var inStr = false
+  for i, c in line:
+    if c == '"': inStr = not inStr
+    elif c == '#' and not inStr: return line[0 ..< i]
+  line
+
 func mentionsUnittest(line: string): bool =
   var i = 0
   while true:
@@ -143,22 +151,23 @@ proc scanSource*(src: string): TestFile =
     if triples mod 2 == 1: inTriple = true
     let trimmed = line.strip(trailing = false)
     if trimmed.len == 0 or trimmed[0] == '#': continue
+    let code = withoutComment(trimmed).strip(leading = false)
     let indent = line.len - trimmed.len
     if importing:
-      if mentionsUnittest(trimmed):
+      if mentionsUnittest(code):
         result.usesUnittest = true
-        if mentionsUnittest2(trimmed): result.usesUnittest2 = true
-      importing = trimmed.endsWith(",") or trimmed.endsWith("[")
+        if mentionsUnittest2(code): result.usesUnittest2 = true
+      importing = code.endsWith(",") or code.endsWith("[")
       continue
     if indent <= suiteIndent:
       suiteName = ""
       suiteIndent = -1
     if trimmed.startsWith("import ") or trimmed.startsWith("from ") or
        trimmed.startsWith("include "):
-      if mentionsUnittest(trimmed):
+      if mentionsUnittest(code):
         result.usesUnittest = true
-        if mentionsUnittest2(trimmed): result.usesUnittest2 = true
-      importing = trimmed.endsWith(",") or trimmed.endsWith("[")
+        if mentionsUnittest2(code): result.usesUnittest2 = true
+      importing = code.endsWith(",") or code.endsWith("[")
       continue
     var name: string
     if declarationOf(trimmed, "suite", name):

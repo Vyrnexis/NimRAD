@@ -22,6 +22,13 @@ suite "test file names":
     check not isTestFileName(".nim")
 
 suite "scanning a source":
+  test "a module name in a comment on an import line does not count":
+    check not scanSource("import std/os # unittest\n").usesUnittest
+    let f = scanSource("import std/unittest # unlike unittest2\n")
+    check f.usesUnittest and not f.usesUnittest2
+    check scanSource("import std/[os,  # unittest\n  strutils]\n").usesUnittest == false
+    check scanSource("import unittest2 # ok\n").usesUnittest2
+
   test "suites, tests and lines":
     let f = scanSource("""
 import std/[os, unittest]
