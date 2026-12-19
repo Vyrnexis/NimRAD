@@ -565,6 +565,23 @@ proc fileBuildPaths*(p: Project, prof: BuildProfile, srcPath: string): BuildPath
   result.exePath = result.outputPath / stem.addFileExt(ExeExt)
   result.filePath = srcPath
 
+proc fileBuildError*(p: Project, prof: BuildProfile, paths: BuildPaths): string =
+  ## Non-empty error when a file build of `prof` would write outside the
+  ## folders the profile's validation approved. Those are checked as the
+  ## profile's own output and nimcache; the `tests` folders below them are not
+  ## (a link at `<output>/tests` or deeper could lead anywhere), so what the
+  ## build will really open is resolved and must lie inside them.
+  let approved = [resolveDestination(p.profileOutputPath(prof)),
+                  resolveDestination(p.profileNimcachePath(prof))]
+  for (path, what) in [(paths.outputPath, "output folder"), (paths.nimcachePath, "nimcache folder")]:
+    if path.len == 0: continue
+    let real = resolveDestination(path)
+    if not approved.anyIt(insideDestination(real, it)):
+      return "The " & what & " of the test build (" & toPosixPath(real) & ") is outside the " &
+             "folders of profile '" & prof.name & "': a link below them leads elsewhere. Remove the link."
+  if paths.exePath.len > 0 and symlinkExists(paths.exePath):
+    return "The test program " & toPosixPath(paths.exePath) & " is a link. Remove it."
+
 proc compileFile*(p: Project, prof: BuildProfile, srcPath: string, paths: BuildPaths,
                   onLines: LinesProc, onDone: DoneProc, opts = defaultBuildOptions()): bool =
   ## Like `compileProject`, for the program `srcPath` of the project built with
@@ -572,7 +589,8 @@ proc compileFile*(p: Project, prof: BuildProfile, srcPath: string, paths: BuildP
   ## kept: the program is always compiled (the compiler's own cache makes that
   ## quick when nothing changed).
   if gState != bsIdle: return false
-  let flagErr = p.buildFlagError(prof, opts)
+  var flagErr = p.buildFlagError(prof, opts)
+  if flagErr.len == 0: flagErr = p.fileBuildError(prof, paths)
   if flagErr.len > 0:
     deliverStartFailure(flagErr, onLines, onDone)
     return true

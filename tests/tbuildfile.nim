@@ -131,5 +131,30 @@ suite "compile and run a file":
     check not p.isUpToDate(prof)           # nothing recorded for the project itself
     check not dirExists(p.profileOutputPath(prof) / "nimcache")
 
+  test "a link at <output>/tests leading outside the profile's folders is refused":
+    when not defined(windows):
+      let p = mkProject("linkout")
+      let prof = p.activeBuildProfile
+      let elsewhere = root / "elsewhere"
+      createDir elsewhere
+      createDir p.profileOutputPath(prof)
+      createSymlink(elsewhere, p.profileOutputPath(prof) / "tests")
+      let r = p.compile(prof, p.dir / "tests" / "tprobe.nim")
+      check not r.ok
+      check r.lines.anyIt("outside" in it)
+      check toSeq(walkDirRec(elsewhere)).len == 0     # nothing was created there
+
+  test "a link deeper in the tests folder, to a nimcache outside, is refused":
+    when not defined(windows):
+      let p = mkProject("linkcache")
+      let prof = p.activeBuildProfile
+      let elsewhere = root / "elsewhere2"
+      createDir elsewhere
+      createDir p.profileOutputPath(prof) / "tests"
+      createSymlink(elsewhere, p.profileOutputPath(prof) / "tests" / "nimcache")
+      let r = p.compile(prof, p.dir / "tests" / "tprobe.nim")
+      check not r.ok
+      check toSeq(walkDirRec(elsewhere)).len == 0
+
 shutdownBuilder()
 removeDir root
