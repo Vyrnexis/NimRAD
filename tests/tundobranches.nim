@@ -270,6 +270,32 @@ suite "undo branches":
     t.put(0, 0, "Y")
     check t.k.branches[0].coordinated
 
+  test "discarded coordinated steps flag no later branch":
+    let r = rig("a")
+    r.put(0, 1, "b")
+    r.k.noteCoordinated(r.ed.model.undoTopId)    # step 1 is a project-wide edit
+    check r.ed.undo()
+    r.put(0, 1, "X")                             # abandons it: branch 1 holds it
+    check r.k.branches[0].coordinated
+    check r.ed.undo()
+    r.put(0, 1, "Y")                             # abandons "aX": unrelated to the edit
+    check r.k.count == 2
+    check r.k.branches[0].text == "aX"
+    check not r.k.branches[0].coordinated        # the old step is not in its history
+    check r.k.branches[1].coordinated            # still the branch that had it
+    # a disk-only step after a discarded step goes the same way
+    let t = rig("a")
+    t.put(0, 1, "b")
+    t.k.noteCoordinated(t.ed.model.undoTopId, diskOnly = true)
+    t.put(0, 2, "c")
+    check t.ed.undo()
+    check t.ed.undo()
+    t.put(0, 0, "Y")
+    check t.k.branches[0].coordinated
+    check t.ed.undo()
+    t.put(0, 0, "Z")
+    check not t.k.branches[0].coordinated
+
   test "dropped redo steps of a rolled back edit are no branch":
     let r = rig("a")
     r.put(0, 1, "b")

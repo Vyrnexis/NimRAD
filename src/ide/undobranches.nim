@@ -145,6 +145,15 @@ proc isCoordinated(k: BranchKeeper, base, tip: int): bool =
       if id >= base and id < tip: return true
     elif id > base and id <= tip: return true
 
+proc retire(k: BranchKeeper, base, top: int) =
+  ## The steps after `base` up to `top` left the history (an edit discarded
+  ## them): their marks are of no later branch. Same ranges as `isCoordinated`.
+  var kept: seq[Mark]
+  for m in k.marks:
+    let gone = if m.diskOnly: m.id >= base and m.id < top else: m.id > base and m.id <= top
+    if not gone: kept.add m
+  k.marks = kept
+
 proc spanLen(m: CodeModel, a, z: CodePos): int =
   ## The bytes of [a, z) of the model, "\n" included, without copying them. -1
   ## when the positions do not fit.
@@ -219,6 +228,7 @@ proc changed(k: BranchKeeper) =
     if r == 0: k.ex = Excursion()            # the newest state again
   elif u != 0 and u > k.maxSeen:                             # a new step
     if k.ex.active: k.commit(k.prevUndo)
+    if k.prevUndo < k.maxSeen: k.retire(k.prevUndo, k.maxSeen)
   k.spliced = false
   k.ops.setLen 0
   k.opsBytes = 0
