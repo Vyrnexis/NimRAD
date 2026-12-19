@@ -302,6 +302,21 @@ suite "reruns":
     check t.selectorFor(t.findFile("tests/tb.nim")).whole
     check t.selectorFor(999).fileId == -1
 
+  test "a bare name that a suite's test shares says the rerun is broader":
+    var t: TestTree
+    t.applyDiscovery(@[file("tests/td.nim", true, @[("S", "same"), ("S", "x"), ("", "same"), ("", "alone")])])
+    let fd = t.findFile("tests/td.nim")
+    let bare = t.findTest(fd, "", "same")
+    let inSuite = t.findTest(fd, "S", "same")
+    let s = t.selectorFor(bare)
+    check s.filters == @["same"] and "S::same" in s.broader
+    check inSuite in s.nodes and bare in s.nodes          # both show as queued
+    check t.selectorFor(inSuite).broader == ""
+    check t.selectorFor(t.findTest(fd, "", "alone")).broader == ""
+    t.applyEvent(fd, res("", "same", tsFailed))
+    let f = t.failedSelectors()
+    check f.len == 1 and "S::same" in f[0].broader
+
   test "nothing failed, nothing to rerun":
     var t = sample()
     t.applyEvent(t.findFile("tests/ta.nim"), res("A", "one", tsPassed))

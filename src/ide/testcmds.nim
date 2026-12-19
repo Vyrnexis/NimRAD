@@ -204,7 +204,12 @@ proc startTests*(ide: IdeForm, selectors: seq[RunSelector]): bool =
   ide.testCancelled = false
   ide.testStart = epochTime()
   ide.buildPhase = bpTesting
-  for s in sels: ide.testTree.queue(s.fileId, s.nodes)
+  ide.testTree.notice = ""
+  for s in sels:
+    ide.testTree.queue(s.fileId, s.nodes)
+    if s.broader.len > 0:
+      ide.testTree.notice.add (if ide.testTree.notice.len > 0: "; " else: "") & "Rerun is broader: " & s.broader
+  if ide.testTree.notice.len > 0: ide.say "Tests: " & ide.testTree.notice
   ide.messages.showTests()
   ide.syncTests()
   ide.updateCaption()

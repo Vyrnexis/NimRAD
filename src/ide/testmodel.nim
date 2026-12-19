@@ -64,6 +64,7 @@ type
     changed: seq[int]
     changedSet: HashSet[int]
     structure: bool
+    notice*: string           ## said next to the summary (a rerun that is broader than asked)
 
   Counts* = object
     passed*, failed*, skipped*, notRun*, pending*: int
@@ -76,6 +77,7 @@ type
     whole*: bool
     nodes*: seq[int]          ## the tests or suites to show as queued (not whole)
     filters*: seq[string]
+    broader*: string          ## not empty: the filters also match tests that were not asked for (said on the Tests page)
 
 # ---------------------------------------------------------------------- keys
 
@@ -517,6 +519,17 @@ proc selectorFor*(t: TestTree, id: int): RunSelector =
        t.nodes[fid].usesUnittest:
       result = RunSelector(fileId: fid, nodes: @[id],
                            filters: @[if n.suite.len > 0: n.suite & "::" & n.name else: n.name])
+      if n.suite.len == 0:
+        # a bare name matches that test in every suite too
+        var also: seq[string]
+        for c in t.nodes[fid].children:
+          if t.nodes[c].kind == nkSuite:
+            for tid in t.nodes[c].children:
+              if t.nodes[tid].kind == nkTest and t.nodes[tid].name == n.name:
+                result.nodes.add tid
+                also.add t.nodes[c].name & "::" & n.name
+        if also.len > 0:
+          result.broader = "'" & n.name & "' also runs " & also.join(", ")
 
 proc failedSelectors*(t: TestTree): seq[RunSelector] =
   ## The files to start again for the failed tests, in file order. A file that
@@ -541,7 +554,10 @@ proc failedSelectors*(t: TestTree): seq[RunSelector] =
               if s.whole: whole = true
               else:
                 sel.filters.add s.filters
-                sel.nodes.add c
+                for x in s.nodes:
+                  if x notin sel.nodes: sel.nodes.add x
+                if s.broader.len > 0:
+                  sel.broader.add (if sel.broader.len > 0: "; " else: "") & s.broader
           else: t.visit(c, sel, failedTests, whole)
       t.visit(fid, sel, failedTests, whole)
     if whole:

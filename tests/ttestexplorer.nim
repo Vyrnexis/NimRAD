@@ -269,6 +269,30 @@ suite "test explorer":
     removeFile root / "proj" / "tests" / "tfake.nim"
     ide.refreshTests()
 
+  test "a bare test name that a suite shares: the rerun runs both and the page says so":
+    writeFile(root / "proj" / "tests" / "tdup.nim", """
+import std/unittest
+suite "S":
+  test "same": check true
+test "same": check true
+""")
+    ide.refreshTests()
+    let fd = ide.testTree.findFile("tests/tdup.nim")
+    let bare = ide.testTree.findTest(fd, "", "same")
+    let inSuite = ide.testTree.findTest(fd, "S", "same")
+    check bare >= 0 and inSuite >= 0
+    check ide.runTestNode(bare)
+    check "broader" in ide.messages.tests.summary.caption
+    check "S::same" in ide.messages.tests.summary.caption
+    check ide.waitTests(180)
+    check ide.testTree.derivedState(bare) == tsPassed
+    check ide.testTree.derivedState(inSuite) == tsPassed      # the filter ran it too
+    check ide.runTestNode(inSuite)                            # an exact filter: no notice
+    check "broader" notin ide.messages.tests.summary.caption
+    check ide.waitTests(180)
+    removeFile root / "proj" / "tests" / "tdup.nim"
+    ide.refreshTests()
+
   test "refresh keeps the results and the rows":
     let ta = ide.testTree.findFile("tests/ta.nim")
     let row = ide.messages.tests.rowOf(ta)

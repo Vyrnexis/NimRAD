@@ -145,7 +145,7 @@ proc sync*(p: TestPanel, t: var TestTree) =
     else:
       for id in changed:
         if id >= 0 and id < t.nodes.len and t.nodes[id].alive: p.setRow(t, id)
-    p.summary.caption = t.counts.summary
+    p.summary.caption = t.counts.summary & (if t.notice.len > 0: "  -  " & t.notice else: "")
     p.showDetails(t)
   finally:
     p.tree.endUpdate()
