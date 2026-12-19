@@ -301,6 +301,8 @@ switching to another one unregisters the project's fonts as well.
 | Project > Build | `Shift+F9` | Like Compile, but compiles everything again (`nim c -f`), ignoring what is up to date; Run still finds the result up to date |
 | Project > Syntax Check | | `nim check` on the program file: errors and warnings are listed in Messages and the error lines marked, but no program is made and nothing is recorded |
 | Run > Run | `F9` | Compiles when something changed (otherwise says `Up to date`), then starts the program (see below) |
+| Run > Rerun Last | `Shift+Ctrl+F9` | Builds and starts the profile you ran last, whichever profile is active now (see "Build profiles") |
+| Project > Build Profiles... | | Manage named build and run profiles (see "Build profiles") |
 | Run > Program Reset | `Ctrl+F2` | Stops the running program or the compiler, and every process they started (the C compiler, programs your program launched) |
 | Run > Parameters... | | The command line arguments of the program, written like a shell line (`--fast "a b"`) |
 | Run > Next Message | `F8` or `Ctrl+Alt+Down` | Goes to the next compiler message that has a place in a file |
@@ -308,8 +310,9 @@ switching to another one unregisters the project's fonts as well.
 
 The compiler runs `nim c` with the options of **Project > Options** (the
 output folder, extra flags, conditional defines, application title and
-version). Set **Output folder** here to change where the executable goes.
-Remove `-o`, `--out`, `--outdir` and `--usenimcache` from **Compiler flags**.
+version). **Output folder** is the base folder: each build profile builds into
+its own folder below it (`build/debug/`, `build/release/`, see "Build profiles"),
+which must be inside the project folder. Remove `-o`, `--out`, `--outdir` and `--usenimcache` from **Compiler flags**.
 NimRAD manages the executable path and needs to link the program. It rejects
 flags that skip linking, including `-c`, `--compileOnly`, `--noLinking` and `--genScript`.
 You can keep editing while the status bar shows `Compiling...`.
@@ -325,6 +328,76 @@ have stay in the list, and the hints in it appear and disappear at once.
 
 ![A compile error and the jump to it](images/ide-compile-error.png)
 
+### Build profiles
+
+Every project has a **Debug** and a **Release** profile (Release adds
+`-d:release`) and any number of profiles of your own. A profile has its own
+compiler flags, program arguments, working folder and, if you want, output and
+nimcache folders. Without your own folders a profile builds into
+`<output folder>/<profile id>/` with its cache in `nimcache` below it, so
+switching profiles never overwrites another profile's program or cache. The
+program for the active profile is shown beside **Run**; choose a profile in the
+toolbar or in **Run > Build Profile**, and pin favourites to the top. **Project >
+Build Profiles...** adds, duplicates, edits and deletes profiles.
+
+* **Rerun Last** (`Shift+Ctrl+F9`) builds and starts the profile you ran last, even
+  after you switched to another one. It says so when that profile was edited
+  since (it runs the new configuration) or deleted (it does not run anything).
+* **Where it is kept.** The profile definitions are shared, in the `.nimproj`
+  (`buildProfiles`). Which profile is active, which you ran last and what it
+  looked like at that run are yours: they are kept in the NimRAD settings, so
+  running a program never changes the project file. A profile's ID is permanent;
+  the IDs of deleted profiles are remembered (`retiredProfileIds`) and never reused.
+* **Rules.** Every output and nimcache folder of every profile must be its own
+  folder inside the project; links are followed (and on Windows junctions, with
+  drive and network-share roots kept and case ignored), so a link to another
+  profile's folder counts as that folder. A Debug profile cannot carry `-d:release`
+  or `-d:danger`, however it is spelled (`-fd:release`, `--define: release`, and as
+  two arguments, `--define:` followed by `release`, which the compiler reads as one
+  option; the same holds for `--nimcache:`, `--out:` and the other flags below). An
+  option that ends in `:` or `=` as the last argument is refused: it would take
+  the argument after it.
+  Compiler flags that change the output path, the nimcache or skip linking are
+  rejected. A project that breaks a rule is reported when it opens, and its builds
+  are refused until it is fixed.
+* **`nim.cfg` and NimScript files.** The compiler reads `nim.cfg`, `config.nims`,
+  `<program>.nim.cfg` and `<program>.nims` (in the project folder, the folders above
+  it and your Nim config folder) before the command line, and NimRAD puts
+  `--nimcache`, `--outdir` and `--out` last on every build, so a nimcache or output
+  folder set in those files never moves a profile's folders; `--run`, `--compileOnly`,
+  `--noLinking` and `--genScript` are turned off the same way. The build mode is
+  different: nothing undefines `release`, so a `-d:release` or `-d:danger` in one of
+  these files makes the Debug profile build in release mode too. NimRAD does not run
+  NimScript; it scans those files as text for such a line (an `@if` or `when` around
+  it is not evaluated, so the note says the file may switch it on) and, when Debug
+  builds, adds a warning to Messages with the file and line. Remove the line, or use
+  the Release profile.
+* **Entries it cannot use.** An entry in `buildProfiles` that repeats the ID of an
+  earlier one or uses the ID of a deleted profile is reported when the project opens
+  and kept in the file. The next save adds a field `nimradIgnored` to it, so that it
+  stays unused even if the profile it repeated is removed from the file by hand (or
+  by a merge): it cannot become the active or the last-run profile on its own.
+  Delete the field from the file to put the entry to use.
+* **Folders outside the project.** A project that builds outside its folder (an
+  output folder such as `../out`) works after one confirmation from you: NimRAD
+  asks when the project opens, when Compile or Run is refused for it, and when you
+  change the output folder or the profiles, and lists the resolved folders. Your
+  answer is kept in the NimRAD settings with your other profile state, not in the
+  `.nimproj`, so each user decides for themselves. NimRAD asks again when a folder
+  resolves somewhere else (the setting or a link changed). Folders still must not
+  collide.
+* **Upgrading from an earlier NimRAD.** The program moves from `build/<name>` to
+  `build/debug/<name>` (Debug) and `build/release/<name>` (Release); the old file
+  is left where it was and can be deleted. A `-d:release` or `-d:danger` in the
+  project's flags or defines moves to the Release profile (a `-d:debug` to Debug).
+  A project that used to build in release mode starts on Release for everyone
+  who opens it (saved as `defaultProfile` in the `.nimproj`, until they choose
+  a profile of their own), so Run builds as before, while Debug now builds in
+  debug mode. An
+  `--opt:...` only sets the optimisation (Nim does not define `release` for it):
+  it moves to the profile the project built as before, without a mode change.
+  Save the project to keep the moved flags.
+
 **Run** does not start the compiler when nothing changed since the last
 successful build: it checks every file the compiler read (your units, nimvcl,
 the standard library, config files), every file in the project folder (forms,
@@ -335,7 +408,8 @@ folder with more than 4000 files. Files over 4 MB are compared by size and
 time only, and after 64 MB have been read in one check the rest are too. The
 status bar and Messages say `Up to date` when the build was skipped;
 **Compile** always builds. The compiler's cache and this check's record
-(`nimrad-build.json`) live in `<output folder>/nimcache`.
+(`nimrad-build.json`) live in the active profile's nimcache folder
+(`<output folder>/<profile id>/nimcache` unless the profile names its own).
 
 While the program runs the title bar reads `NimRAD - Project1 [Running]`
 and the `Output` tab shows what the program writes to stdout and stderr, line
@@ -483,7 +557,7 @@ written with `/` (a file with `\` separators is read too).
   ],
   "fonts": [{"file": "fonts/Foo-Regular.ttf", "family": "Foo", "style": "regular"}],
   "outputDir": "build",
-  "nimFlags": ["-d:release"],
+  "nimFlags": ["--threads:on"],
   "defines": ["useFoo", "level=2"],
   "title": "My App",
   "version": "1.0.0",
@@ -500,7 +574,8 @@ written with `/` (a file with `\` separators is read too).
 | `formatVersion` | The version of this file format (missing: 1). A file with a larger number was made by a newer NimRAD and is refused. Not the application's `version` |
 | `units` | The units; `nfm` is the form file (`.nif`; the key keeps its name so older projects load), `ancestor` (form units) names the unit whose form this one inherits |
 | `fonts` | Project fonts (Project > Add Font File), `style` is `regular`, `bold`, `italic` or `bolditalic` |
-| `outputDir` | Where the program and the compiler's cache go (default `build`) |
+| `outputDir` | The base output folder (default `build`); each build profile builds into `<outputDir>/<profile id>/` unless it names its own folder |
+| `buildProfiles`, `retiredProfileIds` | Written only when you changed the profiles; see "Build profiles". Entries NimRAD cannot use are reported when the project opens and written back unchanged (a repeated or deleted ID gets a `nimradIgnored` note) |
 | `nimFlags`, `defines`, `title`, `version`, `runArgs` | Project > Options and Run > Parameters |
 | `nimvclPath` | The nimvcl `src` folder for this project; empty detects it (see the README) |
 | `autoImports`, `importAll` | The two import options below; written only when on |
@@ -512,8 +587,11 @@ saved the same way.
 
 ### Project options
 
-* **Conditional defines** are the `-d:` list: `release level=2` passes
-  `-d:release -d:level=2` (`-d:` in front of a name is accepted too).
+* **Conditional defines** are the `-d:` list: `level=2 useFoo` passes
+  `-d:level=2 -d:useFoo` (`-d:` in front of a name is accepted too). Build-mode
+  settings (`release`, `danger`, `debug`, `--opt:...`) do not belong here or in
+  the compiler flags: they would apply to every profile, Debug included. Put them
+  in a build profile.
 * **Application title** is passed as `-d:appTitle=...`; the generated program
   shows it as the caption of its main form. Leave it empty to keep the form's
   own caption.

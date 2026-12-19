@@ -10,7 +10,7 @@
 
 import nimvcl
 import std/[os, strutils, times]
-import ./[nimvclpath, project, builder, messages, ideconfig, icons,
+import ./[nimvclpath, project, builder, messages, ideconfig, icons, configscan,
           messagespanel, uniteditor, ideform, ideeditors, quickfixes]
 from ./lspclient import lspReady
 
@@ -49,7 +49,25 @@ proc forRun(phase: BuildPhase): bool = phase in {bpCompilingForRun, bpRetryingFo
 
 proc compileDone(ide: IdeForm, ok: bool, exe: string)
 
-proc startProgram(ide: IdeForm, exe: string) =
+proc recordLastRunProfile(ide: IdeForm, prof: BuildProfile, exe: string) =
+  let p = ide.project
+  if p == nil: return
+  ide.lastRunProfileSnapshot = BuildProfileSnapshot(
+    id: prof.id,
+    name: prof.name,
+    exePath: exe,
+    fingerprint: prof.profileFingerprint
+  )
+  p.lastRunProfile = prof.id
+  # personal state: the user settings, never the shared .nimproj; a failure is
+  # reported in the messages instead of being swallowed
+  if not ide.persistProfileState(modal = false):
+    ide.messages.addNote("Cannot remember the last-run profile: the settings file could not be written",
+                         icWarning)
+  ide.refreshBuildProfiles()
+
+proc startProgram(ide: IdeForm, exe: string, profName: string,
+                  runArgs: seq[string], workDir: string) =
   let p = ide.project
   if p == nil: return
   if exe.len == 0 or not fileExists(exe):
@@ -59,7 +77,15 @@ proc startProgram(ide: IdeForm, exe: string) =
     ide.fail msg
     ide.refreshActions()
     return
-  ide.messages.addOutput "--- running " & exe.extractFilename & " ---"
+  let dir = if workDir.len > 0: workDir else: p.dir
+  if not dirExists(dir):
+    let msg = "Cannot start program for profile '" & profName &
+              "': working directory does not exist: " & dir
+    ide.messages.addNote(msg, icError)
+    ide.fail msg
+    ide.refreshActions()
+    return
+  ide.messages.addOutput "--- running " & exe.extractFilename & " [" & profName & "] ---"
   # the program's stdout and stderr arrive line by line while it runs
   ide.messages.isOwnFile = proc(file: string): bool = ide.unitOfFile(file).len > 0
   let onLines = proc(lines: seq[string]) = ide.messages.feedRuntimeLines(lines)
@@ -76,29 +102,52 @@ proc startProgram(ide: IdeForm, exe: string) =
     ide.say "Program " & how & " (exit code " & $code & ")"
     ide.updateCaption()
     ide.refreshActions()
-  let started = runProject(p, exe, onLines, onExit)
+  let started = runProject(p, exe, runArgs, dir, onLines, onExit)
   if started:
     ide.buildPhase = bpRunning
     ide.messages.showOutput()
     ide.setPart(spState, "Running")
-    ide.say "Running " & p.name
+    ide.say "Running " & p.name & " [" & profName & "]"
     ide.updateCaption()
   else:
     ide.fail "Cannot start " & exe
   ide.refreshActions()
+
+proc resolveTargetProfile(ide: IdeForm, profileId: string): tuple[ok: bool, prof: BuildProfile] =
+  if ide.project == nil: return (false, BuildProfile())
+  if profileId.len > 0:
+    let got = ide.project.profileById(profileId)
+    if not got.found:
+      let msg = "Build profile '" & profileId & "' no longer exists."
+      ide.messages.addNote(msg, icWarning)
+      ide.fail msg
+      return (false, BuildProfile())
+    return (true, got.prof)
+  (true, ide.project.activeBuildProfile)
+
 proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
-                force = false, saveFirst = true): bool =
+                force = false, saveFirst = true, profileId = ""): bool =
   ## Saves everything (unless `saveFirst` is false) and starts the compiler;
   ## `phase` is where the controller goes when it started.
   if ide.project == nil or ide.busy: return false
   if saveFirst and not ide.saveAll(): return false
   let retrying = phase in {bpRetrying, bpRetryingForRun}
+  # the automatic import retry belongs to the build that failed: it keeps that
+  # build's profile snapshot and launch configuration, whatever was edited since
+  let resolved =
+    if retrying and profileId.len > 0 and ide.buildProfileConfig.id == profileId:
+      (ok: true, prof: ide.buildProfileConfig)
+    else: ide.resolveTargetProfile(profileId)
+  if not resolved.ok: return false
+  let prof = resolved.prof
   let beforePhase = ide.buildPhase
   let beforeForce = ide.buildForce
   ide.buildPhase = phase
   ide.buildForce = force
   let opts = ide.buildOptions
-  let flagErr = ide.project.buildFlagError(opts)
+  var flagErr = ide.project.buildFlagError(prof, opts)
+  if flagErr.len > 0 and ide.offerOutsideFolders(ide.project.effectiveProfiles(prof)):
+    flagErr = ide.project.buildFlagError(prof, opts)   # allowed now: the build goes on
   if flagErr.len > 0:
     ide.buildPhase = beforePhase
     ide.buildForce = beforeForce
@@ -124,7 +173,17 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
     ide.say "nimvcl was not found"
     ide.refreshActions()
     return false
+  if not retrying:
+    ide.buildProfileConfig = prof
+    ide.buildProfileId = prof.id
+    ide.buildProfileName = prof.name
+    ide.buildProfileFingerprint = prof.profileFingerprint
+    ide.buildProfileRunArgs = ide.project.profileRunArgs(prof)
+    ide.buildProfileWorkDir = ide.project.profileWorkingDir(prof)
   var cleared = not retrying
+  # config files that switch release on behind a Debug profile's back (a retry
+  # of a build keeps the ones shown with that build)
+  let configNotes = if retrying: @[] else: ide.project.configOverrideNotes(prof)
   let clearForRetry = proc() =
     if not cleared:
       cleared = true
@@ -148,7 +207,7 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
       ide.compileDone(ok, exe)
   var started = false
   try:
-    started = compileProject(ide.project, onLines, onDone, opts)
+    started = compileProject(ide.project, prof, onLines, onDone, opts)
   except CatchableError as e:
     ide.buildPhase = bpIdle
     ide.buildForce = beforeForce
@@ -176,9 +235,13 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
     ide.clearErrorMarkers()
     ide.messages.showMessages()
     for n in notes: ide.messages.addNote(n)
+    for n in configNotes: ide.messages.addNote(n, icWarning)
+  # after the messages were cleared: a warning about the settings file has to stay
+  if phase.forRun and not retrying:      # a retry is the same run: its snapshot stays the first one
+    ide.recordLastRunProfile(prof, ide.project.profileExePath(prof))
   let checking = phase == bpChecking
   ide.setPart(spState, if checking: "Checking..." else: "Compiling...")
-  ide.say (if checking: "Checking " else: "Compiling ") & ide.project.name
+  ide.say (if checking: "Checking " else: "Compiling ") & ide.project.name & " [" & prof.name & "]"
   ide.buildStart = epochTime()
   ide.refreshActions()
   true
@@ -210,25 +273,76 @@ proc runCheckOnSave*(ide: IdeForm): bool {.discardable.} =
   ide.checkOnSavePending = false
   ide.startBuild(bpChecking, saveFirst = false)
 
-proc run*(ide: IdeForm): bool =
-  ## Run > Run: builds, then starts the program. A program the last build made
-  ## from exactly these files and arguments is not built again (`isUpToDate`;
-  ## at any doubt it is).
+proc runProfile*(ide: IdeForm, profileId = "", notes: seq[string] = @[]): bool =
+  ## Builds (if needed) and runs `profileId` (or the active build profile when
+  ## empty). Records `lastRunProfile` and its snapshot so Rerun Last can repeat
+  ## it and detect edits or removal.
   if ide.project == nil or ide.busy: return false
+  let initial = ide.resolveTargetProfile(profileId)
+  if not initial.ok: return false
   if not ide.saveAll(): return false
+  let resolved = ide.resolveTargetProfile(profileId)
+  if not resolved.ok: return false
+  let prof = resolved.prof
   let opts = ide.buildOptions
-  let exe = ide.project.exePath
-  if ide.project.isUpToDate(opts):
+  let exe = ide.project.profileExePath(prof)
+  if ide.project.isUpToDate(prof, opts):
     ide.checkOnSavePending = false
     ide.messages.clear()
     ide.clearErrorMarkers()
     ide.messages.showMessages()
-    ide.messages.addNote("Up to date: " & ide.project.name & " is not built again", icSuccess)
-    ide.say "Up to date"
+    for n in notes: ide.messages.addNote(n, icInfo)
+    ide.messages.addNote("Up to date: " & ide.project.name & " [" & prof.name & "] is not built again", icSuccess)
+    ide.say "Up to date (" & prof.name & ")"
     ide.lastBuildOk = true
-    ide.startProgram(exe)
+    ide.recordLastRunProfile(prof, exe)
+    ide.startProgram(exe, prof.name, ide.project.profileRunArgs(prof),
+                     ide.project.profileWorkingDir(prof))
     return true
-  ide.startBuild(bpCompilingForRun, saveFirst = false)  # saved before the freshness check
+  ide.startBuild(bpCompilingForRun, notes = notes, saveFirst = false, profileId = prof.id)
+
+proc run*(ide: IdeForm): bool =
+  ## Run > Run: builds (if needed), then starts the program for the active profile.
+  ide.runProfile()
+
+proc rerunLast*(ide: IdeForm): bool =
+  ## Run > Rerun Last (`Shift+Ctrl+F9`): reruns the last selected build/run
+  ## profile. Explicitly reports when that profile was removed or modified
+  ## since the previous run instead of silently launching a stale executable.
+  if ide.project == nil or ide.busy: return false
+  let lastId = ide.project.lastRunProfile
+  if lastId.len == 0:
+    ide.say "No build profile has been run yet; use Run (F9) first"
+    return false
+  let found = ide.project.profileById(lastId)
+  if not found.found:
+    let label =
+      if ide.lastRunProfileSnapshot.id == lastId and ide.lastRunProfileSnapshot.name.len > 0:
+        "'" & ide.lastRunProfileSnapshot.name & "' (" & lastId & ")"
+      else:
+        "'" & lastId & "'"
+    let msg = "Cannot rerun last profile " & label &
+              ": profile was removed. Select another build profile."
+    ide.messages.clear()
+    ide.messages.showMessages()
+    ide.messages.addNote(msg, icWarning)
+    ide.fail msg
+    ide.refreshBuildProfiles()
+    return false
+  let prof = found.prof
+  var notes: seq[string]
+  if ide.lastRunProfileSnapshot.id == prof.id and
+     ide.lastRunProfileSnapshot.fingerprint.len > 0 and
+     ide.lastRunProfileSnapshot.fingerprint != prof.profileFingerprint:
+    let renamed =
+      if ide.lastRunProfileSnapshot.name.len > 0 and ide.lastRunProfileSnapshot.name != prof.name:
+        " (renamed from '" & ide.lastRunProfileSnapshot.name & "')"
+      else: ""
+    let msg = "Profile '" & prof.name & "'" & renamed &
+              " changed since last run; running updated configuration (" &
+              ide.project.profileDisplayExe(prof) & ")."
+    notes.add msg
+  ide.runProfile(prof.id, notes = notes)
 
 proc checkDone(ide: IdeForm, ok: bool) =
   ide.messages.finish()
@@ -275,10 +389,24 @@ proc compileDone(ide: IdeForm, ok: bool, exe: string) =
     ide.messages.addNote("Build cancelled", icInfo)
     ide.say "Build cancelled"
   elif ok:
-    ide.messages.addNote("Build succeeded: " & ide.project.name & " (" & $ide.messages.warningCount &
-                         " warnings, " & secs(dt) & ")", icSuccess)
+    ide.messages.addNote("Build succeeded: " & ide.project.name & " [" & ide.buildProfileName & "] (" &
+                         $ide.messages.warningCount & " warnings, " & secs(dt) & ")", icSuccess)
     ide.say "Build succeeded"
-    if phase.forRun: ide.startProgram(exe)
+    if phase.forRun:
+      let cur = ide.project.profileById(ide.buildProfileId)
+      if not cur.found:
+        let msg = "Build finished for removed profile '" & ide.buildProfileName &
+                  "'; launch skipped."
+        ide.messages.addNote(msg, icWarning)
+        ide.say msg
+      elif ide.buildProfileFingerprint.len > 0 and
+           cur.prof.profileFingerprint != ide.buildProfileFingerprint:
+        let msg = "Profile '" & cur.prof.name &
+                  "' changed during build; launch skipped to avoid running an outdated configuration."
+        ide.messages.addNote(msg, icWarning)
+        ide.say msg
+      else:
+        ide.startProgram(exe, ide.buildProfileName, ide.buildProfileRunArgs, ide.buildProfileWorkDir)
   else:
     if serr.len > 0:
       ide.messages.addNote("Cannot start build: " & serr, icError)
@@ -287,7 +415,8 @@ proc compileDone(ide: IdeForm, ok: bool, exe: string) =
       let added = ide.autoAddImports()
       if added.len > 0:
         # building again, with the imports it added (`startBuild` saves first)
-        if ide.startBuild(if phase.forRun: bpRetryingForRun else: bpRetrying, added, ide.buildForce): return
+        if ide.startBuild(if phase.forRun: bpRetryingForRun else: bpRetrying,
+                          added, ide.buildForce, profileId = ide.buildProfileId): return
     ide.failedPhase = if phase.forRun: bpCompilingForRun else: bpCompiling
     ide.messages.addNote("Build failed: " & $ide.messages.errorCount & " errors, " &
                          $ide.messages.warningCount & " warnings (" & secs(dt) & ")", icError)
@@ -318,10 +447,11 @@ proc applyQuickFix*(ide: IdeForm, msgIndex: int, fixIndex = 0): bool =
   ## import the build that failed runs again.
   let outcome = ide.applyFix(msgIndex, fixIndex)
   if outcome == foAddedImport:
+    let pid = ide.buildProfileId
     case ide.failedPhase
-    of bpCompilingForRun: discard ide.run()
+    of bpCompilingForRun: discard ide.runProfile(pid)
     of bpChecking: discard ide.syntaxCheck()
-    else: discard ide.compile()
+    else: discard ide.startBuild(bpCompiling, profileId = pid)
   outcome != foNone
 
 proc quickFix*(ide: IdeForm): bool {.discardable.} =

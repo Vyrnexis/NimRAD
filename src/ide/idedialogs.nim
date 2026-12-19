@@ -3,7 +3,7 @@
 
 import std/[os, sequtils, strutils, tables, atomics, monotimes, times, math]
 import nimvcl
-import ./[actions, project, ideform, findinfiles, ideconfig, colorschemes, quickopen,
+import ./[actions, cmdargs, project, ideform, findinfiles, ideconfig, colorschemes, quickopen,
           quickpreview, quickpreviewview, icons, healthcheck]
 
 proc addOkCancel(d: Form, x, y: float32, w = 84'f32, gap = 8'f32) =
@@ -126,6 +126,14 @@ proc askForgetStepDefault*(text, choice: string): bool =
 proc askClearAllHistoryDefault*(): bool =
   messageDlg("Forget the Terminal commands of every project and delete their saved files?",
              mtWarning, {mbYes, mbCancel}, mbCancel, "Clear Terminal History") == mrYes
+
+proc askOutsideFoldersDefault*(projectName: string, folders: seq[string]): bool =
+  ## Whether this user allows a project to build into folders outside it.
+  let msg = projectName & " builds into folders outside its project folder:\n\n" &
+    folders.join("\n") & "\n\nNimRAD keeps builds inside the project unless you allow it. " &
+    "Allow these folders for you in this project? (This is kept in your own settings, " &
+    "not in the project file; NimRAD asks again if a folder resolves somewhere else.)"
+  messageDlg(msg, mtWarning, {mbYes, mbCancel}, mbCancel, "Folders Outside the Project") == mrYes
 
 proc askConvertFormsDefault*(forms: seq[string], target: string, atOpen = false): bool =
   ## `atOpen`: asked when a project that still has `.nfm` forms is opened.
@@ -1685,3 +1693,307 @@ proc showHealthCheckAsync*(owner: Form, input: HealthInput, icons: ImageList,
   var inp = input
   runHealthCheckDialog(owner, pendingHealthReport(inp), icons, addr inp, gather,
                        onCopy, onSave)
+
+# ------------------------------------------------------- Build Profiles dialog
+
+type
+  BuildProfilesDialog* = ref object
+    ## Manage Build Profiles modal dialog (`Project > Build Profiles...` /
+    ## `Run > Build Profile > Manage Build Profiles...`). Built without showing
+    ## (`newBuildProfilesDialog`) so headless tests can drive its controls directly.
+    form*: Form
+    project*: Project
+    profiles*: seq[BuildProfile]
+    activeProfileId*: string
+    retiredIds*: seq[string]  ## IDs of deleted profiles (project's and this session's): never reused
+    selectedIdx*: int
+    approveOutside*: proc(profiles: seq[BuildProfile]): bool
+      ## Offered when OK finds only folders outside the project wrong: asks the
+      ## user and records the approval; true when the folders were approved.
+    list*: ListBox
+    addBtn*, dupBtn*, delBtn*, setActiveBtn*: Button
+    idLabel*: Label
+    nameEdit*, outputDirEdit*, nimcacheDirEdit*, compilerArgsEdit*, runArgsEdit*, workingDirEdit*: Edit
+    modeCombo*: ComboBox
+    favCheck*: CheckBox
+    targetPreviewLabel*, errorLabel*: Label
+    okBtn*, cancelBtn*: Button
+    loading: bool
+
+const BuildModeChoices = [bmDebug, bmRelease, bmCustom]
+
+proc profileRowCaption(p: BuildProfile, activeId: string): string =
+  result = (if p.favourite: "* " else: "") & p.name
+  if p.id == activeId: result.add " (active)"
+
+proc updatePreviewAndValidation*(d: BuildProfilesDialog) =
+  let err = d.project.validateProjectProfiles(d.profiles)
+  d.errorLabel.caption = err
+  var ef = d.errorLabel.font
+  ef.color = if err.len > 0: rgb(0xdc, 0x26, 0x26) else: currentTheme().textMuted
+  d.errorLabel.font = ef
+  if d.selectedIdx in 0 ..< d.profiles.len:
+    let prof = sanitizeProfilePaths(d.profiles[d.selectedIdx])
+    let exe = d.project.profileDisplayExe(prof)
+    let cache = d.project.profileNimcachePath(prof)
+    var relCache = cache
+    try:
+      let r = relativePath(cache, d.project.dir).replace('\\', '/')
+      if r.len > 0 and not r.startsWith(".."): relCache = r
+    except ValueError, OSError: discard
+    d.targetPreviewLabel.caption = "Target: " & exe & "    Cache: " & relCache
+  else:
+    d.targetPreviewLabel.caption = ""
+
+proc syncList*(d: BuildProfilesDialog) =
+  let keep = clamp(d.selectedIdx, 0, max(d.profiles.high, 0))
+  d.loading = true
+  try:
+    var rows = newSeqOfCap[string](d.profiles.len)
+    for p in d.profiles:
+      rows.add profileRowCaption(p, d.activeProfileId)
+    d.list.items = rows
+    if d.profiles.len > 0:
+      d.list.itemIndex = keep
+      d.selectedIdx = keep
+    else:
+      d.list.itemIndex = -1
+      d.selectedIdx = -1
+  finally:
+    d.loading = false
+
+proc loadSelected*(d: BuildProfilesDialog) =
+  d.loading = true
+  try:
+    let has = d.selectedIdx in 0 ..< d.profiles.len
+    d.dupBtn.enabled = has
+    d.setActiveBtn.enabled = has and d.profiles[d.selectedIdx].id != d.activeProfileId
+    d.delBtn.enabled = has and not d.profiles[d.selectedIdx].builtin
+    d.nameEdit.enabled = has
+    d.modeCombo.enabled = has
+    d.favCheck.enabled = has
+    d.outputDirEdit.enabled = has
+    d.nimcacheDirEdit.enabled = has
+    d.compilerArgsEdit.enabled = has
+    d.runArgsEdit.enabled = has
+    d.workingDirEdit.enabled = has
+    if not has:
+      d.idLabel.caption = ""
+      d.nameEdit.text = ""
+      d.modeCombo.itemIndex = 0
+      d.favCheck.checked = false
+      d.outputDirEdit.text = ""
+      d.nimcacheDirEdit.text = ""
+      d.compilerArgsEdit.text = ""
+      d.runArgsEdit.text = ""
+      d.workingDirEdit.text = ""
+    else:
+      let p = d.profiles[d.selectedIdx]
+      d.idLabel.caption = "Stable ID: " & p.id & (if p.builtin: " (built-in)" else: "")
+      d.nameEdit.text = p.name
+      d.modeCombo.itemIndex = ord(p.buildMode)
+      d.favCheck.checked = p.favourite
+      d.outputDirEdit.text = p.outputDir
+      d.nimcacheDirEdit.text = p.nimcacheDir
+      d.compilerArgsEdit.text = p.compilerArgs.map(quoteArg).join(" ")
+      d.runArgsEdit.text = p.runArgs.map(quoteArg).join(" ")
+      d.workingDirEdit.text = p.workingDir
+  finally:
+    d.loading = false
+  d.updatePreviewAndValidation()
+
+proc saveSelectedFromControls*(d: BuildProfilesDialog) =
+  if d.loading or d.selectedIdx notin 0 ..< d.profiles.len: return
+  var p = d.profiles[d.selectedIdx]
+  p.name = d.nameEdit.text.strip
+  let mi = clamp(d.modeCombo.itemIndex, 0, BuildModeChoices.high)
+  p.buildMode = BuildModeChoices[mi]
+  p.favourite = d.favCheck.checked
+  p.outputDir = d.outputDirEdit.text.strip.replace('\\', '/')
+  p.nimcacheDir = d.nimcacheDirEdit.text.strip.replace('\\', '/')
+  p.compilerArgs = splitArgs(d.compilerArgsEdit.text)
+  p.runArgs = splitArgs(d.runArgsEdit.text)
+  p.workingDir = d.workingDirEdit.text.strip.replace('\\', '/')
+  d.profiles[d.selectedIdx] = p
+  if d.selectedIdx < d.list.items.count:
+    d.list.items[d.selectedIdx] = profileRowCaption(p, d.activeProfileId)
+  d.setActiveBtn.enabled = p.id != d.activeProfileId
+  d.updatePreviewAndValidation()
+
+proc addProfile*(d: BuildProfilesDialog, baseName = "Custom") =
+  d.saveSelectedFromControls()
+  let name = nextProfileName(d.profiles, baseName)
+  let id = nextProfileId(d.profiles, name, d.retiredIds)
+  d.profiles.add BuildProfile(id: id, name: name, builtin: false, buildMode: bmCustom)
+  d.selectedIdx = d.profiles.high
+  d.syncList()
+  d.loadSelected()
+
+proc duplicateSelected*(d: BuildProfilesDialog) =
+  d.saveSelectedFromControls()
+  if d.selectedIdx notin 0 ..< d.profiles.len: return
+  let copyProf = duplicateProfile(d.profiles, d.profiles[d.selectedIdx], d.retiredIds)
+  d.profiles.add copyProf
+  d.selectedIdx = d.profiles.high
+  d.syncList()
+  d.loadSelected()
+
+proc deleteSelected*(d: BuildProfilesDialog): bool {.discardable.} =
+  d.saveSelectedFromControls()
+  if d.selectedIdx notin 0 ..< d.profiles.len: return false
+  let target = d.profiles[d.selectedIdx]
+  if target.builtin: return false
+  d.profiles.delete(d.selectedIdx)
+  if target.id notin d.retiredIds: d.retiredIds.add target.id
+  if d.activeProfileId == target.id:
+    d.activeProfileId = DefaultProfileId
+  d.selectedIdx = min(d.selectedIdx, d.profiles.high)
+  d.syncList()
+  d.loadSelected()
+  true
+
+proc setSelectedActive*(d: BuildProfilesDialog) =
+  d.saveSelectedFromControls()
+  if d.selectedIdx notin 0 ..< d.profiles.len: return
+  d.activeProfileId = d.profiles[d.selectedIdx].id
+  d.syncList()
+  d.loadSelected()
+
+proc validate*(d: BuildProfilesDialog): string =
+  d.saveSelectedFromControls()
+  d.updatePreviewAndValidation()
+  d.errorLabel.caption
+
+proc collect*(d: BuildProfilesDialog): tuple[profiles: seq[BuildProfile], activeProfileId: string] =
+  d.saveSelectedFromControls()
+  var cleaned: seq[BuildProfile]
+  for p in d.profiles: cleaned.add sanitizeProfilePaths(p)
+  (cleaned, d.activeProfileId)
+
+proc newBuildProfilesDialog*(project: Project, profiles: seq[BuildProfile],
+                             activeProfileId: string): BuildProfilesDialog =
+  ## Builds the Manage Build Profiles dialog (780 x 540).
+  let d = BuildProfilesDialog(
+    project: project,
+    profiles: normalizeBuildProfiles(profiles),
+    activeProfileId: if activeProfileId.len > 0: activeProfileId else: DefaultProfileId,
+    retiredIds: project.retiredProfileIds,
+    selectedIdx: 0
+  )
+  for i, p in d.profiles:
+    if p.id == d.activeProfileId:
+      d.selectedIdx = i
+      break
+
+  let f = newForm(nil, 780, 540)
+  d.form = f
+  f.caption = "Build Profiles"
+  f.borderStyle = bsSingle
+  f.position = poScreenCenter
+
+  # Left column: profile list + actions
+  newLabel(f, "Profiles (* = favourite):", 16, 14, 230)
+  d.list = newListBox(f, 16, 38, 236, 360)
+  d.addBtn = newButton(f, "&Add", 16, 408, 74, 30)
+  d.dupBtn = newButton(f, "D&uplicate", 96, 408, 82, 30)
+  d.delBtn = newButton(f, "&Delete", 184, 408, 68, 30)
+  d.setActiveBtn = newButton(f, "Set Acti&ve", 16, 446, 236, 30)
+
+  # Right column: profile details
+  let rx = 272'f32
+  let fx = 408'f32
+  let fw = 352'f32
+  d.idLabel = newLabel(f, "", rx, 14, 488)
+  d.idLabel.muted = true
+
+  newLabel(f, "Name:", rx, 44, 130)
+  d.nameEdit = newEdit(f, "", fx, 40, fw)
+
+  newLabel(f, "Build mode:", rx, 82, 130)
+  d.modeCombo = newComboBox(f, csDropDownList, fx, 78, 170)
+  for m in BuildModeChoices: d.modeCombo.items.add buildModeLabel(m)
+
+  d.favCheck = newCheckBox(f, "Pin as favourite", false, fx + 186, 82, 166)
+
+  newLabel(f, "Output folder:", rx, 122, 130)
+  d.outputDirEdit = newEdit(f, "", fx, 118, fw)
+  d.outputDirEdit.placeholder = "Auto (" & project.outputDir & "/<id>)"
+
+  newLabel(f, "Nimcache folder:", rx, 162, 130)
+  d.nimcacheDirEdit = newEdit(f, "", fx, 158, fw)
+  d.nimcacheDirEdit.placeholder = "Auto (<outputDir>/nimcache)"
+
+  newLabel(f, "Compiler args:", rx, 202, 130)
+  d.compilerArgsEdit = newEdit(f, "", fx, 198, fw)
+  d.compilerArgsEdit.placeholder = "e.g. --opt:speed -d:myFlag"
+
+  let compHint = newLabel(f, "Structured flags passed directly to nim (no shell). Quote args with spaces.",
+                          fx, 228, fw)
+  compHint.muted = true
+
+  newLabel(f, "Run args:", rx, 260, 130)
+  d.runArgsEdit = newEdit(f, "", fx, 256, fw)
+  d.runArgsEdit.placeholder = "e.g. --port 8080 \"data file.txt\""
+
+  let runHint = newLabel(f, "Structured program arguments passed directly without a shell.",
+                         fx, 286, fw)
+  runHint.muted = true
+
+  newLabel(f, "Working dir:", rx, 318, 130)
+  d.workingDirEdit = newEdit(f, "", fx, 314, fw)
+  d.workingDirEdit.placeholder = "Project folder (default)"
+
+  d.targetPreviewLabel = newLabel(f, "", rx, 362, 488)
+  d.targetPreviewLabel.muted = true
+
+  d.errorLabel = newLabel(f, "", rx, 396, 488, 44)
+  d.errorLabel.wordWrap = true
+
+  # Footer OK / Cancel
+  d.okBtn = newButton(f, "OK", 576, 492, 88, 32)
+  d.okBtn.isDefault = true
+  d.cancelBtn = newButton(f, "Cancel", 672, 492, 88, 32)
+  d.cancelBtn.modalResult = mrCancel
+  d.cancelBtn.isCancel = true
+
+  # Events
+  d.list.onChange = proc(s: Control) =
+    if d.loading: return
+    d.saveSelectedFromControls()
+    d.selectedIdx = d.list.itemIndex
+    d.loadSelected()
+  d.list.onDblClick = proc(s: Control) =
+    d.setSelectedActive()
+  d.addBtn.onClick = proc(s: Control) = d.addProfile()
+  d.dupBtn.onClick = proc(s: Control) = d.duplicateSelected()
+  d.delBtn.onClick = proc(s: Control) = discard d.deleteSelected()
+  d.setActiveBtn.onClick = proc(s: Control) = d.setSelectedActive()
+  for ed in [d.nameEdit, d.outputDirEdit, d.nimcacheDirEdit,
+             d.compilerArgsEdit, d.runArgsEdit, d.workingDirEdit]:
+    ed.onChange = proc(s: Control) = d.saveSelectedFromControls()
+  d.modeCombo.onChange = proc(s: Control) = d.saveSelectedFromControls()
+  d.favCheck.onChange = proc(s: Control) = d.saveSelectedFromControls()
+  d.okBtn.onClick = proc(s: Control) =
+    var err = d.validate()
+    if err.len > 0 and d.approveOutside != nil and d.approveOutside(d.profiles):
+      err = d.validate()
+    if err.len == 0:
+      f.modalResult = mrOk
+
+  d.syncList()
+  d.loadSelected()
+  f.onShow = proc(s: Control) = f.activeControl = d.list
+  d
+
+proc askBuildProfilesDefault*(project: Project, profiles: var seq[BuildProfile],
+                              activeProfileId: var string,
+                              approveOutside: proc(profiles: seq[BuildProfile]): bool = nil): bool =
+  ## Shows the Manage Build Profiles modal dialog.
+  let d = newBuildProfilesDialog(project, profiles, activeProfileId)
+  d.approveOutside = approveOutside
+  withModal(d.form):
+    if dlgResult == mrOk:
+      let res = d.collect()
+      profiles = res.profiles
+      activeProfileId = res.activeProfileId
+      result = true

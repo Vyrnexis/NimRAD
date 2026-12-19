@@ -867,12 +867,12 @@ suite "options and run parameters":
     errors.setLen 0
 
   test "Options: defines, title and version are stored and passed to the compiler":
-    ide.applyOptions ProjectOptions(outputDir: " build ", flags: "--opt:none  --threads:off",
+    ide.applyOptions ProjectOptions(outputDir: " build ", flags: "--mm:orc  --threads:off",
                                     defines: "foo, -d:bar=2  foo --define:baz", title: " My App ",
                                     version: "1.2.3")
     let p = ide.project
     check p.outputDir == "build"
-    check p.nimFlags == @["--opt:none", "--threads:off"]
+    check p.nimFlags == @["--mm:orc", "--threads:off"]
     check p.defines == @["foo", "bar=2", "baz"]
     check p.title == "My App" and p.version == "1.2.3"
     let q = loadProject(p.filePath)

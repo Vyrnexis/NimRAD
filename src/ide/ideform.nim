@@ -10,7 +10,7 @@
 
 import nimvcl
 import nimvcl/controls/inspector
-import std/[monotimes, os, tables, strutils]
+import std/[monotimes, os, sequtils, tables, strutils]
 import ./[project, builder, ideconfig, actions, palette, projecttree,
           messagespanel, uniteditor, findinfiles, todopanel, codeexplorer,
           projlock, osshell, colorschemes, terminalpanel]
@@ -233,6 +233,11 @@ type
     ## after the automatic import fix (it never runs a third time).
     bpIdle, bpCompiling, bpCompilingForRun, bpRetrying, bpRetryingForRun, bpChecking, bpRunning
 
+  BuildProfileSnapshot* = object
+    ## Snapshot of the profile that was last run, used by Rerun Last to detect
+    ## whether that profile was edited or renamed since its last run.
+    id*, name*, exePath*, fingerprint*: string
+
   GitChangesPendingOp* = object
     ## Active or queued stage/unstage mutation tracked on the UI thread for
     ## per-path deduplication and toolbar/menu state.
@@ -255,6 +260,11 @@ type
     designerMenu*: PopupMenu
     codeMenu*: PopupMenu
     recentMenu*: MenuItem
+    profileMenu*: MenuItem
+    profileCombo*: ComboBox
+    profileComboIds*: seq[string]
+    profileComboSyncing*: bool
+    profileTargetLabel*: Label
     settingsFailed: bool       ## the last write of the settings file failed (said once)
     palette*: ComponentPalette
     viewSwitch*: SegmentedControl
@@ -334,6 +344,13 @@ type
     failedPhase*: BuildPhase    ## the phase of the last build that failed (what a fix repeats)
     buildForce*: bool           ## the build in progress ignores the up-to-date state (`-f`)
     buildStart*: float
+    buildProfileConfig*: BuildProfile ## profile as it was when the build started (the automatic import retry builds this, not a later edit)
+    buildProfileId*: string     ## profile ID captured when the active build started
+    buildProfileName*: string   ## profile display name captured at build start
+    buildProfileFingerprint*: string  ## profile config fingerprint captured at build start
+    buildProfileRunArgs*: seq[string] ## structured run arguments captured at build start
+    buildProfileWorkDir*: string      ## working directory captured at build start
+    lastRunProfileSnapshot*: BuildProfileSnapshot  ## last profile run in this session
     lastExitCode*: int          ## exit code of the program that ran last
     lastBuildOk*: bool
     lastBuildInfo*: string
@@ -390,6 +407,14 @@ type
       ## The Size dialog; false when cancelled.
     askEditorOptions*: proc(o: var EditorOptions): bool
       ## The Editor Options dialog; false when cancelled.
+    askBuildProfiles*: proc(project: Project, profiles: var seq[BuildProfile],
+                            activeProfileId: var string,
+                            approveOutside: proc(profiles: seq[BuildProfile]): bool): bool
+      ## The Manage Build Profiles dialog; false when cancelled. `approveOutside`
+      ## lets OK offer the folders outside the project for approval.
+    askOutsideFolders*: proc(projectName: string, folders: seq[string]): bool
+      ## "<project> builds into folders outside its project folder: allow them?"
+      ## One line per folder. Without a hook the answer is no.
     optionsInitialPage*: int
       ## Tab index to select when `askEditorOptions` opens (reset after use).
     askFindInFiles*: proc(o: var FindOptions): bool
@@ -524,6 +549,60 @@ proc saveSettings*(ide: IdeForm) =
     ide.say text
     stderr.writeLine "nimrad: " & text
 
+proc persistProfileState*(ide: IdeForm, modal = true): bool =
+  ## Writes the user's own build-profile state (active profile, last-run profile
+  ## and its fingerprint) of the open project to the settings file, not the
+  ## shared `.nimproj`. A failure is reported (in a dialog when `modal`) and
+  ## gives false: the caller must not pretend the state was kept.
+  let p = ide.project
+  if p == nil: return true
+  let snap = ide.lastRunProfileSnapshot
+  let mine = snap.id.len > 0 and snap.id == p.lastRunProfile
+  # staged: the cached settings change only once the file has them, so a
+  # rejected choice cannot leak into a later, unrelated save
+  var staged = ide.settings
+  staged.rememberProfileState(
+    (p.filePath, p.activeProfile, p.lastRunProfile,
+     if mine: snap.name else: "", if mine: snap.fingerprint else: "", p.approvedDestinations))
+  if ideconfig.saveSettings(staged, ide.settingsFile):
+    ide.settings = staged
+    return true
+  let text = "Cannot save the build profile state to " & ide.settingsFile
+  ide.say text
+  stderr.writeLine "nimrad: " & text
+  if modal: ide.showError text
+  false
+
+proc offerOutsideFolders*(ide: IdeForm, list: openArray[BuildProfile]): bool =
+  ## When the only thing wrong with the profiles `list` is that they build into
+  ## folders outside the project that this user has not approved: asks (once for
+  ## all of them) and, when allowed, records the resolved folders in the user's
+  ## settings. True when they are approved and the approval is kept; the
+  ## folders are checked again, so a collision or another error still blocks.
+  let p = ide.project
+  if p == nil or ide.askOutsideFolders == nil: return false
+  let outs = p.outsideDestinations(list)
+  if outs.len == 0: return false
+  let paths = outs.mapIt(it.path)
+  if p.validateProjectProfiles(list, paths).len > 0: return false    # something else is wrong too
+  let lines = outs.mapIt("  " & it.path.replace('\\', '/') & "  (" & it.what & " of " & it.profile & ")")
+  if not ide.askOutsideFolders(p.name, lines): return false
+  let before = p.approvedDestinations
+  p.approvedDestinations = (before & paths)
+  p.pruneApprovedDestinations(list, MaxApprovedFolders)      # never drops a folder `list` uses
+  let stillWrong = p.validateProjectProfiles(list)
+  if stillWrong.len > 0:
+    p.approvedDestinations = before
+    ide.say "Cannot allow these folders: " & stillWrong
+    ide.showError "Cannot allow these folders: " & stillWrong
+    return false
+  if not ide.persistProfileState(modal = true):
+    p.approvedDestinations = before                # not kept: nothing was approved
+    return false
+  p.refreshBlockedNotice()
+  ide.say "Allowed builds into " & paths.join(", ")
+  true
+
 proc isDark*(ide: IdeForm): bool = ide.settings.theme == "dark"
 
 proc editorFont*(ide: IdeForm): FontSpec =
@@ -622,6 +701,17 @@ proc updateStatus*(ide: IdeForm) =
       ide.lastCaretCol = -1
     ide.setPart(spCaret, "")
   ide.setPart(spModified, if ed != nil and ed.modified: "Modified" else: "")
+
+proc displayedTargetExe*(ide: IdeForm): string =
+  ## Exact target executable currently shown beside Run in the toolbar.
+  if ide.profileTargetLabel != nil: parseMnemonic(ide.profileTargetLabel.caption).text else: ""
+
+proc displayedProfileLabel*(ide: IdeForm): string =
+  ## Active profile label currently shown in the toolbar selector.
+  if ide.profileCombo != nil and ide.profileCombo.itemIndex >= 0 and
+     ide.profileCombo.itemIndex < ide.profileCombo.items.count:
+    ide.profileCombo.items[ide.profileCombo.itemIndex]
+  else: ""
 
 proc unitOfFile*(ide: IdeForm, file: string): string =
   ## The unit whose `.nim` is `file` ("" when it is not a unit of the project);

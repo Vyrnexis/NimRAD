@@ -44,7 +44,8 @@ const
 
 type
   BuildPaths* = object
-    dir*, outputPath*, exePath*, filePath*: string
+    dir*, outputPath*, nimcachePath*, exePath*, filePath*: string
+    ignoredDirs*: seq[string]
 
   FileStamp = object
     path: string
@@ -103,8 +104,18 @@ proc sameFile(f: FileStamp): bool =
 
 # ------------------------------------------------------------------ locations
 
-func buildPaths*(p: Project): BuildPaths =
-  BuildPaths(dir: p.dir, outputPath: p.outputPath, exePath: p.exePath, filePath: p.filePath)
+proc buildPaths*(p: Project, prof: BuildProfile): BuildPaths =
+  BuildPaths(
+    dir: p.dir,
+    outputPath: p.profileOutputPath(prof),
+    nimcachePath: p.profileNimcachePath(prof),
+    exePath: p.profileExePath(prof),
+    filePath: p.filePath,
+    ignoredDirs: p.allProfileIgnoredDirs()
+  )
+
+proc buildPaths*(p: Project): BuildPaths =
+  buildPaths(p, p.activeBuildProfile)
 
 proc nimcacheDir*(p: BuildPaths, args: seq[string]): string =
   ## The compiler's `--nimcache` of this build (the last one given wins; "" when
@@ -150,9 +161,14 @@ proc projectFiles(p: BuildPaths, args: seq[string], tooMany: var bool): seq[stri
   ## and nimcache folders, the program) and hidden folders.
   let pDir = p.dir.normalizedPath
   var skip: seq[string]
-  if p.outputPath.len > 0: skip.add p.outputPath.normalizedPath
-  let cache = nimcacheDir(p, args)
-  if cache.len > 0: skip.add cache
+  proc addSkip(d: string) =
+    if d.len == 0: return
+    let nd = d.normalizedPath
+    if not containsPath(skip, nd): skip.add nd
+  addSkip(p.outputPath)
+  addSkip(p.nimcachePath)
+  addSkip(nimcacheDir(p, args))
+  for d in p.ignoredDirs: addSkip(d)
   for d in skip:
     # the project lives inside the output (or nimcache) folder: every project
     # file would be left out, so nothing could be told about them
@@ -235,41 +251,43 @@ proc takeSnapshot*(p: Project, args: seq[string], nimExe: string): Snapshot =
 
 # ------------------------------------------------------------------- the stamp
 
-func isOutputFlag*(flag: string): bool =
-  ## Options that redirect the binary or let Nim succeed without linking.
-  let f = flag.strip()
-  if not f.startsWith("-"): return false
-  let parts = f.strip(chars = {'-'}, trailing = false).split({':', '='}, maxsplit = 1)
-  case parts[0].normalize
-  of "o", "out", "outdir", "usenimcache": true
-  of "c", "compileonly", "nolinking", "genscript":
-    parts.len == 1 or parts[1].normalize notin ["off", "false", "0"]
-  else: false
+export isOutputFlag
 
-func conflictingOutputFlag*(flags: openArray[string]): string =
+proc conflictingOutputFlag*(flags: openArray[string]): string =
   ## First compiler flag in `flags` that conflicts with NimRAD's managed output
   ## path, or "" when none is present.
-  for f in flags:
+  for f in flags.joinedOptions:
     if isOutputFlag(f): return f
 
-func outputFlagError*(flag: string): string =
+proc outputFlagError*(flag: string): string =
   ## Actionable message explaining why a conflicting output flag was rejected.
   if flag.len == 0: return ""
   "Remove '" & flag & "' from Compiler flags. NimRAD needs a linked program " &
     "at the path set by Project > Options > Output folder."
 
-func hasUnexpectedOutputFlag(p: BuildPaths, args: seq[string]): bool =
-  ## True when `args` contains any output-redirecting flag other than the single
-  ## `--outdir:<p.outputPath>` and `--out:<p.exePath>` pair owned by NimRAD.
+proc compilerFlagError*(flags: openArray[string]): string =
+  let dangling = danglingOptionError(flags)
+  if dangling.len > 0: return dangling
+  let cache = conflictingNimcacheFlag(flags)
+  if cache.len > 0:
+    return "Remove '" & cache & "' from compiler flags. Set the Nimcache folder in Build Profiles."
+  outputFlagError(conflictingOutputFlag(flags))
+
+proc hasUnexpectedOutputFlag(p: BuildPaths, args: seq[string]): bool =
+  ## Require exactly the output and cache switches owned by NimRAD.
   let wantOutDir = "--outdir:" & p.outputPath
   let wantOut = "--out:" & p.exePath
-  var outDirCount, outCount = 0
-  for a in args:
+  let wantCache = "--nimcache:" & p.nimcachePath
+  var outDirCount, outCount, cacheCount = 0
+  for a in args.joinedOptions:
+    if isNimcacheFlag(a):
+      if a != wantCache: return true
+      inc cacheCount
     if not isOutputFlag(a): continue
     if a == wantOutDir: inc outDirCount
     elif a == wantOut: inc outCount
     else: return true
-  outDirCount != 1 or outCount != 1
+  outDirCount != 1 or outCount != 1 or cacheCount != 1
 
 proc recordBuild*(p: BuildPaths, snap: Snapshot): bool {.discardable.} =
   ## After a successful build: writes the stamp. False (and no stamp) when the
@@ -354,5 +372,7 @@ proc isUpToDate*(p: BuildPaths, args: seq[string], nimExe: string): bool =
 
 proc isUpToDate*(p: Project, args: seq[string], nimExe: string): bool =
   ## Whether building with `args` would produce the program that is there.
-  if conflictingOutputFlag(p.nimFlags).len > 0: return false
-  isUpToDate(p.buildPaths, args, nimExe)
+  let prof = p.activeBuildProfile
+  if compilerFlagError(p.nimFlags).len > 0 or compilerFlagError(prof.compilerArgs).len > 0:
+    return false
+  isUpToDate(p.buildPaths(prof), args, nimExe)

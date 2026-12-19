@@ -17,8 +17,8 @@ type
     aFind, aReplace, aFindNext, aFindInFiles, aReplaceInFiles, aQuickOpen, aFileSymbols, aRecentFiles, aGotoLine, aGotoDef, aFindUsages, aRenameSymbol, aIntroduceVar, aExtractProc, aNavBack, aNavForward, aFindUnit, aQuickFix,
     aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewGitChanges, aViewTerminal, aViewTerminalHistory, aViewClipboard, aViewExplorer, aViewPalette, aMaximizeEditor, aResetLayout, aToggleView, aSplitView, aSwapSplitPanes, aViewFormAsText, aTheme,
     aViewUnits, aViewForms,
-    aAddToProject, aAddFont, aRemoveFont, aRemoveFromProject, aDeleteUnit, aViewSource, aConvertForms, aProjectOptions,
-    aCompile, aBuild, aSyntaxCheck, aRun, aReset, aRunParameters, aShowHints, aNextMessage,
+    aAddToProject, aAddFont, aRemoveFont, aRemoveFromProject, aDeleteUnit, aViewSource, aConvertForms, aProjectOptions, aBuildProfiles,
+    aCompile, aBuild, aSyntaxCheck, aRun, aRerunLast, aReset, aSwitchProfile, aToggleProfileFav, aRunParameters, aShowHints, aNextMessage,
     aPointer, aDesignerPreview, aFindComponent, aBringToFront, aSendToBack, aAlignLefts, aAlignTops, aCenterH, aCenterV,
     aToggleBookmark0, aToggleBookmark1, aToggleBookmark2, aToggleBookmark3, aToggleBookmark4, aToggleBookmark5, aToggleBookmark6, aToggleBookmark7, aToggleBookmark8, aToggleBookmark9,
     aGotoBookmark0, aGotoBookmark1, aGotoBookmark2, aGotoBookmark3, aGotoBookmark4, aGotoBookmark5, aGotoBookmark6, aGotoBookmark7, aGotoBookmark8, aGotoBookmark9,
@@ -109,11 +109,15 @@ const defs: array[ActId, ActDef] = [
   (aViewSource, "&View Source", "Show the main program file", "", icProject),
   (aConvertForms, "Convert Forms to &NIF...", "Convert the project's .nfm form files to .nif (the .nfm files go to the Trash)", "", -1),
   (aProjectOptions, "&Options...", "Compiler flags and output folder", "Shift+Ctrl+F11", icOptions),
+  (aBuildProfiles, "&Build Profiles...", "Manage named build and run profiles (outputs, caches, flags, arguments, favourites)", "", icOptions),
   (aCompile, "&Compile", "Compile the project", "Ctrl+F9", icCompile),
   (aBuild, "&Build", "Compile the project again from scratch (nim c -f), ignoring what is up to date", "Shift+F9", icCompile),
   (aSyntaxCheck, "&Syntax Check", "Check the project for errors without making a program (nim check)", "", icCheck),
   (aRun, "&Run", "Compile (if needed) and run", "F9", icRun),
+  (aRerunLast, "Re&run Last", "Rerun the last selected build/run profile", "Shift+Ctrl+F9", icRerun),
   (aReset, "Program Re&set", "Stop the running program", "Ctrl+F2", icReset),
+  (aSwitchProfile, "Switch Build &Profile...", "Switch the active build and run profile", "", icOptions),
+  (aToggleProfileFav, "Pin Active Profile as &Favourite", "Pin or unpin the active build profile as a favourite", "", -1),
   (aRunParameters, "&Parameters...", "Command line arguments of the program", "", icOptions),
   (aShowHints, "Show &Hints", "Show compiler hints in Messages", "", icHint),
   (aNextMessage, "&Next Message", "Go to the next compiler message", "F8", -1),
@@ -193,7 +197,7 @@ proc actCategory(id: ActId): string =
   of aUndo .. aTabOrder: "Edit"
   of aFind .. aQuickFix: "Search & Refactor"
   of aViewProjectMgr .. aViewForms: "View"
-  of aAddToProject .. aProjectOptions: "Project"
+  of aAddToProject .. aBuildProfiles: "Project"
   of aCompile .. aNextMessage: "Build & Run"
   of aPointer .. aCenterV: "Designer"
   of aToggleBookmark0 .. aGotoBookmark9: "Bookmarks"

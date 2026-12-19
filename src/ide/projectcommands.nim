@@ -86,8 +86,16 @@ proc closeProject*(ide: IdeForm): bool =
   if ide.project != nil:
     ide.project.unregisterFonts()
   ide.projectLock.release()
+  discard ide.persistProfileState(modal = false)   # the fingerprint of the last run must survive the close
   ide.changeHistory.setLen 0
   ide.project = nil
+  ide.lastRunProfileSnapshot = BuildProfileSnapshot()
+  ide.buildProfileConfig = BuildProfile()
+  ide.buildProfileId = ""
+  ide.buildProfileName = ""
+  ide.buildProfileFingerprint = ""
+  ide.buildProfileRunArgs.setLen 0
+  ide.buildProfileWorkDir = ""
   ide.checkOnSavePending = false
   if ide.terminal != nil: ide.terminal.setHistoryProject("")
   ide.messages.clear()
@@ -131,6 +139,29 @@ proc activateProject(ide: IdeForm) =
   ide.startHistoryCleanup()      # retention, off the UI thread
   ide.offerRecovery()            # what an earlier run that stopped unexpectedly left
 
+proc restoreProfileState(ide: IdeForm) =
+  ## Applies the user's own build-profile state (active profile, last-run
+  ## profile and its fingerprint) from the settings to the project just opened.
+  let p = ide.project
+  let st = ide.settings.profileStateOf(p.filePath)
+  ide.lastRunProfileSnapshot = BuildProfileSnapshot()
+  p.lastRunProfile = st.lastRun
+  p.approvedDestinations = st.approvedOutside
+  if st.approvedOutside.len > 0: p.refreshBlockedNotice()   # what this user allowed is known now
+  if st.lastRun.len > 0 and st.lastRunFingerprint.len > 0:
+    ide.lastRunProfileSnapshot = BuildProfileSnapshot(
+      id: st.lastRun, name: st.lastRunName, fingerprint: st.lastRunFingerprint)
+  if st.active.len == 0 and p.defaultProfile.len > 0 and p.findProfile(p.defaultProfile) >= 0:
+    p.activeProfile = p.defaultProfile             # the project's own start (a migrated release build: Release), for every user
+  elif st.active.len > 0:
+    if p.findProfile(st.active) >= 0:
+      p.activeProfile = st.active
+    else:
+      let warn = "Active build profile '" & st.active & "' was not found; fell back to Debug."
+      p.profileWarning = (if p.profileWarning.len > 0: p.profileWarning & "\n" else: "") & warn
+      p.activeProfile = DefaultProfileId
+      discard ide.persistProfileState(modal = false)
+
 proc openProject*(ide: IdeForm, path: string): bool =
   ## Opens a `.nimproj` (the current project is closed first). Refused while a
   ## build or program is running.
@@ -168,13 +199,22 @@ proc openProject*(ide: IdeForm, path: string): bool =
     ide.acquireLock(p.filePath, newLock)
   ide.projectLock = newLock
   ide.project = p
+  ide.restoreProfileState()
   try:
     if p.syncNimCfg(): ide.say "Updated nim.cfg nimvcl path"
   except CatchableError as e:
     ide.say "Cannot update nim.cfg: " & e.msg
   p.registerFonts()
   ide.activateProject()
-  ide.say "Opened project " & p.name
+  if p.profileWarning.len > 0:
+    for line in p.profileWarning.splitLines:
+      if line.len > 0: ide.messages.addNote(line, icWarning)
+    ide.say p.profileWarning.replace("\n", " ")
+    # folders outside the project are this user's call: ask now (Compile and Run ask too)
+    if ide.offerOutsideFolders(p.profiles):
+      ide.messages.addNote("Builds into the approved folders outside the project are allowed.", icInfo)
+  else:
+    ide.say "Opened project " & p.name
   if p.nfmFormUnits.len > 0:
     # the retired .nfm forms cannot load: offer to convert them now. Declined, the
     # project stays open, the forms show the load error and Project > Convert Forms remains
@@ -532,9 +572,10 @@ proc applyOptions*(ide: IdeForm, o: ProjectOptions) =
   if ide.project == nil: return
   let p = ide.project
   let flags = splitArgs(o.flags)
-  let conflict = conflictingOutputFlag(flags)
+  var conflict = compilerFlagError(flags)
+  if conflict.len == 0: conflict = modeFlagError(flags & splitDefines(o.defines).mapIt("-d:" & it))
   if conflict.len > 0:
-    ide.fail outputFlagError(conflict)
+    ide.fail conflict
     return
   let modeChanged = p.importAll != o.importAll
   if modeChanged:
@@ -561,6 +602,15 @@ proc applyOptions*(ide: IdeForm, o: ProjectOptions) =
   p.title = o.title.strip
   p.version = o.version.strip
   p.autoImports = o.autoImports
+  if p.outputDir != prevOutputDir:
+    # the base folder decides where every profile without its own output folder builds
+    var err = p.validateProjectProfiles(p.profiles)
+    if err.len > 0 and ide.offerOutsideFolders(p.profiles):
+      err = p.validateProjectProfiles(p.profiles)
+    if err.len > 0:
+      restoreOptions()
+      ide.fail err
+      return
   var changed: seq[string]
   if modeChanged:
     p.importAll = o.importAll
@@ -582,6 +632,7 @@ proc applyOptions*(ide: IdeForm, o: ProjectOptions) =
     return
   if p.outputDir != prevOutputDir:
     discard ide.startFileWatch()
+  ide.refreshBuildProfiles()
   if modeChanged:
     ide.say(if p.importAll: "All units import nimvcl (" & $changed.len & " files changed)"
             else: "Units import the prelude and their controls (" & $changed.len & " files changed)")
@@ -603,6 +654,135 @@ proc showRunParameters*(ide: IdeForm) =
   var v = ide.runParameters
   let ok = ide.askText("Run Parameters", "Parameters:", v)
   if ok: ide.setRunParameters v
+
+# build profiles --------------------------------------------------------
+
+proc switchBuildProfile*(ide: IdeForm): bool {.discardable.} =
+  ## Prompts to pick a build profile (favourites listed first with exact
+  ## target executable) and switches to it immediately.
+  if ide.project == nil or ide.pickItem == nil: return false
+  if ide.refuseWhileBusy("switch build profiles"): return false
+  let ordered = orderedProfiles(ide.project.profiles)
+  if ordered.len == 0: return false
+  let activeId = ide.project.activeProfileId
+  var labels: seq[string]
+  var cur = 0
+  for i, prof in ordered:
+    let prefix = if prof.favourite: "* " else: ""
+    labels.add prefix & prof.name & "   (" & ide.project.profileDisplayExe(prof) & ")"
+    if prof.id == activeId: cur = i
+  let idx = ide.pickItem("Switch Build Profile", labels, cur)
+  if idx < 0 or idx >= ordered.len: return false
+  ide.selectBuildProfile(ordered[idx].id)
+
+proc toggleBuildProfileFavourite*(ide: IdeForm, id: string): bool {.discardable.} =
+  ## Pins or unpins profile `id` as a favourite and saves the project.
+  if ide.project == nil: return false
+  let p = ide.project
+  let prevProfiles = p.buildProfiles
+  let res = p.toggleProfileFavourite(id)
+  if not res.ok:
+    ide.fail "Build profile '" & id & "' no longer exists."
+    return false
+  if not ide.trySaveProject():
+    p.buildProfiles = prevProfiles
+    ide.refreshBuildProfiles()
+    return false
+  let prof = p.profileById(id).prof
+  ide.refreshBuildProfiles()
+  ide.refreshActions()
+  ide.say(if res.favourite: "Pinned '" & prof.name & "' as a favourite build profile"
+          else: "Unpinned '" & prof.name & "' from favourite build profiles")
+  true
+
+proc toggleActiveProfileFavourite*(ide: IdeForm): bool {.discardable.} =
+  if ide.project == nil: return false
+  ide.toggleBuildProfileFavourite(ide.project.activeProfileId)
+
+proc applyBuildProfiles*(ide: IdeForm, newProfiles: seq[BuildProfile],
+                         newActiveId = ""): bool =
+  ## Validates and applies updated build profiles and active profile selection,
+  ## reporting explicitly when the active profile was deleted and fell back to Debug.
+  if ide.project == nil: return false
+  if ide.refuseWhileBusy("edit build profiles"): return false
+  let p = ide.project
+  # the list as given is checked first: normalizing drops an invalid or repeated
+  # ID, which would hide the very mistake the user has to be told about
+  proc problem(list: seq[BuildProfile]): string =
+    result = p.validateProjectProfiles(list)
+    if result.len > 0 and ide.offerOutsideFolders(list):
+      result = p.validateProjectProfiles(list)
+  var err = if newProfiles.len > 0: problem(newProfiles) else: ""
+  if err.len > 0:
+    ide.fail err
+    return false
+  let normalized = normalizeBuildProfiles(newProfiles)
+  err = problem(normalized)
+  if err.len > 0:
+    ide.fail err
+    return false
+  let prevProfiles = p.buildProfiles
+  let prevActiveId = p.activeProfileId
+  let prevActive = p.activeProfile
+  let prevActiveInfo = p.profileById(prevActiveId)
+  var targetActive = if newActiveId.len > 0: newActiveId else: prevActiveId
+  if not normalized.anyIt(it.id == targetActive):
+    targetActive = DefaultProfileId
+  # the previous active profile vanished, whether the dialog or this call picked the
+  # new one: say so (the dialog already falls back to Debug on its own)
+  var fallbackNotice = ""
+  if not normalized.anyIt(it.id == prevActiveId):
+    let oldLabel = if prevActiveInfo.found: prevActiveInfo.prof.name else: prevActiveId
+    let newName = normalized.filterIt(it.id == targetActive)[0].name
+    fallbackNotice = "Active profile '" & oldLabel & "' was removed; switched to " & newName & "."
+  let prevRetired = p.retiredProfileIds
+  p.retireProfileIds(removedProfileIds(prevProfiles, normalized))
+  p.buildProfiles = normalized
+  p.activeProfile = targetActive
+  if not ide.trySaveProject():
+    p.buildProfiles = prevProfiles
+    p.activeProfile = prevActive
+    p.retiredProfileIds = prevRetired
+    ide.refreshBuildProfiles()
+    return false
+  # the shared definitions are saved; the personal active choice goes to the user settings
+  let stateSaved = ide.persistProfileState()
+  ide.refreshBuildProfiles()
+  ide.refreshActions()
+  if not stateSaved: return false
+  if fallbackNotice.len > 0:
+    let active = p.activeBuildProfile
+    let msg = fallbackNotice & " (" & p.profileDisplayExe(active) & ")"
+    ide.messages.addNote(msg, icInfo)
+    ide.say msg
+  else:
+    let active = p.activeBuildProfile
+    ide.say "Build profiles saved (" & active.name & ": " & p.profileDisplayExe(active) & ")"
+  true
+
+proc deleteBuildProfileCommand*(ide: IdeForm, id: string): bool {.discardable.} =
+  ## Deletes custom profile `id`, handling active-profile fallback explicitly.
+  if ide.project == nil: return false
+  if ide.refuseWhileBusy("delete a build profile"): return false
+  if isBuiltinProfileId(id):
+    ide.fail "Built-in profiles (Debug, Release) cannot be deleted."
+    return false
+  let found = ide.project.profileById(id)
+  if not found.found:
+    ide.fail "Build profile '" & id & "' no longer exists."
+    return false
+  var remaining = ide.project.profiles.filterIt(it.id != id)
+  ide.applyBuildProfiles(remaining, ide.project.activeProfileId)
+
+proc manageBuildProfiles*(ide: IdeForm): bool {.discardable.} =
+  ## Project > Build Profiles... / Run > Build Profile > Manage Build Profiles...
+  if ide.project == nil or ide.askBuildProfiles == nil: return false
+  if ide.refuseWhileBusy("edit build profiles"): return false
+  var draft = ide.project.profiles
+  var activeId = ide.project.activeProfileId
+  let approve = proc(list: seq[BuildProfile]): bool = ide.offerOutsideFolders(list)
+  if not ide.askBuildProfiles(ide.project, draft, activeId, approve): return false
+  ide.applyBuildProfiles(draft, activeId)
 
 # units and forms -------------------------------------------------------
 

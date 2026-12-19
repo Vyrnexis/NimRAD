@@ -18,13 +18,24 @@
 ##  "window": {"x": 100, "y": 60, "w": 1360, "h": 860, "maximized": false},
 ##  "codeTemplates": [{"name": "log", "description": "echo a line", "code": "echo \"|\""}],
 ##  "sessions": [{"project": "/home/me/app/app.nimproj", "units": ["app", "unit1"], "active": "unit1",
-##                "views": {"unit1": "split"}}]}
+##                "views": {"unit1": "split"}}],
+##  "profileStates": [{"project": "/home/me/app/app.nimproj", "active": "release", "lastRun": "release",
+##                     "lastRunName": "Release", "lastRunFingerprint": "{...}",
+##                     "approvedOutside": ["/data/out/app/release"]}]}
 ## ```
 ##
 ## `sessions` remember which units were open in a project when it was closed
 ## (most recent first, at most `MaxSessions`), so reopening it brings them back;
 ## `views` keeps how each open form was shown (`design`, `code` or `split`);
 ## the `.nimproj` itself stays free of editor state.
+##
+## `profileStates` keep each user's own build-profile state per project (most
+## recent first, at most `MaxProfileStates`): the active profile, the last-run
+## profile and the fingerprint of its configuration at that run (what Rerun Last
+## compares). The profile definitions are shared and stay in the `.nimproj`.
+## `approvedOutside` lists the resolved output and nimcache folders outside the
+## project that this user allowed it to build into (the IDE keeps every folder the project's profiles use and at most
+## `MaxApprovedFolders` others, the newest); a folder that resolves elsewhere needs a new approval.
 ##
 ## `tokenOverrides` change single token kinds of the color scheme: the key is a
 ## `colorschemes.tokenKey` and each entry only has the fields it changes
@@ -50,6 +61,9 @@ export TokenOverride
 const
   MaxRecent* = 10
   MaxSessions* = 20
+  MaxProfileStates* = 50
+  MaxApprovedFolders* = 16       ## unused approved folders kept per project
+  MaxLoadedApprovedFolders* = 512  ## sanity limit when reading; the IDE prunes unused ones itself
   MaxSessionUnits = 200
   DefaultFontSize* = 13
   DefaultTabWidth* = 2
@@ -104,6 +118,7 @@ type
     window*: WindowState           ## where the main window was (w = 0: never saved)
     codeTemplates*: seq[UserTemplate]  ## the user's own code templates (Ctrl+J)
     sessions*: seq[Session]        ## the open units of closed projects, most recent first
+    profileStates*: seq[ProfileState]  ## personal build-profile state per project, most recent first
     editorShowIndentGuides*: bool  ## vertical lines at each indentation level
     editorShowWhitespace*: bool    ## dots for spaces, arrows for tabs
     editorHighlightCurrentLine*: bool
@@ -128,6 +143,12 @@ type
   ViewMode* = tuple[unit, mode: string]   ## mode: "design", "code" or "split"
   Session* = tuple[project: string, units: seq[string], active: string, views: seq[ViewMode]]
     ## The units open in a project (tab order) and the one that was active.
+
+  ProfileState* = tuple[project, active, lastRun, lastRunName, lastRunFingerprint: string,
+                        approvedOutside: seq[string]]
+    ## A user's build-profile state in one project: the active profile ID ("" = Debug),
+    ## the last-run profile ID and its name and configuration fingerprint at that run,
+    ## and the resolved folders outside the project this user approved for builds.
 
   UserTemplate* = tuple[name, description, code: string]
 
@@ -214,6 +235,29 @@ proc rememberSession*(s: var Settings, project: string, units: seq[string], acti
   for e in s.sessions:
     if e.project != project and l.len < MaxSessions: l.add e
   s.sessions = l
+
+proc profileStateOf*(s: Settings, project: string): ProfileState =
+  ## The remembered state of `project`; all fields empty when there is none.
+  for e in s.profileStates:
+    if e.project == project: return e
+  result.project = project
+
+proc rememberProfileState*(s: var Settings, st: ProfileState) =
+  ## Keeps `st` for its project (moving it to the front); an empty state (no
+  ## profile ever chosen or run) forgets the project. An explicit "debug" is kept:
+  ## it tells a deliberate choice from "nothing chosen yet"; an approved folder
+  ## is state too.
+  var l: seq[ProfileState]
+  let isDefault = st.active.len == 0 and st.lastRun.len == 0 and st.approvedOutside.len == 0
+  if not isDefault: l.add st
+  for e in s.profileStates:
+    if e.project != st.project and l.len < MaxProfileStates: l.add e
+  s.profileStates = l
+
+proc profileStateJson(e: ProfileState): JsonNode =
+  result = %*{"project": e.project, "active": e.active, "lastRun": e.lastRun,
+              "lastRunName": e.lastRunName, "lastRunFingerprint": e.lastRunFingerprint}
+  if e.approvedOutside.len > 0: result["approvedOutside"] = %e.approvedOutside
 
 proc sessionJson(e: Session): JsonNode =
   result = %*{"project": e.project, "units": e.units, "active": e.active}
@@ -361,6 +405,20 @@ proc loadSettings*(path = settingsPath()): Settings =
             views.add (u, m.getStr)
       if proj.len > 0 and units.len > 0 and result.sessions.allIt(it.project != proj):
         result.sessions.add (proj, units, active, views)
+  if j.hasKey("profileStates") and j["profileStates"].kind == JArray:
+    for e in j["profileStates"]:
+      if e.kind != JObject or result.profileStates.len >= MaxProfileStates: continue
+      proc str(k: string): string =
+        if e.hasKey(k) and e[k].kind == JString: e[k].getStr else: ""
+      var approved: seq[string]
+      if e.hasKey("approvedOutside") and e["approvedOutside"].kind == JArray:
+        for a in e["approvedOutside"]:
+          if a.kind == JString and a.getStr.len > 0 and a.getStr notin approved and
+             approved.len < MaxLoadedApprovedFolders: approved.add a.getStr
+      let st: ProfileState = (str("project"), str("active").strip, str("lastRun").strip,
+                              str("lastRunName"), str("lastRunFingerprint"), approved)
+      if st.project.len > 0 and result.profileStates.allIt(it.project != st.project):
+        result.profileStates.add st
   if j.hasKey("window") and j["window"].kind == JObject:
     let w = j["window"]
     proc num(k: string, lo, hi: int): int =
@@ -404,6 +462,7 @@ proc saveSettings*(s: Settings, path = settingsPath()): bool =
                "historyMaxMB": s.historyMaxMB, "splitCodeLeft": s.splitCodeLeft,
                "codeTemplates": s.codeTemplates.mapIt(%*{"name": it.name, "description": it.description, "code": it.code}),
                "sessions": s.sessions.mapIt(sessionJson(it)),
+               "profileStates": s.profileStates.mapIt(profileStateJson(it)),
                "window": {"x": s.window.x, "y": s.window.y, "w": s.window.w, "h": s.window.h,
                           "maximized": s.window.maximized}}
     writeFileAtomic(path, j.pretty & "\n")
