@@ -1,14 +1,14 @@
 ## Headless unit and IDE integration tests for Named Build & Run Profiles + Rerun Last.
 import std/[unittest, os, strutils, json, sequtils, unicode]
 import nimvcl
-import ide/[project, builder, buildprofiles, mainform, ideform,
+import ide/[fileio, project, builder, buildprofiles, mainform, ideform,
             idedialogs, ideeditors, projectcommands, buildcontroller, actions,
             quickopen, messagespanel, session, ideconfig, ideui]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
 
-let root = expandFilename(getTempDir()) / ("nimrad-profiles-" & $getCurrentProcessId())
+let root = canonicalPath(getTempDir()) / ("nimrad-profiles-" & $getCurrentProcessId())
 removeDir root
 createDir root
 
@@ -452,7 +452,7 @@ suite "config files and the build mode":
   test "a nim.cfg that defines release is reported when a Debug profile builds":
     let proj = mkProbeProject("cfgrelease")
     writeFile(proj.dir / "nim.cfg", "# project settings\n-d:release\n--nimcache:\"" &
-              (root / "cfgrelease" / "cfgcache") & "\"\n")
+              (root / "cfgrelease" / "cfgcache").toPosixPath & "\"\n")
     let ide = newIdeForm(settingsFile = root / "cfg-settings.json")
     ide.projectLockDir = root / "cfg-locks"
     ide.showWindow(1200, 720)
