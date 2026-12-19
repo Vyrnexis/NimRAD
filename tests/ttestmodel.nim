@@ -157,6 +157,19 @@ suite "results":
     check t.derivedState(fa) == tsFailed
     check t.derivedState(t.findTest(fa, "A", "one")) == tsPassed
 
+  test "an earlier failure of a test this run did not report does not hide a silent exit 1":
+    var t = sample()
+    let fa = t.findFile("tests/ta.nim")
+    t.queue fa
+    t.applyEvent(fa, res("A", "one", tsFailed))
+    t.finishRun(fa, 1, 7, false, noLeft)
+    t.beginFileRun fa
+    t.applyEvent(fa, res("A", "two", tsPassed))
+    t.finishRun(fa, 1, 7, false, noLeft)
+    check t.nodes[fa].aborted
+    check t.nodes[fa].failures.len == 1
+    check t.nodes[fa].failures[0].text == "The program ended with exit code 1"
+
   test "a compile failure keeps the old results and marks the file":
     var t = sample()
     let fa = t.findFile("tests/ta.nim")

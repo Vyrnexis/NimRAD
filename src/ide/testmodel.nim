@@ -439,7 +439,7 @@ proc finishRun*(t: var TestTree, fileId: int, exitCode: int, runMs: int, cancell
     for c in t.nodes[id].children:
       if t.nodes[c].kind == nkTest:
         if t.nodes[c].seen: anyReported = true
-        if t.nodes[c].state == tsFailed: anyFailed = true
+        if t.nodes[c].seen and t.nodes[c].state == tsFailed: anyFailed = true
       else: t.scan(c, anyReported, anyFailed)
   t.revert fid
   t.scan(fid, anyReported, anyFailed)
