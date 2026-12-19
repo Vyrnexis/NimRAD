@@ -703,6 +703,43 @@ suite "sessions and whole copies":
     check not fileExists(dir / first.code.file)
     doAssert ide.closeProject()
 
+  test "a renamed unit keeps its old copy until the copy under the new name is durable":
+    # An editor is never renamed in place by the commands; the state is made by hand:
+    # `ed` is the editor whose earlier copy (under "unit1") `old` wrote.
+    doAssert ide.newApplication(root / "RenCopy", "RenCopy")
+    let old = ide.openUnit("unit1")
+    old.code.insertAt((0, 0), "# kept through the rename\n")
+    ide.recoveryFlush()
+    check ide.copies.len == 1 and ide.copies[0].unit == "unit1"
+    let ed = ide.newForm()                   # its unit is not "unit1"
+    ed.code.insertAt((0, 0), "# renamed edit\n")
+    var doc = ide.recovery.docs[old]
+    doc.known = false                        # the editor's own text is not what the copy holds
+    doc.written = (-1, -1, -1, -1, -1)
+    ide.recovery.docs[ed] = doc
+    ide.recovery.docs.del old
+    let dir = ide.projectRecoveryDir
+    # the write of the copy under the new name fails: nothing of the old one may be gone
+    let before = atomicWriteHook
+    atomicWriteHook = proc(p: string) =
+      if (root / "recovery") in p: raise newException(IOError, "disk full (test)")
+    ide.recoveryFlush()
+    atomicWriteHook = before
+    check ide.copies.len == 1 and ide.copies[0].unit == "unit1"
+    check ide.recovered("unit1").startsWith("# kept through the rename")
+    # a copy whose folder sync failed does not retire it either
+    syncDirHook = proc(d: string): bool = d != dir
+    try: ide.recoveryFlush()
+    finally: syncDirHook = nil
+    check ide.copies.len == 2
+    # once a copy is durably there, the old name goes
+    ed.code.insertAt((0, 0), "# even more\n")
+    ide.recoveryFlush()
+    check ide.copies.len == 1 and ide.copies[0].unit == ed.unitName
+    check ide.recovered(ed.unitName).startsWith("# even more")
+    ide.recoveryForget ed
+    doAssert ide.closeProject()
+
   test "a folder sync that fails deletes no earlier copy":
     # the payloads of the copy before were deleted although the folder
     # update naming the new ones may not be on disk

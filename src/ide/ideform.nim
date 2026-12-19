@@ -191,6 +191,8 @@ type
     written*: EditKey           ## the key of the copy on disk
     hasCopy*: bool              ## a copy of this editor is on disk
     unit*: string               ## the unit name its copy was written under
+    retired*: seq[string]       ## earlier names of the unit whose copies go once the copy under
+                                ## the current name is durable (a rename keeps the old one till then)
     adopted*: seq[RecoveryManifest]  ## copies of ended sessions restored into it
     failures*: int              ## writes that failed in a row
     retryAt*: float             ## no write before this (monotonic seconds) after a failure

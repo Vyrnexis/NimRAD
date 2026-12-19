@@ -86,6 +86,8 @@ proc dropCopies(ide: IdeForm, d: RecoveryDoc) =
   if dir.len == 0: return
   if d.hasCopy and ide.recovery.session.len > 0:
     removeSessionCopy(dir, ide.recovery.session, d.unit)
+  if ide.recovery.session.len > 0:
+    for u in d.retired: removeSessionCopy(dir, ide.recovery.session, u)
   for m in d.adopted: removeRecovery(ide.copyDir(m), m)
 
 proc recoveryForget*(ide: IdeForm, ed: UnitEditor) =
@@ -147,9 +149,13 @@ proc writeCopy(ide: IdeForm, ed: UnitEditor, d: var RecoveryDoc): bool =
   try:
     ide.ensureSession()
     let dir = ide.projectRecoveryDir
-    if d.hasCopy and d.unit != ed.unitName:        # the unit was renamed
-      removeSessionCopy(dir, ide.recovery.session, d.unit)
-      d.hasCopy = false
+    # A renamed unit keeps the copy under its old name until the new one is on
+    # disk for sure: a failed or unsynced write must not leave nothing.
+    if d.hasCopy and d.unit != ed.unitName and d.unit notin d.retired: d.retired.add d.unit
+    var keep: seq[string]              # (renamed back: that name is the live copy again)
+    for u in d.retired:
+      if u != ed.unitName: keep.add u
+    d.retired = keep
     inc ide.recovery.nextGen
     var m = RecoveryManifest(session: ide.recovery.session, unit: ed.unitName,
                              gen: ide.recovery.nextGen, nimFile: ed.nimFileOf,
@@ -159,8 +165,12 @@ proc writeCopy(ide: IdeForm, ed: UnitEditor, d: var RecoveryDoc): bool =
     let durable = writeRecovery(dir, m, if hasCode: ed.code.text else: "",
                   if hasForm: ed.pendingFormText else: "")
     d.unit = ed.unitName
-    # the restored copies are in this one now; they go once it is on disk
-    if durable: ide.dropAdopted(d)
+    # the restored copies (and the ones under an earlier name) are in this one
+    # now; they go once it is on disk
+    if durable:
+      for u in d.retired: removeSessionCopy(dir, ide.recovery.session, u)
+      d.retired.setLen 0
+      ide.dropAdopted(d)
     ide.recovery.lastError = ""
     if d.reported: ide.say "The recovery copy of " & ed.unitName & " is written again"
     d.failures = 0
