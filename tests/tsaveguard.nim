@@ -3,7 +3,7 @@
 ## bytes, not only by size and time).
 import std/[os, strutils, tempfiles, times]
 import nimvcl
-import ide/[mainform, project, uniteditor, session, fileio]
+import ide/[mainform, project, uniteditor, session, fileio, ideeditors]
 
 let root = createTempDir("nimrad-saveguard-", "")
 Application.init()
@@ -185,6 +185,39 @@ block publishedFormReplacedBeforeCodeFails:
   atomicWriteHook = nil
   writeFile(nfmPath, nfmOriginal)
   ed.reloadFromDisk(nim = true, nfm = true)
+
+when defined(posix):
+  block formatOnSaveRoundTrip:
+    # a real format-on-save: the unit goes through an external formatter (a stand-in
+    # `nph` found on PATH) and is saved with its BOM and CRLF; neither that save nor
+    # the next one finds a conflict with what the first one wrote
+    reset()
+    let bin = root / "fakebin"
+    createDir bin
+    writeFile(bin / "nph", "#!/bin/sh\nsed 's/foo/bar/g' \"$1\" > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"\n")
+    setFilePermissions(bin / "nph", {fpUserRead, fpUserWrite, fpUserExec})
+    let oldPath = getEnv("PATH")
+    putEnv("PATH", bin & ":" & oldPath)
+    defer: putEnv("PATH", oldPath)
+    ide.settings.formatter = "nph"
+    ide.settings.formatOnSave = true
+    defer:
+      ide.settings.formatOnSave = false
+    writeFile(path, "\xEF\xBB\xBFlet foo = 1\r\nlet other = 2\r\n")
+    ed.reloadFromDisk(nim = true, nfm = false)
+    ed.showCode()                        # a form's code is formatted from the code view only
+    doAssert canFormat(ed)
+    ed.code.insertAt((1, 0), "echo foo\n")
+    doAssert ed.modified
+    doAssert ide.trySave(ed)
+    doAssert readFile(path) == "\xEF\xBB\xBFlet bar = 1\r\necho bar\r\nlet other = 2\r\n"
+    doAssert not ed.modified and prompts.len == 0 and errors.len == 0
+    doAssert fileStamp(path) == ed.diskStamps.nim
+    # the baseline is what the save wrote: another save needs no overwrite answer
+    ed.code.insertAt((0, 0), "# again, foo\n")
+    doAssert ide.trySave(ed)
+    doAssert readFile(path) == "\xEF\xBB\xBF# again, bar\r\nlet bar = 1\r\necho bar\r\nlet other = 2\r\n"
+    doAssert not ed.modified and prompts.len == 0 and errors.len == 0
 
 atomicWriteHook = nil
 doAssert ide.closeProject()
