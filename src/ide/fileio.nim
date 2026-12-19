@@ -325,17 +325,54 @@ when defined(posix):
     ## Renames `tmp` over `path` in one step, or raises (never a copy).
     if c_rename(tmp.cstring, path.cstring) != 0: raiseOSError(osLastError(), path)
 
+  {.emit: """
+#include <errno.h>
+#include <stdio.h>
+#include <unistd.h>
+#include <sys/syscall.h>
+static int nimrad_rename_noreplace(const char* from, const char* to) {
+#if defined(__APPLE__)
+  return renamex_np(from, to, 0x00000004);          /* RENAME_EXCL */
+#elif defined(SYS_renameat2)
+  return (int)syscall(SYS_renameat2, -100, from, -100, to, 1u); /* AT_FDCWD, RENAME_NOREPLACE */
+#else
+  errno = ENOSYS;
+  return -1;
+#endif
+}
+""".}
+  proc c_renameNoReplace(a, b: cstring): cint {.importc: "nimrad_rename_noreplace", nodecl.}
+
+  var linkFreePublishOnly* = false
+    ## Tests only: publish as on a file system that has neither hard links nor a
+    ## no-replace rename.
+
   proc publishNew(tmp, path: string): bool =
-    ## Gives `tmp` the name `path` only when no file has it (a hard link,
-    ## which fails when the name is taken); false when it is taken. Where
-    ## the file system has no hard links, a rename after a look.
-    if posix.link(tmp.cstring, path.cstring) == 0:
-      discard posix.unlink(tmp.cstring)
-      return true
-    if errno == EEXIST: return false
-    if errno notin [EPERM, EOPNOTSUPP, ENOSYS, EXDEV]: raiseOSError(osLastError(), path)
-    if fileExists(path) or symlinkExists(path): return false
-    replaceFile(tmp, path)
+    ## Gives `tmp` the name `path` only when no file has it; false when it is
+    ## taken. A hard link (fails when the name is taken), else a rename that
+    ## refuses to replace (Linux `renameat2`, macOS `renamex_np`), else - on a
+    ## file system with neither - the name is claimed first with an exclusive
+    ## create and `tmp` is renamed over that claim, so two publishers of one
+    ## name never both succeed.
+    if not linkFreePublishOnly:
+      if posix.link(tmp.cstring, path.cstring) == 0:
+        discard posix.unlink(tmp.cstring)
+        return true
+      if errno == EEXIST: return false
+      if errno notin [EPERM, EOPNOTSUPP, ENOSYS, EXDEV]: raiseOSError(osLastError(), path)
+      if c_renameNoReplace(tmp.cstring, path.cstring) == 0: return true
+      if errno == EEXIST: return false
+      if errno notin [EINVAL, EPERM, EOPNOTSUPP, ENOSYS, EXDEV]: raiseOSError(osLastError(), path)
+    let fd = posix.open(path.cstring, O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC, Mode(0o600))
+    if fd < 0:
+      if errno == EEXIST: return false
+      raiseOSError(osLastError(), path)
+    discard posix.close(fd)                    # the name is ours now
+    try:
+      replaceFile(tmp, path)
+    except CatchableError:
+      discard posix.unlink(path.cstring)       # release the claim; `tmp` is removed by the caller
+      raise
     true
 elif defined(windows):
   import std/winlean
