@@ -1212,12 +1212,14 @@ proc externalKey(path: string): string =
   when defined(windows) or defined(macosx): real.toLowerAscii
   else: real
 
-proc openExternalFile*(ide: IdeForm, filePath: string, title = ""): UnitEditor =
+proc openExternalFile*(ide: IdeForm, filePath: string, title = "",
+                       content = "", preloaded = false): UnitEditor =
   ## Opens (or activates) a read-only tab of a file outside the project (a
   ## nimvcl or standard library unit); nil when the file is not there or cannot
   ## be read. A file that is a unit of the project opens as that unit. The same
   ## file is one tab, whichever way its path is spelled. `title` replaces the
-  ## tab's usual `<file> [RO]` label.
+  ## tab's usual `<file> [RO]` label. With `preloaded` the tab shows `content`, the
+  ## bytes the caller already read and checked, instead of reading the file again.
   if filePath.len == 0 or not fileExists(filePath): return nil
   let path = normalizedPath(absolutePath(filePath))
   let unit = ide.unitOfFile(path)
@@ -1237,7 +1239,7 @@ proc openExternalFile*(ide: IdeForm, filePath: string, title = ""): UnitEditor =
   let sheet = newTabSheet(ide.pages, label)
   var ed: UnitEditor
   try:
-    ed = newExternalEditor(sheet, path, label)
+    ed = newExternalEditor(sheet, path, label, content, preloaded)
   except CatchableError as e:
     sheet.free()
     ide.fail "Cannot open " & path & ": " & e.msg

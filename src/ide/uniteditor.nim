@@ -2533,13 +2533,16 @@ proc newUnitEditor*(project: Project, unitName: string, parent: Container): Unit
   e.fLastCodeModified = not e.isExternal and e.fCode.modified   # the import sync may have changed the code
   e.fLastFormModified = not e.isExternal and e.designModified
 
-proc newExternalEditor*(parent: Container, filePath: string, title = ""): UnitEditor =
+proc newExternalEditor*(parent: Container, filePath: string, title = "",
+                        content = "", preloaded = false): UnitEditor =
   ## A read-only code view (alClient in `parent`) of `filePath`, a file outside
   ## the project (a nimvcl or standard library unit reached by Go to
   ## Definition or a traceback). It is a `UnitEditor` without a project and
   ## without a designer: never modified, `save` does nothing, and the code
   ## cannot be typed into. `title` (default `<file> [RO]`) is its `unitName`,
-  ## the tab caption. Raises `IOError` when the file cannot be read.
+  ## the tab caption. Raises `IOError` when the file cannot be read. With
+  ## `preloaded` the file is not read: `content` (already read and checked by the
+  ## caller, as the file's bytes) is what the view shows.
   let path = normalizedPath(absolutePath(filePath))
   new result
   let e = result
@@ -2558,7 +2561,8 @@ proc newExternalEditor*(parent: Container, filePath: string, title = ""): UnitEd
   e.bookmarks = newBookmarks(ed)
   e.fNimStamp = fileStamp(path)
   try:
-    ed.loadFromFile(path)
+    if preloaded: ed.text = decodeFileText(content)
+    else: ed.loadFromFile(path)
   except IOError, OSError:
     view.free()
     raise

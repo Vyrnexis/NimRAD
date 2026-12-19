@@ -272,7 +272,8 @@ proc historyAct*(ide: IdeForm, ed: UnitEditor, v: HistoryVersion, a: HistoryActi
     var text: string
     let err = readVersion(v, text)
     if err.len > 0: return (false, err)
-    let tab = ide.openExternalFile(v.path, name & " @ " & formatLocalTime(v.time) & " [RO]")
+    let tab = ide.openExternalFile(v.path, name & " @ " & formatLocalTime(v.time) & " [RO]",
+                                   text, preloaded = true)   # the bytes just checked
     if tab == nil: return (false, "Cannot open the version")
     (true, "Opened " & name & " of " & formatLocalTime(v.time))
   of haCompare:
