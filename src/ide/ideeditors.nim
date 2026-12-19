@@ -1110,10 +1110,7 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
        ssCtrl in shift and ssAlt notin shift and
        ssSuper notin shift and key in ['z'.key, 'y'.key]:
       # Ctrl+Z after Ctrl+K is no chord either: CodeEdit would undo natively.
-      if c.inChord:
-        # End the chord with a key CodeEdit does nothing else with.
-        var done = keyF12
-        c.doKeyDown(done, {})
+      if c.inChord: c.cancelChord()
       ide.stepHistory(ed, redo = ssShift in shift or key == 'y'.key)
       key = Key(0)
     elif c.inChord: return
