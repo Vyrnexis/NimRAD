@@ -603,6 +603,14 @@ proc extraWork*(n: int): int =
     let formBuf = ide.lookupOpenBuffer(formPath)
     check formBuf.found and formBuf.unsaved
     check "# unsaved form comment" in formBuf.text
+    when defined(posix):
+      # a symlinked spelling of the same file finds the same buffer
+      let lnk = getTempDir() / ("nrx-lookup-" & $getCurrentProcessId() & ".lnk")
+      removeFile lnk
+      createSymlink(formPath, lnk)
+      defer: removeFile lnk
+      let viaLink = ide.lookupOpenBuffer(lnk)
+      check viaLink.found and viaLink.unsaved
     # Restore form view cleanly
     u1.formText.text = origForm
     u1.formText.modified = false
