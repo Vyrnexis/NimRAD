@@ -2,12 +2,12 @@
 ## fallback-to-poll tests.
 import std/[unittest, os, strutils, times]
 import nimvcl
-import ide/[mainform, project, uniteditor, session, filewatch]
+import ide/[mainform, project, uniteditor, session, filewatch, fileio]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
 
-let root = expandFilename(getTempDir()) / ("nimrad-filewatch-" & $getCurrentProcessId())
+let root = canonicalPath(getTempDir()) / ("nimrad-filewatch-" & $getCurrentProcessId())
 removeDir root
 createDir root
 

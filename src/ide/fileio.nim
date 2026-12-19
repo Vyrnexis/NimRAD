@@ -13,12 +13,30 @@ proc relPosix*(path, base: string): string =
   ## `path` relative to `base`, with `/` separators (how paths are stored and imported).
   relativePath(path, base).toPosixPath
 
+when defined(windows):
+  proc getLongPathNameW(short, long: WideCString, size: uint32): uint32 {.
+    stdcall, dynlib: "kernel32", importc: "GetLongPathNameW".}
+
+proc expandLong(path: string): string =
+  ## `expandFilename`, plus long names for 8.3 short names on Windows
+  ## (`RUNNER~1`): Git and other tools report the long form of a folder.
+  result = expandFilename(path)
+  when defined(windows):
+    let wide = newWideCString(result)
+    var buf = newSeq[Utf16Char](1024)
+    var n = getLongPathNameW(wide, cast[WideCString](addr buf[0]), buf.len.uint32)
+    if n.int >= buf.len:
+      buf.setLen n.int + 1
+      n = getLongPathNameW(wide, cast[WideCString](addr buf[0]), buf.len.uint32)
+    if n > 0 and n.int < buf.len:
+      result = $cast[WideCString](addr buf[0])
+
 proc canonicalPath*(path: string): string =
-  ## Absolute path with symlinks resolved; when `path` itself does not exist yet,
-  ## resolves symlinks on its deepest existing parent directory.
+  ## Absolute path with symlinks resolved (and long names on Windows); when
+  ## `path` itself does not exist yet, resolves its deepest existing parent.
   # The system resolves `..` after a link to the link's target, which a
   # lexical normalisation first would get wrong for a path that exists.
-  try: return expandFilename(absolutePath(path))
+  try: return expandLong(absolutePath(path))
   except OSError: discard
   var cur = normalizedPath(absolutePath(path))
   var tail: seq[string]
@@ -29,7 +47,7 @@ proc canonicalPath*(path: string): string =
     tail.add leaf
     cur = parent
     try:
-      var res = expandFilename(cur)
+      var res = expandLong(cur)
       for i in countdown(tail.high, 0): res = res / tail[i]
       return normalizedPath(res)
     except OSError: discard

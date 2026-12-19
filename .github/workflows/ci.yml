@@ -107,6 +107,11 @@ jobs:
         run: nimble build -y
       - name: Test
         working-directory: nimrad
+        # The default temp folder is an 8.3 short name (RUNNER~1), which NimRAD
+        # resolves to the long one; tests compare against what they created.
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: bash scripts/test.sh
       - name: Show failed test logs
         if: failure()

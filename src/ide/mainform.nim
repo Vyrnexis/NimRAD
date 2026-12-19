@@ -28,13 +28,15 @@ from ./nimsuggest import stopSuggest
 from ./terminalpanel import shutdown
 from ./gitdiff import GitHeadReply, deliverGitHead, GitDiffReply, GitBranchReply, setGitPosters, deliverGitDiff,
                       deliverGitBranch, shutdownGitDiff
+from ./gitchangesworker import GitChangesReply, setGitChangesPoster, deliverGitChangesReply,
+                               shutdownGitChangesWorker
 from ./filewatch import setWatchPoster, deliverWatchSignal
 import ./[ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, quickopen, ideui,
-          recoverycmds, restorecmds, comparecmds]
+          recoverycmds, restorecmds, comparecmds, gitchanges, gitchangespanel, gitchangescmds]
 from ./localhistory import shutdownRetention
 from ./quickpreview import shutdownQuickPreview
 export ideform, idedialogs, ideeditors, designcmds, projectcommands, buildcontroller, quickfixes, findcmds, outlinecmds, lspcmds, codecmds, quickopen, ideui,
-       recoverycmds, restorecmds, comparecmds
+       recoverycmds, restorecmds, comparecmds, gitchanges, gitchangespanel, gitchangescmds
 
 proc postGitHeadReply(r: sink GitHeadReply) {.nimcall, gcsafe.} =
   runOnUi(r, deliverGitHead)
@@ -45,6 +47,9 @@ proc postGitDiffReply(r: sink GitDiffReply) {.nimcall, gcsafe.} =
 proc postGitBranchReply(r: sink GitBranchReply) {.nimcall, gcsafe.} =
   runOnUi(r, deliverGitBranch)
 
+proc postGitChangesReply(r: sink GitChangesReply) {.nimcall, gcsafe.} =
+  runOnUi(r, deliverGitChangesReply)
+
 proc postWatchSignal() {.nimcall, gcsafe, raises: [].} =
   try:
     runOnUi(deliverWatchSignal)
@@ -53,6 +58,7 @@ proc postWatchSignal() {.nimcall, gcsafe, raises: [].} =
 
 setGitPosters(postGitDiffReply, postGitBranchReply, postGitHeadReply)
 setWatchPoster(postWatchSignal)
+setGitChangesPoster(postGitChangesReply)
 
 proc rememberWindow*(ide: IdeForm) =
   ## Puts the window's position and size (and whether it is maximized) into the
@@ -215,6 +221,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   ide.askRecover = proc(rows: seq[RecoverRow], act: proc(i: int, a: RecoverAction): ActResult) =
     askRecoverDefault(ide, rows, act)
   ide.showDiff = showDiffDefault
+  ide.showDiffPair = showDiffPairDefault
   ide.showHistory = proc(title: string, rows: seq[HistoryRow], act: proc(i: int, a: HistoryAction): ActResult) =
     showHistoryDefault(ide, title, rows, act)
   ide.pickSavePath = pickSavePathDefault(ide)
@@ -304,6 +311,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   elif ide.settings.layout.len > 0:
     # a layout saved before the To-Do List, Terminal and the Code Explorer existed
     if "\"todo\"" notin ide.settings.layout: ide.pnlTodo.hide()
+    if "\"gitchanges\"" notin ide.settings.layout: ide.pnlGitChanges.hide()
     if "\"terminal\"" notin ide.settings.layout: ide.pnlTerminal.hide()
     if "\"clipboard\"" notin ide.settings.layout: ide.pnlClipboard.hide()
     if "\"explorer\"" notin ide.settings.layout: ide.pnlExplorer.hide()
@@ -338,6 +346,8 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
     shutdownQuickPreview()               # stop quick-open preview worker cleanly
     shutdownFormatJob()                  # kills a running formatter before proctree's escalator stops
     shutdownGitDiff()                    # stop git worker before proctree's escalator
+    ide.gitChangesClosed = true          # late Git Changes replies are dropped
+    shutdownGitChangesWorker()           # likewise, before proctree's escalator
     stopSuggest()                        # before the builder stops proctree's escalator
     shutdownBuilder()
     resetAutoComplete()
