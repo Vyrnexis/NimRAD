@@ -300,6 +300,46 @@ suite "undo branches":
     check t.k.branches[0].ancestry == @[one]
     check not t.k.branches[0].coordinated
 
+  proc manyEdits(r: Rig, owner: RootRef, n: int) =
+    ## An edit of `owner`, then `n` more coordinated steps (one mark each).
+    r.put(0, 1, "b")
+    r.k.noteCoordinated(r.ed.model.undoTopId, owner = owner)
+    for i in 1 .. n:
+      r.put(0, 1, "x")
+      r.k.noteCoordinated(r.ed.model.undoTopId)
+    r.put(0, 1, "y")                             # a plain step on top
+    check r.ed.undo()
+    r.put(0, 0, "Z")                             # leaves the history after them all
+
+  test "a coordinated step still in the history keeps its mark however many follow":
+    var one: RootRef
+    new one
+    let r = rig("a")
+    r.manyEdits(one, 2100)                       # the model keeps 10,000 steps
+    check r.k.count == 1
+    check r.k.branches[0].ancestry == @[one]
+    check not r.k.branches[0].coordinated
+
+  test "a mark dropped while its step may still be in the history makes branches refuse":
+    var one: RootRef
+    new one
+    branchLimits.maxMarks = 3                    # far below the steps the model keeps
+    let r = rig("a")
+    r.manyEdits(one, 8)
+    check r.k.count == 1
+    check r.k.branches[0].coordinated            # `one` may be in its history: no restore
+
+  test "a mark is dropped quietly once the history cannot hold its step":
+    var one: RootRef
+    new one
+    branchLimits.maxMarks = 3
+    branchLimits.undoSteps = 3                   # three newer steps push `one` out
+    let r = rig("a")
+    r.manyEdits(one, 8)
+    check r.k.count == 1
+    check not r.k.branches[0].coordinated
+    check one notin r.k.branches[0].ancestry
+
   test "discarded coordinated steps flag no later branch":
     let r = rig("a")
     r.put(0, 1, "b")

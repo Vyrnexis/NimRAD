@@ -19,7 +19,7 @@
 ## flagged (`coordinated`): the IDE tells the keeper about those steps with
 ## `noteCoordinated`, and refuses to restore such a branch (see `changebatch`).
 
-import std/[times, strutils]
+import std/[times, strutils, sets]
 import nimvcl
 
 type
@@ -28,6 +28,10 @@ type
     maxBytes*: int        ## text kept per editor
     maxText*: int         ## a text over this is never kept
     maxOps*: int          ## splices of one change that are recorded
+    maxMarks*: int        ## coordinated steps remembered per editor (more than the
+                          ## history can hold: see `undoSteps`)
+    undoSteps*: int       ## the undo steps the editors' models keep (nimvcl's default,
+                          ## 10,000): a step older than that many newer ones is gone
 
   UndoBranch* = ref object
     serial*: int          ## 1, 2, ... in the order the branches were abandoned
@@ -67,13 +71,12 @@ type
     prevUndo, maxSeen: int
     modified: bool
     marks: seq[Mark]
+    lostMark: int                  ## the oldest step whose mark was dropped unproven (high(int): none)
     skipped: int
-
-const MaxMarks = 1000
 
 func defaultBranchLimits*(): BranchLimits =
   BranchLimits(maxBranches: 10, maxBytes: 8 * 1024 * 1024, maxText: 4 * 1024 * 1024,
-               maxOps: 2000)
+               maxOps: 2000, maxMarks: 10_000, undoSteps: 10_000)
 
 var branchLimits*: BranchLimits = defaultBranchLimits()
   ## The limits the editors use; tests lower them.
@@ -135,6 +138,7 @@ proc reset(k: BranchKeeper) =
   k.bytes = 0
   k.ex = Excursion()
   k.marks.setLen 0
+  k.lostMark = high(int)
 
 proc prune(k: BranchKeeper) =
   while k.list.len > 0 and (k.list.len > branchLimits.maxBranches or
@@ -143,6 +147,9 @@ proc prune(k: BranchKeeper) =
     k.list.delete 0
 
 proc isCoordinated(k: BranchKeeper, base, tip: int): bool =
+  # A mark dropped while its step could still be in the history may belong to
+  # this branch's: refuse the restore rather than risk a one-file reapply.
+  if k.lostMark <= tip: return true
   for (id, diskOnly, _) in k.marks:
     if diskOnly:
       if id >= base and id < tip: return true
@@ -162,6 +169,23 @@ proc retire(k: BranchKeeper, base, top: int) =
     let gone = if m.diskOnly: m.id >= base and m.id < top else: m.id > base and m.id <= top
     if not gone: kept.add m
   k.marks = kept
+
+proc dropMarks(k: BranchKeeper) =
+  ## Too many marks: the oldest go. A step is out of the editor's history once
+  ## `undoSteps` newer steps are in it, so a mark is dropped only for that
+  ## reason; when the marks kept cannot prove it, the branches that may hold
+  ## the step refuse to restore (`lostMark`).
+  let keep = max(branchLimits.maxMarks, 1)
+  let cut = k.marks.len - keep
+  var newest, oldest = k.marks[0].id
+  for i in 0 ..< cut:
+    newest = max(newest, k.marks[i].id)
+    oldest = min(oldest, k.marks[i].id)
+  var later = initHashSet[int]()
+  for i in cut ..< k.marks.len:
+    if not k.marks[i].diskOnly and k.marks[i].id > newest: later.incl k.marks[i].id
+  if later.len < branchLimits.undoSteps: k.lostMark = min(k.lostMark, oldest)
+  k.marks = k.marks[cut .. ^1]
 
 proc spanLen(m: CodeModel, a, z: CodePos): int =
   ## The bytes of [a, z) of the model, "\n" included, without copying them. -1
@@ -246,7 +270,7 @@ proc changed(k: BranchKeeper) =
   k.maxSeen = max(k.maxSeen, max(u, r))
 
 proc newBranchKeeper*(code: CodeEdit): BranchKeeper =
-  let k = BranchKeeper(code: code, modified: code.modified)
+  let k = BranchKeeper(code: code, modified: code.modified, lostMark: high(int))
   let m = code.model
   k.prevUndo = m.undoTopId
   k.maxSeen = max(k.prevUndo, m.redoTopId)
@@ -279,7 +303,15 @@ proc noteCoordinated*(k: BranchKeeper, stepId: int, diskOnly = false, owner: Roo
   ## for an edit of closed files only (`diskOnly`), the step it follows. `owner`
   ## names the edit, for the `ancestry` of the branches that leave its history.
   k.marks.add (stepId, diskOnly, owner)
-  if k.marks.len > 2 * MaxMarks: k.marks = k.marks[k.marks.len - MaxMarks .. ^1]
+  if k.marks.len > 2 * max(branchLimits.maxMarks, 1): k.dropMarks()
+
+proc retireOwner*(k: BranchKeeper, owner: RootRef) =
+  ## The edit `owner` left the history for good (its step was discarded or
+  ## forgotten): no later branch has it in its ancestry.
+  var kept: seq[Mark]
+  for m in k.marks:
+    if m.owner != owner: kept.add m
+  k.marks = kept
 
 proc cancelExcursion*(k: BranchKeeper) =
   ## The redo steps were dropped without a change (a failed coordinated edit was
