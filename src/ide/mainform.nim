@@ -327,7 +327,6 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   ide.onCodeEdit = proc(ed: UnitEditor) = ide.onCodeEdited(ed)
   ide.onCancelAutoComplete = proc() = cancelAutoComplete()
   ide.onCloseQuery = proc(sender: Form, canClose: var bool) =
-    inc ide.compareGeneration
     # ask for every modified unit first (Cancel keeps the window open), then
     # save the chosen ones the way Save All does
     var chosen: seq[UnitEditor]
@@ -339,6 +338,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
           return
         of scSave: chosen.add e
         of scDiscard: discard
+    inc ide.compareGeneration            # only once the close is confirmed
     if not (ide.saveEditors(chosen) and ide.trySaveProject(closing = true)):
       canClose = false                   # a failed save counts as Cancel
       return
