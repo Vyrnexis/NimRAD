@@ -303,6 +303,7 @@ switching to another one unregisters the project's fonts as well.
 | Run > Run | `F9` | Compiles when something changed (otherwise says `Up to date`), then starts the program (see below) |
 | Run > Rerun Last | `Shift+Ctrl+F9` | Builds and starts the profile you ran last, whichever profile is active now (see "Build profiles") |
 | Project > Build Profiles... | | Manage named build and run profiles (see "Build profiles") |
+| Run > Run Test File, Run All Tests, Rerun Failed Tests | | Compile and run the project's tests and list the results in Messages > Tests (see "Tests") |
 | Run > Program Reset | `Ctrl+F2` | Stops the running program or the compiler, and every process they started (the C compiler, programs your program launched) |
 | Run > Parameters... | | The command line arguments of the program, written like a shell line (`--fast "a b"`) |
 | Run > Next Message | `F8` or `Ctrl+Alt+Down` | Goes to the next compiler message that has a place in a file |
@@ -421,6 +422,52 @@ code N`. When the program dies with a Nim traceback, its frames and the
 press `F8`) to open the place, for files of the project. The exception sits at
 the innermost frame in your own files. A program started by Run sees the end of its input at once instead of
 waiting for a keyboard.
+
+### Tests
+
+**Run > Test Explorer** opens the **Tests** page of
+Messages. It lists the test files of the project, the suites and tests in them
+and the result of each. Messages and Output keep showing your own builds: a test
+run never clears them, and a build never clears the tests.
+
+* **What counts as a test.** The `.nim` files below `tests/` or `test/` of the
+  project (and the folders in them, four levels deep) whose names start with
+  `t` or end in `_test`: `ttext.nim`, `test_save.nim`, `save_test.nim`. Files
+  that use `std/unittest` list their `suite "name":` and `test "name":`. Tests
+  whose names are made while the program runs (in a loop or a template) appear
+  once the file has run. A file that does not use `unittest` is one test: it
+  passes when its program ends with exit code 0. **Refresh** looks again
+  (running looks again as well); results are kept.
+* **Run.** **Run Test File** runs the test file in the editor, else the file,
+  suite or test selected on the page. **Run All Tests** runs every file, one
+  after the other. Each file is compiled with the settings of the **active build
+  profile** (its mode, compiler flags, project flags and defines), into its own
+  folder below the profile's output (`build/<profile>/tests/`) with a nimcache
+  of its own, so your program's build and its up-to-date check stay as they were.
+  The program starts in the profile's working folder, without the profile's
+  program arguments. Everything is saved first. The project cannot be built or
+  run while tests run, and **Stop** (or **Run > Program Reset**) ends the
+  running file and everything it started; files that were waiting go back to
+  their earlier result.
+* **Results.** Every row has an icon: passed, failed, skipped, running, not run.
+  A failed test lists its failed checks below it (`ttext.nim:42  Check failed:
+  x == 4`); a file that did not compile lists the compiler's errors, and one whose
+  program stopped without finishing (a failed `require`, a crash) lists the check
+  it stopped at. A file shows how long it took to build and to run (the standard
+  `unittest` output has no time per test). Select a row to see its output and the
+  full text of a check below the tree. The first time a file fails it opens;
+  after that it is up to you.
+* **Jump.** Double click a failed check to open the file with the caret on the
+  assertion; a test or suite goes to its declaration.
+* **Rerun Failed Tests.** Runs again only the tests that failed (as `Suite::test`
+  arguments of the program), and the whole file when the file itself failed.
+  The other rows keep what they had. **Run** on a suite or test runs only that.
+* **Stable rows.** A rerun, a refresh and new results update the rows where they
+  are: the selection, what is expanded and the scroll position stay. Rows of tests
+  that were removed from the source disappear once they have no result.
+* **Limits.** Only `std/unittest` (and `unittest2`) output is read as tests; a
+  program that sets `NIMTEST_OUTPUT_LVL` to hide passing tests shows only the
+  failures. Test files are found by name, not by building the project.
 
 ## Projects
 
