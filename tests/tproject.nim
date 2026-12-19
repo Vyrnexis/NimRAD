@@ -543,6 +543,31 @@ suite "syncNimCfg":
     check not p.syncNimCfg()
     check not fileExists(d / "nim.cfg")
 
+suite "rollback errors":
+  test "an undo step that fails is named in the error that is raised":
+    let d = root / "undoerr"
+    createDir d
+    var undo: Undo
+    writeFile(d / "a.txt", "old")
+    undo.writeTracked(d / "a.txt", "new")
+    undo.add proc() = raise newException(OSError, "cannot restore b.txt")
+    undo.writeTracked(d / "c.txt", "created")
+    var msg = ""
+    try:
+      try: raise newException(ProjectError, "save failed")
+      except CatchableError as e: failedAndRolledBack(e, rollback undo)
+    except ProjectError as e: msg = e.msg
+    check msg.startsWith("save failed") and "Could not put back: cannot restore b.txt" in msg
+    check readFile(d / "a.txt") == "old"           # the steps around the failed one still ran
+    check not fileExists(d / "c.txt")
+    # nothing failed: the original error comes through untouched
+    var plain = ""
+    try:
+      try: raise newException(ProjectError, "save failed")
+      except CatchableError as e: failedAndRolledBack(e, rollback(@[]))
+    except ProjectError as e: plain = e.msg
+    check plain == "save failed"
+
 suite "snapshot rollback":
   test "an undo puts back only what the change wrote, and keeps newer files":
     let d = root / "snap"

@@ -562,9 +562,15 @@ proc convertFormsToNif*(ide: IdeForm, atOpen = false): bool =
   try:
     res = ide.project.convertFormsToNif()
   except CatchableError as e:
-    ide.messages.addNote("Convert Forms to NIF failed; nothing was changed:", icError)
+    # a failed undo is named by `failedAndRolledBack`: then files may differ from before
+    let notUndone = "Could not put back:" in e.msg
+    ide.messages.addNote(if notUndone:
+        "Convert Forms to NIF failed and could not be fully undone; check these files:"
+      else: "Convert Forms to NIF failed; nothing was changed:", icError)
     for line in e.msg.splitLines: ide.messages.addNote("  " & line, icError)
-    ide.fail "Cannot convert the forms: " & e.msg.splitLines[0]
+    ide.fail (if notUndone: "Cannot convert the forms, and the change could not be undone completely: "
+              else: "Cannot convert the forms: ") & e.msg.splitLines[0] &
+             (if notUndone: " (see Messages for the files to check)" else: "")
     return false
   # editors and the project tree hold the old form files: reopen the project
   # (the open units come back)

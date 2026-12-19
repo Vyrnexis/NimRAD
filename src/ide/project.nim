@@ -1405,10 +1405,9 @@ proc renameUnit*(p: Project, oldName, newName: string) =
     # the `.nimproj` names the new files: written last, so a failure leaves
     # the disk, the project file and the units in memory as they were
     p.save()
-  except CatchableError:
+  except CatchableError as e:
     p.units = unitsBefore
-    rollback undo
-    raise
+    failedAndRolledBack(e, rollback undo)
 
 proc renameProject*(p: Project, newName: string,
                     prepare: proc(newProj: string) {.closure.} = nil) =
@@ -1448,14 +1447,13 @@ proc renameProject*(p: Project, newName: string,
     p.filePath = newProj
     if not projAlias: p.savedBytes = ""
     p.save()                                  # the new file exists before the old one goes
-  except CatchableError:
+  except CatchableError as e:
     p.name = oldName
     p.filePath = oldProj
     p.savedBytes = oldBytes
     p.mainFile = oldMainFile
-    rollback undo
     # Atomic save leaves no partial file. A new target may belong to another writer.
-    raise
+    failedAndRolledBack(e, rollback undo)
   if fileExists(oldProj) and not (fileExists(newProj) and sameFile(oldProj, newProj)):
     try: removeFile oldProj
     except OSError: discard      # renamed already: a leftover file is no failure
@@ -1581,9 +1579,8 @@ proc newApplicationProject*(dir, name: string, nimvclPath = ""): Project =
     result.savedBytes = result.toJson.pretty & "\n"
     result.savedModel = result.savedBytes
     undo.writeTracked(result.filePath, result.savedBytes)
-  except CatchableError:
-    rollback undo
-    raise
+  except CatchableError as e:
+    failedAndRolledBack(e, rollback undo)
 
 proc rewriteImports*(p: Project): seq[string] =
   ## Puts the program and every unit in the import mode of the project
@@ -1762,12 +1759,11 @@ proc convertFormsToNif*(p: Project): ConvertResult =
         p.units[i].nfmPath = np[0 ..< np.len - NfmExt.len] & NifExt
         result.converted.add p.units[i].name
     p.save()                       # last: a failure leaves the disk and the units as they were
-  except CatchableError:
+  except CatchableError as e:
     p.units = unitsBefore
     result.converted.setLen 0
     result.stale.setLen 0
-    rollback undo
-    raise
+    failedAndRolledBack(e, rollback undo)
   result.oldFiles = oldPaths
 
 proc sameCanonicalPath(a, b: string): bool =
