@@ -49,6 +49,7 @@ type
     text: string
     tip: int              ## the undo step on top when it started
     saved: bool
+    skip: bool            ## the tip was too large or complex to keep: no text, no branch
 
   BranchKeeper* = ref object
     code: CodeEdit
@@ -146,18 +147,25 @@ proc startExcursion(k: BranchKeeper, tip: int) =
   let m = k.code.model
   var size = 0
   for i in 0 ..< m.lineCount: size += m.lineLen(i) + 1
+  # The excursion is tracked even when its tip cannot be kept: a later Undo
+  # must not mistake an intermediate state for the tip, and the edit that ends
+  # it makes no branch.
+  let skipped = Excursion(active: true, tip: tip, skip: true)
   if k.opsLost or size > branchLimits.maxText:
     inc k.skipped
+    k.ex = skipped
     return
   var lines = m.codeLines
   for i in countdown(k.ops.high, 0):
     let o = k.ops[i]
     if not lines.spliceLines(o.a, insertionEnd(o.a, o.repl), o.removed):
       inc k.skipped
+      k.ex = skipped
       return
   let text = join(lines)
   if text.len > branchLimits.maxText:
     inc k.skipped
+    k.ex = skipped
     return
   k.ex = Excursion(active: true, text: text, tip: tip, saved: not k.modified)
 
@@ -165,6 +173,7 @@ proc commit(k: BranchKeeper, base: int) =
   ## The redo steps of the excursion were discarded by an edit.
   let ex = move k.ex
   k.ex = Excursion()
+  if ex.skip: return                        # the tip was not kept: nothing to make a branch of
   if join(k.code.model.codeLines) == ex.text: return   # the same text again: nothing was lost
   var i = 0
   while i < k.list.len:                     # one branch per text

@@ -165,6 +165,40 @@ suite "undo branches":
     check r4.k.count == 0
     check r4.k.skipped == 1
 
+  test "an oversized tip makes no branch, however many Undos follow":
+    branchLimits.maxText = 10
+    let r = rig("a")
+    r.put(0, 1, "b")
+    r.put(0, 2, repeat("c", 20))                # the tip: too large to keep
+    check r.ed.undo()
+    check r.k.skipped == 1
+    check r.k.inExcursion                       # tracked, though nothing is kept
+    check r.ed.undo()                           # "ab" is no tip: the excursion goes on
+    check r.k.skipped == 1
+    r.put(0, 0, "x")
+    check r.k.count == 0
+    check not r.k.inExcursion
+    # Redo back to the tip ends the excursion; a later one is a fresh start
+    let s = rig("a")
+    s.put(0, 1, "b")
+    s.put(0, 2, repeat("c", 20))
+    check s.ed.undo()
+    check s.ed.undo()
+    check s.ed.redo()
+    check s.ed.redo()
+    check not s.k.inExcursion
+    check s.ed.undo()                           # still too large: skipped again
+    check s.ed.undo()
+    s.put(0, 0, "y")
+    check s.k.count == 0
+    # a small tip after an oversized excursion is kept as usual
+    branchLimits = defaultBranchLimits()
+    let t = rig("a")
+    t.put(0, 1, "b")
+    check t.ed.undo()
+    t.put(0, 1, "z")
+    check t.texts == @["ab"]
+
   test "the saved text is identifiable":
     let r = rig("a")
     r.put(0, 1, "b")
