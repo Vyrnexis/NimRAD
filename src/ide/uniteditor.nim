@@ -111,6 +111,8 @@ type
     fAncChecked: float             ## when the stamp was last compared with the file (`epochTime`)
     fNimStamp, fNfmStamp: string   ## size and time of the `.nim` / form file when read or last written
     fNimDigest, fNfmDigest: string ## their SHA-1 then ("" = larger than `DigestBytes`, or unknown)
+    fFailedNfmStamp: string        ## stamp of a form file a safe reload could not load (retry
+                                   ## suppression only: never the overwrite baseline `fNfmStamp`)
     fDiskNotified: string          ## the disk stamps a conflict with unsaved edits was last reported for
     fReloadSels: seq[Selection]    ## the carets a reload inside an enclosing undo group mapped,
                                    ## for that group to restore once it is complete
@@ -762,6 +764,7 @@ proc boundedDigest(data: string): string =
 proc readNfm(e: UnitEditor): string =
   let path = e.project.nfmPathOf(e.fUnit)
   e.fNfmStamp = fileStamp(path)           # before reading: a change meanwhile is noticed
+  e.fFailedNfmStamp = ""
   result = readFile(path)
   e.fNfmDigest = boundedDigest(result)
   e.fNfmEol = if "\r\n" in result: "\r\n" else: "\n"
@@ -1603,7 +1606,7 @@ proc diskChanged*(e: UnitEditor): tuple[nim, nfm: bool] =
   result.nim = n.len > 0 and n != e.fNimStamp
   if e.fUnit.isForm and e.fUnit.nfmPath.len > 0 and not isNfmFile(e.fUnit.nfmPath):
     let f = fileStamp(e.project.nfmPathOf(e.fUnit))
-    result.nfm = f.len > 0 and f != e.fNfmStamp
+    result.nfm = f.len > 0 and f != e.fNfmStamp and f != e.fFailedNfmStamp
 
 proc vanishedFiles*(e: UnitEditor): seq[string] =
   ## The files this editor read or wrote that are gone now (deleted outside the
@@ -2095,8 +2098,9 @@ proc reloadFromDisk*(e: UnitEditor, nim = true, nfm = true, safe = false,
         releaseCopy(Obj(loadNfm(text, nil, newNfmOptions(strict = true), path)))
       except CatchableError as ex:
         ok = false
-        e.fNfmStamp = fileStamp(path)       # not tried again until it changes
-        e.fNfmDigest = ""
+        # Not tried again until it changes. The baseline `fNfmStamp` stays that of the
+        # form the editor holds, so saving still notices the foreign file.
+        e.fFailedNfmStamp = fileStamp(path)
         e.say "cannot reload " & path.extractFilename & ": " & ex.msg
     if ok:
       var dropped = false

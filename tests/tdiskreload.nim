@@ -116,6 +116,14 @@ suite "idle disk-change polling":
     check "Button9" in names
     check ide.checkDiskChanges(force = true) == 0        # not tried again until it changes
     check ide.editors.find(ed) >= 0
+    # The rejected file is still foreign: saving a form edit must notice it.
+    check ed.viewFormAsText()
+    ed.formText.text = ed.formText.text.replace("\"Hi\"", "\"Mine\"")
+    ed.formText.modified = true
+    check ed.viewFormAsForm() and ed.designModified
+    check nfmPath.extractFilename in ed.changedOnDisk
+    check not ed.diskChanged.nfm                         # (retry suppression only)
+    ed.reloadFromDisk(nim = false, nfm = true)           # discard the edit again
     rewrite(nfmPath, good)                                # the other program finished
     check ide.checkDiskChanges(force = true) == 1
     check ed.designGen > gen
