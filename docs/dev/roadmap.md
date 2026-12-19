@@ -97,6 +97,7 @@ Turn each reproduction into a failing regression test first, including the two s
   - The marker stash keeps at most 64 entries, so Undo after deleting more separately marked lines restores only 64 breakpoints.
   - The regex matcher silently gives up on very long lines. It records an internal `aborted` flag but does not expose it, so NimRAD's Replace in Files uses a line-length heuristic instead.
   - `CodeEdit` has no public way to cancel a pending key chord. NimRAD feeds a plain F12 to end one.
+  - `CodeEdit` has no call that sets many secondary carets at once, and `addCaret` rebuilds the whole list each time. Restoring 8,000 carets after a reload takes about a second.
 - [ ] Review NimRAD in full, including its integration with the proposed nimvcl release.
 - [ ] Record the commits reviewed, findings by severity, fixes, deferred items and remaining risks. Review subsequent changes and rerun both full test suites and relevant benchmarks before tagging.
 
