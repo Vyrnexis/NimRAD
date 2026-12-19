@@ -48,7 +48,9 @@ proc lspFileOf*(ed: UnitEditor): string =
   ## The normalized `.nim` of an editor ("" when unknown). A read-only editor
   ## of a file outside the project (`UnitEditor.isExternal`) is opened in the
   ## server, so hover and Go to Definition work there; it is never changed or
-  ## saved, so the server hears nothing more of it.
+  ## saved, so the server hears nothing more of it. One file is never open in
+  ## two editors (an external tab is keyed by its real path and a project unit
+  ## opens as that unit), so didOpen/didClose need no per-URI reference count.
   if ed == nil: return ""
   if ed.isExternal:
     return if ed.externalPath.len > 0: normalizedPath(absolutePath(ed.externalPath)) else: ""

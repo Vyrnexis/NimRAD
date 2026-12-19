@@ -12,6 +12,7 @@ writeFile(mainNim, "echo 1\n")
 # A tiny language server speaking JSON-RPC over stdio. Modes:
 #   normal    asks for workspace/configuration after `initialized`
 #   noconfig  never asks (the client must fall back to its grace timer)
+#   cfgfirst  asks for workspace/configuration before replying to `initialize`
 #   crash     exits as soon as it gets `initialize`
 const mockSrc = """
 import std/[json, os, strutils, tables]
@@ -116,12 +117,15 @@ while true:
   case meth
   of "initialize":
     if mode == "crash": quit 3
+    if mode == "cfgfirst":
+      send %*{"jsonrpc": "2.0", "id": "cfg-1", "method": "workspace/configuration",
+              "params": {"items": [{"section": "nim"}]}}
     reply(id, initResultFor(syncMode))
   of "initialized":
     send %*{"jsonrpc": "2.0", "id": 900, "method": "window/workDoneProgress/create",
             "params": {"token": "tok"}}
     notify("$/progress", %*{"token": "tok", "value": {"kind": "begin", "title": "Indexing"}})
-    if mode != "noconfig":
+    if mode != "noconfig" and mode != "cfgfirst":
       send %*{"jsonrpc": "2.0", "id": "cfg-1", "method": "workspace/configuration",
               "params": {"items": [{"section": "nim"}]}}
   of "":
@@ -481,6 +485,16 @@ suite "lspclient":
     check pumpUntil(() => hasDiag("open v1 late"))
     stopLsp()
     check lspState() == lsOff
+
+  test "a configuration request before the initialize reply does not make it ready":
+    var cfg = mockCfg("cfgfirst")
+    cfg.configGraceMs = 3000
+    check startLsp(cfg)
+    lspDidOpen(mainNim, "early", 1)
+    check not pumpUntil(() => lspReady(), 1.0)   # capabilities may still change
+    check pumpUntil(() => lspReady(), 6.0)       # the grace timer finishes it
+    check pumpUntil(() => hasDiag("open v1 early"))
+    stopLsp()
 
   test "a hover that is not answered times out with an empty text":
     var cfg = mockCfg("normal")
