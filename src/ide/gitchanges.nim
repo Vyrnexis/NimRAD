@@ -341,7 +341,7 @@ proc buildGitStatusSnapshot*(dir: string, unsavedBuffers: openArray[UnsavedBuffe
 
     let root = normalizedPath(stripLineEnd(top.output))
     if root.len == 0 or not dirExists(root) or
-       not canonicalPath(dir).isRelativeTo(canonicalPath(root)) or
+       not pathKey(dir).isRelativeTo(pathKey(root)) or
        not (dirExists(root / ".git") or fileExists(root / ".git")):
       result.state = grsNotARepo
       result.error = "Project is outside a Git repository"
