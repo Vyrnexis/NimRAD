@@ -201,6 +201,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   ide.revealPath = proc(path: string): RevealResult = revealInFileManager(path)
   ide.askTrash = askTrashDefault
   ide.askClearAllHistory = askClearAllHistoryDefault
+  ide.askForgetStep = askForgetStepDefault
   ide.askConvertForms = askConvertFormsDefault
   ide.trashPath = proc(path: string) = moveToTrash(path)
   ide.showError = showErrorDefault
@@ -210,6 +211,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   ide.askSize = askSizeDefault
   ide.askOrder = askOrderDefault
   ide.askFindInFiles = askFindInFilesDefault
+  ide.askReplaceInFiles = askReplaceInFilesDefault
   ide.askQuickOpen = proc(initialQuery: string,
                           search: proc(q: string): seq[QuickOpenItem]): tuple[ok: bool, item: QuickOpenItem] =
     askQuickOpenWithPreview(initialQuery, search, ide.quickOpenPreviewOptions())

@@ -145,9 +145,9 @@ proc liveEntryForDiff(ide: IdeForm, entry: GitChangeEntry): GitChangeEntry =
   ## made after the last panel refresh are reflected immediately.
   result = entry
   if entry.group != gcgUnsaved or ide == nil: return
-  let targetKey = pathKey(entry.absPath)
+  let targetKey = gitPathKey(entry.absPath)
   for ub in ide.collectUnsavedBuffers():
-    if pathKey(ub.absPath) == targetKey:
+    if gitPathKey(ub.absPath) == targetKey:
       result.editorText = ub.text
       return
 
@@ -292,7 +292,7 @@ proc queueGitMutation(ide: IdeForm, isStage: bool, entries: openArray[GitChangeE
           if isStage:
             var unsavedKeys = initHashSet[string]()
             for ub in ide.collectUnsavedBuffers():
-              unsavedKeys.incl pathKey(ub.absPath)
+              unsavedKeys.incl gitPathKey(ub.absPath)
             id = requestGitChangesStage(snap.repoRoot, snap, todo, unsavedKeys, cb,
                                         timeoutMs = ide.gitChangesTimeoutMs, gitExe = exe)
           else:

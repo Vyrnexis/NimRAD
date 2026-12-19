@@ -91,7 +91,7 @@ type
 
 # ---------------------------------------------------------------- path helpers
 
-proc pathKey*(path: string): string =
+proc gitPathKey*(path: string): string =
   ## Canonical comparison key for filesystem paths (handles symlinks and OS case).
   if path.len == 0: return ""
   let c = canonicalPath(path)
@@ -274,7 +274,7 @@ proc mergeUnsaved*(snap: var GitStatusSnapshot, baseDir: string,
   var seen = initHashSet[string]()
   for ub in unsavedBuffers:
     if ub.absPath.len == 0: continue
-    let key = pathKey(ub.absPath)
+    let key = gitPathKey(ub.absPath)
     if key in seen: continue
     seen.incl key
     unsavedKeys.incl key
@@ -294,9 +294,9 @@ proc mergeUnsaved*(snap: var GitStatusSnapshot, baseDir: string,
   snap.unsaved.sort(cmpEntries)
 
   for e in snap.staged.mitems:
-    e.hasUnsaved = pathKey(e.absPath) in unsavedKeys
+    e.hasUnsaved = gitPathKey(e.absPath) in unsavedKeys
   for e in snap.unstaged.mitems:
-    e.hasUnsaved = pathKey(e.absPath) in unsavedKeys
+    e.hasUnsaved = gitPathKey(e.absPath) in unsavedKeys
 
 proc stopped(cancel: ptr Atomic[bool]): bool {.inline.} =
   cancel != nil and cancel[].load
@@ -341,7 +341,7 @@ proc buildGitStatusSnapshot*(dir: string, unsavedBuffers: openArray[UnsavedBuffe
 
     let root = normalizedPath(stripLineEnd(top.output))
     if root.len == 0 or not dirExists(root) or
-       not pathKey(dir).isRelativeTo(pathKey(root)) or
+       not gitPathKey(dir).isRelativeTo(gitPathKey(root)) or
        not (dirExists(root / ".git") or fileExists(root / ".git")):
       result.state = grsNotARepo
       result.error = "Project is outside a Git repository"
@@ -704,12 +704,12 @@ proc verifyRepoRoot(root, gitExe: string, timeoutMs: int,
                               timeoutMs = timeoutMs, maxBytes = 16 * 1024,
                               stdoutOnly = true, cancel = cancel)
     if not top.ok or top.exitCode != 0: return stale
-    if pathKey(normalizedPath(stripLineEnd(top.output))) != pathKey(root): return stale
+    if gitPathKey(normalizedPath(stripLineEnd(top.output))) != gitPathKey(root): return stale
     let gitDir = runChildCapture(gitExe, ["rev-parse", "--absolute-git-dir"], root,
                                  timeoutMs = timeoutMs, maxBytes = 16 * 1024,
                                  stdoutOnly = true, cancel = cancel)
     if not gitDir.ok or gitDir.exitCode != 0: return stale
-    if pathKey(normalizedPath(stripLineEnd(gitDir.output))) != pathKey(expectedGitDir):
+    if gitPathKey(normalizedPath(stripLineEnd(gitDir.output))) != gitPathKey(expectedGitDir):
       return stale
   except CatchableError as e:
     return "Cannot verify the Git repository: " & e.msg
@@ -756,7 +756,7 @@ proc stagePathsSync*(repoRoot: string, repoPaths: openArray[string],
   var unsavedPaths: seq[string]
   if unsavedKeys.len > 0:
     for p in paths:
-      if pathKey(repoPathToAbs(repoRoot, p)) in unsavedKeys:
+      if gitPathKey(repoPathToAbs(repoRoot, p)) in unsavedKeys:
         unsavedPaths.add p
 
   result.message = verifyRepoRoot(repoRoot, gitExe, timeoutMs, cancel, gitDir)

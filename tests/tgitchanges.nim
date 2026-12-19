@@ -261,7 +261,7 @@ suite "gitchanges real git repository model":
       check dUnsaved.rightText == "v4-editor\n"
 
       # Staging unstaged copy warns explicitly about unsaved editor edits and stages disk v3
-      let uKeys = [pathKey(f)].toHashSet
+      let uKeys = [gitPathKey(f)].toHashSet
       let stRes = stageEntriesSync(snap, snap.unstaged, unsavedKeys = uKeys)
       check stRes.ok
       check stRes.warning.len > 0

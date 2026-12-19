@@ -5,7 +5,7 @@
 
 import std/[os, algorithm, strutils, sets, atomics, tables]
 import nimvcl/controls/[codemodel, search]
-import ./[project, gitignore]
+import ./[project, gitignore, fileio]
 
 const
   MaxHits* = 1000
@@ -16,6 +16,12 @@ const
   MaxSearchSpans* = 50_000
   MaxWalkEntries = 100_000            # bound sorted directory entries and visited set
   MaxWalkDepth = 128
+  RegexWork* = 500_000
+    ## Pattern size times line length a regular expression may search. nimvcl's
+    ## matcher gives up on a line silently when its backtracking stack (2M
+    ## entries) or step budget runs out, which is about program size times line
+    ## length; this stays well below. Lines longer than `regexLineLimit` are not
+    ## searched and the file is reported, never searched in part.
 
 type
   FindScope* = enum fsUnits, fsFolder
@@ -36,6 +42,7 @@ type
     path, text: string
     kind: SourceKind
     oversized: bool
+    onDisk: bool                ## unmodified editor: the file's bytes, as the editor holds them
 
   SearchInput* = object
     options: FindOptions
@@ -43,9 +50,11 @@ type
     units: seq[string]
     buffers: seq[SearchBuffer]
     bufferBytes: int
-    keepMatches: bool
+    keepMatches, replacing: bool
+    replacement: string
 
   FindSpan* = object
+    newText*: string         ## expanded on the worker for Replace in Files
     match*: Match            ## zero-based model positions for Searcher.replacementFor
     first*, past*: int       ## half-open byte range in original, including BOM/EOL offsets
 
@@ -70,6 +79,7 @@ type
     sources*: seq[MatchedSource]   ## only with keepMatches, complete files only
     matchLimit*: bool              ## original bytes or span budget exhausted
     invalidSources*: int           ## matched, but repaired UTF-8 has no safe raw spans
+    longLines*: int                ## files with a line over `regexLineLimit`, not searched
 
   TextOf* = proc(file: string, text: var string): bool
     ## Gives the text of a file that is not the one on disk (an edited unit);
@@ -79,9 +89,6 @@ type
 
 proc stopped(flag: CancelFlag): bool {.inline.} =
   flag != nil and flag[].load(moRelaxed)
-
-func pathKey(p: string): string =
-  when FileSystemCaseSensitive: p else: p.toLowerAscii
 
 func isSourceExt(name: string): bool {.inline.} =
   name.len > 4 and name[^4] == '.' and
@@ -100,10 +107,21 @@ proc searchInput*(p: Project, o: FindOptions, keepMatches = false): SearchInput 
     result.dir = p.dir
     result.outputDir = normalizedPath(p.outputPath)
 
+proc replaceWith*(input: var SearchInput, replacement: string) =
+  ## An empty replacement is a deletion, distinct from a search for spans.
+  input.keepMatches = true
+  input.replacing = true
+  input.replacement = replacement
+
 proc addOversizedBuffer*(input: var SearchInput, path: string, kind: SourceKind) =
   ## Mark a path as skipped without materialising the oversized editor text.
   if path.len > 0:
     input.buffers.add SearchBuffer(path: path, kind: kind, oversized: true)
+
+proc addUnmodifiedBuffer*(input: var SearchInput, path: string, kind: SourceKind) =
+  ## An editor without unsaved changes holds exactly the decoded file. Let the
+  ## worker read it instead of copying the text and charging the byte budget.
+  if path.len > 0: input.buffers.add SearchBuffer(path: path, kind: kind, onDisk: true)
 
 proc addBuffer*(input: var SearchInput, path: string, text: sink string, kind: SourceKind) =
   ## Never fall back to stale disk text for oversized edits.
@@ -122,14 +140,14 @@ proc canonical(path: string): string =
 proc bufferIndex(input: SearchInput, cancel: CancelFlag): Table[string, int] =
   for i, buf in input.buffers:
     if cancel.stopped: break
-    result[pathKey(normalizedPath(absolutePath(buf.path)))] = i
-    let real = pathKey(canonical(buf.path))
-    if real notin result: result[real] = i
+    # The file's identity, not its spelling: a name compared lexically can
+    # name another file after a link (`lnk/..`) or differ only in case.
+    let key = fileKey(buf.path)
+    if key notin result: result[key] = i
 
 proc lookup(index: Table[string, int], file: string): int =
   if index.len == 0 or file.len == 0: return -1
-  result = index.getOrDefault(pathKey(normalizedPath(absolutePath(file))), -1)
-  if result < 0: result = index.getOrDefault(pathKey(canonical(file)), -1)
+  index.getOrDefault(fileKey(file), -1)
 
 proc editedText*(input: SearchInput): TextOf =
   ## Compatibility adapter for synchronous file-list callers.
@@ -141,36 +159,48 @@ proc editedText*(input: SearchInput): TextOf =
     text = if input.buffers[i].oversized: newString(MaxFileSize + 1) else: input.buffers[i].text
     true
 
+proc missingEdited(input: SearchInput): Table[string, string] =
+  ## Edited buffers whose file is not on disk (deleted or not saved yet), by
+  ## `fileKey`: the disk enumeration cannot find them, yet their text counts.
+  for buf in input.buffers:
+    if not buf.onDisk and not fileExists(buf.path):
+      result[fileKey(buf.path)] = buf.path
+
 proc enumerate(input: SearchInput, status: var FindResult, cancel: CancelFlag): seq[string] =
+  let missing = input.missingEdited
   case input.options.scope
   of fsUnits:
     var seen: HashSet[string]
     for f in input.units:
       if cancel.stopped: break
-      if seen.containsOrIncl(pathKey(f)): continue
-      if fileExists(f): result.add f
+      let key = fileKey(f)
+      if seen.containsOrIncl(key): continue
+      if fileExists(f) or key in missing: result.add f
       else: inc status.skipped
   of fsFolder:
     var visited: HashSet[string]
     var visitedIds: HashSet[tuple[dev: DeviceId, file: FileId]]
+    var walked = 0
     let root = if input.dir.len == 0: "." else: input.dir
     let top = canonical(root)
     let (rootIgn, lead) = workspaceIgnores(top)
+    let outKey = if input.outputDir.len > 0: fileKey(input.outputDir) else: ""
     proc keyOf(rel: string): string =
       if lead.len == 0: rel elif rel.len == 0: lead else: lead & "/" & rel
     type Entry = tuple[kind: PathComponent, name: string]
     var pending = 0
     proc walk(dir, realDir, rel: string, outer: Ignores, depth: int,
               acc: var seq[string], info: var FindResult) =
-      if depth > MaxWalkDepth or visited.len >= MaxWalkEntries:
+      if depth > MaxWalkDepth or walked >= MaxWalkEntries:
         info.walkLimit = true
         return
-      if visited.containsOrIncl(pathKey(realDir)): return
+      # A folder is known by its id; only one without an id by its name.
       try:
         let fi = getFileInfo(dir, followSymlink = true)
         if visitedIds.containsOrIncl((fi.id.device, fi.id.file)): return
       except OSError:
-        discard
+        if visited.containsOrIncl(pathKey(realDir)): return
+      inc walked
       var entries: seq[Entry]
       var hasGitignore, isRepo = false
       try:
@@ -180,6 +210,11 @@ proc enumerate(input: SearchInput, status: var FindResult, cancel: CancelFlag): 
           if name == ".git": isRepo = true
           if kind in {pcDir, pcLinkToDir}:
             if name.startsWith(".") or name == "nimcache": continue
+            # Replace in Files never goes through a folder link (a symlink or,
+            # on Windows, any reparse point such as a junction): a path below
+            # one cannot be proven to stay inside the project folder, as
+            # Windows does not resolve junctions in a path's folders.
+            if kind == pcLinkToDir and input.replacing: continue
           elif not isSourceExt(name): continue
           if pending >= MaxWalkEntries:
             info.walkLimit = true
@@ -201,7 +236,7 @@ proc enumerate(input: SearchInput, status: var FindResult, cancel: CancelFlag): 
         if ign.len > 0 and isIgnored(ign, keyOf(childRel), isDir): continue
         let path = dir / name
         if isDir:
-          if cmpPaths(path, input.outputDir) == 0: continue
+          if outKey.len > 0 and fileKey(path) == outKey: continue
           let nextReal = if kind == pcDir: realDir / name else: canonical(path)
           walk(path, nextReal, childRel, ign, depth + 1, acc, info)
         elif acc.len >= MaxFiles:
@@ -211,6 +246,15 @@ proc enumerate(input: SearchInput, status: var FindResult, cancel: CancelFlag): 
           acc.add path
       pending -= entries.len
     walk(root, top, "", rootIgn, 0, result, status)
+    for path in missing.values:
+      if cancel.stopped or status.fileLimit or status.walkLimit: break
+      # The output folder is skipped as in the walk (never the top itself).
+      if isSourceExt(extractFilename(path)) and path.isInside(top) and
+         (outKey.len == 0 or outKey == fileKey(top) or not path.isInside(input.outputDir)):
+        if result.len >= MaxFiles:
+          status.fileLimit = true
+          break
+        result.add path
 
 proc projectFiles*(p: Project, scope: FindScope): seq[string] =
   ## The files `findInFiles` reads, in a stable order.
@@ -238,6 +282,29 @@ proc readSource(path: string, text: var string): bool =
   except CatchableError:
     false
 
+func regexLineLimit*(pattern: string): int =
+  ## The longest line a regular expression `pattern` searches completely (see
+  ## `RegexWork`). A counted repetition `{n}` copies its body n times.
+  var rep = 1
+  var i = 0
+  while i < pattern.len:
+    if pattern[i] == '\\':
+      i += 2
+      continue
+    if pattern[i] == '{':
+      var n = 0
+      var j = i + 1
+      var counted = false
+      while j < pattern.len and pattern[j] in {'0'..'9', ','}:
+        if pattern[j] == ',': n = 0
+        elif n < RegexWork: n = n * 10 + (pattern[j].ord - '0'.ord)
+        counted = true
+        inc j
+      if counted and j < pattern.len and pattern[j] == '}':
+        rep = min(rep * max(n, 1), RegexWork)
+    inc i
+  max(1, RegexWork div max(1, pattern.len * rep))
+
 proc scan(input: SearchInput, files: seq[string], textOf: TextOf,
           cancel: CancelFlag): FindResult =
   let o = input.options
@@ -251,7 +318,8 @@ proc scan(input: SearchInput, files: seq[string], textOf: TextOf,
     return
   let index = input.bufferIndex(cancel)
   let model = newCodeModel()
-  var retained, spanCount: int
+  let lineLimit = if o.regex: regexLineLimit(o.text) else: high(int)
+  var retained, spanCount, replacementBytes: int
   for f in files:
     if cancel.stopped: break
     var text = ""
@@ -260,19 +328,39 @@ proc scan(input: SearchInput, files: seq[string], textOf: TextOf,
       if input.buffers[i].oversized:
         inc result.skipped
         continue
-      text = input.buffers[i].text
+      if input.buffers[i].onDisk:
+        if not readSource(f, text):
+          inc result.skipped
+          continue
+        text = decodeFileText(text)
+      else:
+        text = input.buffers[i].text
     elif (textOf == nil or not textOf(f, text)) and not readSource(f, text):
       inc result.skipped
       continue
     if text.len > MaxFileSize or '\0' in text:
       inc result.skipped
       continue
-    inc result.scanned
     let report = model.loadText(text)
+    if lineLimit < text.len:
+      var long = false
+      for l in 0 ..< model.lineCount:
+        if model.line(l).len > lineLimit:
+          long = true
+          break
+      if long:
+        inc result.longLines
+        continue
+    inc result.scanned
     var lastLine = -1
     var spans: seq[FindSpan]
     var lineStart = if report.bom: 3 else: 0
     var line = 0
+    var eol = "\n"
+    if input.replacing and i < 0:
+      let first = text.find({'\r', '\n'})
+      if first >= 0 and text[first] == '\r':
+        eol = if first + 1 < text.len and text[first+1] == '\n': "\r\n" else: "\r"
     for mt in searcher.matches(model):
       if cancel.stopped: break
       let colShift = if i >= 0 and report.bom and mt.a.line == 0: 3 else: 0
@@ -301,7 +389,32 @@ proc scan(input: SearchInput, files: seq[string], textOf: TextOf,
         if colShift > 0:
           matchPos.a.col += colShift
           if matchPos.b.line == 0: matchPos.b.col += colShift
-        spans.add FindSpan(match: matchPos, first: lineStart + mt.a.col, past: lineStart + mt.b.col)
+        var newText: string
+        if input.replacing:
+          # Expand against the original model, before any BOM column shift.
+          let size = mt.b.col - mt.a.col
+          if o.regex and size > 0 and input.replacement.len > MaxSearchBytes div size * 2:
+            # Bound even a single expansion of many copies of a large capture.
+            if input.replacement.count({'$', '\\'}) > MaxSearchBytes div size:
+              result.matchLimit = true
+              continue
+          newText = searcher.replacementFor(model, mt, input.replacement)
+          if i < 0 and '\n' in newText:
+            # A line keeps its own terminator. The file's first one only covers
+            # an unterminated last line.
+            var lineEol = eol
+            let at = lineStart + model.line(mt.a.line).len
+            if at < text.len:
+              lineEol = if text[at] != '\r': "\n"
+                        elif at + 1 < text.len and text[at + 1] == '\n': "\r\n"
+                        else: "\r"
+            if lineEol != "\n": newText = newText.replace("\n", lineEol)
+          replacementBytes += newText.len
+          if replacementBytes > MaxSearchBytes:
+            result.matchLimit = true
+            continue
+        spans.add FindSpan(match: matchPos, first: lineStart + mt.a.col,
+                           past: lineStart + mt.b.col, newText: move newText)
         inc spanCount
     if cancel.stopped or result.truncated: break
     if spans.len > 0 and not result.matchLimit:
@@ -340,7 +453,8 @@ func incomplete*(r: FindResult): bool =
   ## Check before planning edits. Limited scans may contain partial display
   ## rows, but never partial span sets for a file in sources.
   r.cancelled or r.error.len > 0 or r.truncated or r.fileLimit or r.walkLimit or
-    r.matchLimit or r.invalidSources > 0 or r.skipped > 0 or r.skippedDirs > 0
+    r.matchLimit or r.invalidSources > 0 or r.skipped > 0 or r.skippedDirs > 0 or
+    r.longLines > 0
 
 proc findInFiles*(files: seq[string], o: FindOptions, textOf: TextOf = nil): FindResult =
   scan(SearchInput(options: o), files, textOf, nil)
