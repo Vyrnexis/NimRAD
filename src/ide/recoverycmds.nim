@@ -429,7 +429,7 @@ proc prepareProjectRename*(ide: IdeForm, newFile: string): string =
   try:
     if newDir notin projectDirs(oldDir):
       discard retireProjectHistory(historyRoot(base, newFile))
-    addFormer(newDir, oldDir, ide.project.name, newFile.splitFile.name)
+    addFormer(newDir, oldDir, ide.project.mainEditorName, newFile.splitFile.name)
   except CatchableError as e:
     return e.msg
 
