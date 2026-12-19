@@ -116,6 +116,7 @@ type
     filePath*: string    ## absolute path of the .nimproj
     savedBytes: string   ## exact last read/write, including unknown fields and formatting
     savedModel: string   ## normalized model at that point, for close without saving
+    outputs: Table[string, string]  ## path -> the bytes the project edits wrote since the last `takeSnapshot`
     name*: string
     mainFile*: string
     units*: seq[ProjectUnit]
@@ -1128,6 +1129,7 @@ proc editMain(p: Project, change: proc(src: string): string): bool =
   let res = change(src)
   if res == src: return false
   writeFileAtomic(f, res)
+  p.outputs[f] = res                 # exactly what was published, not read back
   true
 
 proc importPath*(p: Project, u: ProjectUnit, fromDir: string): string =
@@ -1245,10 +1247,10 @@ type ProjectSnapshot* = object
   fonts: seq[ProjectFont]
   project: tuple[exists: bool, text: string]
   savedBytes, savedModel: string
-  tracked: bool                      ## `recordWrites` was called: see `restore`
-  output: Table[string, string]      ## path -> the bytes the change itself wrote
 
 proc takeSnapshot*(p: Project, paths: openArray[string]): ProjectSnapshot =
+  ## Also starts the record of what the change writes (`recordWrite`): a file
+  ## the change did not write is never put back by `restore`.
   for f in paths:
     let ex = fileExists(f)
     result.files.add (f, ex, if ex: readFile(f) else: "")
@@ -1257,40 +1259,40 @@ proc takeSnapshot*(p: Project, paths: openArray[string]): ProjectSnapshot =
   result.project = p.diskProject
   result.savedBytes = p.savedBytes
   result.savedModel = p.savedModel
+  p.outputs.clear()
 
-proc recordWrites*(s: var ProjectSnapshot, written: openArray[string]) =
-  ## Call right after the change wrote `written` (and nothing else of the
-  ## snapshot): their bytes now are the change's own output. From then on
-  ## `restore` puts back only these files, and only while they still hold that
-  ## output; a file saved by someone else in the meantime is left as it is.
-  s.tracked = true
-  for f in written:
-    try:
-      if fileExists(f): s.output[f] = readFile(f)
-    except CatchableError: discard
+proc recordWrite*(p: Project, path, content: string) =
+  ## A write of the change itself, right after it succeeded (the project's own
+  ## edits of the main file and of the imports do this): `content` is the exact
+  ## output. `restore` puts a file back only while it still holds that output.
+  p.outputs[path] = content
 
 proc restore*(s: ProjectSnapshot, p: Project, created: openArray[string] = []): seq[string] =
   ## Puts the files, the `.nimproj` and the units back; `created` are files the
-  ## change made that did not exist. Gives what could not be put back, which
-  ## includes a file that holds something other than what the change wrote
-  ## (when `recordWrites` told which files that is): that newer file is kept.
+  ## change made that did not exist. Only a file the change wrote (`recordWrite`)
+  ## is put back, and only while it still holds exactly that output (checked right
+  ## before the replacement): a file someone else saved meanwhile is kept and
+  ## named in the result, as is anything else that could not be put back.
   for f in created:
     if fileExists(f):
       try: removeFile f
       except CatchableError as e: result.add f.extractFilename & ": " & e.msg
-  for (f, ex, content) in s.files:
+  for (file, ex, content) in s.files:
+    let f = file                               # a copy: the guard below captures it
     try:
-      if s.tracked:
-        if f notin s.output: continue          # the change never wrote it
-        let now = if fileExists(f): readFile(f) else: ""
-        if now == content and ex: continue     # already as it was
-        if not fileExists(f) or now != s.output[f]:
-          result.add f.extractFilename & ": changed since the project was updated; the newer file was kept"
-          continue
+      if f notin p.outputs: continue           # the change never wrote it
+      let output = p.outputs[f]
+      let name = f.extractFilename
+      if not fileHolds(f, output):
+        if ex and fileHolds(f, content): continue   # already as it was
+        result.add name & ": changed since the project was updated; the newer file was kept"
+        continue
       if ex:
-        if not fileExists(f) or readFile(f) != content: writeFileAtomic(f, content)
-      elif fileExists(f): removeFile f
+        writeFileAtomicGuarded(f, content, proc(): string =
+          if fileHolds(f, output): "" else: name & ": changed since the project was updated; the newer file was kept")
+      else: removeFile f
     except CatchableError as e: result.add f.extractFilename & ": " & e.msg
+  p.outputs.clear()
   try:
     let now = p.diskProject
     if now != s.project and now.text == p.savedBytes:     # only what this change wrote
@@ -1308,7 +1310,13 @@ proc writeTracked*(undo: var Undo, path, content: string) =
   let old = if existed: readFile(path) else: ""
   writeFileAtomic(path, content)
   undo.add proc() =
-    if existed: writeFileAtomic(path, old) else: removeFile path
+    # only our own output is put back: a file someone else saved since stays
+    let name = path.extractFilename
+    if existed:
+      writeFileAtomicGuarded(path, old, proc(): string =
+        if fileHolds(path, content): "" else: name & " changed since it was written; the newer file was kept")
+    elif fileHolds(path, content): removeFile path
+    else: raise newException(IOError, name & " changed since it was written; the newer file was kept")
 
 proc moveTracked*(undo: var Undo, src, dst: string) =
   moveFile(src, dst)
@@ -1600,6 +1608,7 @@ proc rewriteImports*(p: Project): seq[string] =
                             p.userClassImports(u.name))
       if res != src:
         undo.writeTracked(f, res)
+        p.outputs[f] = res
         result.add f
   except CatchableError as e:
     failedAndRolledBack(e, rollback undo)

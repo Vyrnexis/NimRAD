@@ -575,11 +575,11 @@ suite "snapshot rollback":
     let p = Project(filePath: d / "s.nimproj", name: "s")
     let (a, b, c, e) = (d / "a.nim", d / "b.nim", d / "c.nim", d / "e.nim")
     for f in [a, b, c, e]: writeFile(f, "old " & f.extractFilename)
-    var snap = p.takeSnapshot([a, b, c, e])
+    let snap = p.takeSnapshot([a, b, c, e])
     writeFile(a, "rewritten a")           # the change wrote a, b and c, not e
     writeFile(b, "rewritten b")
     writeFile(c, "rewritten c")
-    snap.recordWrites [a, b, c]
+    for (f, t) in [(a, "rewritten a"), (b, "rewritten b"), (c, "rewritten c")]: p.recordWrite(f, t)
     writeFile(b, "someone else's b")       # saved meanwhile: a file the change wrote
     writeFile(e, "someone else's e")       # saved meanwhile: a file it never touched
     let failed = snap.restore(p)
@@ -589,14 +589,30 @@ suite "snapshot rollback":
     check readFile(e) == "someone else's e"
     check failed.len == 1 and "b.nim" in failed[0]
 
-  test "without recorded writes the snapshot still restores every file it holds":
+  test "a snapshot restores nothing the change did not write":
     let d = root / "snap2"
     createDir d
     let p = Project(filePath: d / "s.nimproj", name: "s")
     writeFile(d / "m.nim", "old")
-    let snap = p.takeSnapshot([d / "m.nim"])
-    writeFile(d / "m.nim", "new")
+    writeFile(d / "n.nim", "old n")
+    let snap = p.takeSnapshot([d / "m.nim", d / "n.nim"])
+    writeFile(d / "m.nim", "new")                 # not a recorded write of the change
+    writeFile(d / "n.nim", "new n")
+    p.recordWrite(d / "n.nim", "new n")
     check snap.restore(p).len == 0
-    check readFile(d / "m.nim") == "old"
+    check readFile(d / "m.nim") == "new"          # untouched files survive the failure
+    check readFile(d / "n.nim") == "old n"
+
+  test "the recorded output is what the change wrote, not what was read back":
+    let d = root / "snap3"
+    createDir d
+    let p = Project(filePath: d / "s.nimproj", name: "s")
+    writeFile(d / "m.nim", "old")
+    let snap = p.takeSnapshot([d / "m.nim"])
+    p.recordWrite(d / "m.nim", "mine")            # published ...
+    writeFile(d / "m.nim", "someone else's")      # ... and replaced before the rollback
+    let failed = snap.restore(p)
+    check readFile(d / "m.nim") == "someone else's"
+    check failed.len == 1 and "m.nim" in failed[0]
 
 removeDir root

@@ -303,9 +303,9 @@ proc addToProject*(ide: IdeForm, path: string): bool =
   let (ok, mainEd) = ide.beforeMainEdit()
   if not ok: return false
   # one step: the unit, the project file and the main file all change, or none
-  # does (a file someone else saved meanwhile is kept, see `recordWrites`)
+  # does (a file someone else saved meanwhile is kept, see `restore`)
   let p = ide.project
-  var snap = p.takeSnapshot(@[p.mainPath])
+  let snap = p.takeSnapshot(@[p.mainPath])
   try:
     if file.splitFile.ext != ".nim": raise newException(ProjectError, file & " is not a .nim file")
     if not fileExists(file): raise newException(ProjectError, "no such file: " & file)
@@ -320,8 +320,7 @@ proc addToProject*(ide: IdeForm, path: string): bool =
       u = ide.project.addUnit(name, file)
     p.save()
     let edited = p.addToMain(u)
-    if edited: snap.recordWrites(@[p.mainPath])
-    elif fileExists(p.mainPath) and not readFile(p.mainPath).hasBlock(ImportsBlock):
+    if not edited and fileExists(p.mainPath) and not readFile(p.mainPath).hasBlock(ImportsBlock):
       ide.say "The main file has no nimrad markers: import " & name & " there yourself"
     ide.afterMainEdit(mainEd)
     ide.refreshProject()
@@ -340,9 +339,9 @@ proc addFontFile*(ide: IdeForm, path: string): bool =
   let (ok, mainEd) = ide.beforeMainEdit()
   if not ok: return false
   # one step: the copied file, the project file and the main file all change, or
-  # none does (a file someone else saved meanwhile is kept, see `recordWrites`)
+  # none does (a file someone else saved meanwhile is kept, see `restore`)
   let p = ide.project
-  var snap = p.takeSnapshot(@[p.mainPath])
+  let snap = p.takeSnapshot(@[p.mainPath])
   let fontsDir = p.dir / "fonts"
   let dest = fontsDir / path.extractFilename
   let hadFile = fileExists(dest)
@@ -351,8 +350,7 @@ proc addFontFile*(ide: IdeForm, path: string): bool =
     let f = p.addFontFile(path)
     p.save()
     let edited = p.syncFontsBlock()
-    if edited: snap.recordWrites(@[p.mainPath])
-    elif fileExists(p.mainPath) and not readFile(p.mainPath).hasBlock(ImportsBlock):
+    if not edited and fileExists(p.mainPath) and not readFile(p.mainPath).hasBlock(ImportsBlock):
       ide.say "The main file has no nimrad markers: register " & f.file & " there yourself"
     p.registerFonts()
     ide.afterMainEdit(mainEd)
@@ -635,7 +633,7 @@ proc applyOptions*(ide: IdeForm, o: ProjectOptions) =
   let modeChanged = p.importAll != o.importAll
   if modeChanged:
     if not ide.saveAll(): return       # unsaved edits go to disk before the files are rewritten
-  var snap = if modeChanged: p.takeSnapshot(p.sourceFiles) else: ProjectSnapshot()
+  let snap = if modeChanged: p.takeSnapshot(p.sourceFiles) else: ProjectSnapshot()
   let prevOutputDir = p.outputDir
   let prevNimFlags = p.nimFlags
   let prevDefines = p.defines
@@ -671,7 +669,6 @@ proc applyOptions*(ide: IdeForm, o: ProjectOptions) =
     p.importAll = o.importAll
     try:
       changed = p.rewriteImports()      # all or nothing
-      snap.recordWrites changed         # what a later undo may put back
     except CatchableError as e:
       restoreOptions()
       ide.fail "Cannot change the import mode: " & e.msg
