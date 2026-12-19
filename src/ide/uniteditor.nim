@@ -20,7 +20,8 @@ import nimvcl
 import nimvcl/dsl/[props, props_std, nfm, nifform]
 import nimvcl/controls/[inspector, propeditors]
 import ./[project, codegen, fileio, formfile, nimsource, unitimports, bookmarks, sha1hex, reloaddiff,
-          foldkeeper]
+          foldkeeper, undobranches]
+export undobranches
 export reloaddiff.ReloadKind, reloaddiff.FallbackReason
 from ./ideconfig import DefaultTabWidth
 from ./fastsyms import FileSyms, extractNimSyms
@@ -46,6 +47,8 @@ type
       ## the ancestor's handler.
     bookmarks*: Bookmarks
       ## the numbered bookmarks of the code view
+    branches*: BranchKeeper
+      ## the alternate undo branches of the code view (nil for an external file)
     lastReload*: tuple[kind: ReloadKind, reason: FallbackReason]
       ## How the last reload of the code from disk went: `rkDiff` and
       ## `rkNoChange` kept the undo history, `rkFallback` replaced the text
@@ -529,6 +532,19 @@ proc editCode*(e: UnitEditor, change: proc(src: string): string): bool {.discard
   if res == old: return false
   e.setCodeText res
   true
+
+proc restoreBranchText*(e: UnitEditor, text: string): bool =
+  ## Makes the code view hold `text`, the text of an undo branch, as ONE undo
+  ## step: the lines that differ are replaced hunk by hunk, so bookmarks and
+  ## markers follow their lines, and the editor is unsaved afterwards. False
+  ## (nothing changed) for a read-only or external editor and for the text it
+  ## holds already; also false, with the step undone again, if the text did not
+  ## come out as asked.
+  if e.isExternal or e.fCode.readOnly or e.fCode.text == text: return false
+  e.fCode.beginUndoGroup()
+  try: e.setCodeText text
+  finally: e.fCode.endUndoGroup()
+  result = e.fCode.text == text
 
 proc leaveSplit(e: UnitEditor) =
   ## Back to the single-view layout: both views fill the editor again.
@@ -2429,8 +2445,11 @@ proc newUnitEditor*(project: Project, unitName: string, parent: Container): Unit
   e.fCode = ed
   e.bookmarks = newBookmarks(ed)
   e.fFolds = newFoldKeeper(ed)
+  e.branches = newBranchKeeper(ed)
   e.loadCode()
-  ed.onModifiedChanged = proc(s: Control) = e.checkModified()
+  ed.onModifiedChanged = proc(s: Control) =
+    e.branches.noteModified(ed.modified)
+    e.checkModified()
   # the designer
   if e.fUnit.isForm and e.fUnit.nfmPath.len > 0 and
      fileExists(project.nfmPathOf(e.fUnit)):

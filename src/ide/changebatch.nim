@@ -248,6 +248,12 @@ proc source(t: ChangeTarget, action: BatchAction): string =
 proc destination(t: ChangeTarget, action: BatchAction): string =
   if action == baUndo: t.before else: t.after
 
+proc dropRedo(t: ChangeTarget) =
+  ## Drops the redo step a rolled back edit left. It is no branch to keep.
+  discard t.model.dropRedoTop()
+  if t.editor != nil and not t.formText and t.editor.branches != nil:
+    t.editor.branches.cancelExcursion()
+
 proc moveBuffer(t: ChangeTarget, action: BatchAction) =
   # Keep the real editor history, selections, markers and saved step.
   let c = t.buffer
@@ -261,7 +267,7 @@ proc moveBuffer(t: ChangeTarget, action: BatchAction) =
     if action == baUndo: discard c.redo()
     else:
       discard c.undo()
-      if action == baApply: discard t.model.dropRedoTop()
+      if action == baApply: t.dropRedo()
     raise newException(IOError, "editor history changed")
 
 proc atBoundary(t: ChangeTarget, redo: bool): bool =
@@ -332,8 +338,7 @@ proc runBatch(ide: IdeForm, batch: ChangeBatch, action: BatchAction, failure: va
             writeFileAtomicIfUnchanged(t.path, t.source(action), t.destination(action))
           else:
             t.moveBuffer(if action == baUndo: baRedo else: baUndo)
-            if action == baApply:
-              discard t.model.dropRedoTop()
+            if action == baApply: t.dropRedo()
             t.version = t.model.version
         except CatchableError: lost.add extractFilename(t.path)
       let applying = if batch.replacement: "Replace in Files not applied: " else: "Rename not applied: "
@@ -364,6 +369,8 @@ proc applyBatch*(ide: IdeForm, batch: ChangeBatch, writeClosed: ChangeWriter = n
     if t.editor != nil:
       t.version = t.model.version
       t.stepId = t.model.undoTopId
+      if not t.formText and t.editor.branches != nil:
+        t.editor.branches.noteCoordinated(t.stepId)
       hasEditor = true
   if not hasEditor and batch.replacement:
     # A selection may exclude every open editor. Record where this operation
@@ -374,6 +381,8 @@ proc applyBatch*(ide: IdeForm, batch: ChangeBatch, writeClosed: ChangeWriter = n
       batch.anchor = ed.activeCode.model
       batch.anchor.breakGroup()
       batch.anchorId = batch.anchor.undoTopId
+      if ed.branches != nil and ed.code.model == batch.anchor:
+        ed.branches.noteCoordinated(batch.anchorId, diskOnly = true)
     # A new step after this anchor replaces only the redo of the same anchor.
     for i in countdown(ide.changeHistory.high, 0):
       let old = ide.changeHistory[i]
@@ -561,3 +570,22 @@ proc detachHistory*(ide: IdeForm, ed: UnitEditor, closing = false, formText = fa
       batch.detached = true
       clearBatchPayload(batch)
     if not retained: ide.changeHistory.delete i
+
+proc branchRestoreBlock*(ide: IdeForm, ed: UnitEditor, b: UndoBranch): string =
+  ## Why the text of the undo branch `b` must not replace the code of `ed`, or ""
+  ## when it may. A coordinated edit is never replayed or taken away in one file
+  ## alone: not when the branch holds a step of one (it is undone in the other
+  ## files), and not while one made after the branch left the history is still
+  ## applied (this file's part of it would go).
+  if b.coordinated:
+    return "This branch holds a change to several files that is undone in the others. " &
+           "It cannot be restored in this file alone."
+  for batch in ide.changeHistory:
+    if batch.detached or batch.undone: continue
+    let hit = if batch.diskOnly: batch.anchor == ed.code.model and batch.anchorId > b.base
+              else:
+                let t = batch.participant(ed.code)
+                t != nil and t.model == ed.code.model and t.stepId > b.base
+    if hit:
+      return "A change to " & files(batch.targets.len) & " was made after this branch. " &
+             "Undo it first, or compare the branch with the editor."
