@@ -634,7 +634,7 @@ proc taken(p: Project, i: int, name: string): ref ProjectError =
 proc unitOfFile*(p: Project, file: string): string =
   ## The unit whose `.nim` is `file` ("" when none is); the program file gives
   ## the project's name (what the IDE opens it by). Paths are compared as text;
-  ## only a file that is not found that way is resolved through symlinks.
+  ## only a file that is not found that way is compared by `fileKey`.
   proc find(f: string): string =
     for u in p.units:
       if p.nimPathOf(u) == f: return u.name
@@ -642,10 +642,10 @@ proc unitOfFile*(p: Project, file: string): string =
   if file.len == 0: return ""
   result = find(normalizedPath(absolutePath(file)))
   if result.len == 0:
-    let cf = canonicalPath(file)
+    let key = fileKey(file)
     for u in p.units:
-      if canonicalPath(p.nimPathOf(u)) == cf: return u.name
-    if canonicalPath(p.mainPath) == cf: return p.name
+      if fileKey(p.nimPathOf(u)) == key: return u.name
+    if fileKey(p.mainPath) == key: return p.name
 
 proc unitOfFormFile*(p: Project, file: string): string =
   ## The form unit whose form file is `file` ("" when none is). Compared like

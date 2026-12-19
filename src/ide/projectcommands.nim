@@ -87,6 +87,7 @@ proc closeProject*(ide: IdeForm): bool =
     ide.project.unregisterFonts()
   ide.projectLock.release()
   discard ide.persistProfileState(modal = false)   # the fingerprint of the last run must survive the close
+  ide.changeHistory.setLen 0
   ide.project = nil
   ide.lastRunProfileSnapshot = BuildProfileSnapshot()
   ide.buildProfileConfig = BuildProfile()

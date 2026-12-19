@@ -815,6 +815,31 @@ the background using NimRAD’s built-in matcher. Use **Cancel** on the Search
 page to stop it. If you edit a file during a search, run the search again to
 include the latest edits.
 
+**Replace in Files** (`Shift+Ctrl+H`, Search menu) takes the same options as Find in Files
+plus the replacement text. In a regular expression `$1` or `\1` insert a group, `$&` the
+whole match and `\n` a line break that uses the ending of the line it replaces. NimRAD
+then opens **Review Changes**: a tree lists every file with its matches (`line:column  old
+-> new`), and the diff of the selected file is shown on the right. Tick or untick a match
+or a whole file (mouse, or `Space` and the arrow keys); `F7` and `Shift+F7` jump
+between changes. **Apply** writes the closed files to disk and edits the open ones in
+place, so unsaved text stays unsaved and each editor keeps its own undo history. Undo and
+Redo in an editor that took part reverse the whole replacement, files on disk included.
+A replacement that changed only closed files belongs to the editor that was active when
+it was applied, right after that editor's last change; Undo and Redo there reach it in
+that order (with no editor active, use Undo and Redo with no editor open). If a write
+fails, NimRAD puts back what it already wrote; a file it cannot put back is named in the
+message so you can check it. If a file that took part was opened, closed or changed since,
+or a form that took part was changed in the designer, Undo changes nothing and says why:
+resolve it and try again, or choose **Undo Only This File** to keep the other files as
+they are. Nothing changes while the review is open or after Cancel. A scan that hit a
+limit (too many matches, unreadable or oversized files, or with a regular expression a
+line too long to search completely) says so and only offers fully scanned files. Forms
+that are open only in the designer (open them as text with `Alt+F12`), files shown in
+read-only editors and files with several hard links (replacing would separate their
+names) are skipped with a notice. In the folder scope Replace in Files does not follow
+linked folders (symbolic links, or junctions on Windows). Unmodified editors are read
+from disk, so many large open files do not block a search.
+
 **Code completion** (`Ctrl+Space`, Edit menu, in the code view). The word before the caret is
 completed from a list under it: after `self.` (or the form's own name, e.g. `Form1.`) the
 components of the form and its own properties and events; after a component name (`Button1.`)
@@ -1063,6 +1088,7 @@ file, readable by you only):
 | `Shift+Ctrl+F11` | Project Options |
 | `Shift+Ctrl+0..9` / `Ctrl+0..9` | Set or remove / go to bookmark 0..9 |
 | `Shift+Ctrl+F` | Find in Files |
+| `Shift+Ctrl+H` | Replace in Files |
 | `Ctrl+Space` | Complete Code |
 | `Ctrl+J` | Insert Template |
 | `Shift+Ctrl+Space` | Parameter Hints |

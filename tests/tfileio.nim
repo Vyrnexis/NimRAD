@@ -155,6 +155,11 @@ suite "writeFileAtomic":
       let missingViaReal = canonicalPath(realDir / "fonts" / "test.ttf")
       check missingViaLink == missingViaReal
       check relPosix(missingViaLink, canonicalPath(linkDir)) == "fonts/test.ttf"
+      # `..` after a link is the parent of the link's target, as the system has it
+      createDir(realDir / "inner")
+      writeFile(realDir / "x.txt", "")
+      createSymlink(realDir / "inner", dir / "inner_link")
+      check canonicalPath(dir & "/inner_link/../x.txt") == canonicalPath(realDir / "x.txt")
 
   test "roots keep their drive or UNC share, whatever system runs the test":
     check splitRoot("C:\\proj\\build", true) == ("C:/", "proj\\build")
@@ -217,3 +222,52 @@ suite "writeFileAtomic":
       check insideDestination(resolveDestination(base.toLowerAscii / "real"), resolveDestination(base.toUpperAscii))
       # the results keep their drive
       check resolveDestination(base)[1] == ':'
+
+suite "pathKey":
+  test "folds case only where the platform ignores it":
+    let a = "/proj/Forms/Unit1.NIF"
+    let b = "/proj/forms/unit1.nif"
+    check pathKey(a, caseInsensitive = true) == pathKey(b, caseInsensitive = true)
+    check pathKey("/p/Été.nim", caseInsensitive = true) == pathKey("/p/éTÉ.nim", caseInsensitive = true)
+    check pathKey(a, caseInsensitive = false) == a
+    check pathKey(a, caseInsensitive = false) != pathKey(b, caseInsensitive = false)
+    check (pathKey(a) == pathKey(b)) == defined(windows)
+
+  test "accent forms are not guessed to be one name":
+    let composed = "/p/caf\u00E9.nim"       # é as one code point
+    let decomposed = "/p/cafe\u0301.nim"    # e + combining acute
+    for ci in [false, true]:
+      check pathKey(composed, ci) != pathKey(decomposed, ci)
+
+  test "fileKey is the file's identity when it exists":
+    let dir = createTempDir("nimrad-pathkey", "")
+    defer: removeDir dir
+    let f = dir / "Unit1.nim"
+    writeFile(f, "")
+    check fileKey(dir / "sub" / ".." / "Unit1.nim") == fileKey(f)
+    when not FileSystemCaseSensitive:
+      check fileKey(dir / "unit1.NIM") == fileKey(f)
+    when defined(posix):
+      createHardlink(f, dir / "other.nim")       # one file under two names
+      check fileKey(dir / "other.nim") == fileKey(f)
+      writeFile(dir / "unit1.nim", "")           # a second file only on case-sensitive systems
+      check (fileKey(dir / "unit1.nim") == fileKey(f)) == not FileSystemCaseSensitive
+    let missing = dir / "Missing.nim"
+    check fileKey(missing) == pathKey(canonicalPath(missing))
+    check fileKey(missing) != fileKey(f)
+
+  test "isInside compares folders by identity":
+    let dir = createTempDir("nimrad-inside", "")
+    defer: removeDir dir
+    createDir dir / "src"
+    writeFile(dir / "src" / "a.nim", "")
+    check isInside(dir / "src" / "a.nim", dir)
+    check isInside(dir / "src" / "new.nim", dir)
+    check isInside(dir, dir)
+    check not isInside(dir / "src" / "a.nim", dir / "other")
+    check not isInside(parentDir(dir), dir)
+    when defined(posix):
+      createSymlink(dir, dir & "-link")
+      defer: removeFile(dir & "-link")
+      check isInside(dir & "-link" / "src" / "a.nim", dir)
+      check isInside(dir / "src" / "a.nim", dir & "-link")

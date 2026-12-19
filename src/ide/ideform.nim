@@ -47,12 +47,19 @@ const
 static: doAssert AppVersion.len > 0, "no version found in nimrad.nimble"
 
 type
-  ReviewFile* = object
+  ReviewMatch* = object
+    label*: string
+    checked*: bool
+  ReviewFile* = ref object
     path*, current*, proposed*: string
     changes*: int
     onDisk*: bool
+    matches*: seq[ReviewMatch]
+    rebuild*: proc(file: ReviewFile)  ## nil for all-or-nothing review
+    dirty*: bool                      ## `proposed` and the edit payload lag behind `matches`
   ChangeReview* = object
     title*, warning*: string       ## any warning prevents Apply
+    notice*: string                ## omissions shown alongside a partial selection
     files*: seq[ReviewFile]
 
   ChangeTarget* = ref object
@@ -63,11 +70,16 @@ type
     stepId*: int                   # CodeModel undo/redo step id of this batch edit
     before*, after*: string        # raw bytes on disk, LF text in editors
     edits*: seq[TextEditSpan]
+    formText*: bool
+    folderTarget*: bool            ## allow non-unit sources inside the project folder
   ChangeBatch* = ref object
     project*: Project
     targets*: seq[ChangeTarget]
     count*: int
     undone*, detached*: bool
+    replacement*, diskOnly*: bool
+    anchor*: CodeModel             ## native undo boundary for a disk-only selection
+    anchorId*: int
 
   SaveChoice* = enum scSave, scDiscard, scCancel
   MissingChoice* = enum mcRecreate, mcLocate, mcClose, mcCancel
@@ -289,6 +301,8 @@ type
     editors*: seq[UnitEditor]
     steppingHistory*: bool
     changeHistory*: seq[ChangeBatch]  ## coordinated undo, in application order
+    historyDialogs*: int        ## open "forget step" dialogs; see `whenHistoryIdle`
+    afterHistoryDialog*: seq[proc()]  ## work deferred until those dialogs close
     sheets*: seq[TabSheet]
     bound*: UnitEditor
     defaultLayout*: string
@@ -348,6 +362,10 @@ type
     askTrash*: proc(unitName: string, files: seq[string]): bool
       ## Confirmation dialog before moving a unit's files to the Trash / Recycle Bin.
     askClearAllHistory*: proc(): bool
+    askForgetStep*: proc(text, choice: string): bool
+      ## A change to several files cannot be undone (redone) together: true
+      ## forgets the shared step and steps only this file (`choice` names that
+      ## button). Without a hook the step is kept and `text` is shown as an error.
       ## Confirmation before deleting the terminal history of every project.
     askConvertForms*: proc(forms: seq[string], target: string, atOpen: bool): bool
       ## Confirmation before Project > Convert Forms to NIF (the form files, where the old ones go).
@@ -376,6 +394,8 @@ type
       ## Tab index to select when `askEditorOptions` opens (reset after use).
     askFindInFiles*: proc(o: var FindOptions): bool
       ## The Find in Files dialog (starts with the options in `o`); false when cancelled.
+    askReplaceInFiles*: proc(o: var FindOptions, replacement: var string): bool
+    lastReplacement*: string
     findOptions*: FindOptions    ## what Find in Files was asked last
     askQuickOpen*: proc(initialQuery: string,
                         search: proc(q: string): seq[QuickOpenItem]): tuple[ok: bool, item: QuickOpenItem]
@@ -411,6 +431,25 @@ type
   StatusPart* = enum spState, spBuild, spCaret, spModified, spMessage, spGit
 
 # ------------------------------------------------------------------ helpers
+
+proc refresh*(file: ReviewFile) =
+  ## Rebuilds `proposed` and the undo payload once after any number of toggles.
+  if file.dirty and file.rebuild != nil:
+    file.dirty = false
+    file.rebuild(file)
+
+proc setChecked*(file: ReviewFile, index: int, checked: bool, lazy = false) =
+  ## -1 selects the whole file. Rename exposes no selectable matches. `changes`
+  ## is exact at once; `lazy` leaves `proposed` for the next `refresh`.
+  if file.rebuild == nil: return
+  if index == -1:
+    for m in file.matches.mitems: m.checked = checked
+    file.changes = if checked: file.matches.len else: 0
+  elif file.matches[index].checked != checked:
+    file.matches[index].checked = checked
+    file.changes += (if checked: 1 else: -1)
+  file.dirty = true
+  if not lazy: file.refresh()
 
 func totalChanges*(review: ChangeReview): int =
   for f in review.files: result += f.changes

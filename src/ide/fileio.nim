@@ -1,7 +1,8 @@
 ## Writing the user's files: a crash or a full disk in the middle of a write
 ## must not leave a truncated file behind.
 
-import std/[os, strutils, times, unicode]
+import std/[os, strutils, times]
+from std/unicode import nil
 when defined(posix): import std/posix
 when defined(windows):
   import std/[winlean, widestrs]
@@ -35,9 +36,11 @@ proc expandLong(path: string): string =
 proc canonicalPath*(path: string): string =
   ## Absolute path with symlinks resolved (and long names on Windows); when
   ## `path` itself does not exist yet, resolves its deepest existing parent.
-  var cur = normalizedPath(absolutePath(path))
-  try: return expandLong(cur)
+  # The system resolves `..` after a link to the link's target, which a
+  # lexical normalisation first would get wrong for a path that exists.
+  try: return expandLong(absolutePath(path))
   except OSError: discard
+  var cur = normalizedPath(absolutePath(path))
   var tail: seq[string]
   while cur.len > 0:
     let parent = parentDir(cur)
@@ -51,6 +54,38 @@ proc canonicalPath*(path: string): string =
       return normalizedPath(res)
     except OSError: discard
   normalizedPath(absolutePath(path))
+
+func pathKey*(path: string, caseInsensitive = defined(windows)): string =
+  ## The fallback identity of a canonical path that does not name an existing
+  ## file. Names are distinct unless the system is known to ignore case
+  ## (Windows): no Unicode normalisation is guessed, and macOS names that differ
+  ## only in case or accent form stay distinct until file ids say otherwise.
+  ## Prefer `fileKey`.
+  if caseInsensitive: unicode.toUpper(path) else: path
+
+proc canonicalKey(canonical: string): string =
+  try:
+    let id = getFileInfo(canonical).id
+    "\0" & $id.device & ":" & $id.file
+  except OSError:
+    pathKey(canonical)
+
+proc fileKey*(path: string): string =
+  ## The identity of the file `path` names, for everything that decides whether
+  ## two paths are one file (exclusions, editors, edit targets, membership):
+  ## device and file id (inode, or the volume and file index on Windows) when it
+  ## exists, otherwise `pathKey` of its canonical form.
+  canonicalKey(canonicalPath(path))
+
+proc isInside*(path, dir: string): bool =
+  ## Whether `path` is `dir` or lies inside it, comparing folders by `fileKey`.
+  let target = fileKey(dir)
+  var cur = canonicalPath(path)
+  while true:
+    if canonicalKey(cur) == target: return true
+    let parent = parentDir(cur)
+    if parent.len == 0 or parent == cur: return false
+    cur = parent
 
 # ------------------------------------------------------------ destinations
 # Folders a build writes to are compared after they are resolved to where the
@@ -114,8 +149,8 @@ proc pathParts*(path: string, windowsStyle = defined(windows)): tuple[root: stri
 proc foldedParts(path: string, caseInsensitive, windowsStyle: bool): tuple[root: string, parts: seq[string]] =
   result = pathParts(path, windowsStyle)
   if caseInsensitive:
-    result.root = result.root.toLower
-    for c in result.parts.mitems: c = c.toLower
+    result.root = unicode.toLower(result.root)
+    for c in result.parts.mitems: c = unicode.toLower(c)
 
 proc sameDestination*(a, b: string, caseInsensitive = not FileSystemCaseSensitive,
                       windowsStyle = defined(windows)): bool =

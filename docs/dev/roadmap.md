@@ -91,6 +91,13 @@ Turn each reproduction into a failing regression test first, including the two s
 **Required before either release.** Once feature work is complete, review the full codebases of both nimvcl and NimRAD. Hold both version bumps, tags and releases until both reviews are complete and all release blockers are fixed and verified.
 
 - [ ] Review nimvcl in full.
+  Known nimvcl issues found during this cycle's feature reviews:
+  - Assertion failures inside dialog handlers and `modalLoopProc` are swallowed, so tests still exit 0 unless `Application.reraiseDefects` is set.
+  - `MarkerStash` treats an identical edit as a redo, so breakpoints and other markers can land on the wrong line.
+  - The marker stash keeps at most 64 entries, so Undo after deleting more separately marked lines restores only 64 breakpoints.
+  - The regex matcher silently gives up on very long lines. It records an internal `aborted` flag but does not expose it, so NimRAD's Replace in Files uses a line-length heuristic instead.
+  - `CodeEdit` has no public way to cancel a pending key chord. NimRAD feeds a plain F12 to end one.
+  - `CodeEdit` has no call that sets many secondary carets at once, and `addCaret` rebuilds the whole list each time. Restoring 8,000 carets after a reload takes about a second.
 - [ ] Review NimRAD in full, including its integration with the proposed nimvcl release.
 - [ ] Record the commits reviewed, findings by severity, fixes, deferred items and remaining risks. Review subsequent changes and rerun both full test suites and relevant benchmarks before tagging.
 
@@ -112,7 +119,7 @@ The proposals below follow the reliability work. Each milestone describes the fi
 | Done | Recovery and local history | After R1, R2 and R19, compare interrupted edits with disk and recover code and form text to a copy. Allow retention limits and cleanup. Design reference: Kosmo's `kosmo/recovery.nim` restore/discard list (BSD-3). Done in #18 (File > Local History, Options > Recovery & History); design in `docs/dev/design-recovery-history.md`. | Medium |
 | Done | Review changes before applying | Build on R3. Preview Rename by file with diffs and unresolved matches. Cancel leaves everything untouched. Multi-file undo with rollback and exact step IDs. Merged in nimvcl #13 and NimRAD #26. | Medium–large |
 | Done | Native background search | Scan in the background with cancellation, unsaved editor snapshots, complete match spans and clear limits. Merged in NimRAD #24. | Medium |
-| Next | Replace in Files | Add a replace field to the project search with a per-match preview. Apply it as one multi-file undo step, sharing the preview with "Review changes before applying". Design reference: Kosmo's `kosmo/filesearchpanel.nim` (BSD-3). | Medium |
+| Done | Replace in Files | Replace across the project with a per-match checklist and live diff in the shared review dialog. Applied as one multi-file undo step with rollback; unsaved editors are replaced in place. Design reference: Kosmo's `kosmo/filesearchpanel.nim` (BSD-3). | Medium |
 | Done | Hover tooltips | After the pointer rests on an identifier for about 500 ms, show the language server's hover text (signature and doc comment) as a tooltip. Cancel the request when the pointer moves. Design reference: Kosmo's `application_editor.nim` hover handling (BSD-3). | Small–medium |
 | Done | Project health check | Identify the active Nim compiler, nimvcl source and version, SDL, formatter and language server. Link to settings and export a report with local paths redacted. Done in #15 (Tools > Project Health Check). | Small–medium |
 | Done | Quick Open preview | Highlight file and symbol destinations without changing tabs or navigation history. Merged in NimRAD #25. | Medium |

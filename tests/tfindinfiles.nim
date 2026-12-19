@@ -87,6 +87,31 @@ suite "find in files":
     removeFile dir / "huge.nim"
     removeFile dir / "many.nim"
 
+  test "an edited text belongs to the file it names, not to its spelling":
+    when defined(posix):
+      # `lnk/..` is the parent of the link's target to the system, not `dir`.
+      let ext = root / "elsewhere"
+      createDir ext / "inner"
+      writeFile(ext / "app.nim", "var needle = 9\n")
+      createSymlink(ext / "inner", dir / "lnk")
+      var input = searchInput(p, FindOptions(text: "needle"))
+      input.addBuffer(dir & "/lnk/../app.nim", "nothing\n", skCode)
+      var text = ""
+      check not input.editedText()(dir / "app.nim", text)
+      check input.editedText()(ext / "app.nim", text) and text == "nothing\n"
+      removeFile dir / "lnk"
+      removeDir ext
+
+  test "an edited unit whose file is gone is still searched":
+    let gone = Project(filePath: dir / "gone.nimproj", name: "gone", mainFile: "gone.nim")
+    for scope in [fsUnits, fsFolder]:
+      var input = searchInput(gone, FindOptions(text: "token", scope: scope))
+      input.addBuffer(gone.mainPath, "token", skCode)
+      input.replaceWith("item")
+      let r = searchProject(input)
+      check r.sources.len == 1 and r.sources[0].file == gone.mainPath
+      check r.skipped == 0 and not r.incomplete
+
   test "symbolic links are followed once, unreadable folders are skipped":
     when defined(posix):
       let ext = root / "outside"
@@ -101,12 +126,29 @@ suite "find in files":
       let files = p.projectFiles(fsFolder).map(rel)
       setFilePermissions(dir / "locked", {fpUserRead, fpUserWrite, fpUserExec})
       check "alias.nim" in files and "lnk/linked.nim" in files
+      # Replacing never walks through a folder link (a junction on Windows).
+      var input = searchInput(p, FindOptions(text: "needle", scope: fsFolder))
+      input.replaceWith("pin")
+      let r = searchProject(input)
+      check r.hits.len > 0 and not r.hits.anyIt(it.file.rel.startsWith("lnk/"))
+      check not r.sources.anyIt(it.file.rel.startsWith("lnk/"))
       check not files.anyIt(it.startsWith("other/loop"))
       check files.len == files.deduplicate.len
       removeFile dir / "lnk"
       removeFile dir / "alias.nim"
       removeFile dir / "other" / "loop"
       removeDir dir / "locked"
+
+  test "the output folder is skipped however its path is spelled":
+    when defined(posix):
+      let alias = root / "app-alias"
+      createSymlink(dir, alias)
+      let q = Project(filePath: p.filePath, name: p.name, mainFile: p.mainFile, units: p.units,
+                      outputDir: alias / "sub" / ".." / "build")  # the same folder through a link
+      let files = q.projectFiles(fsFolder).map(rel)
+      removeFile alias
+      check not files.anyIt(it.startsWith("build/"))
+      check "other/extra.nim" in files
 
   test "folder scope respects .gitignore":
     put ".gitignore", "ignored/\n*.gen.nim\n!keep.gen.nim\n"
