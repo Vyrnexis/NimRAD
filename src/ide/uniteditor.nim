@@ -1577,43 +1577,69 @@ proc mayWriteForm*(e: UnitEditor): bool =
   ## Pruning a newly generated stub also clears the binding in the form.
   e.designModified or e.generatedStubs.len > 0
 
-proc changedPaths(e: UnitEditor): seq[string] =
+proc changedPaths(e: UnitEditor, deep = false): seq[string] =
   ## The files `save` is about to write that someone else changed since this
-  ## editor read or wrote them (see `changedOnDisk`).
+  ## editor read or wrote them (see `changedOnDisk`). `deep` also compares the
+  ## bytes of a file whose size and time are those of the baseline: a change that
+  ## keeps both is a change (`writeChecked` refuses it too).
   if e.isExternal: return
+  proc differs(f, stamp, digest: string): bool =
+    let st = fileStamp(f)
+    if st.len == 0: return false
+    if st != stamp: return true
+    if deep and stamp.len > 0 and digest.len > 0:
+      try: return boundedDigest(readFile(f)) != digest
+      except IOError, OSError: return true
   if e.mayWriteForm:
     let f = e.project.nfmPathOf(e.fUnit)
-    let st = fileStamp(f)
-    if st.len > 0 and st != e.fNfmStamp: result.add f
+    if differs(f, e.fNfmStamp, e.fNfmDigest): result.add f
   # Even clean code can be rewritten when the designer syncs managed imports.
   if e.fCode.modified or e.mayWriteForm or not fileExists(e.project.nimPathOf(e.fUnit)):
     let f = e.project.nimPathOf(e.fUnit)
-    let st = fileStamp(f)
-    if st.len > 0 and st != e.fNimStamp: result.add f
+    if differs(f, e.fNimStamp, e.fNimDigest): result.add f
 
 proc changedOnDisk*(e: UnitEditor): seq[string] =
   ## The names of the files `save` is about to write that were changed (or made)
   ## by someone else since this editor read or wrote them. A file that is gone is
   ## not a change: saving makes it again. None for an external editor (it writes
-  ## nothing).
+  ## nothing). Cheap: size and time only (see `diskConflicts`).
   for f in e.changedPaths: result.add f.extractFilename
 
-proc acceptDiskState*(e: UnitEditor) =
-  ## The user agreed to overwrite the files `changedOnDisk` names: what is on disk
-  ## now is the state a save must still find right before it replaces them (a
-  ## later change, also during format-on-save, is not covered by that answer). A
-  ## file that cannot be read keeps its old baseline, so the save refuses.
-  for f in e.changedPaths:
-    let st = fileStamp(f)             # before reading: a change meanwhile is noticed
+type DiskConflict* = tuple[path, stamp, digest: string]
+  ## A file `save` would replace that changed on disk, as it was when looked at:
+  ## its size and time, and the SHA-1 of the bytes read (`stamp` "" when it could
+  ## not be read steadily: nothing can be approved for it).
+
+proc diskConflicts*(e: UnitEditor): seq[DiskConflict] =
+  ## `changedOnDisk` with the bytes compared too, each file as it is right now.
+  ## What the user is asked about is exactly this list: `acceptDiskState` approves
+  ## these states and nothing else.
+  for f in e.changedPaths(deep = true):
+    let before = fileStamp(f)           # before reading: a change meanwhile is noticed
     var data: string
     try: data = readFile(f)
-    except IOError, OSError: continue
-    if f == e.project.nimPathOf(e.fUnit):
-      e.fNimStamp = st
-      e.fNimDigest = boundedDigest(data)
+    except IOError, OSError:
+      result.add (f, "", "")
+      continue
+    if fileStamp(f) != before or before.len == 0:
+      result.add (f, "", "")
     else:
-      e.fNfmStamp = st
-      e.fNfmDigest = boundedDigest(data)
+      result.add (f, before, boundedDigest(data))
+
+proc acceptDiskState*(e: UnitEditor, seen: seq[DiskConflict]) =
+  ## The user agreed to overwrite the files of `seen` (from `diskConflicts`) as
+  ## they were then: that state is what a save must still find right before it
+  ## replaces them. A later change, to these files or to another one the prompt
+  ## did not name, is not covered by the answer: every other file, and a file that
+  ## could not be read steadily, keeps its old baseline, so the save refuses.
+  for c in seen:
+    if c.stamp.len == 0: continue
+    if c.path == e.project.nimPathOf(e.fUnit):
+      e.fNimStamp = c.stamp
+      e.fNimDigest = c.digest
+    elif e.fUnit.isForm and c.path == e.project.nfmPathOf(e.fUnit):
+      e.fNfmStamp = c.stamp
+      e.fNfmDigest = c.digest
 
 proc diskChanged*(e: UnitEditor): tuple[nim, nfm: bool] =
   ## Which of the files this editor read or wrote were changed (or made) by
@@ -2160,10 +2186,12 @@ proc reloadFromDisk*(e: UnitEditor, nim = true, nfm = true, safe = false,
       if e.reloadCode(path, preserveUndo): result = true
   if nfm and e.fUnit.isForm and fileExists(e.project.nfmPathOf(e.fUnit)):
     var ok = true
+    var text, stamp: string          # `safe`: the one read that is validated, then built
     if safe:
       let path = e.project.nfmPathOf(e.fUnit)
       try:
-        let text = readFile(path)
+        stamp = fileStamp(path)      # before reading: a change meanwhile is noticed
+        text = readFile(path)
         releaseCopy(Obj(loadNfm(text, nil, newNfmOptions(strict = true), path)))
       except CatchableError as ex:
         ok = false
@@ -2173,7 +2201,24 @@ proc reloadFromDisk*(e: UnitEditor, nim = true, nfm = true, safe = false,
         e.say "cannot reload " & path.extractFilename & ": " & ex.msg
     if ok:
       var dropped = false
-      discard e.rebuildDesign("", true, false, dropped)
+      if safe:
+        # Built from the bytes that were validated; the baseline moves to them only
+        # when that worked. If not, the form on show is put back and stays the baseline.
+        let shown = e.designNfm
+        if e.rebuildDesign(text, false, false, dropped):
+          e.fNfmStamp = stamp
+          e.fNfmDigest = boundedDigest(text)
+          e.fNfmEol = if "\r\n" in text: "\r\n" else: "\n"
+          e.fFailedNfmStamp = ""
+        else:
+          ok = false
+          let why = e.loadError
+          e.fFailedNfmStamp = stamp
+          if shown.len > 0 and e.rebuildDesign(shown, false, true, dropped):
+            e.say "cannot reload " & e.project.nfmPathOf(e.fUnit).extractFilename & ": " & why
+      else:
+        discard e.rebuildDesign("", true, false, dropped)
+    if ok:
       e.syncLoadedImports()
       e.fDesignDirty = false
       e.fPendingNfm = ""

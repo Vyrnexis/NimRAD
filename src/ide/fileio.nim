@@ -351,9 +351,8 @@ static int nimrad_rename_noreplace(const char* from, const char* to) {
     ## Gives `tmp` the name `path` only when no file has it; false when it is
     ## taken. A hard link (fails when the name is taken), else a rename that
     ## refuses to replace (Linux `renameat2`, macOS `renamex_np`), else - on a
-    ## file system with neither - the name is claimed first with an exclusive
-    ## create and `tmp` is renamed over that claim, so two publishers of one
-    ## name never both succeed.
+    ## file system with neither - an `IOError`: nothing is published and nothing
+    ## else is touched.
     if not linkFreePublishOnly:
       if posix.link(tmp.cstring, path.cstring) == 0:
         discard posix.unlink(tmp.cstring)
@@ -363,17 +362,11 @@ static int nimrad_rename_noreplace(const char* from, const char* to) {
       if c_renameNoReplace(tmp.cstring, path.cstring) == 0: return true
       if errno == EEXIST: return false
       if errno notin [EINVAL, EPERM, EOPNOTSUPP, ENOSYS, EXDEV]: raiseOSError(osLastError(), path)
-    let fd = posix.open(path.cstring, O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC, Mode(0o600))
-    if fd < 0:
-      if errno == EEXIST: return false
-      raiseOSError(osLastError(), path)
-    discard posix.close(fd)                    # the name is ours now
-    try:
-      replaceFile(tmp, path)
-    except CatchableError:
-      discard posix.unlink(path.cstring)       # release the claim; `tmp` is removed by the caller
-      raise
-    true
+    # No way to publish without replacing: claiming the name first and renaming over
+    # the claim would let a competing replacement of the claim be overwritten (and
+    # its cleanup delete a file that is not ours). Refuse instead of risking a file.
+    raise newException(IOError, "cannot publish " & path & " as a new file: this file system " &
+                       "has neither hard links nor a rename that refuses to replace")
 elif defined(windows):
   import std/winlean
   proc c_open_osfhandle(h: int, flags: cint): cint {.importc: "_open_osfhandle", header: "<io.h>".}

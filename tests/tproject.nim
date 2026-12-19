@@ -518,6 +518,9 @@ suite "syncNimCfg":
     # a missing optional dependency, a library that merely mentions the name,
     # and a managed entry that is current, each with a trailing comment
     let keep = "--path:\"../nimvcl-extras/src\" # optional, may be absent\n" &
+               "--path:\"../nimvcl-2extras/src\" # a version-like start is not enough\n" &
+               "--path:../nimvcl-0.8.0-extras/src\n" &
+               "--path:../nimvcl-1.x/src\n" &
                "--path:../vendor/nimvcl_plugins/src\n" &
                "--path:\"../fake-nimvcl5-extras/src\"  # not the core library\n" &
                "--path:\"../fake-nimvcl5/src\" # the real one\n"
@@ -528,6 +531,12 @@ suite "syncNimCfg":
     writeFile(d / "nim.cfg", "--path:\"../old/nimvcl/src\" # core lib\n" &
                              "  --path:../nimvcl-0.5.0/src\t# unquoted\n" &
                              "--path:\"../nimvcl-extras/src\" # mine\n")
+    check isNimvclFolderName("nimvcl") and isNimvclFolderName("nimvcl-0.8.0") and
+          isNimvclFolderName("nimvcl-0.6.0-deadbeef") and isNimvclFolderName("nimvcl-#head") and
+          isNimvclFolderName("nimvcl#v1.2")
+    check not isNimvclFolderName("nimvcl-2extras") and not isNimvclFolderName("nimvcl-0.8.0-extras") and
+          not isNimvclFolderName("nimvcl-") and not isNimvclFolderName("nimvcl-extras") and
+          not isNimvclFolderName("nimvcl-1..2")
     check p.syncNimCfg()
     check readFile(d / "nim.cfg") == "--path:\"../fake-nimvcl5/src\" # core lib\n" &
                                      "  --path:\"../fake-nimvcl5/src\"\t# unquoted\n" &
@@ -575,11 +584,11 @@ suite "snapshot rollback":
     let p = Project(filePath: d / "s.nimproj", name: "s")
     let (a, b, c, e) = (d / "a.nim", d / "b.nim", d / "c.nim", d / "e.nim")
     for f in [a, b, c, e]: writeFile(f, "old " & f.extractFilename)
-    var snap = p.takeSnapshot([a, b, c, e])
+    let snap = p.takeSnapshot([a, b, c, e])
     writeFile(a, "rewritten a")           # the change wrote a, b and c, not e
     writeFile(b, "rewritten b")
     writeFile(c, "rewritten c")
-    snap.recordWrites [a, b, c]
+    for (f, t) in [(a, "rewritten a"), (b, "rewritten b"), (c, "rewritten c")]: p.recordWrite(f, t)
     writeFile(b, "someone else's b")       # saved meanwhile: a file the change wrote
     writeFile(e, "someone else's e")       # saved meanwhile: a file it never touched
     let failed = snap.restore(p)
@@ -589,14 +598,46 @@ suite "snapshot rollback":
     check readFile(e) == "someone else's e"
     check failed.len == 1 and "b.nim" in failed[0]
 
-  test "without recorded writes the snapshot still restores every file it holds":
+  test "a snapshot restores nothing the change did not write":
     let d = root / "snap2"
     createDir d
     let p = Project(filePath: d / "s.nimproj", name: "s")
     writeFile(d / "m.nim", "old")
-    let snap = p.takeSnapshot([d / "m.nim"])
-    writeFile(d / "m.nim", "new")
+    writeFile(d / "n.nim", "old n")
+    let snap = p.takeSnapshot([d / "m.nim", d / "n.nim"])
+    writeFile(d / "m.nim", "new")                 # not a recorded write of the change
+    writeFile(d / "n.nim", "new n")
+    p.recordWrite(d / "n.nim", "new n")
     check snap.restore(p).len == 0
-    check readFile(d / "m.nim") == "old"
+    check readFile(d / "m.nim") == "new"          # untouched files survive the failure
+    check readFile(d / "n.nim") == "old n"
+
+  test "the recorded output is what the change wrote, not what was read back":
+    let d = root / "snap3"
+    createDir d
+    let p = Project(filePath: d / "s.nimproj", name: "s")
+    writeFile(d / "m.nim", "old")
+    let snap = p.takeSnapshot([d / "m.nim"])
+    p.recordWrite(d / "m.nim", "mine")            # published ...
+    writeFile(d / "m.nim", "someone else's")      # ... and replaced before the rollback
+    let failed = snap.restore(p)
+    check readFile(d / "m.nim") == "someone else's"
+    check failed.len == 1 and "m.nim" in failed[0]
+
+suite "the program's name is reserved":
+  test "no unit takes the project's name, whichever file is the program":
+    let d = root / "reserved"
+    createDir d
+    let p = Project(filePath: d / "App.nimproj", name: "App", mainFile: "start.nim")
+    writeFile(d / "start.nim", "echo 1\n")
+    writeFile(d / "App.nim", "echo 2\n")           # not the program file, so no file clash
+    expect ProjectError: discard p.addUnit("App", d / "App.nim")
+    check p.units.len == 0
+    expect ProjectError: discard p.newFormUnit("App")
+    check not fileExists(d / "App.nif")              # nothing was written first
+    let u = p.addUnit("Helper", d / "Helper.nim")
+    writeFile(d / "Helper.nim", "echo 3\n")
+    expect ProjectError: p.renameUnit("Helper", "App")
+    check p.units.len == 1 and p.units[0].name == u.name
 
 removeDir root

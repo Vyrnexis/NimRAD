@@ -99,7 +99,10 @@ proc prepareReplacements*(p: Project, r: FindResult, snapshot: ReplaceSnapshot,
                           scope: FindScope): ReplacementPlan =
   result.project = p
   result.review = ChangeReview(title: "Replace in Files", notice: r.scanNotice)
-  if r.cancelled or r.error.len > 0: return
+  # A file the regular expression gave up on may hold matches nobody saw: the
+  # plan is refused as a whole, also for the files that were scanned completely
+  # (replacing in only some of the files would leave the project half changed).
+  if r.cancelled or r.error.len > 0 or r.gaveUp.len > 0: return
   var seen: HashSet[string]
   var designs, outside, readOnly, linked = 0
   let root = canonicalPath(p.dir)
