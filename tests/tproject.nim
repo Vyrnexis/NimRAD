@@ -507,6 +507,32 @@ suite "syncNimCfg":
     check not p.syncNimCfg()
     check readFile(d / "nim.cfg") == cfg
 
+  test "never replaces an unrelated or optional path, and keeps trailing comments":
+    let d = root / "sync5"
+    let vcl = root / "fake-nimvcl5" / "src"
+    createDir d
+    createDir vcl
+    writeFile(vcl / "nimvcl.nim", "")
+    createDir root / "fake-nimvcl5-extras" / "src"
+    let p = Project(filePath: d / "s.nimproj", name: "s", nimvclPath: "../fake-nimvcl5/src")
+    # a missing optional dependency, a library that merely mentions the name,
+    # and a managed entry that is current, each with a trailing comment
+    let keep = "--path:\"../nimvcl-extras/src\" # optional, may be absent\n" &
+               "--path:../vendor/nimvcl_plugins/src\n" &
+               "--path:\"../fake-nimvcl5-extras/src\"  # not the core library\n" &
+               "--path:\"../fake-nimvcl5/src\" # the real one\n"
+    writeFile(d / "nim.cfg", keep)
+    check not p.syncNimCfg()
+    check readFile(d / "nim.cfg") == keep
+    # a stale managed entry is updated and its comment survives, quoted or not
+    writeFile(d / "nim.cfg", "--path:\"../old/nimvcl/src\" # core lib\n" &
+                             "  --path:../nimvcl-0.5.0/src\t# unquoted\n" &
+                             "--path:\"../nimvcl-extras/src\" # mine\n")
+    check p.syncNimCfg()
+    check readFile(d / "nim.cfg") == "--path:\"../fake-nimvcl5/src\" # core lib\n" &
+                                     "  --path:\"../fake-nimvcl5/src\"\t# unquoted\n" &
+                                     "--path:\"../nimvcl-extras/src\" # mine\n"
+
   test "returns false when nim.cfg does not exist":
     let d = root / "sync4"
     let vcl = root / "fake-nimvcl4" / "src"

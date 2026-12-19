@@ -1775,9 +1775,41 @@ proc sameCanonicalPath(a, b: string): bool =
   else:
     ca == cb
 
+proc splitCfgPath(rest: string): tuple[value, trailing: string] =
+  ## The path of a `--path:` line (after the colon) and what follows it: the
+  ## space before an inline `# comment`, and the comment. A quoted path ends at
+  ## its closing quote; an unquoted one ends before a `#` that follows a blank.
+  let t = rest.strip(trailing = false)
+  if t.len > 0 and t[0] == '"':
+    let close = t.find('"', 1)
+    if close > 0: return (t[1 ..< close], t[close + 1 .. ^1])
+  var cut = t.len
+  for k in 0 ..< t.len:
+    if t[k] == '#' and (k == 0 or t[k - 1] in {' ', '\t'}):
+      cut = k
+      break
+  let head = t[0 ..< cut]
+  let v = head.strip(leading = false)
+  (v.strip, head[v.len .. ^1] & t[cut .. ^1])
+
+proc looksLikeNimvclSrc(resolved, raw: string): bool =
+  ## Whether a `--path:` entry is the IDE's own nimvcl entry: a folder that holds
+  ## `nimvcl.nim`, or (when it is gone, as after a move or an upgrade) one spelled
+  ## as a nimvcl checkout or its `src` (`nimvcl/src`, `nimvcl-0.8.0/src`). Anything
+  ## else, a sibling like `nimvcl-extras/src` included, belongs to the user.
+  if dirExists(resolved): return isNimvclSrc(resolved)
+  var parts = raw.replace('\\', '/').split('/').filterIt(it.len > 0 and it != ".")
+  if parts.len > 0 and parts[^1] == "src": parts.setLen parts.len - 1
+  if parts.len == 0: return false
+  let owner = parts[^1].toLowerAscii
+  owner == "nimvcl" or
+    (owner.startsWith("nimvcl-") and owner.len > 7 and owner[7] in {'0' .. '9'})
+
 proc syncNimCfg*(p: Project): bool =
   ## Refreshes a stale nimvcl `--path:` entry in `nim.cfg` to match `p.nimvclSrc`.
-  ## Unrelated `--path:` entries, comments, `@if` blocks, and line endings are preserved.
+  ## Only entries that are positively the IDE's nimvcl entry are changed (see
+  ## `looksLikeNimvclSrc`); other `--path:` entries, comments (a trailing one
+  ## included), `@if` blocks, and line endings are preserved.
   let desired = p.nimvclSrc
   if desired.len == 0 or not isNimvclSrc(desired): return false
   let cfgFile = p.dir / "nim.cfg"
@@ -1796,18 +1828,14 @@ proc syncNimCfg*(p: Project): bool =
     while indentLen < body.len and body[indentLen] in {' ', '\t'}: inc indentLen
     let indent = body[0 ..< indentLen]
 
-    var raw = stripped["--path:".len .. ^1].strip()
-    if raw.len >= 2 and raw[0] == '"' and raw[^1] == '"':
-      raw = raw[1 .. ^2]
+    let (raw, trailing) = splitCfgPath(stripped["--path:".len .. ^1])
     if raw.len == 0: continue
 
     let resolved = p.resolve(raw)
-    let isNimvcl = isNimvclSrc(resolved) or
-                   (not dirExists(resolved) and "nimvcl" in raw.toLowerAscii)
-    if not isNimvcl: continue
+    if not looksLikeNimvclSrc(resolved, raw): continue
     if sameCanonicalPath(resolved, desired): continue
 
-    lines[i] = indent & "--path:\"" & relPosix(desired, p.dir) & "\"" & eol
+    lines[i] = indent & "--path:\"" & relPosix(desired, p.dir) & "\"" & trailing & eol
     changed = true
 
   if not changed: return false
