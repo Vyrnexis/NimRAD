@@ -427,7 +427,11 @@ proc compileDone(ide: IdeForm, ok: bool, exe: string) =
   ide.refreshActions()
 
 proc programReset*(ide: IdeForm) =
-  ## Run > Program Reset: stops the running program (or the compiler).
+  ## Run > Program Reset: stops the running program (or the compiler). A test
+  ## run stops as a whole: the files that wait are dropped, not started.
+  if ide.testActive:
+    ide.testCancelled = true
+    ide.testQueue.setLen 0
   case buildState()
   of bsRunning: stopProject()
   of bsCompiling: cancelCompile()

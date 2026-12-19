@@ -235,6 +235,24 @@ suite "test explorer":
     check ide.testTree.nodes[slow].stage == ""
     check not ide.messages.tests.stopButton.enabled
 
+  test "Program Reset stops the whole run, the waiting files are not started":
+    let slow = ide.testTree.findFile("tests/tslow.nim")
+    let tb = ide.testTree.findFile("tests/tb.nim")
+    ide.testTree.nodes[tb].durationMs = 987654           # a run of tb would start its time again
+    check ide.startTests(@[RunSelector(fileId: slow, whole: true), RunSelector(fileId: tb, whole: true)])
+    let t0 = epochTime()
+    while "sleeping" notin ide.testTree.nodes[slow].log.join("\n") and epochTime() - t0 < 300:
+      Application.processMessages(20)
+    check ide.acts[aReset].enabled
+    ide.acts[aReset].execute()
+    check ide.waitTests(60)
+    check not ide.testActive
+    check ide.testQueue.len == 0
+    check ide.testTree.nodes[tb].durationMs == 987654    # never started
+    check ide.testTree.derivedState(tb) == tsPassed      # back to what it was
+    check ide.testTree.nodes[tb].stage == ""
+    check not ide.messages.tests.stopButton.enabled
+
   test "refresh keeps the results and the rows":
     let ta = ide.testTree.findFile("tests/ta.nim")
     let row = ide.messages.tests.rowOf(ta)
