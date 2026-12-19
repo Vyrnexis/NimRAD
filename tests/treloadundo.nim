@@ -1142,6 +1142,8 @@ suite "fallbacks load the file as a whole":
     var newText = disk.join("\n") & "\n"
     let (ed, path) = withHistory(text)
     ed.bookmarks.set(3, 70_000)
+    # the shared Windows runners are several times slower than a desktop
+    const budget = when defined(windows): 10.0 else: 3.0
     let t0 = cpuTime()
     check reload(path, newText) == 1
     let took = cpuTime() - t0
@@ -1149,7 +1151,7 @@ suite "fallbacks load the file as a whole":
     check ed.code.text == newText and not ed.modified
     check not ed.code.model.canUndo
     check ed.orphanFree
-    check took < 3.0                                      # 1,200 edits took ~3 s (release)
+    check took < budget                                   # 1,200 edits took ~3 s (release)
     # a few hunks in a long file are still a diff
     var few = old
     for i in 0 ..< 20: few.insert("inserted " & $i, 1_000 * i + i)
@@ -1157,7 +1159,7 @@ suite "fallbacks load the file as a whole":
     let t1 = cpuTime()
     check reload(path2, few.join("\n") & "\n") == 1
     check ed2.lastReload == (rkDiff, frNone)
-    check cpuTime() - t1 < 3.0
+    check cpuTime() - t1 < budget
     check ed2.code.undo() and ed2.code.model.toText == "#" & text
 
   test "a file with too many lines or bytes":
