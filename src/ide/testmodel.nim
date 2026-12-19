@@ -71,6 +71,7 @@ type
     ## `filters` (the command line arguments of a `unittest` program).
     fileId*: int
     whole*: bool
+    nodes*: seq[int]          ## the tests or suites to show as queued (not whole)
     filters*: seq[string]
 
 # ---------------------------------------------------------------------- keys
@@ -335,12 +336,16 @@ proc queueTest(t: var TestTree, id: int) =
   else:
     for c in t.nodes[id].children: t.queueTest c
 
-proc queue*(t: var TestTree, fileId: int, nodeId = -1) =
-  ## A file (or one suite or test of it, `nodeId`) is waiting to run: its
+proc queue*(t: var TestTree, fileId: int, nodes: openArray[int] = []) =
+  ## A file (or only the suites and tests `nodes` of it) is waiting to run: its
   ## tests show `tsQueued`, keeping what they had for `cancelPending`.
   if not t.isAlive(fileId): return
-  let target = if t.isAlive(nodeId): nodeId else: fileId
-  t.queueTest target
+  var any = false
+  for id in nodes:
+    if t.isAlive(id) and t.fileOf(id) == fileId:
+      t.queueTest id
+      any = true
+  if not any: t.queueTest fileId
   if t.nodes[fileId].state notin {tsQueued, tsRunning}: t.nodes[fileId].prevState = t.nodes[fileId].state
   t.setState(fileId, tsQueued)
   t.nodes[fileId].stage = "waiting"
@@ -486,11 +491,11 @@ proc selectorFor*(t: TestTree, id: int): RunSelector =
   of nkFile: discard
   of nkSuite:
     if n.name.safeFilterName and t.nodes[fid].usesUnittest:
-      result = RunSelector(fileId: fid, filters: @[n.name & "::*"])
+      result = RunSelector(fileId: fid, nodes: @[id], filters: @[n.name & "::*"])
   of nkTest:
     if n.name.safeFilterName and (n.suite.len == 0 or n.suite.safeFilterName) and
        t.nodes[fid].usesUnittest:
-      result = RunSelector(fileId: fid,
+      result = RunSelector(fileId: fid, nodes: @[id],
                            filters: @[if n.suite.len > 0: n.suite & "::" & n.name else: n.name])
 
 proc failedSelectors*(t: TestTree): seq[RunSelector] =
@@ -514,7 +519,9 @@ proc failedSelectors*(t: TestTree): seq[RunSelector] =
               failedTests = true
               let s = t.selectorFor(c)
               if s.whole: whole = true
-              else: sel.filters.add s.filters
+              else:
+                sel.filters.add s.filters
+                sel.nodes.add c
           else: t.visit(c, sel, failedTests, whole)
       t.visit(fid, sel, failedTests, whole)
     if whole:

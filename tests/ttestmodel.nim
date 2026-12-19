@@ -111,7 +111,7 @@ suite "results":
     t.applyEvent(fa, res("A", "one", tsPassed))
     t.applyEvent(fa, res("A", "two", tsFailed))
     let ids = t.nodes.mapIt(it.id)
-    t.queue(fa, t.findTest(fa, "A", "two"))
+    t.queue(fa, [t.findTest(fa, "A", "two")])
     check t.derivedState(t.findTest(fa, "A", "two")) == tsQueued
     check t.derivedState(t.findTest(fa, "A", "one")) == tsPassed       # not in the rerun
     t.beginFileRun fa
@@ -229,6 +229,7 @@ suite "reruns":
     check s.len == 1
     check s[0].fileId == fa and not s[0].whole
     check s[0].filters == @["A::one", "B::three", "top"]
+    check s[0].nodes == @[t.findTest(fa, "A", "one"), t.findTest(fa, "B", "three"), t.findTest(fa, "", "top")]
 
   test "a file that failed as a whole runs entirely":
     var t = sample()
