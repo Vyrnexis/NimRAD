@@ -74,6 +74,18 @@ suite "parseUnifiedZeroDiff":
       "+@@ -1,1 +1,1 @@ not a real hunk\n"
     check parseUnifiedZeroDiff(headersOnly).len == 0
 
+  test "an oversized or absurd hunk is skipped whole, not expanded":
+    check parseUnifiedZeroDiff("@@ -0,0 +1,50000000 @@\n+a\n").len == 0
+    check parseUnifiedZeroDiff("@@ -0,0 +1,9223372036854775807 @@\n+a\n").len == 0
+    check parseUnifiedZeroDiff("@@ -0,0 +9223372036854775807,2 @@\n+a\n").len == 0
+    # many small hunks that add up past the bound
+    var many = ""
+    for i in 0 ..< 2000:
+      many.add "@@ -" & $(i * 200) & ",0 +" & $(i * 200 + 1) & ",150 @@\n"
+    check parseUnifiedZeroDiff(many).len == 0
+    # and just inside it everything is marked
+    check parseUnifiedZeroDiff("@@ -0,0 +1," & $MaxDiffEntries & " @@\n").len == MaxDiffEntries
+
   test "pure addition":
     let d1 = parseUnifiedZeroDiff("@@ -0,0 +1,3 @@\n+a\n+b\n+c\n")
     check d1.len == 3
