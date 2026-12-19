@@ -13,11 +13,12 @@ import nimvcl/controls/inspector
 import std/[monotimes, os, sequtils, tables, strutils]
 import ./[project, builder, ideconfig, actions, palette, projecttree,
           messagespanel, uniteditor, findinfiles, todopanel, codeexplorer,
-          projlock, osshell, colorschemes, terminalpanel]
+          projlock, osshell, colorschemes, terminalpanel, testmodel]
 from ./recovery import DiskState, RecoveryManifest
 from ./clippanel import ClipPanel
 from ./lspproto import LspDiag
-from ./messages import Message
+from ./messages import Message, MessageParser
+from ./testparse import UnittestParser
 from ./quickopen import QuickOpenItem
 from ./navhistory import NavHistory
 from ./recentfiles import RecentFiles
@@ -231,7 +232,7 @@ type
     ## One state instead of a handful of flags. The `...ForRun` phases start the
     ## program when the build succeeds; the `Retry` ones are the second build
     ## after the automatic import fix (it never runs a third time).
-    bpIdle, bpCompiling, bpCompilingForRun, bpRetrying, bpRetryingForRun, bpChecking, bpRunning
+    bpIdle, bpCompiling, bpCompilingForRun, bpRetrying, bpRetryingForRun, bpChecking, bpRunning, bpTesting
 
   BuildProfileSnapshot* = object
     ## Snapshot of the profile that was last run, used by Rerun Last to detect
@@ -358,6 +359,17 @@ type
     lsp*: LspIdeState           ## the language server's documents and diagnostics (`lspcmds`)
     recovery*: RecoveryIdeState ## recovery copies of unsaved work (`recoverycmds`)
     checkOnSavePending*: bool   ## a save asked for Syntax Check (`checkOnSave`; run at the next idle)
+    testTree*: TestTree         ## the results of the test explorer (`testcmds`)
+    testProject*: Project       ## the project `testTree` was discovered for
+    testQueue*: seq[RunSelector] ## files still to run, the next one first
+    testCurrent*: RunSelector   ## the file being compiled or run
+    testActive*: bool           ## a test run is going (it ends with the last file)
+    testCancelled*: bool
+    testParser*: UnittestParser ## the output of the program being run
+    testMessages*: MessageParser ## the output of the compile in progress
+    testProfile*: BuildProfile  ## the profile of the whole test run
+    testStart*: float
+    testStageStart*: float
     navHistory*: NavHistory     ## Navigate Back / Forward (`Alt+Left` / `Alt+Right`)
     navSuppress*: bool          ## true while jumping via Back / Forward (do not re-record)
     recentFiles*: RecentFiles   ## MRU list of visited files (`Ctrl+E`)

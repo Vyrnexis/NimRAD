@@ -19,6 +19,7 @@ type
     aViewUnits, aViewForms,
     aAddToProject, aAddFont, aRemoveFont, aRemoveFromProject, aDeleteUnit, aViewSource, aConvertForms, aProjectOptions, aBuildProfiles,
     aCompile, aBuild, aSyntaxCheck, aRun, aRerunLast, aReset, aSwitchProfile, aToggleProfileFav, aRunParameters, aShowHints, aNextMessage,
+    aRunTestFile, aRunAllTests, aRerunFailedTests, aViewTests,
     aPointer, aDesignerPreview, aFindComponent, aBringToFront, aSendToBack, aAlignLefts, aAlignTops, aCenterH, aCenterV,
     aToggleBookmark0, aToggleBookmark1, aToggleBookmark2, aToggleBookmark3, aToggleBookmark4, aToggleBookmark5, aToggleBookmark6, aToggleBookmark7, aToggleBookmark8, aToggleBookmark9,
     aGotoBookmark0, aGotoBookmark1, aGotoBookmark2, aGotoBookmark3, aGotoBookmark4, aGotoBookmark5, aGotoBookmark6, aGotoBookmark7, aGotoBookmark8, aGotoBookmark9,
@@ -121,6 +122,10 @@ const defs: array[ActId, ActDef] = [
   (aRunParameters, "&Parameters...", "Command line arguments of the program", "", icOptions),
   (aShowHints, "Show &Hints", "Show compiler hints in Messages", "", icHint),
   (aNextMessage, "&Next Message", "Go to the next compiler message", "F8", -1),
+  (aRunTestFile, "Run &Test File", "Compile and run the test file in the editor (or the selected file, suite or test of the Tests page)", "", icRun),
+  (aRunAllTests, "Run &All Tests", "Compile and run every test file of the project (tests/ and test/); the results are listed in Messages > Tests", "", icRun),
+  (aRerunFailedTests, "Rerun Fai&led Tests", "Run the tests that failed again", "", icRerun),
+  (aViewTests, "Test E&xplorer", "Show the Tests page of the Messages window", "", icCheck),
   (aPointer, "&Pointer", "Stop placing components", "", icPointer),
   (aDesignerPreview, "Designer Preview and Accessibility...", "Preview UI scales and longer captions, and check layout and keyboard access", "", -1),
   (aFindComponent, "Find &Component", "Search the component palette", "Ctrl+Alt+C", -1),
@@ -198,7 +203,7 @@ proc actCategory(id: ActId): string =
   of aFind .. aQuickFix: "Search & Refactor"
   of aViewProjectMgr .. aViewForms: "View"
   of aAddToProject .. aBuildProfiles: "Project"
-  of aCompile .. aNextMessage: "Build & Run"
+  of aCompile .. aViewTests: "Build & Run"
   of aPointer .. aCenterV: "Designer"
   of aToggleBookmark0 .. aGotoBookmark9: "Bookmarks"
   of aPasteClip1 .. aPasteClip9: "Edit"

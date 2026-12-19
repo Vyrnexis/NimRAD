@@ -8,7 +8,7 @@ import ./[bookmarks, project, messages, ideconfig, icons, actions, palette,
           projecttree, messagespanel, todopanel, terminalpanel, clippanel, codeexplorer, uniteditor, quickfix,
           ideform, idedialogs, ideeditors, designcmds, treereorder, projectcommands, buildcontroller,
           quickfixes, findcmds, codecmds, outlinecmds, lspcmds, navhistory, healthcheck, restorecmds, comparecmds,
-          gitchanges, gitchangespanel, gitchangescmds]
+          gitchanges, gitchangespanel, gitchangescmds, testcmds]
 
 proc setDark*(ide: IdeForm, dark: bool) =
   ide.settings.theme = if dark: "dark" else: "light"
@@ -303,6 +303,13 @@ proc connectActions*(ide: IdeForm) =
   on aRun: discard ide.run()
   on aRerunLast: discard ide.rerunLast()
   on aReset: ide.programReset()
+  on aRunTestFile: discard ide.runTestFile()
+  on aRunAllTests: discard ide.runAllTests()
+  on aRerunFailedTests: discard ide.rerunFailedTests()
+  on aViewTests:
+    ide.showPanel(ide.pnlMessages)
+    ide.messages.showTests()
+    ide.refreshTests()
   on aDesignerPreview: ide.designerPreviewDialog()
   on aPointer:
     ide.palette.pick("")
@@ -429,6 +436,8 @@ proc buildMenu*(ide: IdeForm) =
   proj.addAct a[aSyntaxCheck]
   let run = m.addItem("&Run")
   for id in [aCompile, aRun, aRerunLast, aReset]: run.addAct a[id]
+  run.addSeparator()
+  for id in [aRunTestFile, aRunAllTests, aRerunFailedTests, aViewTests]: run.addAct a[id]
   run.addSeparator()
   ide.profileMenu = run.addItem("Build &Profile")
   run.addAct a[aRunParameters]
@@ -774,6 +783,7 @@ proc buildDocking*(ide: IdeForm) =
   ide.projectTree.tree.popupMenu = projPm
   ide.messages = newMessagesPanel(nil, ide.ideIcons)
   ide.messages.onJump = proc(file: string, line, col: int) = discard ide.jumpTo(file, line, col)
+  ide.setupTests()
   ide.messages.showHints = ide.settings.showHints
   ide.messages.fixProvider = proc(m: Message): seq[QuickFix] = ide.fixesOfMessage(m)
   ide.messages.onQuickFix = proc(k: int) = discard ide.applyQuickFix(k)

@@ -1,0 +1,253 @@
+## The test explorer in the IDE: discovery, running files, rerunning failures,
+## jumping to a failed check, stopping, and keeping the build output apart.
+import std/[unittest, os, strutils, sequtils, times]
+import nimvcl
+import ide/[fileio, project, builder, mainform, ideform, ideeditors, projectcommands,
+            buildcontroller, messagespanel, testcmds, testmodel, testparse, testpanel,
+            idedialogs, uniteditor, ideui, actions, session, ideconfig]
+
+if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
+putEnv("SDL_RENDER_DRIVER", "software")
+Application.reraiseDefects = true
+
+let root = canonicalPath(getTempDir()) / ("nimrad-testexplorer-" & $getCurrentProcessId())
+removeDir root
+createDir root
+
+const
+  unitSrc = """
+import std/unittest
+suite "Alpha":
+  test "passes":
+    check 1 + 1 == 2
+  test "fails once":
+    let x = 3
+    check x == 4
+  test "raises":
+    raise newException(ValueError, "boom")
+  test "skipped":
+    skip()
+suite "Beta":
+  test "ok":
+    echo "printing"
+    check true
+"""
+  abortSrc = """
+import std/unittest
+suite "S":
+  test "first":
+    check true
+  test "second":
+    require 1 == 2
+  test "third":
+    check true
+"""
+  slowSrc = """
+import std/[os, unittest]
+suite "Slow":
+  test "sleeps":
+    echo "sleeping"
+    stdout.flushFile
+    sleep(120000)
+"""
+
+proc mkProject(name: string): string =
+  let d = root / name
+  createDir d / "tests"
+  writeFile(d / name & ".nim", "echo \"main program\"\n")
+  writeFile(d / "tests" / "ta.nim", unitSrc)
+  writeFile(d / "tests" / "tb.nim", "echo \"script ran\"\n")
+  writeFile(d / "tests" / "tbad.nim", "echo nothere\n")
+  writeFile(d / "tests" / "tabort.nim", abortSrc)
+  writeFile(d / "tests" / "helper.nim", "echo 1\n")
+  var p = Project(filePath: d / name & ".nimproj", name: name, mainFile: name & ".nim",
+                  outputDir: "build")
+  p.save()
+  p.filePath
+
+proc stateOf(ide: IdeForm, file: string, suite = "", name = ""): TestState =
+  let fid = ide.testTree.findFile("tests/" & file)
+  if name.len == 0: return ide.testTree.derivedState(fid)
+  ide.testTree.derivedState(ide.testTree.findTest(fid, suite, name))
+
+Application.init()
+
+suite "test explorer":
+  let ide = newIdeForm(settingsFile = root / "settings.json")
+  ide.projectLockDir = root / "locks"
+  ide.showWindow(1200, 720)
+  ide.showError = proc(text: string) = echo "ERROR: " & text
+  ide.askSave = proc(unitName: string): SaveChoice = scSave
+  let path = mkProject("proj")
+  var buildCaptions: seq[string]
+  var buildOutput = ""
+
+  test "discovery lists the test files and their tests, not the helpers":
+    check ide.openProject(path)
+    ide.refreshTests()
+    check ide.testTree.files.mapIt(ide.testTree.nodes[it].name) ==
+      @["tests/ta.nim", "tests/tabort.nim", "tests/tb.nim", "tests/tbad.nim"]
+    let ta = ide.testTree.findFile("tests/ta.nim")
+    check ide.testTree.findTest(ta, "Alpha", "passes") >= 0
+    check ide.testTree.findTest(ta, "Beta", "ok") >= 0
+    check ide.stateOf("ta.nim") == tsNotRun
+    check ide.messages.tests.rowOf(ta) != nil
+    check "10 not run" in ide.messages.tests.summary.caption
+
+  test "a build first, to see its output survive":
+    check ide.compile()
+    check ide.waitIdle(180)
+    check ide.lastBuildOk
+    buildCaptions = @[]
+    for i in 0 ..< ide.messages.list.items.count: buildCaptions.add ide.messages.list.items[i].caption
+    buildOutput = ide.messages.output.text
+    check buildCaptions.len > 0
+
+  test "run all: results per file, test and failed check":
+    check ide.runAllTests()
+    check ide.testActive
+    check not ide.run()                              # busy: the project cannot run meanwhile
+    check ide.waitTests(600)
+    check not ide.testActive
+    check ide.buildPhase == bpIdle
+    check ide.stateOf("ta.nim", "Alpha", "passes") == tsPassed
+    check ide.stateOf("ta.nim", "Alpha", "fails once") == tsFailed
+    check ide.stateOf("ta.nim", "Alpha", "raises") == tsFailed
+    check ide.stateOf("ta.nim", "Alpha", "skipped") == tsSkipped
+    check ide.stateOf("ta.nim", "Beta", "ok") == tsPassed
+    check ide.stateOf("ta.nim") == tsFailed
+    check ide.stateOf("tb.nim") == tsPassed                     # a script: its exit code
+    check ide.stateOf("tbad.nim") == tsFailed
+    check ide.stateOf("tabort.nim") == tsFailed
+    check ide.stateOf("tabort.nim", "S", "first") == tsPassed
+    let ta = ide.testTree.findFile("tests/ta.nim")
+    let failed = ide.testTree.findTest(ta, "Alpha", "fails once")
+    check ide.testTree.nodes[failed].failures.len == 1
+    check ide.testTree.nodes[failed].failures[0].line == 7
+    check ide.testTree.nodes[failed].failures[0].file.extractFilename == "ta.nim"
+    check "Check failed: x == 4" in ide.testTree.nodes[failed].failures[0].text
+    let raised = ide.testTree.findTest(ta, "Alpha", "raises")
+    check ide.testTree.nodes[raised].failures[0].line == 9
+    check "boom" in ide.testTree.nodes[raised].failures[0].text
+    check "printing" in ide.testTree.nodes[ide.testTree.findTest(ta, "Beta", "ok")].output
+    # the compile error is the file's own failure, with its place
+    let bad = ide.testTree.findFile("tests/tbad.nim")
+    check ide.testTree.nodes[bad].failures.len >= 1
+    check ide.testTree.nodes[bad].failures[0].line == 1
+    check "nothere" in ide.testTree.nodes[bad].failures[0].text
+    # the program that stopped in `require` left its check on the file
+    let ab = ide.testTree.findFile("tests/tabort.nim")
+    check ide.testTree.nodes[ab].aborted
+    check ide.testTree.nodes[ab].failures[0].line == 6
+    check "script ran" in ide.testTree.nodes[ide.testTree.findFile("tests/tb.nim")].log
+    check ide.testTree.nodes[ta].durationMs >= 0 and ide.testTree.nodes[ta].compileMs >= 0
+    check "failed" in ide.messages.tests.summary.caption
+
+  test "the build messages and output were never touched":
+    var now: seq[string]
+    for i in 0 ..< ide.messages.list.items.count: now.add ide.messages.list.items[i].caption
+    check now == buildCaptions
+    check ide.messages.output.text == buildOutput
+    check "nothere" notin ide.messages.output.text
+    check ide.messages.root.activePageIndex == TestsPage
+
+  test "rows are stable: reruns keep the nodes, the expansion and the selection":
+    let ta = ide.testTree.findFile("tests/ta.nim")
+    let alpha = ide.testTree.nodes[ta].children[0]
+    let failed = ide.testTree.findTest(ta, "Alpha", "fails once")
+    let tp = ide.messages.tests
+    let rowAlpha = tp.rowOf(alpha)
+    let rowFailed = tp.rowOf(failed)
+    check rowAlpha != nil and rowFailed != nil
+    rowAlpha.expanded = true
+    tp.select(failed)
+    check tp.selectedNodeId() == failed
+    let idsBefore = ide.testTree.nodes.mapIt(it.id)
+    let failRow = tp.rowOf(failed, 0)
+    check failRow != nil and "ta.nim:7" in failRow.text
+    check ide.rerunFailedTests()
+    check ide.waitTests(600)
+    check ide.testTree.nodes.mapIt(it.id) == idsBefore
+    check tp.rowOf(alpha) == rowAlpha                  # the same rows, updated in place
+    check tp.rowOf(failed) == rowFailed
+    check rowAlpha.expanded
+    check tp.selectedNodeId() == failed
+    check tp.rowOf(failed, 0) == failRow
+    # only what failed ran again: the passing test kept its result and was not run
+    check ide.stateOf("ta.nim", "Alpha", "passes") == tsPassed
+    check "passes" notin ide.testTree.nodes[ta].log.join("\n")
+    check "fails once" in ide.testTree.nodes[ta].log.join("\n")
+    check ide.stateOf("ta.nim", "Alpha", "fails once") == tsFailed
+    check ide.stateOf("tb.nim") == tsPassed            # it had not failed: not run again
+    check ide.stateOf("tabort.nim") == tsFailed
+
+  test "run one test of a file":
+    let ta = ide.testTree.findFile("tests/ta.nim")
+    let ok = ide.testTree.findTest(ta, "Beta", "ok")
+    check ide.runTestNode(ok)
+    check ide.waitTests(600)
+    let log = ide.testTree.nodes[ta].log.join("\n")
+    check "[OK] ok" in log
+    check "passes" notin log
+    check ide.stateOf("ta.nim", "Beta", "ok") == tsPassed
+
+  test "a fixed test passes on rerun":
+    writeFile(root / "proj" / "tests" / "ta.nim", unitSrc.replace("check x == 4", "check x == 3").replace(
+      "raise newException(ValueError, \"boom\")", "discard"))
+    check ide.rerunFailedTests()
+    check ide.waitTests(600)
+    check ide.stateOf("ta.nim", "Alpha", "fails once") == tsPassed
+    check ide.stateOf("ta.nim", "Alpha", "raises") == tsPassed
+    check ide.stateOf("ta.nim") == tsPassed
+    check ide.testTree.nodes[ide.testTree.findTest(ide.testTree.findFile("tests/ta.nim"),
+                                                    "Alpha", "fails once")].failures.len == 0
+
+  test "double click on a failed check opens the file at its line":
+    let ab = ide.testTree.findFile("tests/tabort.nim")
+    check ide.jumpToTest(ab, 0)
+    let ed = ide.activeEditor
+    check ed != nil
+    check ed.code.caretPos.line == 5                  # 0-based
+    check ide.editorFilePath(ed).extractFilename == "tabort.nim"
+
+  test "stop ends the running file and puts the waiting ones back":
+    writeFile(root / "proj" / "tests" / "tslow.nim", slowSrc)
+    ide.refreshTests()
+    let slow = ide.testTree.findFile("tests/tslow.nim")
+    let tb = ide.testTree.findFile("tests/tb.nim")
+    check slow >= 0
+    check ide.startTests(@[RunSelector(fileId: slow, whole: true), RunSelector(fileId: tb, whole: true)])
+    check ide.testTree.derivedState(tb) == tsQueued
+    let t0 = epochTime()
+    while ide.testTree.nodes[slow].stage != "running" and epochTime() - t0 < 300:
+      Application.processMessages(20)
+    check ide.testTree.nodes[slow].stage == "running"
+    # wait for the first line of the program
+    while "sleeping" notin ide.testTree.nodes[slow].log.join("\n") and epochTime() - t0 < 300:
+      Application.processMessages(20)
+    let t1 = epochTime()
+    ide.stopTests()
+    check ide.waitTests(60)
+    check epochTime() - t1 < 30
+    check not ide.testActive
+    check ide.testTree.derivedState(tb) == tsPassed    # back to what it was
+    check ide.testTree.derivedState(slow) != tsRunning
+    check ide.testTree.nodes[slow].stage == ""
+    check not ide.messages.tests.stopButton.enabled
+
+  test "refresh keeps the results and the rows":
+    let ta = ide.testTree.findFile("tests/ta.nim")
+    let row = ide.messages.tests.rowOf(ta)
+    ide.refreshTests()
+    check ide.messages.tests.rowOf(ta) == row
+    check ide.stateOf("ta.nim") == tsPassed
+
+  test "closing the project clears the tests":
+    check ide.closeProject()
+    check ide.testTree.files.len == 0
+    check ide.messages.tests.tree.items.count == 0
+    ide.close()
+
+shutdownBuilder()
+Application.shutdown()
+removeDir root
