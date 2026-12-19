@@ -149,12 +149,24 @@ proc recoverAct*(ide: IdeForm, m: RecoveryManifest, a: RecoverAction): ActResult
     if m.hasForm and not (ed.isForm and ed.viewFormAsText()):
       return (false, "Cannot show the form of " & m.unit & " as text; use Save as Copy")
     var done: seq[string]
+    # Check before changing anything, and the result after: the copy is adopted
+    # (and its files may go) only when the editor holds exactly its texts.
+    if m.hasCode and ed.code.text != code and ed.code.readOnly:
+      return (false, "The code of " & m.unit & " is read-only; use Save as Copy")
+    if m.hasForm and ed.formText.text != form and ed.formText.readOnly:
+      return (false, "The form of " & m.unit & " is read-only; use Save as Copy")
     # a copy is the editor's text as it was (not file bytes): put back as is,
     # a U+FEFF it starts with included
     if m.hasCode:
       if ed.code.putText(code): done.add "code"
+      if ed.code.text != code:
+        return (false, "Cannot restore the code of " & m.unit &
+                "; the recovered copy is kept (use Save as Copy)")
     if m.hasForm:
       if ed.formText.putText(form): done.add "form"
+      if ed.formText.text != form:
+        return (false, "Cannot restore the form of " & m.unit &
+                "; the recovered copy is kept (use Save as Copy)")
     ide.recoveryAdopt(ed, m)
     # the window's own copy of the restored text first; only then does the
     # crashed session's copy go (kept when this copy cannot be written)

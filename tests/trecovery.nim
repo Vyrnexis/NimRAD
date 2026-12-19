@@ -556,6 +556,31 @@ suite "sessions and whole copies":
     check act(0, raDiscard).ok
     doAssert ide.closeProject()
 
+  test "a copy is not restored into a read-only code view: it stays":
+    doAssert ide.newApplication(root / "ReadOnly", "ReadOnly")
+    let path = ide.project.filePath
+    let ed = ide.openUnit("unit1")
+    ed.code.insertAt((0, 0), "# only copy of this edit\n")
+    ide.recoveryFlush()
+    let dir = ide.projectRecoveryDir
+    check ide.copies.len == 1
+    ide.crash()
+    var act: proc(i: int, a: RecoverAction): ActResult
+    check ide.offered(path, act).len == 1
+    let e = ide.openUnit("unit1")
+    let before = e.code.text
+    e.code.readOnly = true
+    let r = act(0, raRestore)
+    check not r.ok and "read-only" in r.msg
+    check e.code.text == before
+    check ide.copies.len == 1                # nothing adopted, nothing deleted
+    check ide.recovered("unit1").startsWith("# only copy of this edit")
+    e.code.readOnly = false
+    check act(0, raRestore).ok
+    check e.code.text.startsWith("# only copy of this edit")
+    check dir == ide.projectRecoveryDir
+    doAssert ide.closeProject()
+
   test "an emptied form text is recovered":
     doAssert ide.newApplication(root / "Empty", "Empty")
     let path = ide.project.filePath
