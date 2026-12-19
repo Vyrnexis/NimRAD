@@ -122,6 +122,22 @@ proc runBuilt(ide: IdeForm, sel: RunSelector, exe: string) =
     ide.testTree.finishRun(fid, -1, 0, false, (failures: @[], output: @[]), compiled = false)
     ide.endFile()
 
+proc verifiedTestSource(ide: IdeForm, path: string): tuple[path, error: string] =
+  ## The test file to compile, checked again now (discovery may be long ago): an
+  ## ordinary file that still lies inside the project once links are resolved.
+  ## `path` is the canonical file, so a link swapped in since is never followed
+  ## to somewhere else by the compiler. `error` says why a file is refused.
+  let name = path.extractFilename
+  try:
+    if not fileExists(path): return ("", name & " is no longer there")
+    let canonical = canonicalPath(path)
+    if not isRegularFile(canonical): return ("", name & " is no longer an ordinary file")
+    if not isInside(canonical, canonicalPath(ide.project.dir)):
+      return ("", name & " now leads outside the project; it was not compiled")
+    (canonical, "")
+  except CatchableError as e:
+    ("", "Cannot check " & name & ": " & e.msg)
+
 proc nextTestFile(ide: IdeForm) =
   ## Starts the compile of the next file of the queue (all done: the end).
   while ide.testQueue.len > 0:
@@ -168,9 +184,15 @@ proc nextTestFile(ide: IdeForm) =
         discard ide.testMessages.flush()
         ide.testTree.setCompileResult(fid, ms)
         ide.runBuilt(sel, exe)
+    let source = ide.verifiedTestSource(node.path)
+    if source.error.len > 0:
+      ide.testTree.failCompile(fid, @[TestFailure(text: source.error)])
+      ide.testTree.finishRun(fid, -1, 0, false, (failures: @[], output: @[]), compiled = false)
+      ide.syncTests()
+      continue
     var started = false
     try:
-      started = compileFile(p, prof, node.path, p.fileBuildPaths(prof, node.path), onLines, onDone,
+      started = compileFile(p, prof, source.path, p.fileBuildPaths(prof, node.path), onLines, onDone,
                             ide.testBuildOptions)
     except CatchableError as e:
       ide.testTree.failCompile(fid, @[TestFailure(text: "Cannot start build: " & e.msg)])
