@@ -213,7 +213,6 @@ suite "same handler name in ancestor and descendant":
     check "proc Button1Click(self: Form1" in e1.code.text
     e1.code.text = e1.code.text.replace("proc Button1Click(self: Form1, sender: Control) =\n  discard",
       "var trace*: seq[string]\n\nproc Button1Click*(self: Form1, sender: Control) =\n  trace.add \"F1\"")
-    e1.code.saveToFile(root / "ovr" / "unit1.nim")
     e1.save()
     let u2 = p.newInheritedFormUnit("unit1")
     p.save()
@@ -674,6 +673,8 @@ suite "an ancestor that is saved while its descendants are open":
     d.save()
     check "Label1" notin nfm("unit2")
     d.onMessage = hooked             # `said` does not outlive this test
+    writeFile(root / "live" / "unit1.nif", text)   # the ancestor's file as it was ...
+    a.reloadFromDisk(nim = false, nfm = true)      # ... and its editor takes it (no stale baseline)
 
   test "after a rebase the Object Inspector edits the new designer (undoable)":
     a.setOn("Button1", "caption", pvString("Six"))

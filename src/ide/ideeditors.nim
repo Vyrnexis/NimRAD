@@ -1663,6 +1663,7 @@ proc trySave*(ide: IdeForm, ed: UnitEditor): bool =
      not ide.askOverwrite(changed.join(" and ") & " changed on disk. Overwrite?")):
     ide.say "Not saved: " & changed.join(" and ") & " changed on disk"
     return false
+  if changed.len > 0: ed.acceptDiskState()   # what the answer covered; later changes still stop the save
   try:
     ide.saveEditor(ed)
     result = true

@@ -411,8 +411,13 @@ proc syncDir*(dir: string): bool {.discardable.} =
 
 var tmpCounter = 0
 
+type WriteGuard* = proc(): string {.closure.}
+  ## Called right before a staged file replaces `path`: "" lets it, anything else
+  ## is why it must not (the write then raises `IOError` with that text).
+
 proc writeAtomic(path, content: string, private: bool, newOnly = false,
-                 compare = false, expected = ""): bool {.discardable.} =
+                 compare = false, expected = "",
+                 guard: WriteGuard = nil): bool {.discardable.} =
   ## Writes to a temporary file next to `path` and renames it over `path`. The
   ## file keeps its permissions, a symbolic link is written through (the link
   ## stays, its target is replaced), and the temporary name has the process id
@@ -466,6 +471,9 @@ proc writeAtomic(path, content: string, private: bool, newOnly = false,
       # Check as late as possible, after staging and syncing the new bytes.
       if compare and (canonicalPath(path) != path or readFile(path) != expected):
         raise newException(IOError, "file changed during write")
+      if guard != nil:
+        let why = guard()
+        if why.len > 0: raise newException(IOError, why)
       replaceFile(tmp, target)
       result = true
   except CatchableError:
@@ -481,6 +489,18 @@ proc writeFileAtomic*(path, content: string) =
 proc writeFileAtomicIfUnchanged*(path, content, expected: string) =
   ## Replace a canonical path only if it still holds the expected bytes.
   writeAtomic(path, content, false, compare = true, expected = expected)
+
+proc writeFileAtomicGuarded*(path, content: string, guard: WriteGuard) =
+  ## `writeFileAtomic`, but `guard` is asked once the new bytes are staged and
+  ## synced, immediately before the rename: it can refuse (see `WriteGuard`) when
+  ## the file is no longer the one the caller approved replacing.
+  writeAtomic(path, content, false, guard = guard)
+
+proc writeFileAtomicNew*(path, content: string): bool =
+  ## `writeFileAtomic` of a file that must not exist yet: false (and nothing
+  ## written) when `path` is taken, also by a file another process published at
+  ## the same moment.
+  writeAtomic(path, content, false, newOnly = true)
 
 proc writePrivateFile*(path, content: string) =
   ## See `writeAtomic`: the IDE's own storage (0600, links refused).

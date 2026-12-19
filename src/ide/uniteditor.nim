@@ -1576,21 +1576,43 @@ proc mayWriteForm*(e: UnitEditor): bool =
   ## Pruning a newly generated stub also clears the binding in the form.
   e.designModified or e.generatedStubs.len > 0
 
+proc changedPaths(e: UnitEditor): seq[string] =
+  ## The files `save` is about to write that someone else changed since this
+  ## editor read or wrote them (see `changedOnDisk`).
+  if e.isExternal: return
+  if e.mayWriteForm:
+    let f = e.project.nfmPathOf(e.fUnit)
+    let st = fileStamp(f)
+    if st.len > 0 and st != e.fNfmStamp: result.add f
+  # Even clean code can be rewritten when the designer syncs managed imports.
+  if e.fCode.modified or e.mayWriteForm or not fileExists(e.project.nimPathOf(e.fUnit)):
+    let f = e.project.nimPathOf(e.fUnit)
+    let st = fileStamp(f)
+    if st.len > 0 and st != e.fNimStamp: result.add f
+
 proc changedOnDisk*(e: UnitEditor): seq[string] =
   ## The names of the files `save` is about to write that were changed (or made)
   ## by someone else since this editor read or wrote them. A file that is gone is
   ## not a change: saving makes it again. None for an external editor (it writes
   ## nothing).
-  if e.isExternal: return
-  if e.mayWriteForm:
-    let f = e.project.nfmPathOf(e.fUnit)
-    let st = fileStamp(f)
-    if st.len > 0 and st != e.fNfmStamp: result.add f.extractFilename
-  # Even clean code can be rewritten when the designer syncs managed imports.
-  if e.fCode.modified or e.mayWriteForm or not fileExists(e.project.nimPathOf(e.fUnit)):
-    let f = e.project.nimPathOf(e.fUnit)
-    let st = fileStamp(f)
-    if st.len > 0 and st != e.fNimStamp: result.add f.extractFilename
+  for f in e.changedPaths: result.add f.extractFilename
+
+proc acceptDiskState*(e: UnitEditor) =
+  ## The user agreed to overwrite the files `changedOnDisk` names: what is on disk
+  ## now is the state a save must still find right before it replaces them (a
+  ## later change, also during format-on-save, is not covered by that answer). A
+  ## file that cannot be read keeps its old baseline, so the save refuses.
+  for f in e.changedPaths:
+    let st = fileStamp(f)             # before reading: a change meanwhile is noticed
+    var data: string
+    try: data = readFile(f)
+    except IOError, OSError: continue
+    if f == e.project.nimPathOf(e.fUnit):
+      e.fNimStamp = st
+      e.fNimDigest = boundedDigest(data)
+    else:
+      e.fNfmStamp = st
+      e.fNfmDigest = boundedDigest(data)
 
 proc diskChanged*(e: UnitEditor): tuple[nim, nfm: bool] =
   ## Which of the files this editor read or wrote were changed (or made) by
@@ -1741,6 +1763,33 @@ proc fileText*(e: UnitEditor): string =
   result = if e.fCode.hasBom: "\xEF\xBB\xBF" else: ""
   result.add e.fCode.model.toText(e.fCode.ensureTrailingNewline)
 
+proc diskProblem(path, stamp, digest: string): string =
+  ## "" while `path` is still the file this editor read or last wrote (`stamp`,
+  ## and `digest` of its bytes where known; no stamp: there was no file), else why
+  ## a write must not replace it. The bytes are compared as well as size and time
+  ## (a change that keeps both is a change).
+  let name = path.extractFilename
+  let now = fileStamp(path)
+  if stamp.len == 0:
+    return if now.len > 0 or symlinkExists(path): name & " was made on disk" else: ""
+  if now.len == 0: return ""        # gone meanwhile: a save makes it again (the caller asked first)
+  if now != stamp: return name & " changed on disk"
+  if digest.len > 0:
+    try:
+      if sha1Hex(readFile(path)) != digest: return name & " changed on disk"
+    except IOError, OSError: return name & " cannot be read"
+
+proc writeChecked(path, target, content, stamp, digest: string) =
+  ## `writeFileAtomic` of `target` (what the file `path` resolves to), when the file
+  ## is still what the editor read or wrote: checked again right before the
+  ## replacement. A file that was not there is only made, never replaced.
+  if stamp.len == 0:
+    if not writeFileAtomicNew(target, content):
+      raise newException(IOError, path.extractFilename & " was made on disk")
+  else:
+    writeFileAtomicGuarded(target, content,
+                           proc(): string = diskProblem(path, stamp, digest))
+
 proc keepUnsaved*(e: UnitEditor, path, content: string) =
   ## `save` wrote `content` to `path`, but it is not on disk whole: that file
   ## stays unsaved with exactly that content (the code is the editor's text;
@@ -1769,7 +1818,8 @@ proc save*(e: UnitEditor) =
     elif e.fDesigner == nil and e.fPendingNfm.len > 0: e.fPendingNfm
     else: e.fUnsavedNfm             # a save that did not reach the disk: again
   if nfm.len > 0:
-    writeFileAtomic(e.project.nfmPathOf(e.fUnit), nfm)
+    let nfmPath = e.project.nfmPathOf(e.fUnit)
+    writeChecked(nfmPath, nfmPath, nfm, e.fNfmStamp, e.fNfmDigest)
     e.fNfmStamp = fileStamp(e.project.nfmPathOf(e.fUnit))
     e.fNfmDigest = boundedDigest(nfm)
     e.savedFiles.add (e.project.nfmPathOf(e.fUnit), nfm)
@@ -1789,7 +1839,7 @@ proc save*(e: UnitEditor) =
       try: target = expandFilename(path)
       except OSError: discard
     let content = e.fileText
-    writeFileAtomic(target, content)
+    writeChecked(path, target, content, e.fNimStamp, e.fNimDigest)
     e.fNimStamp = fileStamp(path)
     e.fNimDigest = boundedDigest(content)
     e.savedFiles.add (path, content)
@@ -2404,7 +2454,7 @@ proc applyTextForSave(e: UnitEditor) =
   let text = e.formTextNow
   let path = e.project.nfmPathOf(e.fUnit)
   let content = if e.fNfmEol == "\r\n": text.replace("\n", "\r\n") else: text
-  writeFileAtomic(path, content)
+  writeChecked(path, path, content, e.fNfmStamp, e.fNfmDigest)
   e.fUnsavedNfm = ""                   # this text is newer than a save that failed
   e.fNfmStamp = fileStamp(path)
   e.fNfmDigest = boundedDigest(content)
