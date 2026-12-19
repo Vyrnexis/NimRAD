@@ -186,6 +186,16 @@ block limits:
     doAssert plan(scan("token\n", "token", "x", regex = false)).review.files.len == 1
   let short = scan("aaa\nb\naaa\n", "^(a)+$", "x")
   doAssert short.sources.len == 1 and short.sources[0].spans.len == 2 and not short.incomplete
+  # one file the expression gave up on stops the whole replacement, not just that file
+  sample.units.add ProjectUnit(name: "other", nimPath: "other.nim")
+  writeFile(root / "other.nim", "aaa\n" & "a".repeat(700_000) & "\naaa\n")
+  let mixed = scan("aaa\nb\naaa\n", "^(a)+$", "x")
+  sample.units.setLen 0
+  removeFile(root / "other.nim")
+  doAssert mixed.gaveUp.len == 1 and mixed.sources.len == 1       # one scanned fully, one aborted
+  let refused = plan(mixed)
+  doAssert refused.review.files.len == 0 and not refused.review.canApply
+  doAssert "gave up on 1 file" in refused.review.notice
 
 Application.init()
 Application.reraiseDefects = true  # an assertion in a callback must fail the test
