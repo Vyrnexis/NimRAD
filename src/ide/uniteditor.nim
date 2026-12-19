@@ -1588,7 +1588,7 @@ proc changedPaths(e: UnitEditor, deep = false): seq[string] =
     if st.len == 0: return false
     if st != stamp: return true
     if deep and stamp.len > 0 and digest.len > 0:
-      try: return boundedDigest(readFile(f)) != digest
+      try: return sha1Hex(readFile(f)) != digest
       except IOError, OSError: return true
   if e.mayWriteForm:
     let f = e.project.nfmPathOf(e.fUnit)
@@ -1624,7 +1624,7 @@ proc diskConflicts*(e: UnitEditor): seq[DiskConflict] =
     if fileStamp(f) != before or before.len == 0:
       result.add (f, "", "")
     else:
-      result.add (f, before, boundedDigest(data))
+      result.add (f, before, sha1Hex(data))
 
 proc acceptDiskState*(e: UnitEditor, seen: seq[DiskConflict]) =
   ## The user agreed to overwrite the files of `seen` (from `diskConflicts`) as

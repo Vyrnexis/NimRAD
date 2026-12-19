@@ -78,6 +78,31 @@ block changeDuringPrompt:
     prompts.add text
     answer
 
+block largeFileChangedDuringPrompt:
+  reset()
+  ed.code.insertAt((0, 0), "# mine\n")
+  let fixed = fromUnix(1_700_000_000)
+  let prefix = repeat('x', DigestBytes)
+  writeFile(path, prefix & "a")
+  setLastModificationTime(path, fixed)
+  ide.askOverwrite = proc(text: string): bool =
+    prompts.add text
+    writeFile(path, prefix & "b")
+    setLastModificationTime(path, fixed)
+    true
+  doAssert not ide.trySave(ed)
+  doAssert prompts.len == 1 and ed.modified
+  doAssert errors.len == 1 and "changed on disk" in errors[0]
+  doAssert readFile(path) == prefix & "b"
+  doAssert ed.diskConflicts.len == 1
+  ed.acceptDiskState(ed.diskConflicts)
+  doAssert ed.diskConflicts.len == 0
+  ide.askOverwrite = proc(text: string): bool =
+    prompts.add text
+    answer
+  doAssert ide.trySave(ed)
+  doAssert prompts.len == 1
+
 block secondFileChangedDuringPrompt:
   reset()
   let u = ide.project.units[ide.project.findUnit("unit1")]
