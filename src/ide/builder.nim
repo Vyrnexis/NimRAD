@@ -21,7 +21,7 @@
 
 import std/[os, strutils, sequtils, atomics, locks, monotimes, times, tempfiles]
 import nimvcl
-import ./[project, proctree, buildcheck, toolchain]
+import ./[project, proctree, buildcheck, toolchain, fileio]
 when defined(macosx): import ./sdllink
 
 type
@@ -498,6 +498,23 @@ proc eachLine(onLine: LineProc): LinesProc =
   result = proc(lines: seq[string]) =
     for l in lines: onLine(l)
 
+proc deliverStartFailure(flagErr: string, onLines: LinesProc, onDone: DoneProc) =
+  ## A build that cannot start: the error comes as the output of a build that
+  ## failed, so that the caller needs no second path.
+  if threadUsed[jkCompile]:
+    joinThread threads[jkCompile]
+    threadUsed[jkCompile] = false
+  inc curGen[jkCompile]
+  let gen = curGen[jkCompile]
+  gState = bsCompiling
+  gCancelled = false
+  gStartError = ""
+  gOnLines[jkCompile] = onLines
+  gOnCompileDone = onDone
+  backlog.store 1
+  runOnUi(LinesMsg(kind: jkCompile, gen: gen, lines: @[flagErr]), deliverLines)
+  runOnUi(DoneMsg(kind: jkCompile, gen: gen, code: -1, exe: ""), deliverDone)
+
 proc compileProject*(p: Project, prof: BuildProfile, onLines: LinesProc, onDone: DoneProc,
                      opts = defaultBuildOptions()): bool =
   ## Starts the compiler for `prof` in a worker thread. Returns false (and does
@@ -506,19 +523,7 @@ proc compileProject*(p: Project, prof: BuildProfile, onLines: LinesProc, onDone:
   if gState != bsIdle: return false
   let flagErr = p.buildFlagError(prof, opts)
   if flagErr.len > 0:
-    if threadUsed[jkCompile]:
-      joinThread threads[jkCompile]
-      threadUsed[jkCompile] = false
-    inc curGen[jkCompile]
-    let gen = curGen[jkCompile]
-    gState = bsCompiling
-    gCancelled = false
-    gStartError = ""
-    gOnLines[jkCompile] = onLines
-    gOnCompileDone = onDone
-    backlog.store 1
-    runOnUi(LinesMsg(kind: jkCompile, gen: gen, lines: @[flagErr]), deliverLines)
-    runOnUi(DoneMsg(kind: jkCompile, gen: gen, code: -1, exe: ""), deliverDone)
+    deliverStartFailure(flagErr, onLines, onDone)
     return true
   gState = bsCompiling
   gOnCompileDone = onDone
@@ -535,6 +540,50 @@ proc compileProject*(p: Project, prof: BuildProfile, onLines: LinesProc, onDone:
                                 recordStamp: not opts.check,
                                 dir: paths.dir,
                                 outExe: if opts.check: "" else: paths.exePath), onLines)
+    true
+  except CatchableError:
+    gState = bsIdle
+    gOnCompileDone = nil
+    raise
+
+proc fileBuildPaths*(p: Project, prof: BuildProfile, srcPath: string): BuildPaths =
+  ## Where `prof` builds another program of the project (a test file): below
+  ## `<profile output>/tests`, mirroring the path of `srcPath` in the project
+  ## folder, with a nimcache of its own so the project's build record and cache
+  ## stay what they were.
+  result = p.buildPaths(prof)
+  var rel = ""
+  try: rel = relPosix(canonicalPath(srcPath), canonicalPath(p.dir))
+  except CatchableError: discard
+  if rel.len == 0 or rel.startsWith(".."): rel = srcPath.extractFilename
+  let (dir, stem, _) = splitFile(rel)
+  let base = result.outputPath / "tests"
+  result.nimcachePath =
+    if prof.nimcacheDir.len > 0: result.nimcachePath / "tests"
+    else: base / "nimcache"
+  result.outputPath = if dir.len > 0: base / "bin" / dir else: base / "bin"
+  result.exePath = result.outputPath / stem.addFileExt(ExeExt)
+  result.filePath = srcPath
+
+proc compileFile*(p: Project, prof: BuildProfile, srcPath: string, paths: BuildPaths,
+                  onLines: LinesProc, onDone: DoneProc, opts = defaultBuildOptions()): bool =
+  ## Like `compileProject`, for the program `srcPath` of the project built with
+  ## `prof`'s settings into `paths` (see `fileBuildPaths`). No build record is
+  ## kept: the program is always compiled (the compiler's own cache makes that
+  ## quick when nothing changed).
+  if gState != bsIdle: return false
+  let flagErr = p.buildFlagError(prof, opts)
+  if flagErr.len > 0:
+    deliverStartFailure(flagErr, onLines, onDone)
+    return true
+  gState = bsCompiling
+  gOnCompileDone = onDone
+  try:
+    createDir paths.outputPath
+    if paths.nimcachePath.len > 0: createDir paths.nimcachePath
+    let cArgs = compileArgsFor(p, prof, paths, srcPath, opts)
+    startJob(jkCompile, JobArgs(kind: jkCompile, exe: opts.nimExe, args: applyCommandOpts(cArgs, opts),
+                                recordStamp: false, dir: paths.dir, outExe: paths.exePath), onLines)
     true
   except CatchableError:
     gState = bsIdle
