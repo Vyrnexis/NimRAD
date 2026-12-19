@@ -31,6 +31,14 @@ const MaxLogLines* = 5000       ## what a file keeps of its compile and run outp
 type
   NodeKind* = enum nkFile, nkSuite, nkTest
 
+  FileRecord = object
+    ## The result a file had before a run started, for a run that is cancelled.
+    kept: bool
+    failures: seq[TestFailure]
+    log: seq[string]
+    aborted: bool
+    exitCode, compileMs, durationMs: int
+
   TestNode* = object
     id*: int
     kind*: NodeKind
@@ -56,6 +64,7 @@ type
     log*: seq[string]         ## files only: compile and run output, in order
     aborted*: bool            ## files only: the program ended without finishing
     exitCode*: int            ## files only; -1 until a run ended
+    prior: FileRecord         ## files only: what `beginFileRun` cleared (see `finishRun`)
 
   TestTree* = object
     nodes*: seq[TestNode]
@@ -373,6 +382,12 @@ proc beginFileRun*(t: var TestTree, fileId: int) =
   ## A new run of the file: its own failures and log start again (the tests
   ## keep their results until the run reports them).
   if not t.isAlive(fileId): return
+  # a run that is cancelled puts this back (`finishRun`): a compile failure or
+  # an abort of the last run must survive a rerun that was stopped
+  t.nodes[fileId].prior = FileRecord(
+    kept: true, failures: t.nodes[fileId].failures, log: t.nodes[fileId].log,
+    aborted: t.nodes[fileId].aborted, exitCode: t.nodes[fileId].exitCode,
+    compileMs: t.nodes[fileId].compileMs, durationMs: t.nodes[fileId].durationMs)
   t.nodes[fileId].failures = @[]
   t.nodes[fileId].log = @[]
   t.nodes[fileId].aborted = false
@@ -460,6 +475,16 @@ proc finishRun*(t: var TestTree, fileId: int, exitCode: int, runMs: int, cancell
       t.nodes[fid].reported = true
   else:
     t.nodes[fid].state = t.nodes[fid].prevState
+    let prior = t.nodes[fid].prior
+    if cancelled and prior.kept:
+      # stopped before a result replaced it: the file is as the last run left it
+      t.nodes[fid].failures = prior.failures
+      t.nodes[fid].log = prior.log
+      t.nodes[fid].aborted = prior.aborted
+      t.nodes[fid].exitCode = prior.exitCode
+      t.nodes[fid].compileMs = prior.compileMs
+      t.nodes[fid].durationMs = prior.durationMs
+  t.nodes[fid].prior = FileRecord()
   if t.nodes[fid].state in {tsQueued, tsRunning}: t.nodes[fid].state = tsNotRun
   t.touch fid
 
