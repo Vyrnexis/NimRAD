@@ -229,6 +229,23 @@ suite "undo branches and coordinated edits":
     check ed.code.text == before
     check ed.branches.count == 1                 # still there, for a preview
 
+  test "a rename in one file is an ordinary step: its branch restores":
+    let u = addUnit("echo token\nlet y = 1\n")
+    check ide.applyRenamePlans(@[FileRenamePlan(file: u.path, edits: @[span(5)])],
+                               "token", "item") == (1, 1)
+    check ide.changeHistory.len == 0
+    let renamed = u.ed.code.text
+    check renamed == "echo item\nlet y = 1\n"
+    ide.stepHistory(u.ed, redo = false)          # undoes the rename
+    u.ed.type0 "x"                               # abandons the renamed text
+    check u.ed.branches.count == 1
+    let b = u.ed.branches.branches[0]
+    check b.text == renamed
+    check not b.coordinated
+    check ide.branchRestoreBlock(u.ed, b) == ""
+    check ide.restoreBranch(u.ed, b.serial).ok
+    check u.ed.code.text == renamed
+
   test "a branch from before an applied rename waits until the rename is undone":
     inc counter
     first = "cb" & $counter & "a"

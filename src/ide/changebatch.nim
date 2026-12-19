@@ -369,7 +369,9 @@ proc applyBatch*(ide: IdeForm, batch: ChangeBatch, writeClosed: ChangeWriter = n
     if t.editor != nil:
       t.version = t.model.version
       t.stepId = t.model.undoTopId
-      if not t.formText and t.editor.branches != nil:
+      # One editor's change is a plain step of its history: only a change that
+      # spans several targets is coordinated.
+      if batch.targets.len > 1 and not t.formText and t.editor.branches != nil:
         t.editor.branches.noteCoordinated(t.stepId)
       hasEditor = true
   if not hasEditor and batch.replacement:
