@@ -286,6 +286,42 @@ suite "undo branches and coordinated edits":
     check not ide.restoreBranch(ed, b.serial).ok
     check readFile(secondPath) == "echo token\n"
 
+  test "a closed-file replace undone and then discarded blocks no later branch":
+    inc counter
+    first = "cb" & $counter & "a"
+    second = "cb" & $counter & "b"
+    firstPath = dir / (first & ".nim")
+    secondPath = dir / (second & ".nim")
+    writeFile(firstPath, "echo token\nlet y = 1\n")
+    writeFile(secondPath, "echo token\n")
+    for p in [firstPath, secondPath]: doAssert ide.addToProject(p)
+    let tab = ide.editorOf(second)
+    if tab != nil: doAssert ide.closeEditor(tab, promptSave = false)
+    ed = ide.openUnit(first)
+    ed.showCode()
+    ide.changeHistory.setLen 0
+    # a replace of the closed file alone: a step of no editor, anchored here
+    let plans = @[FileRenamePlan(file: secondPath, edits: @[span(5)])]
+    let disk = ide.prepareRename(plans, "token", "item")
+    disk.replacement = true
+    check ide.applyBatch(disk)
+    check disk.diskOnly
+    check ide.changeHistory.len == 1
+    ide.stepHistory(ed, redo = false)            # undoes the disk step only
+    check disk.undone
+    check readFile(secondPath) == "echo token\n"
+    ed.type0 "x"                                 # edits at the anchor: the redo is gone
+    check ide.changeHistory.len == 0
+    check disk.targets[0].before == "" and disk.targets[0].after == ""   # no payload kept
+    ed.type0 "a"
+    ide.stepHistory(ed, redo = false)
+    ed.type0 "b"                                 # abandons the text with "a"
+    check ed.branches.count == 1
+    let b = ed.branches.branches[0]
+    check b.ancestry.len == 0                    # the discarded step is not part of it
+    check ide.branchRestoreBlock(ed, b) == ""
+    check ide.restoreBranch(ed, b.serial).ok
+
   test "a rename in one file is an ordinary step: its branch restores":
     let u = addUnit("echo token\nlet y = 1\n")
     check ide.applyRenamePlans(@[FileRenamePlan(file: u.path, edits: @[span(5)])],

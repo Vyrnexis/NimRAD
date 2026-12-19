@@ -359,6 +359,20 @@ proc participant(batch: ChangeBatch, code: CodeEdit): ChangeTarget =
   for t in batch.targets:
     if t.editor != nil and t.buffer == code: return t
 
+proc clearBatchPayload(batch: ChangeBatch) =
+  for t in batch.targets:
+    t.before = ""
+    t.after = ""
+    t.edits.setLen 0
+
+proc discardDiskStep(ide: IdeForm, batch: ChangeBatch) =
+  ## A disk-only step left the change history for good: no later undo branch has
+  ## it in its history, and nothing needs its payload any more (branches that
+  ## already hold it only look at its state).
+  for e in ide.editors:
+    if e.branches != nil: e.branches.retireOwner(batch)
+  clearBatchPayload(batch)
+
 proc applyBatch*(ide: IdeForm, batch: ChangeBatch, writeClosed: ChangeWriter = nil): bool =
   var failure = ""
   if not ide.runBatch(batch, baApply, failure, writeClosed):
@@ -390,6 +404,7 @@ proc applyBatch*(ide: IdeForm, batch: ChangeBatch, writeClosed: ChangeWriter = n
       let old = ide.changeHistory[i]
       if old.diskOnly and old.undone and old.anchor == batch.anchor:
         ide.changeHistory.delete i
+        ide.discardDiskStep old
     ide.changeHistory.add batch
   elif batch.targets.len > 1 and hasEditor:
     ide.changeHistory.add batch
@@ -457,12 +472,6 @@ proc blockedBy(ide: IdeForm, batch: ChangeBatch, redo: bool): tuple[at: ChangeTa
     if other != nil and other != batch: return (t, other)
 
 func files(n: int): string = $n & (if n == 1: " file" else: " files")
-
-proc clearBatchPayload(batch: ChangeBatch) =
-  for t in batch.targets:
-    t.before = ""
-    t.after = ""
-    t.edits.setLen 0
 
 proc diskStepReady*(ide: IdeForm, redo: bool): bool =
   let batch = ide.boundary(ide.activeEditor, redo).batch
@@ -542,7 +551,8 @@ proc stepHistory*(ide: IdeForm, ed: UnitEditor, redo: bool) =
     ide.say "The change history changed while the dialog was open. Nothing was forgotten."
     return
   ide.changeHistory.delete idx
-  clearBatchPayload(batch)
+  if batch.diskOnly: ide.discardDiskStep batch
+  else: clearBatchPayload(batch)
   ide.actionsDirty = true
   if ide.boundary(ed, redo).batch == nil: ed.nativeStep(redo)
 
@@ -556,7 +566,9 @@ proc detachHistory*(ide: IdeForm, ed: UnitEditor, closing = false, formText = fa
     let batch = ide.changeHistory[i]
     if batch.diskOnly:
       if batch.anchor == c.model or (closing and ed.formText != nil and batch.anchor == ed.formText.model):
-        if closing or batch.undone: ide.changeHistory.delete i
+        if closing or batch.undone:
+          ide.changeHistory.delete i
+          ide.discardDiskStep batch
         elif lostUndo: batch.anchorId = 0
       continue
     if not lostUndo and not batch.undone: continue
