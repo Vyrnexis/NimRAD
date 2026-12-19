@@ -583,7 +583,8 @@ proc branchRestoreBlock*(ide: IdeForm, ed: UnitEditor, b: UndoBranch): string =
     return "This branch holds a change to several files that is undone in the others. " &
            "It cannot be restored in this file alone."
   for batch in ide.changeHistory:
-    if batch.detached or batch.undone: continue
+    # A detached batch (a participant closed) is still applied in the others.
+    if batch.undone: continue
     let hit = if batch.diskOnly: batch.anchor == ed.code.model and batch.anchorId > b.base
               else:
                 let t = batch.participant(ed.code)

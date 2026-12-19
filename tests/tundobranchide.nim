@@ -281,6 +281,44 @@ suite "undo branches and coordinated edits":
     check batch.detached
     check readFile(secondPath) == "echo token\n"
 
+  test "a rename whose other participant closed still protects the open file":
+    inc counter
+    first = "cb" & $counter & "a"
+    second = "cb" & $counter & "b"
+    firstPath = dir / (first & ".nim")
+    secondPath = dir / (second & ".nim")
+    writeFile(firstPath, "echo token\nlet y = 1\n")
+    writeFile(secondPath, "echo token\n")
+    for p in [firstPath, secondPath]: doAssert ide.addToProject(p)
+    let other = ide.openUnit(second)
+    ed = ide.openUnit(first)
+    ed.showCode()
+    ide.changeHistory.setLen 0
+    ed.type0 "a"
+    ed.type0 "b"
+    ed.code.undo()
+    ed.type0 "X"                                 # abandons "ba..."
+    let b = ed.branches.branches[0]
+    let plans = @[FileRenamePlan(file: firstPath, edits: @[span(7)]),
+                  FileRenamePlan(file: secondPath, edits: @[span(5)])]
+    check ide.applyRenamePlans(plans, "token", "item") == (2, 2)
+    let batch = ide.changeHistory[0]
+    check ide.trySave(other)
+    check ide.closeEditor(other, promptSave = false)
+    check batch.detached and not batch.undone     # applied, but one participant is gone
+    check ide.changeHistory.len == 1
+    let before = ed.code.text
+    check "echo item" in before
+    check ide.branchRestoreBlock(ed, b).len > 0
+    let r = ide.restoreBranch(ed, b.serial)
+    check not r.ok
+    check "2 files" in r.msg
+    check ed.code.text == before                  # the rename stays in this file
+    check ed.branches.count == 1
+    # forgetting the step (the user's choice) is what frees the branch
+    ide.changeHistory.setLen 0
+    check ide.restoreBranch(ed, b.serial).ok
+
   test "a refused rename changes no branches":
     let u = addUnit("echo token\n")
     let ed2 = u.ed
