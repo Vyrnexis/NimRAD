@@ -278,10 +278,10 @@ proc profileDisplayExe*(p: Project, prof: BuildProfile): string =
   ## Target executable path formatted for UI display: relative to the project
   ## folder (with `/` separators) when inside it, else the full normalized path.
   let exe = p.profileExePath(prof)
-  let root = normalizedPath(p.dir)
-  if root.len > 0:
+  let root = canonicalPath(p.dir)       # same spelling as the target (Windows long names)
+  if p.dir.len > 0:
     try:
-      let rel = relPosix(exe, root)
+      let rel = relPosix(canonicalPath(exe), root)
       if rel.len > 0 and not rel.startsWith(".."):
         return rel
     except ValueError, OSError:
