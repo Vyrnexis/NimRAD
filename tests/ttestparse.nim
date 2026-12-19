@@ -114,6 +114,41 @@ suite "unittest output":
     let (evs, _) = parse(text)
     check evs[1].output.len == MaxPendingLines
 
+  test "output keeps its limit and says that more was dropped":
+    var text = "[Suite] S\n"
+    for i in 1 .. 1000: text.add "line " & $i & "\n"
+    text.add "  [OK] t\n"
+    let (evs, _) = parse(text)
+    check evs[1].output.len == MaxPendingLines
+    check evs[1].output[^1] == OutputClipped
+    check evs[1].output[0] == "line 1"
+
+  test "failures, their lines and the stack trace are bounded too":
+    var text = "[Suite] S\n"
+    # a failure that goes on and on
+    text.add "    /p/t.nim(1, 1): Check failed: a == b\n"
+    for i in 1 .. 100_000: text.add "    detail " & $i & " " & "x".repeat(60) & "\n"
+    # many failed checks
+    for i in 1 .. 500: text.add "    /p/t.nim(" & $(i + 1) & ", 1): Check failed: c" & $i & "\n      more " & $i & "\n"
+    # a deep stack trace of an exception
+    for i in 1 .. 10_000: text.add "/p/t.nim(" & $i & ") frame" & $i & "\n"
+    text.add "    Unhandled exception: boom [ValueError]\n"
+    text.add "  [FAILED] t\n"
+    let (evs, p) = parse(text, proc(f: string): bool = true)
+    check evs.len == 2
+    let fs = evs[1].failures
+    check fs.len <= MaxPendingFailures + 1
+    check fs[^1].text == FailuresClipped
+    check fs[0].text.len <= MaxFailureChars + FailuresClipped.len + 2
+    check fs[0].text.endsWith(FailuresClipped)
+    check fs.mapIt(it.text.len).foldl(a + b, 0) <= MaxPendingBytes + 2 * MaxFailureChars
+    check not p.hasLeftover
+    # the frames kept are the innermost ones
+    var q: UnittestParser
+    for i in 1 .. 1000: discard q.feed("/p/t.nim(" & $i & ") frame" & $i)
+    let ev = q.feed("Unhandled exception: x [E]")
+    check q.leftover.failures.len == 1 and q.leftover.failures[0].line == 1000
+
   test "a test name containing brackets or colons":
     let (evs, _) = parse("[Suite] S\n  [OK] a [b]: c\n")
     check evs[1].name == "a [b]: c"

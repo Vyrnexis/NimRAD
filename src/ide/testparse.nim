@@ -53,10 +53,18 @@ type
     frames: seq[TestFailure]   ## the stack trace being read
     inFailure: bool            ## the last line started a failure that may go on
     failureIndent: int
+    pendingBytes: int          ## what failures and output of the pending test hold
+    failureFull: bool          ## the failure that may go on reached its limit
 
 const
   MaxPendingLines* = 200       ## what one test may keep of its own output
+  MaxPendingFailures* = 50     ## failed checks (and exceptions) one test may keep
+  MaxPendingFrames* = 200      ## lines of a stack trace; the innermost ones are kept
+  MaxPendingBytes* = 256 * 1024  ## failure text and output of one test together
+  MaxFailureChars* = 16 * 1024   ## one failure, its continuation lines included
   MaxLineChars* = 4096
+  OutputClipped* = "... (more output was not kept)"
+  FailuresClipped* = "... (more failures were not kept)"
 
 func isActive(p: UnittestParser): bool =
   p.failures.len > 0 or p.output.len > 0 or p.frames.len > 0
@@ -122,6 +130,28 @@ proc statusLine(t: string, status: var TestState, name: var string): bool =
       return name.len > 0
   false
 
+proc addOutput(p: var UnittestParser, line: string) =
+  ## Keeps a line of what the test printed, up to the limits. The first line
+  ## that does not fit is replaced by a note in the last place kept.
+  if p.output.len > 0 and p.output[^1] == OutputClipped: return
+  if p.output.len >= MaxPendingLines or p.pendingBytes + line.len > MaxPendingBytes:
+    if p.output.len == 0: p.output.add OutputClipped
+    else: p.output[^1] = OutputClipped
+    return
+  p.output.add line
+  p.pendingBytes += line.len
+
+proc addFailure(p: var UnittestParser, f: TestFailure): bool =
+  ## Keeps a failure up to the limits (false when it was dropped). The first
+  ## one dropped leaves a note after the failures kept.
+  if p.failures.len > 0 and p.failures[^1].text == FailuresClipped: return false
+  if p.failures.len >= MaxPendingFailures or p.pendingBytes + f.text.len > MaxPendingBytes:
+    p.failures.add TestFailure(text: FailuresClipped)
+    return false
+  p.failures.add f
+  p.pendingBytes += f.text.len
+  true
+
 proc takeEvent(p: var UnittestParser, reported: TestState, name: string): TestEvent =
   var ms = -1
   let n = if p.durations: splitDuration(name, ms) else: name
@@ -133,6 +163,7 @@ proc takeEvent(p: var UnittestParser, reported: TestState, name: string): TestEv
                      durationMs: ms, failures: move p.failures, output: move p.output)
   p.frames = @[]
   p.inFailure = false
+  p.pendingBytes = 0
 
 proc feed*(p: var UnittestParser, rawLine: string,
            own: proc(file: string): bool = nil): seq[TestEvent] =
@@ -151,6 +182,7 @@ proc feed*(p: var UnittestParser, rawLine: string,
     p.output = @[]
     p.frames = @[]
     p.inFailure = false
+    p.pendingBytes = 0
     return @[TestEvent(kind: ekSuite, suite: p.suite)]
   var status: TestState
   var name: string
@@ -163,16 +195,26 @@ proc feed*(p: var UnittestParser, rawLine: string,
      (rest.startsWith("Check failed") or rest.startsWith("Expect Failed")):
     # only what std/unittest prints for a failed check or `expect`: the program's
     # own `a.nim(2, 3): info` lines are output
-    p.failures.add TestFailure(file: file, line: ln, col: col, text: clip(rest))
-    p.inFailure = true
+    p.failureFull = not p.addFailure(TestFailure(file: file, line: ln, col: col, text: clip(rest)))
+    p.inFailure = true                 # a dropped failure still swallows its own lines
     p.failureIndent = indent
     return
   if p.inFailure and indent >= p.failureIndent and p.failures.len > 0:
-    p.failures[^1].text.add "\n" & clip(t)
+    # the lines that go on with a failure are bounded, one failure and all of them
+    let more = clip(t)
+    if not p.failureFull:
+      if p.failures[^1].text.len + more.len + 1 > MaxFailureChars or
+         p.pendingBytes + more.len + 1 > MaxPendingBytes:
+        p.failures[^1].text.add "\n" & FailuresClipped
+        p.failureFull = true
+      else:
+        p.failures[^1].text.add "\n" & more
+        p.pendingBytes += more.len + 1
     return
   p.inFailure = false
   if locate(t, file, ln, col, rest, wantColon = false):
-    p.frames.add TestFailure(file: file, line: ln, text: rest)
+    if p.frames.len >= MaxPendingFrames: p.frames.delete 0   # the innermost frames matter
+    p.frames.add TestFailure(file: file, line: ln, text: clip(rest))
     return
   if t.startsWith("Unhandled exception: "):
     var f = TestFailure(text: clip(t))
@@ -182,10 +224,10 @@ proc feed*(p: var UnittestParser, rawLine: string,
         f.line = p.frames[i].line
         break
     p.frames = @[]
-    p.failures.add f
+    discard p.addFailure(f)
     return
   if t.startsWith("[[reraised from:") or t == "]]": return
-  if p.output.len < MaxPendingLines: p.output.add clip(line)
+  p.addOutput clip(line)
 
 proc leftover*(p: UnittestParser): tuple[failures: seq[TestFailure], output: seq[string]] =
   ## What was printed after the last status line: the checks and the output of
