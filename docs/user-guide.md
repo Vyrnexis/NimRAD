@@ -293,6 +293,195 @@ in the running IDE at once (faces of the same family that stay in the project
 are registered again), so it leaves the drop-down; closing the project or
 switching to another one unregisters the project's fonts as well.
 
+## Search and editing
+
+`Ctrl+F` find, `Ctrl+H` replace, `F3` next match, `Alt+G` go to line,
+`Shift+Alt+F` (**Edit > Format Unit**) formats the active unit with `nimpretty`
+or `nph` in a single undo step. Formatting runs in the background; if you edit
+the unit before it finishes, the result is dropped. Format on save waits at most
+3 seconds and then saves the unformatted text. The code editor has Nim highlighting, folding,
+bracket matching, indent guides and auto indent.
+
+**Tools > Options...** opens a five-tab dialog (with **Reset Defaults**) whose
+settings apply immediately to every open editor and persist in `settings.json`:
+
+* **Editor:** font family and size, tab width (1–16), insert spaces for Tab,
+  line numbers, indent guides, visible whitespace, current-line highlight,
+  bracket matching, code folding, sticky scroll, and ensure trailing newline on save.
+* **Syntax Colors:** pick from 14 built-in color schemes (*Default*, *One Dark*,
+  *Catppuccin Mocha / Macchiato / Latte*, *Dracula*, *Nord*, *Tokyo Night*,
+  *Gruvbox Dark*, *Monokai*, *Solarized Dark / Light*, *Delphi Classic*,
+  *GitHub Light*) and customize any token's hex color, **Bold**, or *Italic*
+  with a live Nim code preview.
+* **Code Insight & LSP:** toggle auto-popup code completion, its delay and
+  minimum characters, and configure `nimlangserver` (enabled, path, timeout).
+* **Toolchain & Lint:** configure the `nim` compiler path, `--styleCheck:hint`
+  style linting, `nim check` on save (when LSP is off), formatter (`nimpretty`,
+  `nph`, or `None`) and format on save.
+* **Privacy:** remember Terminal commands, remember clipboard texts, and the
+  largest clipboard text kept (see *Privacy* below).
+
+**Tools > Project Health Check...** reports your toolchain (see *Project Health Check* under Building and running).
+
+**Sticky scroll.** While you scroll, the header lines of the blocks around the top
+of the view (a `proc`, a `type`, an `if` and so on, outermost first, at most five)
+stay pinned at the top of the editor; click one to jump to it. It is on by default;
+switch it off with **Sticky scroll (pin block headers)** under **Tools > Options... >
+Editor** (`editorStickyScroll` in `settings.json`). It needs **Code folding**, because
+it pins the headers of the fold regions.
+
+![Code editor with the Catppuccin Mocha syntax color scheme](images/ide-code-catppuccin.png)
+
+**Quick Open** (`Ctrl+P`, Search menu), **Go to Symbol in File** (`Shift+Ctrl+O`, Search menu), and **Command Palette** (`Shift+Ctrl+P`, Tools menu).
+Type a file name or path fragment to jump straight to any project file, add `:line` (for example `unit1.nim:42`) to open at a specific line, prefix with `@` to jump to any top-level symbol across project units, prefix with `#` (what `Shift+Ctrl+O` opens with) to jump to symbols in the active file, or prefix with `>` (what `Shift+Ctrl+P` opens with) to search and run any enabled IDE command by caption, hint, or shortcut. `Up`/`Down` move the selection, `Enter` opens or runs the item, and `Esc` closes the dialog.
+
+Pause on a file or symbol in Quick Open to preview the destination without
+opening a tab. The preview uses unsaved editor text when available. Press
+`Esc` to return to your original position or `Enter` to go there.
+
+**Find in Files** (`Shift+Ctrl+F`, Search menu) searches every unit of the project or the
+whole project folder (`.nim` and `.nif` files; hidden folders, `nimcache`, the output
+folder, and anything ignored by `.gitignore` or `.git/info/exclude` are left out). The text starts as the selection or the word at the caret. Options:
+case sensitive, whole words only, regular expression. Every line found is a row on the **Search**
+page of **Messages** (the dock opens if it was hidden; build messages and output are not
+touched) with its file and line; double click it, or press `F8` for the next one while that
+page is shown, to open the place (a hit in a `.nif` opens the form of that unit). Units you have edited but
+not saved are searched as they are in the editor, and so is the text of a form that is
+not saved yet (edits in the form text view, `Alt+F12`, or the unsaved design). The list stops at 1000 lines and files
+over 2 MB are skipped. Folder searches cover up to 5,000 files. Search runs in
+the background using NimRAD’s built-in matcher. Use **Cancel** on the Search
+page to stop it. If you edit a file during a search, run the search again to
+include the latest edits.
+
+**Replace in Files** (`Shift+Ctrl+H`, Search menu) takes the same options as Find in Files
+plus the replacement text. In a regular expression `$1` or `\1` insert a group, `$&` the
+whole match and `\n` a line break that uses the ending of the line it replaces. NimRAD
+then opens **Review Changes**: a tree lists every file with its matches (`line:column  old
+-> new`), and the diff of the selected file is shown on the right. Tick or untick a match
+or a whole file (mouse, or `Space` and the arrow keys); `F7` and `Shift+F7` jump
+between changes. **Apply** writes the closed files to disk and edits the open ones in
+place, so unsaved text stays unsaved and each editor keeps its own undo history. Undo and
+Redo in an editor that took part reverse the whole replacement, files on disk included.
+A replacement that changed only closed files belongs to the editor that was active when
+it was applied, right after that editor's last change; Undo and Redo there reach it in
+that order (with no editor active, use Undo and Redo with no editor open). If a write
+fails, NimRAD puts back what it already wrote; a file it cannot put back is named in the
+message so you can check it. If a file that took part was opened, closed or changed since,
+or a form that took part was changed in the designer, Undo changes nothing and says why:
+resolve it and try again, or choose **Undo Only This File** to keep the other files as
+they are. Nothing changes while the review is open or after Cancel. A scan that hit a
+limit (too many matches, unreadable or oversized files, or with a regular expression a
+line too long to search completely) says so and only offers fully scanned files. Forms
+that are open only in the designer (open them as text with `Alt+F12`), files shown in
+read-only editors and files with several hard links (replacing would separate their
+names) are skipped with a notice. In the folder scope Replace in Files does not follow
+linked folders (symbolic links, or junctions on Windows). Unmodified editors are read
+from disk, so many large open files do not block a search.
+
+**Code completion** (`Ctrl+Space`, Edit menu, in the code view). The word before the caret is
+completed from a list under it: after `self.` (or the form's own name, e.g. `Form1.`) the
+components of the form and its own properties and events; after a component name (`Button1.`)
+the properties and events of its class, with their types; after a typed variable or parameter
+(`order.`, `result.`) its object fields (including inherited `object of Base` fields) and UFCS
+routines across the project; elsewhere the parameters and locals in scope for the current
+routine, top-level declarations of the unit, exported declarations of other project units, the
+components, any `nimlangserver` (LSP) completions, the names nimvcl exports and the Nim
+keywords. Local candidates appear immediately and LSP completions merge into the open list as
+they arrive. When neither `nimlangserver` nor `nimsuggest` answers (not running, failed, timed out,
+or empty), NimRAD falls back to words collected from all open files, ranked by prefix/fuzzy match,
+proximity to the caret, and frequency, and marked with `[word]`. Names match as in Nim (first letter exact, rest ignoring case and underscores) and
+also support camel-hump queries (for example `btnC` for `btnCancel`). `Up`, `Down`, `PageUp`
+and `PageDown` choose, `Enter` or `Tab` replace the typed word, `Esc` closes. Keep typing to
+narrow the list (`Backspace` widens it); any other key, a click elsewhere or leaving the window
+closes it. When only one prefix candidate fits (and differs from what is already typed) it is
+inserted without a list.
+
+**Code templates** (`Ctrl+J`, Edit menu). When the word before the caret is the name of a
+template the template replaces it, indented like the line (one level is the editor's tab
+width, or a tab when Tab does not insert spaces), and the caret lands where the template
+needs the next input; one undo step takes it back. Otherwise the templates that start with
+the word (all of them when none does) are listed like completions. Built in: `proc`, `func`,
+`if`, `ife` (if/else), `for`, `fori` (`for i in 0 ..< n`), `while`, `case`, `try`, `tryf`
+(try/finally), `when`, `block`, `obj` (`type X = ref object`), `echo`, `discard`. Add your own
+in `settings.json`; a template with a built-in's name replaces it. `|` marks the caret (the
+first one; none: the end), and each pair of leading spaces in `code` is one indent level:
+
+```json
+"codeTemplates": [{"name": "log", "description": "echo a line", "code": "echo \"|\""}]
+```
+
+**Parameter hints** (`Shift+Ctrl+Space`, Edit menu). With the caret inside `name(` (on the
+same line), a hint over the line shows the declaration of `name` in the current unit and
+exported routines in other project units, one per overload; it goes away when the caret leaves
+the call. When `nimlangserver` is running, parameter hints also resolve procedures from
+`nimvcl` and the standard library.
+
+**Language server (`nimlangserver`, optional) & `nimsuggest` fallback.** When `nimlangserver`
+is installed on `PATH` (or in `~/.nimble/bin`), NimRAD starts it automatically for the open
+project. When `nimlangserver` is missing or disabled, explicit **Go to Definition**
+(`Ctrl+Alt+G`), **Complete Code** (`Ctrl+Space`), and **Parameter Hints** (`Shift+Ctrl+Space`)
+fall back to an on-demand `nimsuggest` process from your Nim toolchain (stopped automatically
+when idle, past 500 MB RSS, or when the project closes), alongside the built-in code insight:
+
+* **Live diagnostics:** errors and warnings appear as inline squiggles in the editor, gutter
+  markers, and `[live]` rows in **Messages** (separate from compiler build messages). Hovering
+  over a squiggle or placing the caret on the line shows the message. Unsaved components added
+  in the form designer are filtered out of `undeclared` diagnostics until the form is saved.
+* **Hover tooltips:** resting the mouse over an identifier shows its type/documentation from
+  `nimlangserver` (combined with any diagnostic on that span).
+* **Go to Definition** (`Ctrl+Alt+G`, Search menu): jumps to the declaration of the identifier
+  at the caret across project units, or opens `nimvcl` and standard-library files in a
+  read-only `[RO]` tab (compiler errors and runtime tracebacks outside the project open in
+  read-only `[RO]` tabs too).
+* **Find Usages** (`Shift+F7` / `Alt+F7`, Search menu): lists all references to the identifier
+  at the caret across the project via `nimlangserver` (`textDocument/references`), `nimsuggest use`,
+  or a fast lexer-aware local fallback on the **Search** page of **Messages** for one-click / `F8` jumping.
+* **Rename Symbol** (`F2`, Edit menu) uses `nimlangserver` to rename symbols across
+  the project. In **Review Changes**, select a file to compare its current and
+  proposed text. Use `F7` and `Shift+F7` to move between changes. Apply covers
+  the whole rename. `Esc` cancels it. A proven local rename can skip the preview.
+  Unresolved matches are available for inspection with Apply disabled.
+
+  Open editors stay unsaved. Apply writes closed files to disk immediately.
+  Use **Edit > Undo** or **Redo** from a participating code editor to reverse
+  or repeat a multi-file rename, including those disk writes. Keep the affected
+  tabs open. If a participating tab closes, its history is lost, or another
+  file has newer edits, NimRAD can block the operation to protect your work.
+* **Navigate Back / Forward** (`Alt+Left` / `Alt+Right`, Search menu): steps through your
+  recent cursor jump history across Go to Definition, Quick Open, Bookmarks, Messages, Code
+  Explorer, and tab switches.
+* **Editor gutter & caret helpers:** placing the caret on an identifier softly highlights all
+  code occurrences in the active file; lines with `hex"#rrggbb"` color literals display an inline
+  color swatch in the gutter; and projects inside a Git repository display added/modified/deleted
+  gutter diff stripes alongside the current branch in the status bar.
+* **Maximize Editor / Focus Mode** (`Shift+Ctrl+F12`, View menu): hides all docked side and
+  bottom panels to maximize the editor/designer, and restores the exact prior panel visibility
+  on the second press.
+* **Settings** (`settings.json`): `"lspEnabled"` (default `true`), `"lspPath"` (default `""`,
+  auto-detect), and `"lspTimeoutMs"` (default `15000`, clamped to `1000..120000`).
+
+**External disk changes.** NimRAD watches the open project folder recursively using the OS file
+watcher on Linux and macOS (Windows, and any system where watching cannot start, uses 2-second
+polling). Files outside the project, such as external `[RO]` tabs, are still polled every 2
+seconds, and a slow 30-second safety poll catches missed events. Outside edits and branch switches are
+picked up immediately: an unmodified `.nim`, form file (`.nif`), or `[RO]` tab reloads
+automatically from disk (preserving caret, scroll, and numbered bookmarks, and rebasing open
+inherited forms when an ancestor form file changes). A code file you had not edited is reloaded as
+one undo step: Undo brings the previous text back (unsaved), the steps before it stay, and the
+caret and numbered bookmarks follow the lines that survive; a bookmark on a line the other program
+removed returns with Undo. A different BOM or line ending style, invalid UTF-8, a very large or
+very different file, or a comparison that takes too long loads the file as a whole and clears the
+undo history. A tab with unsaved edits keeps your changes
+and notifies you once in the status bar; and a loaded file removed on disk prompts you to
+**Recreate**, **Locate**, or **Close** it instead of silently recreating it.
+
+**Bookmarks.** `Shift+Ctrl+0` to `Shift+Ctrl+9` put bookmark 0 to 9 on the line of the
+caret (on the line already: it is removed); `Ctrl+0` to `Ctrl+9` jump to it, opening the
+unit that holds it. Each number exists once, so setting it in another unit moves it. The
+gutter marks the line, and the mark moves with the text. Bookmarks are not kept when you
+close the project. The same commands are in **Search > Toggle Bookmarks** and
+**Search > Go to Bookmark**.
+
 ## Building and running
 
 | Command | Shortcut | Notes |
@@ -797,273 +986,6 @@ The table of symbols (`src/ide/symbolindex.nim`) is generated from the nimvcl
 sources by `scripts/gen_symbolindex.nim` (`nimble genindex`); a test fails when
 it no longer matches the nimvcl the IDE is built against.
 
-## Platform notes
-
-Linux is what NimRAD is built and tested on. Windows and macOS are experimental
-(CI builds the IDE and runs the tests there, allowed to fail).
-
-* **Windows**: install SDL3, SDL3_ttf and SDL3_image from the official release
-  zips of [libsdl-org](https://github.com/libsdl-org) and put the DLLs next to
-  `nimrad.exe` (and, for the programs you build, next to them or on `PATH`). Do
-  not use MSYS2's `mingw-w64-x86_64-sdl3`: its `SDL_IOFromFile` fails for every
-  path, so pictures and fonts cannot be loaded. `nim` is found on `PATH` as
-  `nim.exe`; the built program is `<name>.exe`.
-* **macOS**: `brew install sdl3 sdl3_ttf sdl3_image`. dyld does not find
-  Homebrew's libraries by bare name, so SDL is linked at build time: NimRAD
-  itself and every project it builds get `--dynlibOverride` and `--passL` flags
-  (one definition, `src/ide/sdllink.nim`), and a new project's `nim.cfg` carries
-  the same flags in an `@if macosx` block so a plain `nim c` works too. Add that
-  block by hand to older projects when you build them outside NimRAD. A project
-  in `/var/...` is reported by the compiler as `/private/var/...`; messages are
-  matched to units by real path, and unit paths are stored in that canonical form.
-* **Everywhere**: project files store `/` in paths. Native file dialogs,
-  clipboard, HiDPI and docking popups are not verified on Windows and macOS.
-  Headless runs (the tests, `scripts/docshots.nim`) use SDL's `offscreen` video
-  driver; on macOS use `SDL_VIDEO_DRIVER=dummy`.
-
-## Search and editing
-
-`Ctrl+F` find, `Ctrl+H` replace, `F3` next match, `Alt+G` go to line,
-`Shift+Alt+F` (**Edit > Format Unit**) formats the active unit with `nimpretty`
-or `nph` in a single undo step. Formatting runs in the background; if you edit
-the unit before it finishes, the result is dropped. Format on save waits at most
-3 seconds and then saves the unformatted text. The code editor has Nim highlighting, folding,
-bracket matching, indent guides and auto indent.
-
-**Tools > Options...** opens a five-tab dialog (with **Reset Defaults**) whose
-settings apply immediately to every open editor and persist in `settings.json`:
-
-* **Editor:** font family and size, tab width (1–16), insert spaces for Tab,
-  line numbers, indent guides, visible whitespace, current-line highlight,
-  bracket matching, code folding, sticky scroll, and ensure trailing newline on save.
-* **Syntax Colors:** pick from 14 built-in color schemes (*Default*, *One Dark*,
-  *Catppuccin Mocha / Macchiato / Latte*, *Dracula*, *Nord*, *Tokyo Night*,
-  *Gruvbox Dark*, *Monokai*, *Solarized Dark / Light*, *Delphi Classic*,
-  *GitHub Light*) and customize any token's hex color, **Bold**, or *Italic*
-  with a live Nim code preview.
-* **Code Insight & LSP:** toggle auto-popup code completion, its delay and
-  minimum characters, and configure `nimlangserver` (enabled, path, timeout).
-* **Toolchain & Lint:** configure the `nim` compiler path, `--styleCheck:hint`
-  style linting, `nim check` on save (when LSP is off), formatter (`nimpretty`,
-  `nph`, or `None`) and format on save.
-* **Privacy:** remember Terminal commands, remember clipboard texts, and the
-  largest clipboard text kept (see *Privacy* below).
-
-**Tools > Project Health Check...** reports your toolchain (see *Project Health Check* under Building and running).
-
-**Sticky scroll.** While you scroll, the header lines of the blocks around the top
-of the view (a `proc`, a `type`, an `if` and so on, outermost first, at most five)
-stay pinned at the top of the editor; click one to jump to it. It is on by default;
-switch it off with **Sticky scroll (pin block headers)** under **Tools > Options... >
-Editor** (`editorStickyScroll` in `settings.json`). It needs **Code folding**, because
-it pins the headers of the fold regions.
-
-![Code editor with the Catppuccin Mocha syntax color scheme](images/ide-code-catppuccin.png)
-
-**Quick Open** (`Ctrl+P`, Search menu), **Go to Symbol in File** (`Shift+Ctrl+O`, Search menu), and **Command Palette** (`Shift+Ctrl+P`, Tools menu).
-Type a file name or path fragment to jump straight to any project file, add `:line` (for example `unit1.nim:42`) to open at a specific line, prefix with `@` to jump to any top-level symbol across project units, prefix with `#` (what `Shift+Ctrl+O` opens with) to jump to symbols in the active file, or prefix with `>` (what `Shift+Ctrl+P` opens with) to search and run any enabled IDE command by caption, hint, or shortcut. `Up`/`Down` move the selection, `Enter` opens or runs the item, and `Esc` closes the dialog.
-
-Pause on a file or symbol in Quick Open to preview the destination without
-opening a tab. The preview uses unsaved editor text when available. Press
-`Esc` to return to your original position or `Enter` to go there.
-
-**Find in Files** (`Shift+Ctrl+F`, Search menu) searches every unit of the project or the
-whole project folder (`.nim` and `.nif` files; hidden folders, `nimcache`, the output
-folder, and anything ignored by `.gitignore` or `.git/info/exclude` are left out). The text starts as the selection or the word at the caret. Options:
-case sensitive, whole words only, regular expression. Every line found is a row on the **Search**
-page of **Messages** (the dock opens if it was hidden; build messages and output are not
-touched) with its file and line; double click it, or press `F8` for the next one while that
-page is shown, to open the place (a hit in a `.nif` opens the form of that unit). Units you have edited but
-not saved are searched as they are in the editor, and so is the text of a form that is
-not saved yet (edits in the form text view, `Alt+F12`, or the unsaved design). The list stops at 1000 lines and files
-over 2 MB are skipped. Folder searches cover up to 5,000 files. Search runs in
-the background using NimRAD’s built-in matcher. Use **Cancel** on the Search
-page to stop it. If you edit a file during a search, run the search again to
-include the latest edits.
-
-**Replace in Files** (`Shift+Ctrl+H`, Search menu) takes the same options as Find in Files
-plus the replacement text. In a regular expression `$1` or `\1` insert a group, `$&` the
-whole match and `\n` a line break that uses the ending of the line it replaces. NimRAD
-then opens **Review Changes**: a tree lists every file with its matches (`line:column  old
--> new`), and the diff of the selected file is shown on the right. Tick or untick a match
-or a whole file (mouse, or `Space` and the arrow keys); `F7` and `Shift+F7` jump
-between changes. **Apply** writes the closed files to disk and edits the open ones in
-place, so unsaved text stays unsaved and each editor keeps its own undo history. Undo and
-Redo in an editor that took part reverse the whole replacement, files on disk included.
-A replacement that changed only closed files belongs to the editor that was active when
-it was applied, right after that editor's last change; Undo and Redo there reach it in
-that order (with no editor active, use Undo and Redo with no editor open). If a write
-fails, NimRAD puts back what it already wrote; a file it cannot put back is named in the
-message so you can check it. If a file that took part was opened, closed or changed since,
-or a form that took part was changed in the designer, Undo changes nothing and says why:
-resolve it and try again, or choose **Undo Only This File** to keep the other files as
-they are. Nothing changes while the review is open or after Cancel. A scan that hit a
-limit (too many matches, unreadable or oversized files, or with a regular expression a
-line too long to search completely) says so and only offers fully scanned files. Forms
-that are open only in the designer (open them as text with `Alt+F12`), files shown in
-read-only editors and files with several hard links (replacing would separate their
-names) are skipped with a notice. In the folder scope Replace in Files does not follow
-linked folders (symbolic links, or junctions on Windows). Unmodified editors are read
-from disk, so many large open files do not block a search.
-
-**Code completion** (`Ctrl+Space`, Edit menu, in the code view). The word before the caret is
-completed from a list under it: after `self.` (or the form's own name, e.g. `Form1.`) the
-components of the form and its own properties and events; after a component name (`Button1.`)
-the properties and events of its class, with their types; after a typed variable or parameter
-(`order.`, `result.`) its object fields (including inherited `object of Base` fields) and UFCS
-routines across the project; elsewhere the parameters and locals in scope for the current
-routine, top-level declarations of the unit, exported declarations of other project units, the
-components, any `nimlangserver` (LSP) completions, the names nimvcl exports and the Nim
-keywords. Local candidates appear immediately and LSP completions merge into the open list as
-they arrive. When neither `nimlangserver` nor `nimsuggest` answers (not running, failed, timed out,
-or empty), NimRAD falls back to words collected from all open files, ranked by prefix/fuzzy match,
-proximity to the caret, and frequency, and marked with `[word]`. Names match as in Nim (first letter exact, rest ignoring case and underscores) and
-also support camel-hump queries (for example `btnC` for `btnCancel`). `Up`, `Down`, `PageUp`
-and `PageDown` choose, `Enter` or `Tab` replace the typed word, `Esc` closes. Keep typing to
-narrow the list (`Backspace` widens it); any other key, a click elsewhere or leaving the window
-closes it. When only one prefix candidate fits (and differs from what is already typed) it is
-inserted without a list.
-
-**Code templates** (`Ctrl+J`, Edit menu). When the word before the caret is the name of a
-template the template replaces it, indented like the line (one level is the editor's tab
-width, or a tab when Tab does not insert spaces), and the caret lands where the template
-needs the next input; one undo step takes it back. Otherwise the templates that start with
-the word (all of them when none does) are listed like completions. Built in: `proc`, `func`,
-`if`, `ife` (if/else), `for`, `fori` (`for i in 0 ..< n`), `while`, `case`, `try`, `tryf`
-(try/finally), `when`, `block`, `obj` (`type X = ref object`), `echo`, `discard`. Add your own
-in `settings.json`; a template with a built-in's name replaces it. `|` marks the caret (the
-first one; none: the end), and each pair of leading spaces in `code` is one indent level:
-
-```json
-"codeTemplates": [{"name": "log", "description": "echo a line", "code": "echo \"|\""}]
-```
-
-**Parameter hints** (`Shift+Ctrl+Space`, Edit menu). With the caret inside `name(` (on the
-same line), a hint over the line shows the declaration of `name` in the current unit and
-exported routines in other project units, one per overload; it goes away when the caret leaves
-the call. When `nimlangserver` is running, parameter hints also resolve procedures from
-`nimvcl` and the standard library.
-
-**Language server (`nimlangserver`, optional) & `nimsuggest` fallback.** When `nimlangserver`
-is installed on `PATH` (or in `~/.nimble/bin`), NimRAD starts it automatically for the open
-project. When `nimlangserver` is missing or disabled, explicit **Go to Definition**
-(`Ctrl+Alt+G`), **Complete Code** (`Ctrl+Space`), and **Parameter Hints** (`Shift+Ctrl+Space`)
-fall back to an on-demand `nimsuggest` process from your Nim toolchain (stopped automatically
-when idle, past 500 MB RSS, or when the project closes), alongside the built-in code insight:
-
-* **Live diagnostics:** errors and warnings appear as inline squiggles in the editor, gutter
-  markers, and `[live]` rows in **Messages** (separate from compiler build messages). Hovering
-  over a squiggle or placing the caret on the line shows the message. Unsaved components added
-  in the form designer are filtered out of `undeclared` diagnostics until the form is saved.
-* **Hover tooltips:** resting the mouse over an identifier shows its type/documentation from
-  `nimlangserver` (combined with any diagnostic on that span).
-* **Go to Definition** (`Ctrl+Alt+G`, Search menu): jumps to the declaration of the identifier
-  at the caret across project units, or opens `nimvcl` and standard-library files in a
-  read-only `[RO]` tab (compiler errors and runtime tracebacks outside the project open in
-  read-only `[RO]` tabs too).
-* **Find Usages** (`Shift+F7` / `Alt+F7`, Search menu): lists all references to the identifier
-  at the caret across the project via `nimlangserver` (`textDocument/references`), `nimsuggest use`,
-  or a fast lexer-aware local fallback on the **Search** page of **Messages** for one-click / `F8` jumping.
-* **Rename Symbol** (`F2`, Edit menu) uses `nimlangserver` to rename symbols across
-  the project. In **Review Changes**, select a file to compare its current and
-  proposed text. Use `F7` and `Shift+F7` to move between changes. Apply covers
-  the whole rename. `Esc` cancels it. A proven local rename can skip the preview.
-  Unresolved matches are available for inspection with Apply disabled.
-
-  Open editors stay unsaved. Apply writes closed files to disk immediately.
-  Use **Edit > Undo** or **Redo** from a participating code editor to reverse
-  or repeat a multi-file rename, including those disk writes. Keep the affected
-  tabs open. If a participating tab closes, its history is lost, or another
-  file has newer edits, NimRAD can block the operation to protect your work.
-* **Navigate Back / Forward** (`Alt+Left` / `Alt+Right`, Search menu): steps through your
-  recent cursor jump history across Go to Definition, Quick Open, Bookmarks, Messages, Code
-  Explorer, and tab switches.
-* **Editor gutter & caret helpers:** placing the caret on an identifier softly highlights all
-  code occurrences in the active file; lines with `hex"#rrggbb"` color literals display an inline
-  color swatch in the gutter; and projects inside a Git repository display added/modified/deleted
-  gutter diff stripes alongside the current branch in the status bar.
-* **Maximize Editor / Focus Mode** (`Shift+Ctrl+F12`, View menu): hides all docked side and
-  bottom panels to maximize the editor/designer, and restores the exact prior panel visibility
-  on the second press.
-* **Settings** (`settings.json`): `"lspEnabled"` (default `true`), `"lspPath"` (default `""`,
-  auto-detect), and `"lspTimeoutMs"` (default `15000`, clamped to `1000..120000`).
-
-**External disk changes.** NimRAD watches the open project folder recursively using the OS file
-watcher on Linux and macOS (Windows, and any system where watching cannot start, uses 2-second
-polling). Files outside the project, such as external `[RO]` tabs, are still polled every 2
-seconds, and a slow 30-second safety poll catches missed events. Outside edits and branch switches are
-picked up immediately: an unmodified `.nim`, form file (`.nif`), or `[RO]` tab reloads
-automatically from disk (preserving caret, scroll, and numbered bookmarks, and rebasing open
-inherited forms when an ancestor form file changes). A code file you had not edited is reloaded as
-one undo step: Undo brings the previous text back (unsaved), the steps before it stay, and the
-caret and numbered bookmarks follow the lines that survive; a bookmark on a line the other program
-removed returns with Undo. A different BOM or line ending style, invalid UTF-8, a very large or
-very different file, or a comparison that takes too long loads the file as a whole and clears the
-undo history. A tab with unsaved edits keeps your changes
-and notifies you once in the status bar; and a loaded file removed on disk prompts you to
-**Recreate**, **Locate**, or **Close** it instead of silently recreating it.
-
-**Bookmarks.** `Shift+Ctrl+0` to `Shift+Ctrl+9` put bookmark 0 to 9 on the line of the
-caret (on the line already: it is removed); `Ctrl+0` to `Ctrl+9` jump to it, opening the
-unit that holds it. Each number exists once, so setting it in another unit moves it. The
-gutter marks the line, and the mark moves with the text. Bookmarks are not kept when you
-close the project. The same commands are in **Search > Toggle Bookmarks** and
-**Search > Go to Bookmark**.
-
-## Themes
-
-**View > Dark Theme** switches the whole IDE. It is remembered.
-
-![The IDE in the dark theme](images/ide-dark.png)
-
-## Terminal
-
-Open the Terminal with `Shift+Alt+T`. Enter a command in the bottom bar and
-press `Enter` to run it in the project folder. On Linux and macOS, try `sh`
-for an interactive shell, `nim secret` or `python3` for a REPL, or a full-screen
-tool such as `less`, `htop` or `vim`. The terminal follows the panel size.
-Windows keeps the read-only command log.
-
-Each command runs in a new shell, so the terminal handles a plain `cd` itself:
-`cd ..`, `cd src` or `cd ~/work` changes the folder for the next commands
-(shown as `[in <folder>]`), and `cd` alone goes back to the project folder.
-Opening another project starts in its folder again. A `cd` combined with
-other commands, such as `cd src && make`, runs in the shell as usual.
-
-Text typed right after a command ends goes to the command bar, even while
-the terminal still shows the program's last output.
-
-While a program runs, type directly in the terminal. `Ctrl+C` goes to the
-program. Drag to select text, use `Ctrl+Shift+C` to copy and `Ctrl+Shift+V`
-to paste. Scroll with the wheel or `Shift+PageUp` and `Shift+PageDown`.
-Exit the program or click **Stop** to return to the command bar. NimRAD's
-history covers commands entered in the bar. Shells and REPLs can keep
-their own histories.
-
-## Privacy
-
-Two histories can hold sensitive text, so recording is a setting of its own,
-separate from whether the list is shown (**Tools > Options > Privacy**; both on
-by default, saved in `settings.json` as `recordTerminalHistory`,
-`recordClipboardHistory` and `clipboardMaxBytes`, and still off after a restart):
-
-* **Terminal commands** are saved per project in `~/.config/nimrad/history/`,
-  outside the project folder, even while the History list is hidden. With
-  recording off nothing new is remembered or written, shown or not. A command
-  typed with a **leading space** is private: it runs but is never recorded (the
-  bash `HISTCONTROL=ignorespace` convention).
-* **Clipboard texts** are kept in memory only, even while the Clipboard History
-  is hidden. With recording off nothing new is remembered. A text larger than the
-  byte limit (64 KiB by default, 1 KiB to 16 MiB in KiB steps in the dialog) is
-  never recorded.
-* **Clear:** **Tools > Clear Terminal History** forgets the commands of the open
-  project and deletes their saved file; **Tools > Clear Terminal History of All
-  Projects** (after a confirmation) does so for every project; **Tools > Clear
-  Clipboard History**
-  empties the clipboard list. The right-click menus of the two lists (**Clear
-  History**, **Clear All**) do the same. Turning recording off does not erase
-  what was already recorded: clear it as well.
-
 ## Git Changes
 
 **View > Git Changes** opens a panel that lists what differs in the project's Git
@@ -1171,6 +1093,84 @@ loading it again (a reload that has to replace the whole text) or quitting
 drops them, and they are never written to recovery copies or local history.
 Forms in the designer and read-only files have none.
 
+## Terminal
+
+Open the Terminal with `Shift+Alt+T`. Enter a command in the bottom bar and
+press `Enter` to run it in the project folder. On Linux and macOS, try `sh`
+for an interactive shell, `nim secret` or `python3` for a REPL, or a full-screen
+tool such as `less`, `htop` or `vim`. The terminal follows the panel size.
+Windows keeps the read-only command log.
+
+Each command runs in a new shell, so the terminal handles a plain `cd` itself:
+`cd ..`, `cd src` or `cd ~/work` changes the folder for the next commands
+(shown as `[in <folder>]`), and `cd` alone goes back to the project folder.
+Opening another project starts in its folder again. A `cd` combined with
+other commands, such as `cd src && make`, runs in the shell as usual.
+
+Text typed right after a command ends goes to the command bar, even while
+the terminal still shows the program's last output.
+
+While a program runs, type directly in the terminal. `Ctrl+C` goes to the
+program. Drag to select text, use `Ctrl+Shift+C` to copy and `Ctrl+Shift+V`
+to paste. Scroll with the wheel or `Shift+PageUp` and `Shift+PageDown`.
+Exit the program or click **Stop** to return to the command bar. NimRAD's
+history covers commands entered in the bar. Shells and REPLs can keep
+their own histories.
+
+## Privacy
+
+Two histories can hold sensitive text, so recording is a setting of its own,
+separate from whether the list is shown (**Tools > Options > Privacy**; both on
+by default, saved in `settings.json` as `recordTerminalHistory`,
+`recordClipboardHistory` and `clipboardMaxBytes`, and still off after a restart):
+
+* **Terminal commands** are saved per project in `~/.config/nimrad/history/`,
+  outside the project folder, even while the History list is hidden. With
+  recording off nothing new is remembered or written, shown or not. A command
+  typed with a **leading space** is private: it runs but is never recorded (the
+  bash `HISTCONTROL=ignorespace` convention).
+* **Clipboard texts** are kept in memory only, even while the Clipboard History
+  is hidden. With recording off nothing new is remembered. A text larger than the
+  byte limit (64 KiB by default, 1 KiB to 16 MiB in KiB steps in the dialog) is
+  never recorded.
+* **Clear:** **Tools > Clear Terminal History** forgets the commands of the open
+  project and deletes their saved file; **Tools > Clear Terminal History of All
+  Projects** (after a confirmation) does so for every project; **Tools > Clear
+  Clipboard History**
+  empties the clipboard list. The right-click menus of the two lists (**Clear
+  History**, **Clear All**) do the same. Turning recording off does not erase
+  what was already recorded: clear it as well.
+
+## Themes
+
+**View > Dark Theme** switches the whole IDE. It is remembered.
+
+![The IDE in the dark theme](images/ide-dark.png)
+
+## Platform notes
+
+Linux is what NimRAD is built and tested on. Windows and macOS are experimental
+(CI builds the IDE and runs the tests there, allowed to fail).
+
+* **Windows**: install SDL3, SDL3_ttf and SDL3_image from the official release
+  zips of [libsdl-org](https://github.com/libsdl-org) and put the DLLs next to
+  `nimrad.exe` (and, for the programs you build, next to them or on `PATH`). Do
+  not use MSYS2's `mingw-w64-x86_64-sdl3`: its `SDL_IOFromFile` fails for every
+  path, so pictures and fonts cannot be loaded. `nim` is found on `PATH` as
+  `nim.exe`; the built program is `<name>.exe`.
+* **macOS**: `brew install sdl3 sdl3_ttf sdl3_image`. dyld does not find
+  Homebrew's libraries by bare name, so SDL is linked at build time: NimRAD
+  itself and every project it builds get `--dynlibOverride` and `--passL` flags
+  (one definition, `src/ide/sdllink.nim`), and a new project's `nim.cfg` carries
+  the same flags in an `@if macosx` block so a plain `nim c` works too. Add that
+  block by hand to older projects when you build them outside NimRAD. A project
+  in `/var/...` is reported by the compiler as `/private/var/...`; messages are
+  matched to units by real path, and unit paths are stored in that canonical form.
+* **Everywhere**: project files store `/` in paths. Native file dialogs,
+  clipboard, HiDPI and docking popups are not verified on Windows and macOS.
+  Headless runs (the tests, `scripts/docshots.nim`) use SDL's `offscreen` video
+  driver; on macOS use `SDL_VIDEO_DRIVER=dummy`.
+
 ## Keyboard shortcuts
 
 | Keys | Command |
@@ -1203,7 +1203,7 @@ Forms in the designer and read-only files have none.
 
 > **Tip:** Open **Help > Keyboard Shortcuts...** (or `Shift+Ctrl+P` → `Keyboard Shortcuts`) for a live-searchable list of all shortcuts. Every major panel — Code Editor, Editor Tabs, Form Designer, Object TreeView, Project Manager, Messages, Output, Terminal, To-Do List, and Code Explorer — also has a right-click context menu, and clicking `Ln:Col` in the status bar opens **Go to Line**.
 >
-> **Clipboard History:** the system clipboard holds one text; this window keeps the last 30, filled even while it is hidden. A row shows its first non-blank line (blanks squeezed, cut at 120 characters) and `(+N lines)`; rows 1-9 are numbered. A click or the arrow keys select a row and show its full text in the preview on the right (read-only, in the editor font and colours; you can select and copy a part of it). Double-click a row, press `Enter` or use right-click > **Paste** to insert it at the caret (or into the selected container of the form designer) as one undo step, without changing the clipboard, so the list does not reorder; `Alt+1`..`Alt+9` do the same for rows 1-9 while the window is shown. `Delete` or **Remove** forgets a row, **Copy** puts a row back on the clipboard (it moves to the top), **Clear All** empties the list. When a new text arrives, the selection stays on the same entry. In a panel narrower than 420 px the preview is hidden. Controls copied in the designer show as `[2 controls] Button1, Edit1`. The list is kept in memory only and never saved, because clipboards often hold passwords. Texts larger than the byte limit (64 KiB by default) are not recorded at all; change it in **Tools > Options > Privacy**, which also switches recording of Terminal commands and clipboard texts on or off, independently of whether the lists are shown (see *Privacy* below).
+> **Clipboard History:** the system clipboard holds one text; this window keeps the last 30, filled even while it is hidden. A row shows its first non-blank line (blanks squeezed, cut at 120 characters) and `(+N lines)`; rows 1-9 are numbered. A click or the arrow keys select a row and show its full text in the preview on the right (read-only, in the editor font and colours; you can select and copy a part of it). Double-click a row, press `Enter` or use right-click > **Paste** to insert it at the caret (or into the selected container of the form designer) as one undo step, without changing the clipboard, so the list does not reorder; `Alt+1`..`Alt+9` do the same for rows 1-9 while the window is shown. `Delete` or **Remove** forgets a row, **Copy** puts a row back on the clipboard (it moves to the top), **Clear All** empties the list. When a new text arrives, the selection stays on the same entry. In a panel narrower than 420 px the preview is hidden. Controls copied in the designer show as `[2 controls] Button1, Edit1`. The list is kept in memory only and never saved, because clipboards often hold passwords. Texts larger than the byte limit (64 KiB by default) are not recorded at all; change it in **Tools > Options > Privacy**, which also switches recording of Terminal commands and clipboard texts on or off, independently of whether the lists are shown (see *Privacy* above).
 >
 > **Terminal history:** `Up` / `Down` in the input line walk through recent commands. The **History (N)** button of the Terminal (or **View > Terminal History**) shows or hides a list of them (hidden at first; newest first, kept per project outside the project folder). Click one to edit it in the input line, double-click or press `Enter` to run it, `Delete` or right-click to remove it. A command typed with a leading space is **private**: it runs but is never remembered (the bash `HISTCONTROL=ignorespace` convention).
 | `Ctrl+.` | Quick Fix of a compiler message (add a missing import, correct a name) |
