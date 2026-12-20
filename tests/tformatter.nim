@@ -51,8 +51,9 @@ suite "formatter":
       defer: removeDir dir
       let script = dir / "fakefmt.sh"
       let seen = dir / "seen.txt"
+      # GNU stat on Linux, BSD stat on macOS
       writeFile(script, "#!/bin/sh\nd=$(dirname \"$1\")\n" &
-                        "{ stat -c %a \"$d\"; cat \"$1\"; echo \"$d\"; } > " & quoteShell(seen) & "\nexit 0\n")
+                        "{ stat -c %a \"$d\" 2>/dev/null || stat -f %Lp \"$d\"; cat \"$1\"; echo \"$d\"; } > " & quoteShell(seen) & "\nexit 0\n")
       setFilePermissions(script, {fpUserRead, fpUserWrite, fpUserExec})
       # a stale file at the old predictable name must be neither used nor removed
       let stale = getTempDir() / ("nimrad-fmt-" & $getCurrentProcessId() & "-0.nim")
