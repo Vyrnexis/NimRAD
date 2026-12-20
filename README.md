@@ -35,86 +35,158 @@ control's properties, events, and examples. Source:
 
 ## Features
 
-- **Form designer** on top of the nimvcl property registry: drop components
-  from the dockable vertical **Tool Palette** (movable to any dock side), move
-  and size them (grid and guide lines), right-click any component or form for a
-  designer context menu (Cut/Copy/Paste/Delete, Z-order, Align/Size/Tab Order,
-  Revert to Inherited, View Code), and edit properties in the Object Inspector
-  and Object TreeView. Forms are saved as `.nif` (NIF) files; a project with older
-  Delphi-style `.nfm` forms is offered a conversion when it is opened (also
-  **Project > Convert Forms to NIF...**).
-- **Tool Palette search** (`Ctrl+Alt+C`): filter across all categories by
-  prefix, substring, camel-hump initials (`SG` → `StringGrid`), or keyword
-  alias; pick with the arrow keys, `Enter` drops it on the form.
-- **Inherited forms** (File > New Inherited Form): a descendant stores only
+Each group is covered in the [user guide](docs/user-guide.md).
+
+### Designer
+
+- **Form designer** on top of the nimvcl property registry. Drop components
+  from the dockable **Tool Palette**, move and size them (grid and guide lines),
+  and edit properties in the Object Inspector and Object TreeView. Right-click a
+  component or the form for Cut/Copy/Paste/Delete, Z-order, Align/Size/Tab Order,
+  Revert to Inherited and View Code. Forms are saved as `.nif` (NIF) files; a
+  project with older Delphi-style `.nfm` forms is offered a conversion when it
+  opens (also **Project > Convert Forms to NIF...**).
+- **Tool Palette search** (`Ctrl+Alt+C`): filter by prefix, substring, camel-hump
+  initials (`SG` for `StringGrid`) or keyword alias; `Enter` drops the match.
+- **Inherited forms** (**File > New Inherited Form**): a descendant stores only
   its differences and follows the ancestor, like Delphi's visual form
-  inheritance. Open descendants are rebuilt when the ancestor is saved,
-  properties that differ from the ancestor show in bold, and **Revert to
-  Inherited** puts a property or a whole component back.
-- **Property editors** for pictures, image lists, string lists (items, lines,
-  tabs), collections (columns, panels, pages, buttons, actions, menu items),
-  the Items Editor of `ListView` and `TreeView` (captions, images, check
-  state), the cell editor of `StringGrid`, plus a drop-down for components
-  (`images`, `popupMenu`, `action`, `menu`).
-- **Colour and `font.color`** (a swatch, a drop-down of colours or a typed
-  `#rrggbb`), a **font drop-down**
-  (bundled, project and system families) and **project fonts**: Project > Add
-  Font File embeds a `.ttf` or `.otf` in the program and Project > Remove Font
-  takes it out again.
-- **Events**: double click a component to create its handler in the unit's
-  code; `F12` switches between form and code, `Alt+F12` shows and edits the
-  form file's text (like Delphi's View Form as Text).
-- **Code editor & Code Insight** with 14 built-in syntax color schemes (*One
-  Dark*, *Catppuccin*, *Dracula*, *Nord*, *Tokyo Night*, *Gruvbox*, *Monokai*,
-  *Solarized*, *Delphi Classic*, *GitHub Light*, and more, customizable in
-  **Tools > Options...**), folding, bracket matching, find and replace,
-  **Format Unit** (`Shift+Alt+F` via `nimpretty`/`nph`), automatic reload of
-  unmodified files changed on disk, read-only `[RO]` tabs for external
-  `nimvcl`/stdlib definitions, instant local Tier-1 completion/signatures/Go to
-  Definition (scoped locals, UFCS & inherited fields, camel-hump matching,
-  cross-unit exports), and optional **`nimlangserver` (LSP)** integration
-  (live diagnostic squiggles, mouse-hover tooltips, async merged completion,
-  parameter hints, and **Go to Definition** with `Ctrl+Alt+G`; falls back to
-  on-demand **`nimsuggest`** when `nimlangserver` is not installed).
-- **Quick Open (`Ctrl+P`), File Symbols (`Shift+Ctrl+O`) & Command Palette (`Shift+Ctrl+P`)**:
-  fuzzy-jump to any project file, `file:line`, `@symbol` across units, `#symbol`
-  in the active file, or `>command` for any enabled IDE action.
-- **Navigation, Refactoring & Workbench Polish**: **Split Form & Code View**
-  (`Ctrl+\` or the 3-way **Design | Split | Code** toolbar switch),
-  Sublime-style **Multi-Cursor Editing** (`Ctrl+D`, `Shift+Ctrl+L`,
-  `Alt+Click`) and optional **Minimap**, **`Ctrl+Click` Go to Definition**,
-  **Introduce Variable** (`Shift+Ctrl+V`) & **Extract Proc** (`Shift+Ctrl+M`),
-  **Navigate Back / Forward** (`Alt+Left` / `Alt+Right`), **Recent Files**
-  (`Ctrl+E`), steady **Editor Breadcrumbs Bar**, **Messages Filter Bar**,
-  **Integrated Terminal** (`Shift+Alt+T`) with a per-project **command
-  history**, a **Clipboard History** panel (the last 30 copies from any
-  program, with a preview; `Alt+1`..`Alt+9` paste), clickable **Status Bar** (`Ln:Col` →
-  Go to Line), automatic **Highlight Occurrences**, **Find Usages** (`Shift+F7`
-  / `Alt+F7`), **Rename Symbol** (`F2`), clickable `hex"#rrggbb"` gutter color
-  swatches, **Maximize Editor / Focus Mode** (`Shift+Ctrl+F12`), async **Git
-  gutter diffs & branch**, right-click context menus across all panels, and
-  **Help > Keyboard Shortcuts...**.
-- **Fast builds**: a form unit imports only the modules of the controls it
-  uses (an import block that the IDE keeps up to date) instead of all of
-  nimvcl.
-- **Compile** (`Ctrl+F9`) and **Run** (`F9`) in the background; errors,
-  warnings and hints are listed in Messages, the first error is opened for you
-  and `F8` goes to the next. The program's output is shown live, with its exit
-  code when it ends. Compile always builds; Run skips the compiler when
-  nothing changed since the last build; Stop (`Ctrl+F2`) ends the program and
-  everything it started.
-- **Quick fixes** (`Ctrl+.`, also on a right click in Messages) add a missing
-  nimvcl import or correct the case of a component name; **Find Unit**
-  (`Shift+Ctrl+A`) adds the import for the name at the caret.
-- **Your own components**: a form that uses a component class of the project
-  (or one named in `classImports` of the `.nimproj`) gets the import in its
-  managed block.
-- **The program file** is part of the project and editable (Project > View
-  Source); New Form, Add to Project and Remove from Project keep its imports
-  and form list up to date between marker comments.
-- **Docking panels** with a saved layout, project manager, recent projects,
-  **light and dark themes**. One action list drives the menu, the toolbars and
-  the shortcuts.
+  inheritance. Changed properties show in bold; **Revert to Inherited** puts one
+  back. See [Inherited forms](docs/user-guide.md#inherited-forms).
+- **Property editors** for pictures, image lists, string lists, collections
+  (columns, panels, pages, buttons, actions, menu items), the `ListView` and
+  `TreeView` item editors, the `StringGrid` cell editor, and drop-downs for
+  component references (`images`, `popupMenu`, `action`, `menu`).
+- **Colour and font pickers**: click `...` (or `Ctrl+Enter`) on a colour or font
+  row to preview changes; type `#rrggbb` or use the swatch. **Project >
+  Add Font File** embeds a `.ttf` or `.otf` in the program, **Remove Font** takes
+  it out. See [Colours and fonts](docs/user-guide.md#colours-and-fonts).
+- **Events and form text**: double click a component to create its handler;
+  `F12` switches between form and code, `Alt+F12` edits the form file's text
+  (Delphi's View Form as Text).
+- **Custom form fields**: typed `var` declarations under `loadForm` give each
+  instance its own fields; generated handlers go after them and they survive
+  saving and renaming a unit.
+- **Designer preview and accessibility checks** (**Component > Designer Preview
+  and Accessibility...**): view the form at 100-200% scale with longer captions,
+  and jump from a clipping, overlap, tab-order or shortcut warning to the control.
+- **Object TreeView reordering**: `Alt+Up` / `Alt+Down` move the selected control
+  among its siblings.
+- **Split view**: **Form & Code** side by side (`Ctrl+\` or the **Design | Split |
+  Code** switch). It stays open while you place components, create handlers or
+  jump to a line; **View > Swap Split Panes** puts the code on the left; each form
+  reopens in the view it was last shown in.
+
+### Code editor
+
+- **Syntax and layout**: 14 built-in colour schemes (*One Dark*, *Catppuccin*,
+  *Dracula*, *Nord*, *Tokyo Night*, *Gruvbox*, *Monokai*, *Solarized*, *Delphi
+  Classic*, *GitHub Light* and more, editable in **Tools > Options...**), code
+  folding, bracket matching, indent guides, optional minimap and breadcrumbs, and
+  `hex"#rrggbb"` colour swatches in the gutter.
+- **Sticky scroll**: the headers of the blocks around the top of the view stay
+  pinned while you scroll; click one to jump to it (**Tools > Options... >
+  Editor**).
+- **Multi-cursor editing** (`Ctrl+D`, `Shift+Ctrl+L`, `Alt+Click`), automatic
+  Highlight Occurrences, **Maximize Editor / Focus Mode** (`Shift+Ctrl+F12`).
+- **Code Insight**: instant local completion, signatures and Go to Definition
+  (scoped locals, UFCS and inherited fields, camel-hump matching, cross-unit
+  exports), with a **word-completion fallback** (`[word]`) from the open files when
+  nothing else answers.
+- **Language server** (optional `nimlangserver`, falling back to on-demand
+  `nimsuggest`): live diagnostic squiggles, **hover tooltips**, async merged
+  completion, parameter hints and **Go to Definition** (`Ctrl+Alt+G`). Changed
+  ranges are sent incrementally to servers that support it.
+- **Refactoring**: **Rename Symbol** (`F2`) with a per-file review before it is
+  applied, **Introduce Variable** (`Shift+Ctrl+V`), **Extract Proc**
+  (`Shift+Ctrl+M`), **Format Unit** (`Shift+Alt+F`, via `nimpretty` or `nph`).
+- **Quick fixes** (`Ctrl+.`) add a missing nimvcl import or correct a component's
+  case; **Find Unit** (`Shift+Ctrl+A`) adds the import for the name at the caret.
+- **Reload with undo**: an unmodified file changed by another program or a
+  branch switch reloads as one undo step, keeping caret, folds and bookmarks.
+  Read-only `[RO]` tabs show `nimvcl` and standard-library definitions.
+- **Branching undo** (**Edit > Undo Branches...**): text you undid before editing
+  again is kept as a branch you can preview and restore. See
+  [Undo branches](docs/user-guide.md#undo-branches).
+
+### Navigation and search
+
+- **Quick Open** (`Ctrl+P`), **File Symbols** (`Shift+Ctrl+O`) and **Command
+  Palette** (`Shift+Ctrl+P`): fuzzy-jump to a file, `file:line`, `@symbol` across
+  units, `#symbol` in the file, or `>command`. Pausing on a result **previews** it,
+  including unsaved text.
+- **Find in Files** (`Shift+Ctrl+F`) runs in the background with NimRAD's own
+  matcher (no external search tool) and can be cancelled from Messages.
+  **Replace in Files** is below.
+- **Find Usages** (`Shift+F7` / `Alt+F7`), **Navigate Back / Forward**
+  (`Alt+Left` / `Alt+Right`), `Ctrl+Click` Go to Definition, **Recent Files**
+  (`Ctrl+E`), bookmarks (`Ctrl+0..9`), the Editor Breadcrumbs bar, a Messages
+  Filter bar and a clickable status bar (`Ln:Col` opens Go to Line).
+
+### Review changes and Git
+
+- **Replace in Files** (`Shift+Ctrl+H`) opens **Review Changes**: tick or untick
+  single matches or files while the diff updates. Apply edits open editors in
+  place and one Undo reverses the whole replacement, closed files included.
+- **Side-by-side diff**: **Compare with Saved** and **Compare with Git HEAD**
+  (File menu or the editor tab menu); `F7` / `Shift+F7` move between changes.
+- **Git Changes** (**View > Git Changes**): Staged, Unstaged and Unsaved groups,
+  a diff for any entry, and Stage/Unstage Selected, with checks that refuse a
+  change that could lose work. Git runs in the background. The editor gutter
+  shows added, modified and deleted lines and the status bar the branch.
+
+### Build, run and tests
+
+- **Fast builds**: a form unit imports only the nimvcl modules of the controls it
+  uses, in a block the IDE keeps up to date. Your own component classes (or those
+  in `classImports` of the `.nimproj`) are imported too.
+- **Compile** (`Ctrl+F9`) and **Run** (`F9`) run in the background. Errors,
+  warnings and hints are listed in Messages, the first error opens and `F8` goes
+  to the next. Output is shown live with the exit code; Run skips the compiler
+  when nothing changed; **Stop** (`Ctrl+F2`) ends the program and everything it
+  started.
+- **Build profiles**: Debug, Release and your own, each with flags, program
+  arguments and working folder, built into separate `build/<profile>/` folders.
+  Pick one in the toolbar or **Run > Build Profile**; **Run > Rerun Last**
+  (`Shift+Ctrl+F9`) repeats the last run. See
+  [Build profiles](docs/user-guide.md#build-profiles).
+- **Test explorer** (**Run > Test Explorer**): lists the test files, `unittest`
+  suites and tests, runs a file, everything or only the failures with the active
+  profile's flags, and opens the failing assertion. See
+  [Tests](docs/user-guide.md#tests).
+- **The program file** is part of the project and editable (**Project > View
+  Source**); New Form, Add to Project and Remove from Project keep its imports and
+  form list up to date between marker comments.
+
+### Terminal and clipboard
+
+- **Integrated terminal** (`Shift+Alt+T`): on Linux and macOS each command runs in
+  a full pseudo-terminal (colours, cursor control, REPLs, `less`, Vim, `htop`);
+  Windows keeps a plain output view. A per-project command history is kept.
+- **Clipboard History**: the last 30 copies from any program, with a preview;
+  `Alt+1`..`Alt+9` paste.
+- **Privacy options** (**Tools > Options > Privacy**): stop recording terminal
+  commands or clipboard texts, set the size limit, and clear the histories. A
+  command typed with a leading space is never recorded.
+- **Instant file watching**: changes made by another editor, `git checkout` or a
+  coding agent are noticed at once; deleted files offer Recreate, Locate or Close.
+
+### Safety nets
+
+- **Recovery of unsaved work**: unsaved units are copied outside the project; after
+  a crash, **Recover Unsaved Changes** offers Restore, Save as Copy or Discard.
+- **Local history** (**File > Local History...**): every save keeps a version to
+  open, compare, restore or save as a copy. See
+  [Recovery and local history](docs/user-guide.md#recovery-and-local-history).
+- **Project Health Check** (**Tools > Project Health Check...**): reports the Nim
+  compiler, nimvcl, SDL3 libraries, formatter, language server and IDE version,
+  links to the matching settings, and exports a Markdown report that holds only
+  version numbers and file names.
+
+### Workbench
+
+- **Docking panels** with a saved layout, project manager, recent projects, light
+  and dark themes. One action list drives the menu, the toolbars and the
+  shortcuts; **Help > Keyboard Shortcuts...** lists them all.
 
 ## Install
 
@@ -209,7 +281,8 @@ instead of the nimble package (see `config.nims`).
 | `Ctrl+F12` | View Units | `F8` / `Ctrl+Alt+Down` | Next compiler message |
 | `Shift+F12` | View Forms | `Alt+F4` | Exit |
 | `Shift+Ctrl+A` | Find Unit | `Ctrl+Alt+G` | Go to Definition (LSP) |
-| | | `Alt+F12` | Toggle Form / Text |
+| `Shift+Ctrl+F` / `Shift+Ctrl+H` | Find / Replace in Files | `Alt+F12` | Toggle Form / Text |
+| `F7` / `Shift+F7` | Next / previous change (diff views) | `Shift+Ctrl+F9` | Rerun Last |
 
 ## Platform support
 
