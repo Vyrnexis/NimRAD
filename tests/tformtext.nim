@@ -11,7 +11,8 @@ import ide/[project, uniteditor, actions, formfile, mainform, session, fileio, b
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
 
-let root = getTempDir() / ("nimrad-ftext-" & $getCurrentProcessId())
+# canonical, as the project folder is (macOS: /var is /private/var)
+let root = canonicalPath(getTempDir()) / ("nimrad-ftext-" & $getCurrentProcessId())
 removeDir root
 createDir root
 
