@@ -822,7 +822,7 @@ settings apply immediately to every open editor and persist in `settings.json`:
 
 * **Editor:** font family and size, tab width (1–16), insert spaces for Tab,
   line numbers, indent guides, visible whitespace, current-line highlight,
-  bracket matching, code folding, and ensure trailing newline on save.
+  bracket matching, code folding, sticky scroll, and ensure trailing newline on save.
 * **Syntax Colors:** pick from 14 built-in color schemes (*Default*, *One Dark*,
   *Catppuccin Mocha / Macchiato / Latte*, *Dracula*, *Nord*, *Tokyo Night*,
   *Gruvbox Dark*, *Monokai*, *Solarized Dark / Light*, *Delphi Classic*,
@@ -844,6 +844,13 @@ Report...** to export a Markdown report to share. It holds only version numbers,
 fixed descriptions and file names: files in the project show as `<project>/...`,
 others as `<home>/…/name` or `<path>/name`. The dialog itself shows full local
 paths.
+
+**Sticky scroll.** While you scroll, the header lines of the blocks around the top
+of the view (a `proc`, a `type`, an `if` and so on, outermost first, at most five)
+stay pinned at the top of the editor; click one to jump to it. It is on by default;
+switch it off with **Sticky scroll (pin block headers)** under **Tools > Options... >
+Editor** (`editorStickyScroll` in `settings.json`). It needs **Code folding**, because
+it pins the headers of the fold regions.
 
 ![Code editor with the Catppuccin Mocha syntax color scheme](images/ide-code-catppuccin.png)
 
