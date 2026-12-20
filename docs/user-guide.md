@@ -475,6 +475,19 @@ run never clears them, and a build never clears the tests.
   link that leads out of the profile's folders. A test name that ends like a time
   (`parse (1s)`) is kept whole unless the file uses `unittest2`.
 
+### Project Health Check
+
+**Tools > Project Health Check...** (also in the Command Palette) is the first place to
+look when a build will not start. It inspects the active Nim compiler, the nimvcl
+source and version, the SDL3 / SDL3_ttf / SDL3_image runtime versions, the configured
+formatter, the language server and the IDE version.
+
+* Select a row to open its matching page of **Tools > Options...**.
+* **Copy Report** and **Save Report...** export a Markdown report to share. It holds
+  only version numbers, fixed descriptions and file names: files in the project show
+  as `<project>/...`, others as `<home>/.../name` or `<path>/name`. The dialog itself
+  shows full local paths.
+
 ## Projects
 
 | Command | What it does |
@@ -836,14 +849,7 @@ settings apply immediately to every open editor and persist in `settings.json`:
 * **Privacy:** remember Terminal commands, remember clipboard texts, and the
   largest clipboard text kept (see *Privacy* below).
 
-**Tools > Project Health Check...** (also in the Command Palette) inspects the
-active Nim compiler, nimvcl source and version, SDL3 / SDL3_ttf / SDL3_image
-runtime versions, configured formatter, language server, and IDE version. Select
-any row to open its matching Settings page, or use **Copy Report** / **Save
-Report...** to export a Markdown report to share. It holds only version numbers,
-fixed descriptions and file names: files in the project show as `<project>/...`,
-others as `<home>/…/name` or `<path>/name`. The dialog itself shows full local
-paths.
+**Tools > Project Health Check...** reports your toolchain (see *Project Health Check* under Building and running).
 
 **Sticky scroll.** While you scroll, the header lines of the blocks around the top
 of the view (a `proc`, a `type`, an `if` and so on, outermost first, at most five)
