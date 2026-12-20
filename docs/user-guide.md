@@ -6,6 +6,26 @@ click a button to write its handler, press F9, and the program runs.
 
 ![The form designer](images/ide-designer.png)
 
+## Contents
+
+- [Starting](#starting)
+- [The window](#the-window)
+- [Your first program](#your-first-program)
+- [Working with forms](#working-with-forms)
+- [Search and editing](#search-and-editing)
+- [Building and running](#building-and-running)
+- [Projects](#projects)
+- [Git Changes](#git-changes)
+- [Recovery and local history](#recovery-and-local-history)
+- [Terminal](#terminal)
+- [Privacy](#privacy)
+- [Themes](#themes)
+- [Platform notes](#platform-notes)
+- [Keyboard shortcuts](#keyboard-shortcuts)
+- [Files the IDE keeps](#files-the-ide-keeps)
+- [Screenshots and tests](#screenshots-and-tests)
+- [Known limits](#known-limits)
+
 ## Starting
 
 ```sh
