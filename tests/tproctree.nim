@@ -194,9 +194,10 @@ suite "Child guards and runChildCapture":
       check not alive(grandchild)
 
     test "fast programs are not slowed by the exit poll":
+      let trueExe = findExe("true")   # /bin/true on Linux, /usr/bin/true on macOS
       let t0 = epochTime()
       for i in 0 ..< 50:
-        check runChildCapture("/bin/true", [], "").ok
+        check runChildCapture(trueExe, [], "").ok
       check epochTime() - t0 < 0.5
 
     test "more than 64 pending kills are all escalated":
