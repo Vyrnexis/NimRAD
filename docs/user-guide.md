@@ -15,6 +15,7 @@ click a button to write its handler, press F9, and the program runs.
 - [Search and editing](#search-and-editing)
 - [Building and running](#building-and-running)
 - [Projects](#projects)
+- [Comparing with the saved file or Git](#comparing-with-the-saved-file-or-git)
 - [Git Changes](#git-changes)
 - [Recovery and local history](#recovery-and-local-history)
 - [Terminal](#terminal)
@@ -1006,6 +1007,15 @@ The table of symbols (`src/ide/symbolindex.nim`) is generated from the nimvcl
 sources by `scripts/gen_symbolindex.nim` (`nimble genindex`); a test fails when
 it no longer matches the nimvcl the IDE is built against.
 
+## Comparing with the saved file or Git
+
+**File > Compare with Saved** and **File > Compare with Git HEAD** (also on the
+editor tab menu) open the current code or form text next to the file on disk or
+the last committed version, in two synchronised read-only panes with word-level
+highlights. `F7` and `Shift+F7` move to the next and previous change. Comparing
+never changes the editor or the files. The same view is used by Git Changes,
+Local History and Review Changes.
+
 ## Git Changes
 
 **View > Git Changes** opens a panel that lists what differs in the project's Git
@@ -1209,6 +1219,7 @@ Linux is what NimRAD is built and tested on. Windows and macOS are experimental
 | `Alt+G` | Go to Line |
 | `Ctrl+Alt+G` / `Ctrl+Click` | Go to Definition (LSP / nimsuggest / local) |
 | `Shift+F7` / `Alt+F7` | Find Usages / References |
+| `F7` / `Shift+F7` | Next / previous change in a side-by-side comparison |
 | `F2` | Rename Symbol |
 | `Shift+Ctrl+V` | Introduce Variable |
 | `Shift+Ctrl+M` | Extract Proc |
