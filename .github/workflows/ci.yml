@@ -15,12 +15,11 @@ on:
     - cron: "0 6 * * 1"   # weekly: catch nimvcl main breaking the IDE early
   workflow_dispatch:      # run by hand, for example to try macOS on a branch
 
-# nimvcl ref every job builds against. During the 0.12.0 feature cycle NimRAD
-# follows nimvcl main so new nimvcl features can be used before they are
-# released. AT RELEASE: set this back to the nimvcl tag that nimrad.nimble
-# requires (for example v0.9.0).
+# nimvcl ref every job builds against: the release nimrad.nimble requires.
+# During a feature cycle set it to main so unreleased nimvcl features can be
+# used; at release set it back to the nimvcl tag.
 env:
-  NIMVCL_REF: main
+  NIMVCL_REF: v0.9.0
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
