@@ -1,6 +1,6 @@
 # NimRAD Roadmap
 
-Versions 0.10.1 and 0.10.2 address the reliability and consistency milestones. Next up are privacy, onboarding, performance and maintenance. The [December review](review-2026-12-15.md) records the evidence, source locations and reproduction steps for R1–R21. Check off each item when its acceptance test passes. The milestones below describe order, with no release dates assigned.
+Versions 0.10.1 and 0.10.2 address the reliability and consistency milestones. Next up are privacy, onboarding, performance and maintenance. The [December review](archive/review-2026-12-15.md) records the evidence, source locations and reproduction steps for R1–R21. Check off each item when its acceptance test passes. The milestones below describe order, with no release dates assigned.
 
 ## 1. Protect user work and launch the right executable
 
@@ -54,7 +54,7 @@ Use `tproject`, `tlifecycle`, `tdiskreload` and `tinherit`. Give dependent comma
 
 ## 3. Privacy, onboarding, performance and maintenance
 
-Independent documentation and CI changes can ship alongside the reliability fixes. Use the [review measurements](review-2026-12-15.md#performance-and-size) as the baseline for optimization.
+Independent documentation and CI changes can ship alongside the reliability fixes. Use the [review measurements](archive/review-2026-12-15.md#performance-and-size) as the baseline for optimization.
 
 - [x] **Privacy.** Separate recording from visibility for terminal and clipboard histories. Add private commands, a clipboard byte limit and clear-history controls. Verify disabled recording across restart in `tterminalhistory`, `tclippanel` and `tideconfig`.
 - [x] **Onboarding.** Screenshots refreshed (Design, Split and Code, the Search tab) and a clean upgrade from 0.10.2 to 0.11.0 checked with `nimble refresh && nimble install -y nimrad` in 0.11.0.

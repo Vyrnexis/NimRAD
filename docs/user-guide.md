@@ -1299,6 +1299,6 @@ same session as an automated test, followed by a smoke run of the built program.
   in code.
 * A few properties are code only: `Label.textRole`, `ToolButton.glyph`,
   `CodeEdit`'s highlighter and `Form.keyPreview` (see the
-  [component audit](dev/component-audit.md)).
+  [component audit](dev/archive/component-audit.md)).
 * Cut, copy and paste in the form designer use the clipboard as text, so they
   also work between two IDE windows.
