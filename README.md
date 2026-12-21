@@ -299,7 +299,9 @@ instead of the nimble package (see `config.nims`).
     under `/var/...`); messages are matched to units by real path.
   - nimvcl finds system fonts by scanning the font folders on those systems
     (fontconfig-free); the bundled fonts always work.
-  - Not verified: native file dialogs, clipboard, HiDPI and docking popups.
+  - Verified on Windows 11: native file dialogs, HiDPI scaling (100–150%), and
+    building/running projects. Not yet verified: Windows clipboard/docking popups
+    and all GUI checks on macOS.
   - Headless runs: SDL's `offscreen` driver cannot create windows on macOS, use
     `SDL_VIDEO_DRIVER=dummy` there (what CI does).
   - Install SDL3, SDL3_ttf and SDL3_image:
