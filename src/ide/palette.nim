@@ -1,5 +1,4 @@
-## The Tool Palette: a vertical, searchable category tree (Standard, Additional,
-## Views, System) with one node per component class, like the Tool Palette of
+## The Tool Palette: a vertical, searchable category tree with one node per component class, like the Tool Palette of
 ## RAD Studio. It sits in a dock panel (`root`: the filter edit and the tree).
 ##
 ## A click on a class selects it (`onPick(className)`: the main form calls the
@@ -35,15 +34,18 @@ type
     iconIndex: Table[string, int]
     building: bool                       ## the tree is being rebuilt: its events are ignored
 
-const paletteTabs*: array[4, PaletteTab] = [
+const paletteTabs*: array[7, PaletteTab] = [
   ("Standard", @["Label", "Edit", "Memo", "Button", "CheckBox", "RadioButton",
                  "ToggleSwitch", "SegmentedControl", "ListBox",
                  "ComboBox", "ScrollBar", "GroupBox", "Panel", "MainMenu", "PopupMenu"]),
   ("Additional", @["Bevel", "Image", "PaintBox", "SpinEdit", "TrackBar", "ProgressBar",
                    "ScrollBox", "Splitter", "StatusBar", "ToolBar", "PageControl",
-                   "StringGrid", "DrawGrid"]),
-  ("Views", @["TreeView", "ListView", "CodeEdit", "RichView"]),
-  ("System", @["Timer", "ImageList", "ActionList"])]
+                   "StringGrid", "DrawGrid", "ColorPicker", "ColorSwatchGrid", "TabControl"]),
+  ("Containers", @["FlowPanel", "GridPanel", "Frame"]),
+  ("Dialogs", @["OpenDialog", "SaveDialog", "SelectFolderDialog", "ColorDialog", "FontDialog"]),
+  ("Views", @["TreeView", "ListView", "CodeEdit", "RichView", "DiffView", "FindBar", "ObjectInspector"]),
+  ("Docking", @["DockSite", "DockPanel"]),
+  ("System", @["Timer", "ImageList", "ActionList", "TrayIcon"])]
 
 # Words that find a class in the filter besides its name (the hint is the name).
 const classKeywords* = [
@@ -66,7 +68,15 @@ const classKeywords* = [
   ("CodeEdit", "code editor source syntax"),
   ("RichView", "rich document markdown text links viewer"),
   ("Timer", "interval tick"), ("ImageList", "images icons pictures"),
-  ("ActionList", "actions commands")]
+  ("ActionList", "actions commands"), ("TrayIcon", "system tray notification"),
+  ("ColorPicker", "colour picker rgba hex"), ("ColorSwatchGrid", "colour swatches presets"),
+  ("TabControl", "tabs"), ("FlowPanel", "layout wrap"), ("GridPanel", "layout rows columns"),
+  ("Frame", "reusable container"), ("OpenDialog", "open file"),
+  ("SaveDialog", "save file"), ("SelectFolderDialog", "directory chooser"),
+  ("ColorDialog", "colour picker"), ("FontDialog", "font picker typeface"),
+  ("DiffView", "compare changes"), ("FindBar", "search replace"),
+  ("ObjectInspector", "property editor"), ("DockSite", "docking host"),
+  ("DockPanel", "dockable pane")]
 
 proc keywordsOf*(className: string): string =
   ## The extra search words of a class ("" when it has none).

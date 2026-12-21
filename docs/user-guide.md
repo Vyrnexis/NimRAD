@@ -63,7 +63,7 @@ title bar always reads `NimRAD - <project name>`.
 | Part | Where | What it does |
 |---|---|---|
 | Menu and toolbar | top | Full-width single-row toolbar (File, Edit, Search/Check/Format, Compile/Run/Stop, `Design \| Split \| Code` switch, Theme, Options); menus, toolbar buttons and shortcuts share one set of actions |
-| Tool Palette | right, lower | Dockable vertical category tree (`Standard`, `Additional`, `Views`, `System`) below Project Manager, with a live filter edit at the top (**View > Tool Palette**, movable to any dock side) |
+| Tool Palette | right, lower | Dockable vertical category tree (`Standard`, `Additional`, `Containers`, `Dialogs`, `Views`, `Docking`, `System`) below Project Manager, with a live filter edit at the top (**View > Tool Palette**, movable to any dock side) |
 | Object TreeView | left, upper | The components of the current form as a tree. Click a node to select that component |
 | Object Inspector | left, lower | Properties and events of the selection. Double click an empty event row to create its handler |
 | Editor | centre | One tab per open unit. A tab shows `*` after the name while the unit has unsaved changes. Every tab has a close button (the cross); a middle click on a tab closes it too. Both ask before they drop unsaved changes |
@@ -86,7 +86,7 @@ Type in the filter edit at the top of the **Tool Palette** (or press
 hidden). The tree narrows to matching components under their categories,
 matching prefixes, substrings, camel-hump initials (`SG` finds `StringGrid`,
 `cb` finds `CheckBox` and `ComboBox`), and keyword aliases in any case (`grid`
-finds `StringGrid` and `DrawGrid`). Clicking a component picks it; clicking it
+finds `GridPanel`, `StringGrid`, `DrawGrid` and `ColorSwatchGrid`). Clicking a component picks it; clicking it
 again (or `Esc` in the tree) returns to the pointer.
 
 | Key (in the edit) | Effect |
@@ -96,6 +96,12 @@ again (or `Esc` in the tree) returns to the pointer.
 | `Esc` | Clear the filter and leave the edit |
 
 Clearing the text (or `Esc`) restores the full category tree.
+
+- **Additional** includes `ColorPicker` and `ColorSwatchGrid` for colours directly on a form, and `TabControl` for tabs. Search for “colour” or “color”.
+- **Dialogs** adds non-visual tiles. Call `execute` or `executeModal` on `ColorDialog`, `FontDialog`, `OpenDialog`, `SaveDialog` or `SelectFolderDialog` from a handler. For example, `if self.ColorDialog1.executeModal(): self.Panel1.color = self.ColorDialog1.color`.
+- **Containers** includes `FlowPanel`, `GridPanel` and `Frame`. For **Docking**, place a `DockSite`, then place each `DockPanel` directly inside it. Put the content controls inside each panel. Panels become tabs in Preview and at runtime. Use `saveLayout` and `loadLayout` for a custom runtime layout.
+- **Views** includes `DiffView`, `FindBar` and `ObjectInspector`. Supply the comparison, search handlers and inspection targets in code.
+- **System** includes `TrayIcon`. Configure its menu and call `show` in code. Use menu commands for portable actions. Direct icon clicks require the Linux StatusNotifierItem backend.
 
 ![Searching the palette for "grid"](images/ide-palette-search.png)
 

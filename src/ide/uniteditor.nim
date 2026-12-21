@@ -170,7 +170,7 @@ proc isControlClass(ci: ClassInfo): bool =
 proc isNonVisualClass(ci: ClassInfo): bool =
   ci != nil and not ci.abstract and not ci.isControlClass and ci.name != "Form" and
     (ci.name in ["Timer", "ImageList", "ActionList", "PopupMenu", "MainMenu"] or
-     ci.parent != nil and ci.parent.name == "Component")
+     ci.parent != nil and ci.parent.name in ["Component", "FileDialogBase"])
 
 func codeOf(e: UnitEditor): string = e.fCode.text
 
@@ -821,6 +821,8 @@ proc installDesigner(e: UnitEditor) =
   let d = newFormDesigner(e.fBody, attachNow = false)
   e.fDesigner = d
   d.componentOwner = e.fForm
+  d.acceptsChildren = proc(c: Container): bool =
+    defaultAccepts(c) or c of DockSite or c of DockPanel
   d.createControl = proc(className: string): Control =
     let ci = classByName(className)
     if ci == nil or ci.abstract or not ci.isControlClass: return nil
@@ -865,6 +867,7 @@ proc buildDesign(e: UnitEditor, text: string, strict = true) =
   ## loader cannot place (an override of something the ancestor no longer has)
   ## is skipped and reported through `onMessage`.
   let opt = newNfmOptions(strict = strict)
+  opt.designMode = true
   let form = loadNfm(text, nil, opt, e.project.nfmPathOf(e.fUnit))
   for w in opt.warnings: e.say w          # e.g. a picture that is not there
   inc e.fDesignGen
@@ -1483,6 +1486,7 @@ proc pasteText*(e: UnitEditor, clip: string): bool {.discardable.} =
           p.value.text = renamed[p.value.text]
   var tmp: Obj
   let popt = newNfmOptions(strict = true)
+  popt.designMode = true
   popt.baseDir = e.nfmDir
   try: tmp = buildNfm(root, Component(e.fForm), popt)
   except CatchableError as ex:

@@ -3,6 +3,8 @@
 ## form.
 import std/[unittest, os, strutils, json, exitprocs]
 import nimvcl
+import nimvcl/dsl/props
+import ide/unitimports
 import ide/[mainform, session, palette, actions, uniteditor, project]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
@@ -42,12 +44,24 @@ suite "tool palette":
 
   test "the whole tree is shown without a filter":
     check not pal.filtering
-    check topNames() == @["Standard", "Additional", "Views", "System"]
+    check topNames() == @["Standard", "Additional", "Containers", "Dialogs", "Views", "Docking", "System"]
     check pal.tree.items.top(0).expanded
     check pal.matches == pal.classes
     check "Button" in pal.matches
     check pal.tree.items.top(0).child(0).text == "Label"
     check pal.tree.items.top(0).child(0).imageIndex >= 0     # the class icon
+
+  test "every standalone registered component is offered and importable":
+    for ci in allClasses():
+      if ci.abstract or ci.name in ["Form", "ListColumn", "StatusPanel", "MenuItem",
+                                    "TabSheet", "ToolButton", "Action"]: continue
+      let name = if ci.name == "ImageControl": "Image" else: ci.name
+      checkpoint name
+      check name in pal.classes
+      check moduleOf(name).len > 0
+    for tab in paletteTabs:
+      for name in tab.classes:
+        check name in pal.classes
 
   test "typing filters across all categories, case-insensitive":
     filterWith "BUT"
@@ -56,7 +70,7 @@ suite "tool palette":
     check pal.tree.selected.text == "Button"                 # the first match is selected
     check pal.matches == @["Button", "RadioButton"]
     filterWith "grid"
-    check pal.matches == @["StringGrid", "DrawGrid"]       # from the Additional tab
+    check pal.matches == @["GridPanel", "StringGrid", "DrawGrid", "ColorSwatchGrid"]
     filterWith "timer"
     check pal.matches == @["Timer"]                        # from the System tab
     filterWith "zzz"
@@ -64,7 +78,7 @@ suite "tool palette":
 
   test "a word that is not in the class name finds the class":
     filterWith "tabs"
-    check pal.matches == @["PageControl"]
+    check pal.matches == @["PageControl", "TabControl"]
     filterWith "multiline"
     check pal.matches == @["Memo"]
     filterWith "interval"
@@ -75,7 +89,7 @@ suite "tool palette":
 
   test "camel-hump queries match component classes and rank cleanly":
     filterWith "sg"
-    check pal.matches == @["StringGrid"]
+    check pal.matches == @["StringGrid", "ColorSwatchGrid"]
     filterWith "lv"
     check pal.matches == @["ListView"]
     filterWith "cb"
@@ -91,7 +105,7 @@ suite "tool palette":
     pal.clearFilter()
     ide.settle
     check not pal.filtering
-    check topNames().len == 4
+    check topNames().len == paletteTabs.len
     check pal.matches == pal.classes
     check pal.tree.items.top(1).expanded
 
@@ -118,7 +132,7 @@ suite "tool palette":
     ide.pressKey(keyEscape)
     check pal.filter.text == ""
     check not pal.filtering
-    check topNames().len == 4
+    check topNames().len == paletteTabs.len
     check ide.activeControl == nil
 
   test "Enter drops the highlighted component onto the form; the form file has it":
@@ -191,3 +205,24 @@ suite "tool palette":
     check ide.dropComponent("Timer")
     ide.saveAll()
     check "(object :Timer1 Timer" in readFile(ide.project.dir / "unit1.nif")
+
+  test "new palette components are saved with their imports and preview together":
+    let ed = ide.activeEditor
+    let names = ["OpenDialog", "SaveDialog", "SelectFolderDialog", "ColorDialog",
+                 "FontDialog", "TrayIcon", "ColorPicker", "ColorSwatchGrid",
+                 "TabControl", "FlowPanel", "GridPanel", "Frame", "DiffView",
+                 "FindBar", "ObjectInspector", "DockSite", "DockPanel"]
+    for name in names:
+      if name != "DockPanel": ed.designer.select(ed.designedForm.children[0])
+      check ide.dropComponent(name)
+    ide.saveAll()
+    let text = readFile(ide.project.dir / "unit1.nif")
+    let code = readFile(ide.project.dir / "unit1.nim")
+    for name in names:
+      checkpoint name
+      check "(object :" & name & "1 " & name in text
+      check moduleOf(name) in code
+    let preview = ed.newPreviewForm()
+    check preview.children[^1] of DockSite
+    check DockSite(preview.children[^1]).panels.len == 1
+    preview.free()

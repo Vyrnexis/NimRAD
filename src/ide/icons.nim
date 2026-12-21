@@ -554,6 +554,18 @@ proc makePaletteIcons*(size = 16, dark = false): tuple[images: ImageList, index:
     ("ListView", def(pListViewS, pListViewF, acViolet)), ("CodeEdit", def(pCodeS, nil, acViolet)),
     ("RichView", def(pRichViewS, docF, acViolet)), ("Timer", def(pTimerS, pTimerF, acNeutral)),
     ("ImageList", def(pImageListS, pImageListF, acPink)),
+    ("ColorPicker", def(paletteS, paletteF, acPink)),
+    ("ColorSwatchGrid", def(pGridS, pDrawGridF, acPink)),
+    ("TabControl", def(pPagesS, pPagesF, acIndigo)),
+    ("FlowPanel", def(pToolBarS, pToolBarF, acAmber)),
+    ("GridPanel", def(pGridS, pGridF, acAmber)), ("Frame", def(formS, winF, acAmber)),
+    ("OpenDialog", def(folderS, folderF, acSky)), ("SaveDialog", def(saveAllS, saveAllF, acSky)),
+    ("SelectFolderDialog", def(folderS, folderF, acAmber)),
+    ("ColorDialog", def(paletteS, paletteF, acViolet)), ("FontDialog", def(pLabelS, pLabelF, acViolet)),
+    ("DiffView", def(pSplitterS, pSplitterF, acViolet)), ("FindBar", def(findS, nil, acSky)),
+    ("ObjectInspector", def(pListViewS, pListViewF, acIndigo)),
+    ("DockSite", def(formS, winF, acIndigo)), ("DockPanel", def(pPanelS, pPanelF, acIndigo)),
+    ("TrayIcon", def(pImageS, pImageF, acEmerald)),
     ("ActionList", def(pActionListS, pActionListF, acAmber)), ("Form", def(formS, winF, acSky))]
   for (name, d) in defs:
     result.index[name] = result.images.count
