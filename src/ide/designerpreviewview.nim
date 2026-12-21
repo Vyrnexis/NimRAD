@@ -119,6 +119,18 @@ proc collectChecks(root: Container, issues: var seq[PreviewIssue]) =
     for c in parent.visualChildren:
       let item = snapshot(c)
       siblings.add item
+      if c of Splitter and (parent of FlowPanel or parent of GridPanel or
+                            Splitter(c).neighbour == nil):
+        issues.add PreviewIssue(component: c.name, check: pcLayout,
+          message: "Place the splitter after a visible sibling with matching edge alignment")
+      if parent of GridPanel:
+        let grid = GridPanel(parent)
+        let rows = max(grid.rows.len, 1)
+        let columns = max(grid.columns.len, 1)
+        if c.gridRowSpan > rows - max(c.gridRow, 0) or
+           c.gridColumnSpan > columns - max(c.gridColumn, 0):
+          issues.add PreviewIssue(component: c.name, check: pcLayout,
+            message: "The requested cell or span extends beyond the grid")
       if c of TabBase and not item.hidden and TabBase(c).showTabs and TabBase(c).overflowing:
         issues.add PreviewIssue(component: c.name, check: pcClipped,
                                message: "Tab captions overflow the strip and require scrolling")

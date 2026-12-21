@@ -18,7 +18,7 @@ type
 
   PreviewCheck* = enum
     pcClipped, pcOutside, pcOverlap, pcKeyboard, pcTabOrder, pcMnemonic,
-    pcLabelTarget, pcCaption, pcOverlapLimit
+    pcLabelTarget, pcCaption, pcOverlapLimit, pcLayout
 
   PreviewIssue* = object
     component*, message*: string
