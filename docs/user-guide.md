@@ -100,7 +100,7 @@ Clearing the text (or `Esc`) restores the full category tree.
 - **Additional** includes `ColorPicker` and `ColorSwatchGrid` for colours directly on a form, and `TabControl` for tabs. Search for “colour” or “color”.
 - **Dialogs** adds non-visual tiles. Call `execute` or `executeModal` on `ColorDialog`, `FontDialog`, `OpenDialog`, `SaveDialog` or `SelectFolderDialog` from a handler. For example, `if self.ColorDialog1.executeModal(): self.Panel1.color = self.ColorDialog1.color`.
 - **Containers** includes `FlowPanel`, `GridPanel` and `Frame`. For **Docking**, place a `DockSite`, then place each `DockPanel` directly inside it. Put the content controls inside each panel. Panels become tabs in Preview and at runtime. Use `saveLayout` and `loadLayout` for a custom runtime layout.
-- **Views** includes `DiffView`, `FindBar` and `ObjectInspector`. Link `FindBar.target` to a `CodeEdit` and `ObjectInspector.target` to a component in the Object Inspector (supply `DiffView` texts in code).
+- **Views** includes `DiffView`, `FindBar` and `ObjectInspector`. Link `FindBar.editor` to a `CodeEdit` and `ObjectInspector.target` to a component in the Object Inspector (supply `DiffView` texts in code).
 - **System** includes `TrayIcon`. Link its `popupMenu`, `images` + `imageIndex` or `picture` in the Object Inspector and call `show` in code. Use menu commands for portable actions. Direct icon clicks require the Linux StatusNotifierItem backend.
 
 ![Searching the palette for "grid"](images/ide-palette-search.png)
@@ -283,9 +283,9 @@ the status line says so and the path is kept.
 
 To link components, pick them from the drop-down of the property: `images` of a
 ToolBar, TreeView, ListView, ImageControl, TrayIcon, menus or ActionList takes an
-ImageList of the form, `popupMenu` a PopupMenu, `action` an Action, `target` of
-a FindBar a CodeEdit, `menu` of a Form a MainMenu (a MainMenu dropped on the form
-is its menu already). A Button takes an ImageList in `images` (or inherits it
+ImageList of the form, `popupMenu` a PopupMenu, `action` an Action, `editor` of
+a FindBar a CodeEdit, `target` of an ObjectInspector a component, `menu` of a
+Form a MainMenu (a MainMenu dropped on the form is its menu already). A Button takes an ImageList in `images` (or inherits it
 from its `action`) and shows image `imageIndex` next to its caption
 (`imageAlignment`: left, right, top or bottom). `imageIndex` previews thumbnails
 from the linked list (`-1`: none), and reordering or deleting entries in an
