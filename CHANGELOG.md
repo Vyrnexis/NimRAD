@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.12.1 - 2026-12-21
+
+Requires nimvcl 0.9.2 or later in the 0.9 series.
+
+- **Expanded Tool Palette.** Added 17 nimvcl components across Containers, Dialogs, Docking, System, Views and Additional, including `ColorPicker`, `ColorSwatchGrid`, `OpenDialog`, `SaveDialog`, `SelectFolderDialog`, `ColorDialog`, `FontDialog`, `FlowPanel`, `GridPanel`, `Frame`, `TabControl`, `TrayIcon`, `DiffView`, `FindBar`, `ObjectInspector`, `DockSite` and `DockPanel`.
+- **Component relationships and designer workflow.** Copying and pasting controls preserves links to `ImageList`, `PopupMenu` and other components, deleting a referenced component clears incoming links in the same undo step, and reordering or deleting `ImageList` entries updates linked `imageIndex` values with undo support. The Object Inspector adds **Go to <component>** and **Used by** navigation; the Form Designer context menu adds **Insert frame copy** and **Add button from action**; keyboard placement respects active pages and `DockSite` rules; Designer Preview checks splitter placement and `GridPanel` spans; and built-in code templates cover dialogs, progress, pages, diffs and rich text.
+
 ## 0.12.0 - 2026-12-20
 
 Requires nimvcl 0.9.0 (`>= 0.9.0 & < 0.10.0`), nim-lang/sdl3 1.2 and Nim 2.4 or newer.
