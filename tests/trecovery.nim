@@ -12,6 +12,19 @@ Application.init()
 
 var clock = 1000.0
 
+proc tryCreateSymlink(src, dst: string): bool =
+  when defined(windows):
+    try:
+      createSymlink(src, dst)
+    except OSError as e:
+      const errorPrivilegeNotHeld = OSErrorCode(1314)
+      if OSErrorCode(e.errorCode) == errorPrivilegeNotHeld:
+        return false
+      raise
+  else:
+    createSymlink(src, dst)
+  true
+
 proc removeLink(p: string) =
   ## Removes a link made with `createSymlink` (on Windows a directory link,
   ## which `removeFile` and `removeDir` cannot remove).
@@ -944,22 +957,24 @@ suite "sessions and whole copies":
     let elsewhere = root / "elsewhere-history"
     createDir elsewhere
     createDir hist.parentDir
-    createSymlink(elsewhere, hist)
-    doAssert ide.openProject(path)
-    var errors: seq[string]
-    ide.showError = proc(text: string) = errors.add text
-    var ok: bool
-    try: ok = ide.renameProject("PRenLink2")
-    finally: ide.showError = proc(text: string) = raise newException(ValueError, text)
-    check not ok and errors.len == 1 and "link" in errors[0]
-    check ide.project.filePath == path and fileExists(path)
-    check not fileExists(ide.project.dir / "PRenLink2.nimproj")
-    doAssert ide.closeProject()
-    removeLink hist
-    var act: proc(i: int, a: RecoverAction): ActResult
-    check ide.offered(path, act).len == 1
-    check act(0, raDiscard).ok
-    doAssert ide.closeProject()
+    if not tryCreateSymlink(elsewhere, hist):
+      skip()
+    else:
+      doAssert ide.openProject(path)
+      var errors: seq[string]
+      ide.showError = proc(text: string) = errors.add text
+      var ok: bool
+      try: ok = ide.renameProject("PRenLink2")
+      finally: ide.showError = proc(text: string) = raise newException(ValueError, text)
+      check not ok and errors.len == 1 and "link" in errors[0]
+      check ide.project.filePath == path and fileExists(path)
+      check not fileExists(ide.project.dir / "PRenLink2.nimproj")
+      doAssert ide.closeProject()
+      removeLink hist
+      var act: proc(i: int, a: RecoverAction): ActResult
+      check ide.offered(path, act).len == 1
+      check act(0, raDiscard).ok
+      doAssert ide.closeProject()
 
   test "Save Project As stops when the old name cannot be recorded":
     # the rename went on, and the copies under the old name were not found
@@ -1245,7 +1260,7 @@ suite "sessions and whole copies":
       doAssert ide.newApplication(root / "Linked", "Linked")
       let outside = root / "outside-store"
       createDir outside
-      createSymlink(outside, ide.projectRecoveryDir)
+      doAssert tryCreateSymlink(outside, ide.projectRecoveryDir)
       let e2 = ide.openUnit("unit1")
       e2.code.insertAt((0, 0), "# linked\n")
       ide.recoveryFlush()
@@ -1440,28 +1455,33 @@ suite "scheduling":
     createDir base
     createDir outside / "recovery"
     createDir outside / "history"
-    createSymlink(outside / "recovery", base / "recovery")
-    createSymlink(outside / "history", base / "history")
-    let w = newIde(base)
-    doAssert w.newApplication(root / "LinkStore", "LinkStore")
-    let path = w.project.filePath
-    let key = projectKey(path)
-    let orphan = outside / "recovery" / key / "0000000000000001.unit1.1.nim"
-    createDir orphan.parentDir
-    writeFile(orphan, "not the IDE's to delete\n")
-    let old = outside / "history" / key / "unit1" / "20000101T000000000Z.nim"
-    createDir old.parentDir
-    writeFile(old, "ancient but not the IDE's\n")
-    doAssert w.closeProject()
-    doAssert w.openProject(path)
-    check waitRetention(5_000)
-    check fileExists(orphan) and fileExists(old)
-    check w.recovery.storeWarned            # said (once)
-    check w.clearProjectHistory().deleted == 0
-    check fileExists(old)
-    doAssert w.closeProject()
-    removeLink base / "recovery"
-    removeLink base / "history"
+    block linkedStores:
+      if not tryCreateSymlink(outside / "recovery", base / "recovery"):
+        skip()
+        break linkedStores
+      defer: removeLink base / "recovery"
+      if not tryCreateSymlink(outside / "history", base / "history"):
+        skip()
+        break linkedStores
+      defer: removeLink base / "history"
+      let w = newIde(base)
+      doAssert w.newApplication(root / "LinkStore", "LinkStore")
+      let path = w.project.filePath
+      let key = projectKey(path)
+      let orphan = outside / "recovery" / key / "0000000000000001.unit1.1.nim"
+      createDir orphan.parentDir
+      writeFile(orphan, "not the IDE's to delete\n")
+      let old = outside / "history" / key / "unit1" / "20000101T000000000Z.nim"
+      createDir old.parentDir
+      writeFile(old, "ancient but not the IDE's\n")
+      doAssert w.closeProject()
+      doAssert w.openProject(path)
+      check waitRetention(5_000)
+      check fileExists(orphan) and fileExists(old)
+      check w.recovery.storeWarned            # said (once)
+      check w.clearProjectHistory().deleted == 0
+      check fileExists(old)
+      doAssert w.closeProject()
 
 suite "normal quit and options":
   test "a normal quit leaves no copies":

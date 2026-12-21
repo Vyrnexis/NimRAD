@@ -13,6 +13,19 @@ createDir root
 let scratch = root / "sample.nim"
 let sample = Project(name: "sample", filePath: root / "sample.nimproj", mainFile: "sample.nim")
 
+proc tryCreateSymlink(src, dst: string): bool =
+  when defined(windows):
+    try:
+      createSymlink(src, dst)
+    except OSError as e:
+      const errorPrivilegeNotHeld = OSErrorCode(1314)
+      if OSErrorCode(e.errorCode) == errorPrivilegeNotHeld:
+        return false
+      raise
+  else:
+    createSymlink(src, dst)
+  true
+
 proc scan(text, pattern, replacement: string, regex = true): FindResult =
   writeFile(scratch, text)
   var input = searchInput(sample, FindOptions(text: pattern, regex: regex), keepMatches = true)
@@ -553,14 +566,16 @@ block designViewWithoutTextIsSkipped:
   # A form open only in the designer is reported and left out. The project may
   # spell the form's path differently from the folder walk (here via a link).
   doAssert ide.closeEditor(ed, promptSave = false)
+  let alias = root / "alias"
+  if not tryCreateSymlink(dir, alias):
+    echo "[SKIPPED] designViewWithoutTextIsSkipped (symlink privilege unavailable)"
+    break designViewWithoutTextIsSkipped
   let fed = ide.openUnit("unit1")
   fed.showDesigner()
   doAssert fed.designerVisible and not fed.textViewVisible and not fed.textPending
   let form = dir / "unit1.nif"
   let diskForm = readFile(form)
   writeFile(form, diskForm & "\nMarkerX\n")
-  let alias = root / "alias"
-  createSymlink(dir, alias)
   let idx = ide.project.findUnit("unit1")
   let oldNfm = ide.project.units[idx].nfmPath
   ide.project.units[idx].nfmPath = alias / "unit1.nif"
