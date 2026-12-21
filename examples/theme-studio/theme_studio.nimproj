@@ -1,0 +1,23 @@
+{
+  "formatVersion": 1,
+  "name": "theme_studio",
+  "mainFile": "theme_studio.nim",
+  "units": [
+    {
+      "name": "unit1",
+      "nim": "unit1.nim",
+      "nfm": "unit1.nif",
+      "isForm": true,
+      "formType": "ThemeStudioForm"
+    }
+  ],
+  "fonts": [],
+  "outputDir": "build",
+  "nimFlags": [],
+  "defines": [],
+  "title": "Theme & Palette Studio",
+  "version": "1.0.0",
+  "runArgs": [],
+  "nimvclPath": "",
+  "autoImports": true
+}

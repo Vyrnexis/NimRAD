@@ -1,0 +1,85 @@
+(.nif27)
+(form :MiniCodeDiffForm Form
+  (width 860)
+  (height 560)
+  (caption "Mini Code & Diff Pad")
+  (position poScreenCenter)
+  (menu MainMenu1)
+  (onCreate FormCreate)
+  (object :Actions1 ActionList
+    (object :ActOpen Action
+      (caption "&Open...")
+      (hint "Open a Nim or text file")
+      (shortcut "Ctrl+O")
+      (onExecute ActOpenExecute))
+    (object :ActSave Action
+      (caption "&Save As...")
+      (hint "Save the current editor text")
+      (shortcut "Ctrl+S")
+      (onExecute ActSaveExecute))
+    (object :ActSnapshot Action
+      (caption "Set &Baseline")
+      (hint "Store current editor text as the comparison baseline")
+      (shortcut "Ctrl+B")
+      (onExecute ActSnapshotExecute))
+    (object :ActCompare Action
+      (caption "&Compare")
+      (hint "Diff the baseline against the current editor text")
+      (shortcut "Ctrl+D")
+      (onExecute ActCompareExecute)))
+  (object :MainMenu1 MainMenu
+    (object :FileMenu MenuItem
+      (caption "&File")
+      (object :MiOpen MenuItem
+        (action ActOpen))
+      (object :MiSave MenuItem
+        (action ActSave)))
+    (object :DiffMenu MenuItem
+      (caption "&Diff")
+      (object :MiSnapshot MenuItem
+        (action ActSnapshot))
+      (object :MiCompare MenuItem
+        (action ActCompare))))
+  (object :ToolBar1 ToolBar
+    (align alTop)
+    (object :TbOpen ToolButton
+      (action ActOpen))
+    (object :TbSave ToolButton
+      (action ActSave))
+    (object :TbSep ToolButton
+      (kind tbsSeparator))
+    (object :TbSnapshot ToolButton
+      (action ActSnapshot))
+    (object :TbCompare ToolButton
+      (action ActCompare)))
+  (object :StatusBar1 StatusBar
+    (align alBottom)
+    (simplePanel (true))
+    (autoHint (true))
+    (simpleText "Edit the code, then click Compare (Ctrl+D)"))
+  (object :Pages1 PageControl
+    (align alClient)
+    (object :EditorTab TabSheet
+      (caption "Editor")
+      (object :FindPanel Panel
+        (align alTop)
+        (height 46)
+        (borderStyle pbNone)
+        (padding (left 8) (top 6) (right 8) (bottom 4))
+        (object :FindBar1 FindBar
+          (left 8)
+          (top 6)
+          (editor CodeEdit1)))
+      (object :CodeEdit1 CodeEdit
+        (align alClient)
+        (language "nim")))
+    (object :DiffTab TabSheet
+      (caption "Compare")
+      (object :DiffView1 DiffView
+        (align alClient))))
+  (object :OpenDlg OpenDialog
+    (title "Open source file")
+    (filterItems (list "Nim files|nim;nims;nimble" "Text files|txt;md" "All files|*")))
+  (object :SaveDlg SaveDialog
+    (title "Save source file")
+    (filterItems (list "Nim files|nim" "Text files|txt" "All files|*"))))

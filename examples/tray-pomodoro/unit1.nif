@@ -1,0 +1,80 @@
+(.nif27)
+(form :PomodoroForm Form
+  (width 380)
+  (height 250)
+  (caption "Tray Pomodoro")
+  (position poScreenCenter)
+  (onCreate FormCreate)
+  (onClose FormClose)
+  (object :TrayIcons ImageList
+    (width 24)
+    (height 24)
+    (images (list "images/idle.png" "images/running.png" "images/done.png")))
+  (object :TrayMenu PopupMenu
+    (object :MiShow MenuItem
+      (caption "Show window")
+      (onClick MiShowClick))
+    (object :MiStartPause MenuItem
+      (caption "Start / Pause")
+      (onClick MiStartPauseClick))
+    (object :MiReset MenuItem
+      (caption "Reset")
+      (onClick MiResetClick))
+    (object :MiSep MenuItem
+      (caption "-"))
+    (object :MiQuit MenuItem
+      (caption "Quit")
+      (onClick MiQuitClick)))
+  (object :TrayIcon1 TrayIcon
+    (tooltip "Tray Pomodoro — Idle")
+    (images TrayIcons)
+    (imageIndex 0)
+    (popupMenu TrayMenu)
+    (onClick TrayIcon1Click))
+  (object :TickTimer Timer
+    (interval 1000)
+    (enabled (false))
+    (onTimer TickTimerTimer))
+  (object :StatusBar1 StatusBar
+    (align alBottom)
+    (simplePanel (true))
+    (autoHint (true))
+    (simpleText "Idle — click Start to begin a 25-minute focus session"))
+  (object :TimeLabel Label
+    (left 20)
+    (top 20)
+    (width 340)
+    (height 52)
+    (alignment taCenter)
+    (caption "25:00")
+    (font (size 32) (style (set fsBold))))
+  (object :ProgressBar1 ProgressBar
+    (left 24)
+    (top 86)
+    (width 332)
+    (height 20)
+    (max 1500)
+    (position 0))
+  (object :StartBtn Button
+    (left 24)
+    (top 124)
+    (width 156)
+    (height 34)
+    (caption "&Start")
+    (isDefault (true))
+    (hint "Start or pause the focus timer")
+    (onClick StartBtnClick))
+  (object :ResetBtn Button
+    (left 200)
+    (top 124)
+    (width 156)
+    (height 34)
+    (caption "&Reset")
+    (hint "Reset timer to 25:00")
+    (onClick ResetBtnClick))
+  (object :CloseToTray ToggleSwitch
+    (left 24)
+    (top 176)
+    (caption "Close to &tray")
+    (checked (true))
+    (hint "Hide the window to the system tray instead of quitting")))

@@ -1,0 +1,23 @@
+{
+  "formatVersion": 1,
+  "name": "tray_pomodoro",
+  "mainFile": "tray_pomodoro.nim",
+  "units": [
+    {
+      "name": "unit1",
+      "nim": "unit1.nim",
+      "nfm": "unit1.nif",
+      "isForm": true,
+      "formType": "PomodoroForm"
+    }
+  ],
+  "fonts": [],
+  "outputDir": "build",
+  "nimFlags": [],
+  "defines": [],
+  "title": "Tray Pomodoro",
+  "version": "1.0.0",
+  "runArgs": [],
+  "nimvclPath": "",
+  "autoImports": true
+}

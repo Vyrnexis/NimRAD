@@ -1,0 +1,23 @@
+{
+  "formatVersion": 1,
+  "name": "mini_code_diff",
+  "mainFile": "mini_code_diff.nim",
+  "units": [
+    {
+      "name": "unit1",
+      "nim": "unit1.nim",
+      "nfm": "unit1.nif",
+      "isForm": true,
+      "formType": "MiniCodeDiffForm"
+    }
+  ],
+  "fonts": [],
+  "outputDir": "build",
+  "nimFlags": [],
+  "defines": [],
+  "title": "Mini Code & Diff Pad",
+  "version": "1.0.0",
+  "runArgs": [],
+  "nimvclPath": "",
+  "autoImports": true
+}
