@@ -68,9 +68,6 @@ Phases:
 
 ## Deferred Follow-ups
 
-Small items carried forward from the 0.10–0.12 reviews:
+Remaining manual verification carried forward from the 0.10–0.12 reviews (all code follow-ups shipped in 0.12.2):
 
-- Move test discovery off the UI thread (currently bounded to 32 MB).
-- Rename or warn on `loadForm` paths inside triple-quoted strings.
-- Keep session, local history and recovery copies connected if a hand-edited project has a unit named identically to the project and that unit is renamed or removed.
-- Manual verification on real Windows and macOS hosts (PTY/ConPTY terminal, dmon file watching, process-exit checks, Windows junction containment, native dialogs/HiDPI).
+- Manual verification on a real macOS host (PTY terminal, dmon file watching, process-exit checks, native dialogs/HiDPI) and remaining Windows desktop checks (ConPTY/terminal, tray, clipboard history).

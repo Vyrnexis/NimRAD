@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.12.2 - 2026-12-21
+
+Requires nimvcl 0.9.3 or later in the 0.9 series.
+
+- **Background test discovery.** Test Explorer discovery now runs on a background worker thread with cancellation, stale-result rejection, and clean shutdown joining so large projects never block the UI thread.
+- **Triple-quoted `loadForm` paths.** Save As and unit renames now update `loadForm` form paths written in plain or raw triple-quoted string literals while leaving unrelated triple-quoted constants and comments untouched.
+- **Legacy project/unit name collisions.** Persist the program editor's `mainAlias` in `.nimproj` so renaming or removing a unit that shared the project name keeps the program's session, local history, and recovery copies connected after reopening.
+- **Windows test suite ergonomics & nimvcl 0.9.3.** Skip Windows symlink subtests when `ERROR_PRIVILEGE_NOT_HELD` (1314) is raised without Developer Mode, regenerate the symbol index for nimvcl 0.9.3 (which fixes Windows native file dialog crashes and HiDPI window clamping).
+
 ## 0.12.1 - 2026-12-21
 
 Requires nimvcl 0.9.2 or later in the 0.9 series.
