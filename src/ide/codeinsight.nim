@@ -441,6 +441,22 @@ const BuiltinTemplates* = [
   CodeTemplate(name: "block", description: "block", code: "block |:\n  discard"),
   CodeTemplate(name: "obj", description: "type ... = ref object", code: "type\n  | = ref object\n    discard"),
   CodeTemplate(name: "echo", description: "echo", code: "echo |"),
+  CodeTemplate(name: "openfile", description: "Open a text file into a memo",
+    code: "if self.OpenDialog1.executeModal():\n  self.Memo1.text = readFile(self.OpenDialog1.fileName)|"),
+  CodeTemplate(name: "savefile", description: "Save memo text after confirmation",
+    code: "if self.SaveDialog1.executeModal():\n  writeFile(self.SaveDialog1.fileName, self.Memo1.text)|"),
+  CodeTemplate(name: "pickcolor", description: "Choose a panel colour",
+    code: "self.ColorDialog1.color = self.Panel1.color\nif self.ColorDialog1.executeModal():\n  self.Panel1.color = self.ColorDialog1.color|"),
+  CodeTemplate(name: "pickfont", description: "Choose a label font",
+    code: "self.FontDialog1.font = self.Label1.font\nif self.FontDialog1.executeModal():\n  self.Label1.font = self.FontDialog1.font|"),
+  CodeTemplate(name: "syncprogress", description: "Update progress from a track bar",
+    code: "self.ProgressBar1.position = self.TrackBar1.position|"),
+  CodeTemplate(name: "switchpage", description: "Switch pages from a combo box",
+    code: "if self.ComboBox1.itemIndex >= 0:\n  self.PageControl1.activePageIndex = self.ComboBox1.itemIndex|"),
+  CodeTemplate(name: "comparetext", description: "Compare two memos",
+    code: "self.DiffView1.setTexts(self.Memo1.text, self.Memo2.text)|"),
+  CodeTemplate(name: "richtext", description: "Show a paragraph",
+    code: "self.RichView1.document = RichDocument(blocks: @[RichBlock(kind: rbParagraph, runs: @[RichRun(text: \"|\")])])"),
   CodeTemplate(name: "discard", description: "discard", code: "discard |")]
 
 proc mergeTemplates*(user: seq[CodeTemplate]): seq[CodeTemplate] =
