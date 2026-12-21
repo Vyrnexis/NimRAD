@@ -86,16 +86,22 @@ suite "ensureHandler":
   test "event parameters from the registry":
     check handlerParams("Button", "onClick") == "sender: Control"
     check handlerParams("MenuItem", "onClick") == "sender: MenuItem"
+    check handlerParams("TrayIcon", "onClick") == ""
     check handlerParams("Form", "onClose") == "sender: Form, action: var CloseAction"
     check handlerParams("Edit", "onKeyDown") == "sender: Control, key: var Key, shift: ShiftState"
     let r = ensureHandlerFor(unit, "Form1", "Form", "onClose", "formClose")
     check "proc formClose(self: Form1, sender: Form, action: var CloseAction) =" in r.text
+    let rTray = ensureHandlerFor(unit, "Form1", "TrayIcon", "onClick", "trayClick")
+    check "proc trayClick(self: Form1) =" in rTray.text
 
   test "every event of the registry has parameters":
+    const zeroArgEvents = ["TrayIcon.onClick"]
     var missing: seq[string]
     for ci in allClasses():
       for p in ci.propsOf:
-        if p.kind == pkEvent and p.params.len == 0: missing.add ci.name & "." & p.name
+        let key = ci.name & "." & p.name
+        if p.kind == pkEvent and p.params.len == 0 and key notin zeroArgEvents:
+          missing.add key
     check missing.len == 0
     if missing.len > 0: echo "missing: ", missing
 

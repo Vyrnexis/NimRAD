@@ -117,7 +117,8 @@ suite "syncImports":
 
 const nestedIn = {"MenuItem": "MainMenu", "StatusPanel": "StatusBar",
                   "ListColumn": "ListView", "TabSheet": "PageControl",
-                  "ToolButton": "ToolBar", "Action": "ActionList"}
+                  "ToolButton": "ToolBar", "Action": "ActionList",
+                  "DockPanel": "DockSite"}
 
 proc nestedParent(cls: string): string =
   for (c, p) in nestedIn:
