@@ -107,7 +107,7 @@ proc bodyEnd(s: Src, cls: openArray[LineClass], first: int): int =
     elif cls[k] != lcComment:
       break
 
-proc loadFormHeader(s: Src, first: int): tuple[last: int, path: Tok] =
+proc loadFormHeader(s: Src, first: int): tuple[last: int, path, pathEnd: Tok] =
   ## Track parentheses only in code, ignoring comments and quoted paths.
   let lexer = newNimHighlighter()
   var state, depth: int
@@ -116,17 +116,24 @@ proc loadFormHeader(s: Src, first: int): tuple[last: int, path: Tok] =
     result.last = i
     tokens.setLen 0
     let line = s.lines[i]
+    let continuingString = state == stTriple
     state = lexer.lexLine(line, state, tokens)
     for t in tokens:
-      if t.kind == tkString and result.path.len == 0:
-        result.path = Tok(line: i, start: t.start, len: t.len, kind: t.kind)
+      if t.kind == tkString:
+        let token = Tok(line: i, start: t.start, len: t.len, kind: t.kind)
+        if result.path.len == 0:
+          result.path = token
+        elif not (continuingString and t.start == 0 and result.pathEnd.len == 0):
+          continue
+        if state != stTriple or t.start + t.len < line.len:
+          result.pathEnd = token
       elif t.kind == tkPunct:
         case line[t.start]
         of '(': inc depth
         of ')': dec depth
         of ':', ';': return
         else: discard
-    if depth <= 0: break
+    if depth <= 0 and state != stTriple: break
 
 proc isLoadForm(line: string): bool =
   line.startsWith("loadForm") and identAt(line, 0) == "loadForm"
@@ -599,14 +606,27 @@ proc renameImport*(src, oldUnit, newUnit: string, dir = ""): string =
   s.applyEdits edits
   s.join
 
-proc literalValue(lit: string): tuple[ok, raw: bool, value: string] =
-  ## The text of a one-line string literal `"..."` or `r"..."`; not ok for
-  ## anything else (triple quotes, other escapes).
+const tripleQuote = "\"\"\""
+
+proc literalValue(lit: string): tuple[ok, raw: bool, value, triplePrefix: string] =
+  ## Decode the path and keep the opening delimiter of a triple-quoted string.
   var body = lit
   if body.len >= 1 and body[0] in {'r', 'R'}:
     result.raw = true
     body = body[1 .. ^1]
-  if body.len < 2 or body[0] != '"' or body[^1] != '"' or body.startsWith("\"\"\""):
+  if body.startsWith(tripleQuote):
+    if body.len < 6 or not body.endsWith(tripleQuote): return
+    var start = 3
+    # Nim skips a newline immediately after the opening quotes and optional spaces.
+    var newline = start
+    while body[newline] in {' ', '\t'}: inc newline
+    if body[newline] == '\r' and body[newline + 1] == '\n': inc newline
+    if body[newline] == '\n': start = newline + 1
+    result.triplePrefix = lit[0 ..< lit.len - body.len + start]
+    result.value = body[start ..< body.len - 3].replace("\r\n", "\n")
+    result.ok = true
+    return
+  if body.len < 2 or body[0] != '"' or body[^1] != '"':
     return
   body = body[1 ..< body.len - 1]
   if result.raw:
@@ -625,19 +645,27 @@ proc literalValue(lit: string): tuple[ok, raw: bool, value: string] =
   result.ok = true
 
 proc renameLoadFormPath*(src, oldNfm, newNfm: string): string =
-  ## Updates the file name in `loadForm Type, "old.nif"` (also `r"old.nif"`
-  ## and a plain literal with escaped backslashes); a literal in any other
-  ## spelling is left as it is.
-  var s = split(src)
+  ## Update the file name in a loadForm call, including raw and triple-quoted paths.
+  let s = split(src)
   let cls = classifyLines(s.lines)
+  var offsets = newSeq[int](s.lines.len)
+  for i in 1 ..< offsets.len:
+    offsets[i] = offsets[i - 1] + s.lines[i - 1].len + s.eol.len
+  var copied = 0
   for i, line in s.lines:
     if cls[i] == lcCode and line.isLoadForm:
-      let path = s.loadFormHeader(i).path
-      if path.len == 0: continue
-      let lit = literalValue(s.text(path))
+      let (_, path, pathEnd) = s.loadFormHeader(i)
+      if pathEnd.len == 0: continue
+      let first = offsets[path.line] + path.start
+      let last = offsets[pathEnd.line] + pathEnd.start + pathEnd.len
+      let lit = literalValue(src[first ..< last])
       if lit.ok and lit.value == oldNfm:
         let repl =
-          if lit.raw and '"' notin newNfm: "r\"" & newNfm & "\""
+          if lit.triplePrefix.len > 0 and tripleQuote notin newNfm:
+            lit.triplePrefix & newNfm & tripleQuote
+          elif lit.raw and '"' notin newNfm: "r\"" & newNfm & "\""
           else: "\"" & newNfm.replace("\\", "\\\\").replace("\"", "\\\"") & "\""
-        s.lines[path.line][path.start ..< path.start + path.len] = repl
-  s.join
+        result.add src[copied ..< first]
+        result.add repl
+        copied = last
+  result.add src[copied .. ^1]

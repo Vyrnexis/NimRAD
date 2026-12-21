@@ -355,3 +355,26 @@ suite "loadForm source boundaries":
     let tail = " # \"unit1.nif\"\n#[\n" & example & "\n]#\nconst doc = \"\"\"\n" & example & "\n\"\"\"\n"
     check renameLoadFormPath(example & tail, "unit1.nif", "second.nif") ==
       "loadForm Form1, \"second.nif\"" & tail
+
+  test "Save As preserves triple-quoted path delimiters":
+    let call = "loadForm Form1, \"\"\"unit1.nif\"\"\""
+    check renameLoadFormPath(call, "unit1.nif", "second.nif") ==
+      "loadForm Form1, \"\"\"second.nif\"\"\""
+
+    let rawCall = "loadForm(\n  Form1,\n  r\"\"\"sub\\unit1.nif\"\"\"\n)"
+    check renameLoadFormPath(rawCall, "sub\\unit1.nif", "sub\\second.nif") ==
+      "loadForm(\n  Form1,\n  r\"\"\"sub\\second.nif\"\"\"\n)"
+
+  test "a triple-quoted path can start on the next line":
+    let call = "loadForm Form1, R\"\"\" \r\nsub\\unit1.nif\"\"\":\r\n  var count: int\r\n"
+    check renameLoadFormPath(call, "sub\\unit1.nif", "sub\\second.nif") ==
+      "loadForm Form1, R\"\"\" \r\nsub\\second.nif\"\"\":\r\n  var count: int\r\n"
+    let r = ensureHandler(call, "Form1", "aClick", "")
+    check r.text.startsWith(call & "\r\nproc aClick")
+
+  test "Save As skips triple-quoted constants and comments":
+    let call = "loadForm Form1, r\"\"\"unit1.nif\"\"\"\n"
+    let examples = "const doc = \"\"\"\n" & call & "\"\"\"\n" &
+      "#[\n" & call & "]#\n"
+    check renameLoadFormPath(examples & call, "unit1.nif", "second.nif") ==
+      examples & "loadForm Form1, r\"\"\"second.nif\"\"\"\n"
