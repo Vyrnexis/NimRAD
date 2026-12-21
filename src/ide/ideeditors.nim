@@ -1057,7 +1057,14 @@ proc dropComponent*(ide: IdeForm, className: string): bool {.discardable.} =
   if c == nil:                           # not a control: a tile, added at once
     ed.beginCreate(className)
     return true
-  let target = ed.targetContainer
+  let target = d.targetContainer(c)
+  if target == nil:
+    c.free()
+    if d.primary of PageControl:
+      ide.say "Double-click the PageControl to add a page before placing controls."
+    else:
+      ide.say "Place dock panels directly inside a DockSite and other controls inside its panels."
+    return false
   let step = max(d.grid, 8'f32)
   let off = 2 * step + step * float32(target.controlCount mod 10)
   c.setBounds(off, off, c.width, c.height)

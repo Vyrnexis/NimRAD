@@ -49,7 +49,7 @@ suite "form designer context menu":
       (true, aCut),
       (false, aToggleView), (false, aViewFormAsText),
     ]
-    check ide.designerMenu.items.count == expected.len
+    check ide.designerMenu.items.count == expected.len + 3
     for i, e in expected:
       let it = ide.designerMenu.items[i]
       if e[0]:
@@ -57,6 +57,9 @@ suite "form designer context menu":
       else:
         check not it.isSeparator
         check it.action == ide.acts[e[1]]
+    check ide.designerMenu.items[expected.len].isSeparator
+    check ide.designerMenu.items[expected.len + 1].caption == "Insert frame copy"
+    check ide.designerMenu.items[expected.len + 2].caption == "Add button from action"
 
   test "attached to open form designedForm and survives a form file reload":
     check ide.newApplication(root / "Proj", "Proj")

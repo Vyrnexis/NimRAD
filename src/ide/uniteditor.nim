@@ -817,12 +817,27 @@ proc copySelection*(e: UnitEditor): bool {.discardable.}
 proc paste*(e: UnitEditor): bool {.discardable.}
 proc canDelete(e: UnitEditor, selection: seq[Control]): bool
 
+proc clearIncomingLinks(e: UnitEditor, selection: seq[Control]) =
+  # The property changes and the removal share one history entry. Undo first
+  # reattaches the removed components, then restores links to them.
+  var removed: HashSet[Obj]
+  for c in selection:
+    let obj = Obj(e.componentOf(c))
+    removed.incl obj
+    collectKids(obj, removed)
+  for (client, _) in e.componentTree:
+    let obj = Obj(client)
+    if obj in removed: continue
+    let ci = classOf(obj)
+    if ci == nil: continue
+    for prop in ci.propsOf:
+      if prop.kind == pkObject and prop.stored and prop.get(obj).obj in removed:
+        e.fDesigner.setProp(obj, prop.name, pvObject(nil))
+
 proc installDesigner(e: UnitEditor) =
   let d = newFormDesigner(e.fBody, attachNow = false)
   e.fDesigner = d
   d.componentOwner = e.fForm
-  d.acceptsChildren = proc(c: Container): bool =
-    defaultAccepts(c) or c of DockSite or c of DockPanel
   d.createControl = proc(className: string): Control =
     let ci = classByName(className)
     if ci == nil or ci.abstract or not ci.isControlClass: return nil
@@ -845,6 +860,9 @@ proc installDesigner(e: UnitEditor) =
   d.onDeleting = proc(f: FormDesigner, sel: seq[Control], allow: var bool) =
     allow = not cutFailed and e.canDelete(sel)
     cutFailed = false
+    if allow:
+      f.beginGroup()
+      e.clearIncomingLinks(sel)
   d.onModified = proc(f: FormDesigner) =
     e.touchDesign()
     e.syncNames()
@@ -854,11 +872,25 @@ proc installDesigner(e: UnitEditor) =
     e.touchDesign()
     e.syncNames()
   d.onDeleted = proc(f: FormDesigner, cs: seq[Control]) =
+    f.endGroup()
     e.touchDesign()
     e.syncNames()
   d.onDoubleClick = proc(f: FormDesigner, c: Control) =
     let comp = e.componentOf(c)
-    if comp != nil: e.openHandler(comp, defaultEvent(comp))
+    if comp == nil: return
+    let editor = case comp.className
+      of "MainMenu", "PopupMenu": "items"
+      of "ActionList": "actions"
+      of "ImageList": "images"
+      of "ToolBar": "buttons"
+      of "PageControl": "pages"
+      of "StatusBar": "panels"
+      else: ""
+    if editor.len > 0 and e.fInsp != nil:
+      f.select(c)
+      discard e.fInsp.openExtra(editor)
+    else:
+      e.openHandler(comp, defaultEvent(comp))
   d.attach()
 
 proc buildDesign(e: UnitEditor, text: string, strict = true) =
@@ -1038,11 +1070,12 @@ proc findNamed(root: Obj, name: string): Obj =
   var seen: HashSet[Obj]
   findNamed(root, name, seen)
 
-proc stopCopyTimers(o: Obj) =
+proc stopCopyServices(o: Obj) =
   var seen: HashSet[Obj]
   proc stop(x: Obj) =
     if x == nil or seen.containsOrIncl(x): return
     if x of Timer: Timer(x).enabled = false
+    if x of TrayIcon: TrayIcon(x).prepareForDesign()
     for k in kidsOf(x): stop(k)
     if x of Component:
       for c in Component(x).components: stop(Obj(c))
@@ -1050,7 +1083,7 @@ proc stopCopyTimers(o: Obj) =
 
 proc releaseCopy(o: Obj) =
   ## Frees a form that was only built to be read (its timers must not run).
-  stopCopyTimers(o)
+  stopCopyServices(o)
   if o of Control:
     try: Control(o).free()
     except CatchableError: discard
@@ -1256,11 +1289,50 @@ proc propHost*(e: UnitEditor): PropEditorHost =
     h.onItemAdded = proc(parent, item: Obj) = e.itemAdded(parent, item)
     h.onItemRemoved = proc(parent, item: Obj) =
       if item of Component and e.fDesigner != nil:
+        e.syncNames()
         e.fDesigner.refresh()
     e.fHost = h
   e.fHost.baseDir = e.nfmDir
   e.fHost.imagesDir = e.project.filePath.parentDir / "images"
   e.fHost
+
+proc remapImages(e: UnitEditor, images: ImageList, before, after: seq[Image]) =
+  ## Run inside the inspector's edit group, never during undo or redo.
+  var indexes: seq[int]
+  var changed = false
+  for i, image in before:
+    let j = if i < after.len and after[i] == image: i else: after.find(image)
+    indexes.add j
+    if j != i: changed = true
+  if not changed: return
+  # Gather before writing. An action can update several clients at once.
+  var edits: seq[tuple[obj: Obj, prop: string, value: PropValue]]
+  for (client, _) in e.componentTree:
+    let o = Obj(client)
+    if client of ListView:
+      let view = ListView(client)
+      if images != view.smallImages and images != view.largeImages: continue
+      if view.smallImages != nil and view.largeImages != nil and
+         view.smallImages != view.largeImages:
+        e.say "Check image indexes on " & view.name & " because it uses separate small and large lists."
+        continue
+    elif linkedImageList(o) != images: continue
+    let ci = classOf(o)
+    if ci == nil: continue
+    for name in ["imageIndex", "itemImages", "itemSelectedImages"]:
+      let prop = ci.findProp(name)
+      if prop == nil: continue
+      let v = prop.get(o)
+      if v.kind == pkInt and v.i in 0 ..< indexes.len and indexes[v.i] != v.i:
+        edits.add (o, name, pvInt(indexes[v.i]))
+      elif v.kind == pkStrings:
+        var lines = v.strs
+        for line in lines.mitems:
+          let i = parseInt(line)
+          if i in 0 ..< indexes.len: line = $indexes[i]
+        if lines != v.strs: edits.add (o, name, pvStrings(lines))
+  for edit in edits:
+    e.fDesigner.setProp(edit.obj, edit.prop, edit.value)
 
 proc bindInspector*(e: UnitEditor, insp: ObjectInspector) =
   ## While bound, `insp` shows the selection of this editor and its edits
@@ -1280,6 +1352,9 @@ proc bindInspector*(e: UnitEditor, insp: ObjectInspector) =
   # and redo included, with the old value (the old handler name of an event)
   insp.designer = e.fDesigner
   if e.fDesigner != nil:
+    insp.onPropertyChangedEx = proc(s: Control, t: Obj, prop: string, oldValue, newValue: PropValue) =
+      if t of ImageList and prop == "images" and newValue.kind == pkImages:
+        e.remapImages(ImageList(t), oldValue.imgs, newValue.imgs)
     e.fDesigner.onPropertyChanged = proc(f: FormDesigner, t: Obj, prop: string,
                                          oldValue, newValue: PropValue) =
       e.propertyChanged(t, prop, if oldValue.kind == pkEvent: oldValue.handler else: "")
@@ -1366,6 +1441,11 @@ proc beginCreate*(e: UnitEditor, className: string) =
     let c = Component(o)
     if c.owner == nil: Component(e.fForm).insertComponent(c)
     c.name = e.freshName(className)
+    if c of Timer: Timer(c).prepareForDesign()
+    if c of TrayIcon: TrayIcon(c).prepareForDesign()
+    if c of MainMenu and e.fForm.menu == nil:
+      e.fForm.menu = MainMenu(c)
+      e.fForm.removeControl(Control(c))
     e.addTile(c, className)
     e.fDesigner.select(Control(e.tileOf(c)))
     e.syncNames()
@@ -1384,8 +1464,10 @@ proc copySelection*(e: UnitEditor): bool {.discardable.} =
   let sel = e.topSelected
   if sel.len == 0 or sel.len != e.fDesigner.selection.len: return false
   let root = newNfmNode("nvclipboard", "Panel")
+  var references: seq[Obj]
+  for (comp, _) in e.componentTree: references.add Obj(comp)
   for c in sel:
-    let n = objectToNfmNode(Obj(c))
+    let n = objectToNfmNode(Obj(c), references = references)
     if n != nil: root.children.add n
   if root.children.len != sel.len: return false
   let clip = writeNifForm(root)
@@ -1438,17 +1520,6 @@ proc deleteSelection*(e: UnitEditor): bool {.discardable.} =
 proc cutSelection*(e: UnitEditor): bool {.discardable.} =
   if e.copySelection(): e.deleteSelection() else: false
 
-proc targetContainer*(e: UnitEditor): Container =
-  ## The selected container (walking up from the primary selection), else the form.
-  if e.fDesigner == nil or e.fBody == nil: return nil
-  var x = e.fDesigner.primary
-  if x != nil and not (x of NonVisualTile):
-    while x != nil and x != Control(e.fBody):
-      if x of Container and (e.fDesigner.acceptsChildren == nil or e.fDesigner.acceptsChildren(Container(x))):
-        return Container(x)
-      x = x.parent
-  Container(e.fBody)
-
 proc pasteText*(e: UnitEditor, clip: string): bool {.discardable.} =
   ## Pastes the controls of the clip `clip` (form file text from `copySelection`;
   ## a system clipboard may have turned its "\n" into "\r\n")
@@ -1487,6 +1558,8 @@ proc pasteText*(e: UnitEditor, clip: string): bool {.discardable.} =
   var tmp: Obj
   let popt = newNfmOptions(strict = true)
   popt.designMode = true
+  for (comp, _) in e.componentTree:
+    if comp.name.len > 0: popt.referenceObjects[comp.name] = Obj(comp)
   popt.baseDir = e.nfmDir
   try: tmp = buildNfm(root, Component(e.fForm), popt)
   except CatchableError as ex:
@@ -1497,11 +1570,21 @@ proc pasteText*(e: UnitEditor, clip: string): bool {.discardable.} =
     if tmp of Component: Component(e.fForm).removeComponent(Component(tmp))
     if tmp of Control: Control(tmp).free()
   if not (tmp of Container): return false
-  let target = e.targetContainer
   inc e.fPasteCount
   let off = max(e.fDesigner.grid, 8) * float32(e.fPasteCount)
   var added: seq[Control]
-  for c in Container(tmp).children:
+  let pasted = Container(tmp).children
+  for c in pasted:
+    if e.fDesigner.targetContainer(c) == nil:
+      e.say "Place dock panels directly inside a DockSite and other controls inside its panels."
+      return false
+  if pasted.len == 0: return false
+  let target = e.fDesigner.targetContainer(pasted[0])
+  for c in pasted:
+    if not e.fDesigner.canAccept(target, c): return false
+  e.fDesigner.beginGroup()
+  defer: e.fDesigner.endGroup()
+  for c in pasted:
     if c.align == alNone: c.setBounds(c.left + off, c.top + off, c.width, c.height)
     Component(e.fForm).insertComponent(c)
     var cn = classOf(Obj(c))
@@ -1511,6 +1594,34 @@ proc pasteText*(e: UnitEditor, clip: string): bool {.discardable.} =
   e.syncNames()
   e.touchDesign()
   true
+
+proc insertFrameCopy*(e, source: UnitEditor, frame: Frame): bool =
+  ## Copy a frame's layout and internal links. Event handlers and references
+  ## outside the frame belong to its source form.
+  if not e.hasDesigner or not source.hasDesigner or frame == nil or
+     e.project != source.project or not source.fBody.isAncestorOf(frame): return false
+  let root = newNfmNode("nvclipboard", "Panel")
+  let node = objectToNfmNode(Obj(frame))
+  if node == nil: return false
+  root.children.add node
+  proc relativeImage(path: string): string =
+    if path.len == 0 or path.isAbsolute or source.nfmDir == e.nfmDir: return path
+    relPosix(source.nfmDir / path, e.nfmDir)
+  for n in walk(node):
+    let ci = classByName(n.className)
+    if ci == nil: return false
+    var props: seq[NfmProp]
+    for p in n.props:
+      let info = ci.findProp(p.name)
+      if info != nil and info.kind == pkEvent: continue
+      var copy = p
+      if info != nil and info.kind == pkImage:
+        copy.value.text = relativeImage(copy.value.text)
+      elif info != nil and info.kind == pkImages:
+        for path in copy.value.items.mitems: path = relativeImage(path)
+      props.add copy
+    n.props = props
+  e.pasteText(writeNifForm(root))
 
 proc paste*(e: UnitEditor): bool {.discardable.} =
   ## Pastes the clipboard's controls (see `pasteText`).
@@ -1565,7 +1676,7 @@ proc newPreviewForm*(e: UnitEditor): Form =
   # Component is ORC-managed. Detach the form so the temporary owner dies here.
   result = Form(copy)
   owner.removeComponent(result)
-  stopCopyTimers(copy)
+  stopCopyServices(copy)
 
 proc designNfm(e: UnitEditor): string =
   if e.fForm == nil or e.fBody == nil: return ""

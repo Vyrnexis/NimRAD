@@ -4,6 +4,7 @@
 import std/[unittest, os, strutils, json, exitprocs]
 import nimvcl
 import nimvcl/dsl/props
+import nimvcl/controls/inspector
 import ide/unitimports
 import ide/[mainform, session, palette, actions, uniteditor, project]
 
@@ -226,3 +227,81 @@ suite "tool palette":
     check preview.children[^1] of DockSite
     check DockSite(preview.children[^1]).panels.len == 1
     preview.free()
+
+  test "keyboard placement respects docking and active pages":
+    let ed = ide.activeEditor
+    ed.designer.select(ed.designedForm.children[0])
+    check not ide.dropComponent("DockPanel")
+    check ide.dropComponent("PageControl")
+    let pages = PageControl(ed.selection[0])
+    check not ide.dropComponent("Button")
+    let first = newTabSheet(pages, "First")
+    first.name = "FirstPage"
+    let second = newTabSheet(pages, "Second")
+    second.name = "SecondPage"
+    pages.activePage = second
+    check ide.dropComponent("Button")
+    check Control(ed.selection[0]).parent == second
+
+  test "inspector follows a reference in both directions":
+    let ed = ide.activeEditor
+    let button = Button(ed.selection[0])
+    check ide.dropComponent("ImageList")
+    let icons = ImageList(ed.selection[0])
+    button.images = icons
+    ed.selectComponent(button)
+    let pm = ide.inspector.popupMenu
+    ide.inspector.onContextMenu(ide.inspector, "images", pointF(0, 0))
+    pm.onPopup(pm)
+    check pm.items[2].visible
+    pm.items[2].click()
+    check ed.selection[0] == icons
+    pm.onPopup(pm)
+    check pm.items[3].visible
+    pm.items[3][0].click()
+    check ed.selection[0] == button
+
+  test "insert a frame copy keeps internal links and uses fresh names":
+    let ed = ide.activeEditor
+    ed.designer.select(ed.designedForm.children[0])
+    check ide.dropComponent("Frame")
+    let original = Frame(ed.selection[0])
+    check ide.dropComponent("Edit")
+    let field = Edit(ed.selection[0])
+    check ide.dropComponent("Label")
+    Label(ed.selection[0]).focusControl = field
+    ed.designer.select(ed.designedForm.children[0])
+    check ed.insertFrameCopy(ed, original)
+    let copied = Frame(ed.selection[0])
+    check copied != original and copied.name != original.name
+    check copied.children.len == 2
+    check Label(copied.children[1]).focusControl == copied.children[0]
+    check ed.designer.undo()
+    check copied.parent == nil
+
+  test "toolbar context menu adds a linked button from an action":
+    let ed = ide.activeEditor
+    check ide.dropComponent("ActionList")
+    let actions = ActionList(ed.selection[0])
+    let save = newAction(actions, "&Save")
+    save.name = "SaveCommand"
+    ed.designer.select(ed.designedForm.children[0])
+    check ide.dropComponent("ToolBar")
+    let bar = ToolBar(ed.selection[0])
+    let menu = ide.designerMenu
+    menu.onPopup(menu)
+    var found = false
+    for entry in menu.items:
+      if entry.caption == "Add button from action":
+        check entry.visible
+        for item in entry:
+          if item.caption == save.name:
+            item.click()
+            found = true
+            break
+    check found
+    check ed.selection[0] of ToolButton
+    let button = ToolButton(ed.selection[0])
+    check button.parent == bar and button.action == save
+    check button.caption == "Save"
+    check "(action SaveCommand)" in ed.designNfmText

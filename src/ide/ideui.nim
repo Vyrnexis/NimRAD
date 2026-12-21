@@ -477,8 +477,36 @@ proc buildMenu*(ide: IdeForm) =
   dm.addSeparator()
   dm.items.addAct a[aToggleView]
   dm.items.addAct a[aViewFormAsText]
+  dm.addSeparator()
+  let frameMenu = dm.addItem("Insert frame copy")
+  let actionMenu = dm.addItem("Add button from action")
+  proc frameClick(dest, source: UnitEditor, frame: Frame): MenuItemEvent =
+    result = proc(s: MenuItem) =
+      if dest == ide.activeEditor and not dest.insertFrameCopy(source, frame):
+        ide.say "Select a container that can hold a frame."
+  proc addButton(ed: UnitEditor, bar: ToolBar, action: Action): MenuItemEvent =
+    result = proc(s: MenuItem) =
+      if ed != ide.activeEditor: return
+      let button = newToolButton()
+      if ed.designer.insertNew(bar, button, "ToolButton"):
+        button.action = action
+        ed.selectComponent(button)
+      else: button.free()
   dm.onPopup = proc(pm: PopupMenu) =
     ide.refreshActions()
+    frameMenu.clear()
+    actionMenu.clear()
+    let ed = ide.activeEditor
+    if ed != nil and ed.hasDesigner:
+      for src in ide.editors:
+        if not src.hasDesigner or src.project != ed.project: continue
+        for (item, _) in src.componentTree:
+          if item of Frame:
+            discard frameMenu.addItem(src.unitName & "." & item.name, frameClick(ed, src, Frame(item)))
+          elif src == ed and item of Action and ed.designer.primary of ToolBar:
+            discard actionMenu.addItem(item.name, addButton(ed, ToolBar(ed.designer.primary), Action(item)))
+    frameMenu.visible = frameMenu.count > 0
+    actionMenu.visible = actionMenu.count > 0
   ide.designerMenu = dm
   # Code Editor right-click context menu
   let cm = newPopupMenu(ide)
@@ -656,7 +684,33 @@ proc buildDocking*(ide: IdeForm) =
   let revProp = pm.addItem(ide.acts[aRevertProp].caption,
                            proc(s: MenuItem) = ide.revertProperty(clickedProp))
   let revComp = pm.addItem(ide.acts[aRevertComponent].caption, proc(s: MenuItem) = ide.revertComponent())
+  let follow = pm.addItem("Go to linked component")
+  let usedBy = pm.addItem("Used by")
+  proc jumpTo(ed: UnitEditor, target: Component): MenuItemEvent =
+    result = proc(s: MenuItem) =
+      if ed == ide.activeEditor: ed.selectComponent(target)
   pm.onPopup = proc(m: PopupMenu) =
+    follow.visible = false
+    follow.onClick = nil
+    usedBy.clear()
+    let ed = ide.activeEditor
+    if ed != nil and ed.selection.len == 1:
+      let selected = ed.selection[0]
+      let ci = classOf(Obj(selected))
+      let prop = if ci != nil: ci.findProp(clickedProp) else: nil
+      if prop != nil and prop.kind == pkObject:
+        let dest = prop.get(Obj(selected)).obj
+        if dest != nil and dest of Component:
+          follow.caption = "Go to " & Component(dest).name
+          follow.onClick = jumpTo(ed, Component(dest))
+          follow.visible = true
+      for (client, _) in ed.componentTree:
+        let info = classOf(Obj(client))
+        if info == nil: continue
+        for link in info.propsOf:
+          if link.kind == pkObject and link.get(Obj(client)).obj == Obj(selected):
+            discard usedBy.addItem(client.name & "." & link.name, jumpTo(ed, client))
+    usedBy.visible = usedBy.count > 0
     revProp.enabled = ide.canRevertProperty(clickedProp)
     revComp.enabled = ide.canRevertComponent
   ide.inspector.popupMenu = pm

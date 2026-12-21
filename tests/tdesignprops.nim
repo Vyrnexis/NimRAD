@@ -152,6 +152,27 @@ suite "pictures in the designer":
     check "picture ok" in o
 
 suite "image lists in the designer":
+  test "reorder and delete preserve linked icons and undo together":
+    let r = rig("remap")
+    r.ed.beginCreate "ImageList"
+    let il = ImageList(r.ed.find("ImageList1"))
+    let red = newImage(16, 16)
+    let blue = newImage(16, 16)
+    check r.insp.setValue("images", PropValue(kind: pkImages, imgs: @[red, blue]))
+    r.ed.beginCreate "TrayIcon"
+    let tray = TrayIcon(r.ed.find("TrayIcon1"))
+    tray.images = il
+    tray.imageIndex = 1
+    r.ed.selectComponent(il)
+    check r.insp.setValue("images", PropValue(kind: pkImages, imgs: @[blue, red]))
+    check tray.imageIndex == 0
+    check r.insp.setValue("images", PropValue(kind: pkImages, imgs: @[red]))
+    check tray.imageIndex == -1
+    check r.ed.designer.undo()
+    check tray.imageIndex == 0 and il[0] == blue
+    check r.ed.designer.undo()
+    check tray.imageIndex == 1 and il[1] == blue
+
   test "ImageList: images property, ToolBar link, saved and built":
     let r = rig("il1")
     r.ed.beginCreate "ImageList"

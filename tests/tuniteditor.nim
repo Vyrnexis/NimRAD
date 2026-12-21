@@ -267,6 +267,26 @@ suite "unit editor":
     check r.ed.designer.undo()
     check b.name == old
 
+  test "duplicate keeps shared images and deleting the list unlinks both buttons undoably":
+    let r = rig("sharedimages")
+    let button = Button(r.dropButton())
+    r.ed.beginCreate("ImageList")
+    let images = ImageList(r.ed.selection[0])
+    button.images = images
+    r.ed.selectComponent(button)
+    check r.ed.copySelection()
+    check r.ed.paste()
+    let copy = Button(r.ed.find("Button2"))
+    require copy != nil
+    check copy.images == images
+    r.ed.selectComponent(images)
+    check r.ed.deleteSelection()
+    check button.images == nil and copy.images == nil
+    check r.ed.undo()
+    check button.images == images and copy.images == images
+    check r.ed.redo()
+    check button.images == nil and copy.images == nil
+
   test "copy and paste gives a unique name":
     let r = rig("app3")
     let b = r.dropButton()
