@@ -73,7 +73,7 @@ const
   KnownKeys = ["formatVersion", "name", "mainFile", "units", "fonts", "outputDir", "nimFlags",
                "defines", "title", "version", "runArgs", "nimvclPath", "autoImports", "importAll",
                "classImports", "buildProfiles", "activeProfile", "lastRunProfile",
-               "retiredProfileIds", "defaultProfile"]
+               "retiredProfileIds", "defaultProfile", "mainAlias"]
   UnitKeys = ["name", "nim", "nfm", "isForm", "formType", "ancestor"]
   FontKeys = ["file", "family", "style"]
   tmplMain = staticRead("../../templates/main.nim.tmpl")
@@ -639,8 +639,8 @@ proc styleClash(p: Project, name: string, ignore = -1): int =
   -1
 
 proc mainEditorName*(p: Project): string =
-  ## Normally the project name. Keep the alias stable while a legacy project
-  ## is open, even if the conflicting unit is removed or renamed.
+  ## Normally the project name. The alias also keys sessions, history and recovery,
+  ## so it survives removal or rename of the conflicting unit and reopening.
   if p.mainAlias.len > 0: p.mainAlias else: p.name
 
 proc reserveProgramName(p: Project, name: string) =
@@ -728,6 +728,7 @@ proc toJson*(p: Project): JsonNode =
      "units": us, "fonts": fs, "outputDir": p.outputDir, "nimFlags": p.nimFlags,
      "defines": p.defines, "title": p.title, "version": p.version, "runArgs": p.runArgs,
      "nimvclPath": p.nimvclPath}
+  if p.mainAlias.len > 0: result["mainAlias"] = %p.mainAlias
   if p.classImports.len > 0:
     var ci = newJObject()
     for (c, m) in p.classImports: ci[c] = %m
@@ -834,8 +835,15 @@ proc loadProject*(path: string): Project =
     let unit = result.units[programClash]
     result.unitNameWarning = "Unit " & unit.name & " shares the project name. Rename the unit " &
       "to avoid ambiguity. View Source opens " & result.mainFile & "."
-    # A dash cannot occur in a new unit identifier. Also skip hand-written names.
-    result.mainAlias = result.name & "-main"
+  # Accept only aliases the IDE generates, including extra dashes used to
+  # avoid hand-written unit names. A new unit identifier cannot contain a dash.
+  let prefix = result.name & "-main"
+  let alias = j.str("mainAlias", "")
+  if alias.startsWith(prefix) and alias.strip(trailing = true, leading = false, chars = {'-'}) == prefix:
+    result.mainAlias = alias
+  elif programClash >= 0:
+    result.mainAlias = prefix
+  if result.mainAlias.len > 0:
     while result.findUnit(result.mainAlias) >= 0: result.mainAlias.add '-'
   if j.hasKey("classImports") and j["classImports"].kind == JObject:
     for c, m in j["classImports"]:
@@ -1484,6 +1492,7 @@ proc renameProject*(p: Project, newName: string,
     raise newException(ProjectConflict, "Project changed on disk. Reopen it before renaming.")
   if prepare != nil: prepare(newProj)
   let oldBytes = p.savedBytes
+  let oldAlias = p.mainAlias
   let (oldProj, oldName, oldMainFile) = (p.filePath, p.name, p.mainFile)
   var undo: Undo
   try:
@@ -1495,17 +1504,18 @@ proc renameProject*(p: Project, newName: string,
     if projAlias:
       undo.renameAlias(oldProj, newProj)
     p.name = newName
+    p.mainAlias = ""
     p.filePath = newProj
     if not projAlias: p.savedBytes = ""
     p.save()                                  # the new file exists before the old one goes
   except CatchableError as e:
     p.name = oldName
+    p.mainAlias = oldAlias
     p.filePath = oldProj
     p.savedBytes = oldBytes
     p.mainFile = oldMainFile
     # Atomic save leaves no partial file. A new target may belong to another writer.
     failedAndRolledBack(e, rollback undo)
-  p.mainAlias = ""
   p.unitNameWarning = ""
   if fileExists(oldProj) and not (fileExists(newProj) and sameFile(oldProj, newProj)):
     try: removeFile oldProj

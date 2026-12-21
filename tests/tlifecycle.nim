@@ -1,9 +1,9 @@
 ## Project lifecycle locking (`projlock`) and OS file manager reveal (`osshell`)
 ## wired into `IdeForm`, `projectcommands`, `ideeditors`, `actions` and `ideui`.
-import std/[unittest, os, strutils, algorithm]
+import std/[unittest, os, strutils, algorithm, times]
 when defined(posix): import std/posix
 import nimvcl
-import ide/[mainform, project, projlock, osshell, projecttree, actions, session, uniteditor, fileio, ideeditors, messagespanel]
+import ide/[mainform, project, projlock, osshell, projecttree, actions, session, uniteditor, fileio, ideeditors, messagespanel, recovery, localhistory]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -84,6 +84,42 @@ suite "legacy project names":
     check ide.openUnit("App").code.text.startsWith("# unit")
     check ide.openMain() == main
     check ide.closeProject()
+
+  test "resolving a name collision preserves program session, history and recovery":
+    let ask = ide.askRecover
+    ide.askRecover = nil
+    defer: ide.askRecover = ask
+    for action in ["rename", "remove"]:
+      let d = root / action
+      createDir d
+      let path = d / "App.nimproj"
+      writeFile(path, """{"name":"App","mainFile":"start.nim","units":[{"name":"App","nim":"App.nim"}]}""")
+      writeFile(d / "App.nim", "# unit\n")
+      writeFile(d / "start.nim", "# program\n")
+      require ide.openProject(path)
+      let main = ide.openMain()
+      require main != nil
+      let version = addVersion(ide.projectHistoryRoot, main.unitName, ".nim", "# previous")
+      var copy = RecoveryManifest(session: newSessionId(), unit: main.unitName, gen: 1,
+        nimFile: ide.project.mainPath, time: epochTime(), code: Payload(present: true))
+      writeRecovery(ide.projectRecoveryDir, copy, "# recovered", "")
+      if action == "rename":
+        require ide.renameUnit("App", "Other")
+      else:
+        require ide.removeFromProject("App")
+      discard ide.openMain()
+      require ide.closeProject()
+      require ide.openProject(path)
+      require ide.mainEditor != nil
+      check ide.activeEditor == ide.mainEditor
+      let versions = ide.historyOf(ide.mainEditor)
+      require versions.len > 0
+      check versions[^1].path == version
+      let copies = ide.leftoverCopies()
+      require copies.len == 1
+      check ide.recoverAct(copies[0], raRestore).ok
+      check ide.mainEditor.code.text == "# recovered"
+      require ide.closeProject()
 
 suite "project lock lifecycle":
   test "newApplication acquires lock and closeProject releases it":
