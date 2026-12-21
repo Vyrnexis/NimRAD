@@ -15,7 +15,7 @@
 import std/[os, strutils, times]
 import nimvcl
 import ./[project, builder, buildprofiles, messages, messagespanel, testpanel, testmodel,
-          testparse, testscan, fileio, ideform, ideeditors, buildcontroller]
+          testparse, testscan, testworker, fileio, ideform, ideeditors, buildcontroller]
 
 proc syncTests*(ide: IdeForm) =
   ## Brings the Tests page up to date with `testTree`.
@@ -28,16 +28,35 @@ proc useProject(ide: IdeForm) =
     ide.testProject = ide.project
     ide.messages.tests.clear()
 
-proc refreshTests*(ide: IdeForm) =
-  ## Looks for the test files, suites and tests again (results stay).
-  if ide.project == nil: return
+proc requestDiscovery(ide: IdeForm, applied: proc()): int =
   ide.useProject()
-  let d = discoverTests(canonicalPath(ide.project.dir))
-  ide.testTree.applyDiscovery(d.files)
-  var say = $d.files.len & " test files"
-  if d.truncated: say.add " (the first " & $MaxFiles & ")"
-  ide.syncTests()
-  ide.say "Tests: " & say
+  let project = ide.project
+  let dir = project.dir
+  result = startDiscovery(dir, proc(d: Discovery, error: string) =
+    if ide.project != project or ide.testProject != project or project.dir != dir or
+        ide.gitChangesClosed or ide.testActive: return
+    if error.len > 0:
+      ide.say "Tests: cannot discover tests: " & error
+      return
+    ide.testTree.applyDiscovery(d.files)
+    var say = $d.files.len & " test files"
+    if d.truncated: say.add " (the first " & $MaxFiles & ")"
+    ide.syncTests()
+    ide.say "Tests: " & say
+    if applied != nil: applied())
+
+proc refreshTests*(ide: IdeForm) =
+  ## Refresh in the background, preserving existing results.
+  if ide.project != nil: discard ide.requestDiscovery(nil)
+
+proc discoverForRun(ide: IdeForm): bool =
+  ## Run commands report whether a run actually started. Keep pumping events
+  ## until this scan completes or a newer request supersedes it.
+  let project = ide.project
+  var applied = false
+  let id = ide.requestDiscovery(proc() = applied = true)
+  while latestDiscovery(id) and discoveryRunning(): Application.processMessages(20)
+  applied and latestDiscovery(id) and ide.project == project and not ide.gitChangesClosed
 
 # ------------------------------------------------------------------ running
 
@@ -244,7 +263,7 @@ proc startTests*(ide: IdeForm, selectors: seq[RunSelector]): bool =
 proc runAllTests*(ide: IdeForm): bool {.discardable.} =
   ## Run > Run All Tests: every test file of the project.
   if ide.project == nil: return false
-  ide.refreshTests()
+  if not ide.discoverForRun(): return false
   var sels: seq[RunSelector]
   for fid in ide.testTree.files: sels.add RunSelector(fileId: fid, whole: true)
   if sels.len == 0:
@@ -263,8 +282,7 @@ proc runTestFile*(ide: IdeForm): bool {.discardable.} =
   ## Run > Run Test File: the file of the editor when it is a test file, else
   ## the selected row of the Tests page (its file, suite or test).
   if ide.project == nil: return false
-  ide.useProject()
-  ide.refreshTests()
+  if not ide.discoverForRun(): return false
   let fid = ide.editorTestFile()
   if fid >= 0: return ide.startTests(@[RunSelector(fileId: fid, whole: true)])
   let sel = ide.messages.tests.selectedNodeId()
@@ -306,7 +324,7 @@ proc stopTests*(ide: IdeForm) =
 proc waitTests*(ide: IdeForm, seconds = 300.0): bool =
   ## Runs the event loop until the tests ended (scripts, tests).
   let t0 = epochTime()
-  while ide.testActive or ide.busy:
+  while discoveryRunning() or ide.testActive or ide.busy:
     if epochTime() - t0 > seconds: return false
     Application.processMessages(20)
   Application.processMessages(0)

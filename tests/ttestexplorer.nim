@@ -3,7 +3,7 @@
 import std/[unittest, os, strutils, sequtils, times]
 import nimvcl
 import ide/[fileio, project, builder, mainform, ideform, ideeditors, projectcommands,
-            buildcontroller, messagespanel, testcmds, testmodel, testparse, testpanel,
+            buildcontroller, messagespanel, testcmds, testworker, testscan, testmodel, testparse, testpanel,
             idedialogs, uniteditor, ideui, actions, session, ideconfig]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
@@ -82,9 +82,31 @@ suite "test explorer":
   var buildCaptions: seq[string]
   var buildOutput = ""
 
+  test "only the latest discovery delivers, on the UI thread":
+    let uiThread = getThreadId()
+    var stale = false
+    var deliveredBy = -1
+    discard startDiscovery(root, proc(d: Discovery, error: string) = stale = true)
+    discard startDiscovery(root / "proj", proc(d: Discovery, error: string) =
+      if error.len == 0 and d.files.len == 4: deliveredBy = getThreadId())
+    check deliveredBy == -1
+    require ide.waitTests(30)
+    check deliveredBy == uiThread
+    check not stale
+
+  test "closing a project before delivery drops its pending discovery":
+    require ide.openProject(mkProject("old"))
+    ide.refreshTests()
+    check discoveryRunning()
+    require ide.closeProject()
+    require ide.waitTests(30)
+    check ide.testTree.files.len == 0
+    check ide.messages.tests.tree.items.count == 0
+
   test "discovery lists the test files and their tests, not the helpers":
     check ide.openProject(path)
     ide.refreshTests()
+    require ide.waitTests(30)
     check ide.testTree.files.mapIt(ide.testTree.nodes[it].name) ==
       @["tests/ta.nim", "tests/tabort.nim", "tests/tb.nim", "tests/tbad.nim"]
     let ta = ide.testTree.findFile("tests/ta.nim")
@@ -213,6 +235,7 @@ suite "test explorer":
   test "stop ends the running file and puts the waiting ones back":
     writeFile(root / "proj" / "tests" / "tslow.nim", slowSrc)
     ide.refreshTests()
+    require ide.waitTests(30)
     let slow = ide.testTree.findFile("tests/tslow.nim")
     let tb = ide.testTree.findFile("tests/tb.nim")
     check slow >= 0
@@ -257,6 +280,7 @@ suite "test explorer":
     writeFile(root / "proj" / "tests" / "tfake.nim",
               "echo \"[Suite] Fake\"\necho \"  [FAILED] x\"\necho \"[FAILED] y\"\n")
     ide.refreshTests()
+    require ide.waitTests(30)
     let fk = ide.testTree.findFile("tests/tfake.nim")
     check fk >= 0 and not ide.testTree.nodes[fk].usesUnittest
     check ide.startTests(@[RunSelector(fileId: fk, whole: true)])
@@ -268,6 +292,7 @@ suite "test explorer":
     check ide.testTree.failedSelectors().allIt(it.fileId != fk)
     removeFile root / "proj" / "tests" / "tfake.nim"
     ide.refreshTests()
+    require ide.waitTests(30)
 
   test "a bare test name that a suite shares: the rerun runs both and the page says so":
     writeFile(root / "proj" / "tests" / "tdup.nim", """
@@ -277,6 +302,7 @@ suite "S":
 test "same": check true
 """)
     ide.refreshTests()
+    require ide.waitTests(30)
     let fd = ide.testTree.findFile("tests/tdup.nim")
     let bare = ide.testTree.findTest(fd, "", "same")
     let inSuite = ide.testTree.findTest(fd, "S", "same")
@@ -292,11 +318,13 @@ test "same": check true
     check ide.waitTests(180)
     removeFile root / "proj" / "tests" / "tdup.nim"
     ide.refreshTests()
+    require ide.waitTests(30)
 
   test "refresh keeps the results and the rows":
     let ta = ide.testTree.findFile("tests/ta.nim")
     let row = ide.messages.tests.rowOf(ta)
     ide.refreshTests()
+    require ide.waitTests(30)
     check ide.messages.tests.rowOf(ta) == row
     check ide.stateOf("ta.nim") == tsPassed
 
@@ -310,6 +338,7 @@ test "same": check true
                 "writeFile(\"" & marker & ".run\", \"x\")\n")
       writeFile(root / "proj" / "tests" / "tlinked.nim", "echo \"fine\"\n")
       ide.refreshTests()
+      require ide.waitTests(30)
       let tb = ide.testTree.findFile("tests/tb.nim")
       let linked = ide.testTree.findFile("tests/tlinked.nim")
       check linked >= 0
@@ -326,6 +355,7 @@ test "same": check true
       check "outside the project" in ide.testTree.nodes[linked].failures[0].text
       removeFile root / "proj" / "tests" / "tlinked.nim"
       ide.refreshTests()
+      require ide.waitTests(30)
 
   test "closing the project clears the tests":
     check ide.closeProject()
@@ -334,5 +364,8 @@ test "same": check true
     ide.close()
 
 shutdownBuilder()
+var lateReply = false
+discard startDiscovery(root / "proj", proc(d: Discovery, error: string) = lateReply = true)
 Application.shutdown()
+doAssert not discoveryRunning() and not lateReply
 removeDir root

@@ -12,7 +12,7 @@
 ## The walk is bounded (`MaxFiles`, `MaxDepth`) and skips hidden folders,
 ## compiler caches and links to folders.
 
-import std/[os, strutils, algorithm]
+import std/[os, strutils, algorithm, atomics]
 import ./fileio
 when defined(posix): import std/posix
 
@@ -230,15 +230,18 @@ proc scanTestFile*(path, projectDir: string): TestFile =
 
 # --------------------------------------------------------------------- the walk
 
-proc collect(dir: string, depth: int, projectDir: string, found: var seq[string], d: var Discovery) =
+proc collect(dir: string, depth: int, projectDir: string, found: var seq[string], d: var Discovery, stop: ptr Atomic[bool]) =
   var entries: seq[tuple[kind: PathComponent, path: string]]
   try:
-    for e in walkDir(dir): entries.add (e.kind, e.path)
+    for e in walkDir(dir):
+      if stop != nil and stop[].load(): return
+      entries.add (e.kind, e.path)
   except OSError:
     inc d.skipped
     return
   entries.sort(proc(a, b: tuple[kind: PathComponent, path: string]): int = cmp(a.path, b.path))
   for e in entries:
+    if stop != nil and stop[].load(): return
     let name = e.path.extractFilename
     case e.kind
     of pcFile, pcLinkToFile:
@@ -259,11 +262,11 @@ proc collect(dir: string, depth: int, projectDir: string, found: var seq[string]
         found.add e.path
     of pcDir:
       if depth < MaxDepth and not name.startsWith(".") and name.toLowerAscii notin SkippedFolders:
-        collect(e.path, depth + 1, projectDir, found, d)
+        collect(e.path, depth + 1, projectDir, found, d, stop)
         if d.truncated: return
     of pcLinkToDir: discard
 
-proc discoverTests*(projectDir: string): Discovery =
+proc discoverTests*(projectDir: string, stop: ptr Atomic[bool] = nil): Discovery =
   ## The test files below `projectDir/tests` and `projectDir/test`, sorted by
   ## path, each scanned. `projectDir` should be canonical (`fileio.canonicalPath`).
   if projectDir.len == 0 or not dirExists(projectDir): return
@@ -271,10 +274,11 @@ proc discoverTests*(projectDir: string): Discovery =
   for f in TestFolders:
     let dir = projectDir / f
     if dirExists(dir) and (not symlinkExists(dir) or isInside(dir, projectDir)):
-      collect(dir, 1, projectDir, paths, result)
+      collect(dir, 1, projectDir, paths, result, stop)
   paths.sort(proc(a, b: string): int = cmp(a, b))
   var budget = MaxScanTotal
   for p in paths:
+    if stop != nil and stop[].load(): return
     if budget <= 0:
       # enough has been read: the rest is listed as a file that was not read
       result.files.add TestFile(path: p, rel: relPosix(p, projectDir))
