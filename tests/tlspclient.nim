@@ -14,6 +14,13 @@ writeFile(mainNim, "echo 1\n")
 #   noconfig  never asks (the client must fall back to its grace timer)
 #   cfgfirst  asks for workspace/configuration before replying to `initialize`
 #   crash     exits as soon as it gets `initialize`
+# Initialization shares the request deadline. On busy Windows workers a new
+# process can take longer than 4 s. Keep a non-default value to verify the
+# configured timeout is actually sent to the server.
+const
+  mockTimeoutMs = when defined(windows): 15_123 else: 4321
+  waitSeconds = float(mockTimeoutMs) / 1000.0 + 6.0
+
 const mockSrc = """
 import std/[json, os, strutils, tables]
 import ide/lspproto
@@ -135,7 +142,7 @@ while true:
                r[0]{"projectMapping"}[0]{"projectFile"}.getStr == project and
                r[0]{"projectMapping"}[0]{"fileRegex"}.getStr == ".*\\.nim$" and
                r[0]{"maxNimsuggestProcesses"}.getInt == 1 and
-               r[0]{"timeout"}.getInt == 4321
+               r[0]{"timeout"}.getInt == @mockTimeoutMs@
       configured = ok
       notify("window/showMessage", %*{"type": 3,
              "message": (if ok: "config ok" else: "config BAD " & $r)})
@@ -247,7 +254,7 @@ while true:
 let mockExe = root / addFileExt("mocklsp", ExeExt)
 block buildMock:
   let src = root / "mocklsp.nim"
-  writeFile(src, mockSrc)
+  writeFile(src, mockSrc.replace("@mockTimeoutMs@", $mockTimeoutMs))
   let srcDir = currentSourcePath().parentDir.parentDir / "src"
   let (output, code) = execCmdEx(quoteShellCommand([getCurrentCompilerExe(), "c",
     "--hints:off", "--warnings:off", "--path:" & srcDir, "--nimcache:" & root / "cache",
@@ -267,10 +274,13 @@ proc onDiag(file: string, ds: seq[LspDiag]) =
   diags.add (file, ds)
 proc onStatus(msg: string) = statuses.add msg
 
-proc pumpUntil(cond: proc(): bool, seconds = 10.0): bool =
+proc pumpUntil(cond: proc(): bool, seconds = waitSeconds): bool =
   let t0 = epochTime()
   while not cond():
-    if epochTime() - t0 > seconds: return false
+    if epochTime() - t0 > seconds:
+      if seconds >= 5.0:
+        echo "LSP wait expired after ", seconds, " s, state ", lspState(), ", statuses ", statuses
+      return false
     Application.processMessages(20)
     lspTick()
   true
@@ -280,7 +290,7 @@ proc mockCfg(mode: string, syncMode = "num1", statePrefix = "", quiet = false): 
   if statePrefix.len > 0: args.add "--state=" & statePrefix
   if quiet: args.add "--quiet"
   LspConfig(exe: mockExe, args: args,
-            rootDir: root, mainFile: mainNim, timeoutMs: 4321,
+            rootDir: root, mainFile: mainNim, timeoutMs: mockTimeoutMs,
             stderrLog: root / ("stderr-" & mode & "-" & syncMode & ".log"))
 
 proc syncBarrier(file, statePrefix: string): tuple[doc: string, stats: JsonNode] =
@@ -481,7 +491,7 @@ suite "lspclient":
     cfg.configGraceMs = 300
     check startLsp(cfg)
     lspDidOpen(mainNim, "late", 1)
-    check pumpUntil(() => lspReady(), 5.0)
+    check pumpUntil(() => lspReady())
     check pumpUntil(() => hasDiag("open v1 late"))
     stopLsp()
     check lspState() == lsOff
@@ -492,12 +502,10 @@ suite "lspclient":
     check startLsp(cfg)
     lspDidOpen(mainNim, "early", 1)
     check not pumpUntil(() => lspReady(), 1.0)   # capabilities may still change
-    check pumpUntil(() => lspReady(), 6.0)       # the grace timer finishes it
+    check pumpUntil(() => lspReady())       # the grace timer finishes it
     check pumpUntil(() => hasDiag("open v1 early"))
     stopLsp()
 
-  # The request timeout also covers process startup and initialization. Keep
-  # the normal mock deadline so a slow launch cannot consume a 300 ms budget.
   test "a hover that is not answered times out with an empty text":
     check startLsp(mockCfg("normal"))
     check pumpUntil(() => lspReady())
@@ -538,8 +546,9 @@ suite "lspclient":
     var resets = 0
     var cfg = mockCfg("normal")
     cfg.onReset = proc() = inc resets
-    check startLsp(cfg)
-    check pumpUntil(() => lspReady())
+    defer: stopLsp()
+    require startLsp(cfg)
+    require pumpUntil(() => lspReady())
     var
       gotComp, gotDef, gotHover, gotSig, gotRefs, gotRename = false
       refLocs: seq[LspLocation] = @[LspLocation(file: "stale")]
@@ -571,13 +580,14 @@ suite "lspclient":
     check hoverText == ""
     check sigItems.len == 0
     check resets == 1
-    check pumpUntil(() => lspReady(), 5.0)
+    check pumpUntil(() => lspReady())
     stopLsp()
     check lspState() == lsOff
 
   test "a server that keeps crashing ends in lsFailed":
     check startLsp(mockCfg("crash"))
-    check pumpUntil(() => lspState() == lsFailed)
+    check pumpUntil(() => lspState() == lsFailed, waitSeconds * MaxCrashes.float)
+    checkpoint("Crash sequence: " & $statuses)
     check statuses.count("nimlangserver stopped unexpectedly; restarting") == MaxCrashes - 1
     check statuses[^1].contains("giving up")
     check lspPid() == 0
@@ -812,7 +822,7 @@ suite "lspclient":
     check lspPid() != pid1
 
     lspDidChange(mainNim, "resynced\r\n🚀 edited-during-reconnect\r\n", 6)
-    check pumpUntil(() => lspReady(), 5.0)
+    check pumpUntil(() => lspReady())
     let rReconn = syncBarrier(mainNim, st)
     check rReconn.doc == "resynced\r\n🚀 edited-during-reconnect\r\n"
     check rReconn.stats["opens"].getInt == 1           # fresh full didOpen on restarted server
