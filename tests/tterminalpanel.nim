@@ -63,6 +63,63 @@ suite "Terminal panel":
     check term.cmdEdit.enabled
     check not term.stopBtn.enabled
 
+  test "Run and Enter share submitInput and isolate pending input per project":
+    let root = getTempDir() / ("nimrad_tp_c1_" & $getCurrentProcessId())
+    let projA = root / "projA"
+    let projB = root / "projB"
+    let hdir = root / "hist"
+    createDir projA
+    createDir projB
+    defer: removeDir root
+    let prevWorkDir = term.workDir
+    let prevHistDir = term.historyDir
+    defer:
+      term.workDir = prevWorkDir
+      term.historyDir = prevHistDir
+      term.setHistoryProject("")
+    var activeDir = projA
+    term.historyDir = hdir
+    term.workDir = proc(): string = activeDir
+    term.setHistoryProject(projA)
+    check term.cwdLabel.caption == "in " & projA
+
+    # Run button clears cmdEdit on success, just like Enter
+    term.cmdEdit.text = "echo from_a"
+    term.runBtn.onClick(term.runBtn)
+    check term.cmdEdit.text == ""
+    check pumpUntil(proc(): bool = not term.isRunning)
+    check "from_a" in logText()
+
+    # Switching to B after a successful Run in A leaves nothing to run on Enter
+    activeDir = projB
+    term.setHistoryProject(projB)
+    check term.cwdLabel.caption == "in " & projB
+    check term.cmdEdit.text == ""
+    var enterKey = keyEnter
+    term.cmdEdit.onKeyDown(term.cmdEdit, enterKey, {})
+    check not term.isRunning
+
+    # Refused submission keeps text in its originating project only
+    activeDir = projA
+    term.setHistoryProject(projA)
+    check term.runCommand(longCmd)
+    term.cmdEdit.text = "echo pending_a"
+    check not term.submitInput()
+    check term.cmdEdit.text == "echo pending_a"
+    term.stop()
+    activeDir = projB
+    term.setHistoryProject(projB)
+    check term.cmdEdit.text == ""
+    check not term.submitInput()
+    term.cmdEdit.text = "echo pending_b"
+    activeDir = projA
+    term.setHistoryProject(projA)
+    check term.cmdEdit.text == "echo pending_a"
+    activeDir = projB
+    term.setHistoryProject(projB)
+    check term.cmdEdit.text == "echo pending_b"
+    term.cmdEdit.text = ""
+
   test "cd is remembered for the next commands":
     let base = getTempDir() / ("nimrad-cd-" & $getCurrentProcessId())
     createDir base / "sub dir"

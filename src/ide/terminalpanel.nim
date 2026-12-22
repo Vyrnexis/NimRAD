@@ -68,6 +68,7 @@ type
       output*: TerminalView
     else:
       output*: Memo
+    cwdLabel*: Label           ## shows the folder the next command runs in
     inputBar*: Panel
     cmdEdit*: Edit
     runBtn*, stopBtn*, clearBtn*, historyBtn*: Button
@@ -79,6 +80,7 @@ type
     historyKey: string         ## the project folder the history belongs to ("" = none)
     historyWarned: bool        ## avoids repeating persistence warnings on every command
     historyWarnedDir: string
+    pendingInput: Table[string, string]   ## unsent/failed cmdEdit text per project key
     workDir*: proc(): string   ## the folder commands run in ("" = the current one)
     cwd*: string               ## set by a `cd` command ("" = `workDir`); reset per project
     history*: seq[string]      ## oldest first, at most `MaxHistory`
@@ -356,6 +358,15 @@ proc currentDir*(p: TerminalPanel): string =
   elif p.workDir != nil: p.workDir()
   else: ""
 
+proc refreshCwd*(p: TerminalPanel) =
+  ## Updates the visible working-folder indicator and input hint.
+  let dir = p.currentDir
+  if p.cwdLabel != nil:
+    p.cwdLabel.caption = if dir.len > 0: "in " & dir else: ""
+    p.cwdLabel.hint = if dir.len > 0: "Next command runs in: " & dir else: ""
+  if p.cmdEdit != nil:
+    p.cmdEdit.hint = if dir.len > 0: "Runs in: " & dir else: ""
+
 proc saveHistory*(p: TerminalPanel) =
   ## Writes the history of the current project to owner-only storage (0700 dir,
   ## 0600 file, links refused); an empty history deletes the file instead of
@@ -384,6 +395,14 @@ proc saveHistory*(p: TerminalPanel) =
 
 proc setHistoryProject*(p: TerminalPanel, projectDir: string) =
   ## Switches to the history of `projectDir` ("" = no project) and loads it.
+  ## Pending input in `cmdEdit` is isolated per project. Existing history
+  ## storage is tightened to owner-only permissions when loaded.
+  let prevKey = projectStorageKey(p.historyKey)
+  let nextKey = projectStorageKey(projectDir)
+  let switchedProject = prevKey != nextKey
+  if switchedProject and p.cmdEdit != nil:
+    if p.cmdEdit.text.len > 0: p.pendingInput[prevKey] = p.cmdEdit.text
+    else: p.pendingInput.del prevKey
   p.historyKey = projectDir
   p.cwd = ""                   # a new project starts in its own folder
   p.history.setLen 0
@@ -412,6 +431,7 @@ proc setHistoryProject*(p: TerminalPanel, projectDir: string) =
   if switchedProject and p.cmdEdit != nil:
     p.cmdEdit.text = p.pendingInput.getOrDefault(nextKey, "")
   p.refreshHistoryList()
+  p.refreshCwd()
 
 proc recordHistory*(p: TerminalPanel, cmd: string) =
   ## `cmd` becomes the newest entry; an older equal one is dropped (`runCommand`
@@ -512,6 +532,7 @@ proc builtinCd(p: TerminalPanel, c: string): bool =
   let dir = normalizedPath(absolutePath(target))
   if dirExists(dir):
     p.cwd = dir
+    p.refreshCwd()
     p.appendLines ["[in " & dir & "]"]
   else:
     p.appendLines ["[cd: no such folder: " & arg & "]"]
@@ -526,6 +547,7 @@ proc runCommand*(p: TerminalPanel, cmd: string): bool {.discardable.} =
   if p.running:
     when not defined(posix): p.appendLines ["[busy: a command is running - Stop it first]"]
     return false
+  p.refreshCwd()
   if not isPrivateCommand(cmd): p.recordHistory c
   p.appendLines ["> " & c]
   if p.builtinCd(c): return true
@@ -567,6 +589,19 @@ proc runCommand*(p: TerminalPanel, cmd: string): bool {.discardable.} =
       p.appendLines ["[cannot start: " & e.msg & "]"]
       p.syncButtons()
       return false
+  true
+
+proc submitInput*(p: TerminalPanel): bool {.discardable.} =
+  ## Submits `cmdEdit.text` through `runCommand`. Clears the input (and any
+  ## saved pending text for the current project) only when submission succeeds
+  ## so failed or refused commands remain editable in their originating project.
+  if p.cmdEdit == nil: return false
+  if not p.runCommand(p.cmdEdit.text):
+    return false
+  p.cmdEdit.text = ""
+  p.pendingInput.del projectStorageKey(p.historyKey)
+  p.histPos = p.history.len
+  p.draft = ""
   true
 
 proc setFont*(p: TerminalPanel, f: FontSpec) =
@@ -626,6 +661,15 @@ proc newTerminalPanel*(parent: Container): TerminalPanel =
   p.inputBar.height = 32
   p.inputBar.borderStyle = pbNone
   p.inputBar.padding = spacing(4, 2, 4, 2)
+
+  let cwdBar = newPanel(p.root)
+  cwdBar.align = alBottom
+  cwdBar.height = 20
+  cwdBar.borderStyle = pbNone
+  cwdBar.padding = spacing(6, 2, 6, 0)
+  p.cwdLabel = newLabel(cwdBar, "", 0, 0, 400)
+  p.cwdLabel.align = alClient
+  p.cwdLabel.muted = true
 
   for (name, b) in [("Clear", addr p.clearBtn), ("Stop", addr p.stopBtn), ("Run", addr p.runBtn),
                     ("History", addr p.historyBtn)]:
@@ -716,15 +760,15 @@ proc newTerminalPanel*(parent: Container): TerminalPanel =
     key = Key(0)
   p.historyBtn.onClick = proc(s: Control) = p.toggleHistory()
 
-  p.runBtn.onClick = proc(s: Control) = p.runCommand(p.cmdEdit.text)
+  p.runBtn.onClick = proc(s: Control) = discard p.submitInput()
   p.stopBtn.onClick = proc(s: Control) = p.stop()
   p.clearBtn.onClick = proc(s: Control) = p.clear()
   p.cmdEdit.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
     if shift != {}: return
-    if key == keyEnter:
-      if p.runCommand(p.cmdEdit.text): p.cmdEdit.text = ""
+    if key == keyEnter: discard p.submitInput()
     elif key == keyUp: p.historyPrev()
     elif key == keyDown: p.historyNext()
     else: return
     key = Key(0)
+  p.refreshCwd()
   p.syncButtons()
