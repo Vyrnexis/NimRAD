@@ -472,12 +472,14 @@ proc saveSettings*(s: Settings, path = settingsPath()): bool =
 
 proc migrateLegacySettings*(configDir = getConfigDir()): bool =
   ## One-time move of the settings of the pre-rename IDE (`nimvcl-ide`) to the
-  ## `nimrad` folder under `configDir`. Does nothing when the new folder already
+  ## `nimrad` folder under `configDir`. Does nothing when the destination already
   ## exists or the old one does not. Returns true when something was moved;
   ## never raises (the IDE then simply starts with defaults).
   let old = configDir / LegacySettingsDirName
   let dest = configDir / "nimrad"
-  if dirExists(dest) or not dirExists(old): return false
+  # On Windows moveDir can replace a regular file at the destination.
+  if dirExists(dest) or fileExists(dest) or symlinkExists(dest) or not dirExists(old):
+    return false
   try:
     moveDir(old, dest)
     true
