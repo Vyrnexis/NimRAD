@@ -14,7 +14,7 @@
 
 import std/[os, strutils, times]
 import nimvcl
-import ./[project, builder, buildprofiles, messages, messagespanel, testpanel, testmodel,
+import ./[project, builder, messages, messagespanel, testpanel, testmodel,
           testparse, testscan, testworker, fileio, ideform, ideeditors, buildcontroller]
 
 proc syncTests*(ide: IdeForm) =

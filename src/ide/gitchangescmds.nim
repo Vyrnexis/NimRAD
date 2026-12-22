@@ -15,7 +15,7 @@
 ## to an older request, an earlier project (`gitChangesGen`) or a closed IDE
 ## are discarded.
 
-import std/[os, sets, monotimes, times]
+import std/[os, sets, monotimes]
 import nimvcl
 import ./[gitchanges, gitchangespanel, gitchangesworker, project, uniteditor,
           ideform, ideeditors, fileio]

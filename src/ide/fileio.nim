@@ -41,7 +41,7 @@ proc canonicalPath*(path: string): string =
   try: return expandLong(absolutePath(path))
   except OSError: discard
   var cur = normalizedPath(absolutePath(path))
-  var tail: seq[string]
+  var tail: seq[string] = @[]
   while cur.len > 0:
     let parent = parentDir(cur)
     let leaf = extractFilename(cur)
@@ -79,6 +79,7 @@ proc fileKey*(path: string): string =
 
 proc isInside*(path, dir: string): bool =
   ## Whether `path` is `dir` or lies inside it, comparing folders by `fileKey`.
+  result = false
   let target = fileKey(dir)
   var cur = canonicalPath(path)
   while true:
@@ -108,7 +109,7 @@ proc splitRoot*(path: string, windowsStyle = defined(windows)): tuple[root, rest
         p = "\\\\" & p[4 .. ^1]
     if p.len >= 2 and p[0] in PathSeps and p[1] in PathSeps and not (p.len > 2 and p[2] in PathSeps):
       var i = 2                                         # `//server/share/`
-      var parts: seq[string]
+      var parts: seq[string] = @[]
       while parts.len < 2 and i <= p.len:
         var j = i
         while j < p.len and p[j] notin PathSeps: inc j
@@ -137,7 +138,7 @@ proc pathParts*(path: string, windowsStyle = defined(windows)): tuple[root: stri
   ## `path` as its root and its components, `.` and `..` folded away (so only
   ## for a path whose links were resolved already).
   let (root, rest) = splitRoot(path, windowsStyle)
-  result.root = root
+  result = (root, newSeq[string]())
   let seps = if windowsStyle: PathSeps else: {'/'}
   for c in rest.split(seps):
     if c.len == 0 or c == ".": continue
@@ -287,7 +288,7 @@ when defined(posix):
     ## it, which other threads would see. 0600 when the probe fails.
     let fd = posix.open(probe.cstring, O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC, Mode(0o666))
     if fd < 0: return Mode(0o600)
-    var st: Stat
+    var st = default(Stat)
     result = if fstat(fd, st) == 0: Mode(st.st_mode.int and 0o777) else: Mode(0o600)
     discard posix.close(fd)
     discard posix.unlink(probe.cstring)
@@ -295,6 +296,7 @@ when defined(posix):
   proc createExclusive(tmp: string): (bool, cint) =
     ## Creates `tmp` readable by its owner only (never an existing file or
     ## link: `O_EXCL`); false when the name is taken.
+    result = (false, -1.cint)
     let fd = posix.open(tmp.cstring, O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC, Mode(0o600))
     if fd >= 0: return (true, fd)
     if errno == EEXIST: return (false, -1.cint)
@@ -384,7 +386,7 @@ elif defined(windows):
         return (false, nil)
       raiseOSError(osLastError(), tmp)
     let fd = c_open_osfhandle(h.int, 0x8001)  # _O_BINARY | _O_WRONLY
-    var f: File
+    var f: File = nil
     if fd < 0 or not open(f, FileHandle(fd), fmWrite):
       discard closeHandle(h)
       discard tryRemoveFile(tmp)
@@ -473,6 +475,7 @@ proc writeAtomic(path, content: string, private: bool, newOnly = false,
   ## `private`: the IDE's own storage (recovery copies, local history). The
   ## file is readable by its owner only from the moment it exists (0600), and
   ## a symbolic link at `path` is refused instead of written through.
+  result = false
   if atomicWriteHook != nil: atomicWriteHook(path)
   var target = path
   if private and symlinkExists(path):
@@ -492,7 +495,7 @@ proc writeAtomic(path, content: string, private: bool, newOnly = false,
           created = true
           # the permissions it will have, set before it is synced and named;
           # until then readable by its owner only
-          var st: Stat
+          var st = default(Stat)
           let mode = if private: Mode(0o600)
                      elif posix.stat(target.cstring, st) == 0: Mode(st.st_mode.int and 0o7777)
                      else: newFileMode(tmp & ".mode")
@@ -560,7 +563,7 @@ proc fileHolds*(path, content: string): bool =
   ## large file is not read into memory at once). False when unreadable.
   try:
     if getFileSize(path) != content.len: return false
-    var f: File
+    var f: File = nil
     if not open(f, path, fmRead): return false
     defer: close(f)
     var buf = newString(1024 * 1024)
@@ -626,7 +629,7 @@ func decodeFileText*(data: string): string =
 proc privateStore*(dir: string, levels: int) =
   ## `dir` and its `levels - 1` parents made with `privateDir` (the folder
   ## above them is an ordinary one): `privateStore(base/recovery/key, 2)`.
-  var chain: seq[string]
+  var chain: seq[string] = @[]
   var d = dir
   for _ in 0 ..< levels:
     chain.add d
