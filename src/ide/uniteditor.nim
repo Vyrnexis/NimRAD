@@ -2013,11 +2013,18 @@ proc loadCode(e: UnitEditor) =
   e.fCode.highlighter = newNimHighlighter()
   e.fCode.fileName = path
 
+# Give the design surface a keyboard target without focusing a preview control.
+type DesignerViewport = ref object of ScrollBox
+
+method canFocus(v: DesignerViewport): bool = v.isVisible and v.isEnabled
+
 proc ensureScroll(e: UnitEditor): bool =
   ## The scroll box the design surface sits in; made again when the form could
   ## not be loaded before. True when it was made now.
   if e.fScroll != nil: return false
-  let sb = newScrollBox(e.fView)
+  let sb = DesignerViewport()
+  sb.initScrollBox(e.fView)
+  sb.parent = e.fView
   sb.align = alClient
   sb.autoContentSize = true
   sb.padding = spacing(0)
