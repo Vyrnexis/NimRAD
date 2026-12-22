@@ -1140,7 +1140,12 @@ Forms in the designer and read-only files have none.
 ## Terminal
 
 Open the Terminal with `Shift+Alt+T`. Enter a command in the bottom bar and
-press `Enter` to run it in the project folder. On Linux and macOS, try `sh`
+press `Enter` or click **Run**. The folder above the input shows where the
+command will run. Both actions clear the input when the command starts.
+Unsent commands stay in memory with their project until you quit. Switching
+projects restores that project's draft without running it.
+
+On Linux and macOS, try `sh`
 for an interactive shell, `nim secret` or `python3` for a REPL, or a full-screen
 tool such as `less`, `htop` or `vim`. The terminal follows the panel size.
 Windows keeps the read-only command log.
@@ -1169,10 +1174,13 @@ by default, saved in `settings.json` as `recordTerminalHistory`,
 `recordClipboardHistory` and `clipboardMaxBytes`, and still off after a restart):
 
 * **Terminal commands** are saved per project in `~/.config/nimrad/history/`,
-  outside the project folder, even while the History list is hidden. With
+  outside the project folder, even while the History list is hidden. On POSIX,
+  the history folder and saved files are restricted to their owner. Clearing
+  all histories reports deleted projects and any failures separately. With
   recording off nothing new is remembered or written, shown or not. A command
   typed with a **leading space** is private: it runs but is never recorded (the
-  bash `HISTCONTROL=ignorespace` convention).
+  bash `HISTCONTROL=ignorespace` convention). The command still appears in
+  terminal output.
 * **Clipboard texts** are kept in memory only, even while the Clipboard History
   is hidden. With recording off nothing new is remembered. A text larger than the
   byte limit (64 KiB by default, 1 KiB to 16 MiB in KiB steps in the dialog) is

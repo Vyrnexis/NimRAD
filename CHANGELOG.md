@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Terminal drafts stay with their project. **Run** and **Enter** now clear the
+  input on successful submission and the panel shows the working folder.
+- Terminal history uses owner-only permissions on POSIX. Clearing all histories
+  counts the active project and reports deletion failures.
+- Settings migration preserves the destination if another launch wins the race.
+- The IDE stops the language server before final process cleanup.
+
 ## 0.12.2 - 2026-12-21
 
 Requires nimvcl 0.9.3 or later in the 0.9 series.
