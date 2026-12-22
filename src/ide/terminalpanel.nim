@@ -56,6 +56,12 @@ when not defined(posix):
       id, gen, code: int
 
 type
+  ClearHistoryResult* = object
+    deletedProjects*: int    ## hashed `<sha1>.txt` history files deleted
+    deletedNoProject*: bool  ## `_noproject.txt` deleted
+    failed*: int             ## history files (or symlinked storage) not deleted
+    error*: string           ## first failure message, if any
+
   TerminalPanel* = ref object
     root*: Panel
     when defined(posix):
@@ -441,18 +447,48 @@ proc isHistoryFileName(name: string): bool =
   name.len == 44 and name.endsWith(".txt") and
     name[0 ..< 40].allCharsInSet({'0'..'9', 'a'..'f'})
 
+proc clearAllHistoryDetailed*(p: TerminalPanel): ClearHistoryResult =
+  ## Forgets the commands of the current project and deletes every saved
+  ## history file in `historyDir`, counting project files, the no-project file,
+  ## and any failures separately. Other files in the folder are left alone.
+  result = ClearHistoryResult()
+  p.resetHistoryState()
+  if p.historyDir.len == 0: return
+  if symlinkExists(p.historyDir):
+    result.failed = 1
+    result.error = "refusing the link " & p.historyDir
+    p.reportHistoryError("cannot clear history: " & result.error)
+    return
+  if not dirExists(p.historyDir): return
+  try:
+    for kind, path in walkDir(p.historyDir):
+      let name = extractFilename(path)
+      if not isHistoryFileName(name): continue
+      if kind == pcLinkToFile:
+        inc result.failed
+        if result.error.len == 0: result.error = "refusing the link " & path
+      elif kind == pcFile:
+        try:
+          removeFile path
+          if name == NoProjectFile: result.deletedNoProject = true
+          else: inc result.deletedProjects
+        except OSError as e:
+          inc result.failed
+          if result.error.len == 0: result.error = e.msg
+  except OSError as e:
+    inc result.failed
+    if result.error.len == 0: result.error = e.msg
+  if result.failed > 0:
+    p.reportHistoryError("cannot clear history: " & result.error)
+  else:
+    p.historyWarned = false
+
 proc clearAllHistory*(p: TerminalPanel): int {.discardable.} =
   ## Forgets the commands of the current project and deletes the saved history
-  ## of every project in `historyDir`. Gives how many files were deleted.
-  ## Other files in the folder are left alone. Errors are ignored.
-  p.clearHistory()
-  if p.historyDir.len == 0 or not dirExists(p.historyDir): return
-  for kind, path in walkDir(p.historyDir):
-    if kind == pcFile and isHistoryFileName(extractFilename(path)):
-      try:
-        removeFile path
-        inc result
-      except OSError: discard
+  ## of every project in `historyDir`. Gives how many files were deleted
+  ## (including `_noproject.txt`). Other files in the folder are left alone.
+  let r = p.clearAllHistoryDetailed()
+  r.deletedProjects + ord(r.deletedNoProject)
 
 proc isPrivateCommand*(cmd: string): bool =
   ## A command typed with a leading space is private (the `HISTCONTROL=ignorespace`

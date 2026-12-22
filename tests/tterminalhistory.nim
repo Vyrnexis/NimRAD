@@ -189,26 +189,103 @@ suite "Terminal history clearing":
     check not fileExists(historyFilePath(dir, proj))
 
   test "clearing all projects deletes every history file and nothing else":
-    term.recording = true
-    let projA = dir / "allA"
-    let projB = dir / "allB"
+    let iso = dir / "iso_all"
+    createDir iso
+    let projA = iso / "allA"
+    let projB = iso / "allB"
+    let hdir = iso / "hist"
     createDir projA
     createDir projB
+    term.recording = true
+    term.historyDir = hdir
     term.setHistoryProject(projA)
     term.recordHistory "echo a"
     term.setHistoryProject(projB)
     term.recordHistory "echo b"
     term.setHistoryProject("")
     term.recordHistory "echo none"
-    writeFile(dir / "notes.txt", "keep")             # not a history file
-    check fileExists(historyFilePath(dir, projA)) and fileExists(historyFilePath(dir, projB))
+    writeFile(hdir / "notes.txt", "keep")             # not a history file
+    check fileExists(historyFilePath(hdir, projA)) and fileExists(historyFilePath(hdir, projB))
     term.setHistoryProject(projA)
-    check term.clearAllHistory() == 3
+    let r = term.clearAllHistoryDetailed()
+    check r.deletedProjects == 2
+    check r.deletedNoProject
+    check r.failed == 0
+    check r.error.len == 0
     check term.history.len == 0
-    check not fileExists(historyFilePath(dir, projA))
-    check not fileExists(historyFilePath(dir, projB))
-    check not fileExists(historyFilePath(dir, ""))
-    check fileExists(dir / "notes.txt")
+    check not fileExists(historyFilePath(hdir, projA))
+    check not fileExists(historyFilePath(hdir, projB))
+    check not fileExists(historyFilePath(hdir, ""))
+    check fileExists(hdir / "notes.txt")
+    term.historyDir = dir
+
+  test "clearing all in isolated dirs handles zero, one project, and no-project":
+    let isoZero = dir / "iso_zero"
+    createDir isoZero
+    term.recording = true
+    term.historyDir = isoZero / "hist"
+    term.setHistoryProject("")
+    let r0 = term.clearAllHistoryDetailed()
+    check r0.deletedProjects == 0 and not r0.deletedNoProject and r0.failed == 0
+    check term.clearAllHistory() == 0
+
+    let isoOne = dir / "iso_one"
+    let projOne = isoOne / "proj"
+    createDir projOne
+    term.historyDir = isoOne / "hist"
+    term.setHistoryProject(projOne)
+    term.recordHistory "only_one"
+    check fileExists(historyFilePath(term.historyDir, projOne))
+    check term.clearAllHistory() == 1
+    check not fileExists(historyFilePath(term.historyDir, projOne))
+
+    let isoNoProj = dir / "iso_noproj"
+    createDir isoNoProj
+    term.historyDir = isoNoProj / "hist"
+    term.setHistoryProject("")
+    term.recordHistory "only_noproj"
+    let rnp = term.clearAllHistoryDetailed()
+    check rnp.deletedProjects == 0 and rnp.deletedNoProject and rnp.failed == 0
+    check not fileExists(historyFilePath(term.historyDir, ""))
+    term.historyDir = dir
+
+  test "clearing all reports failed deletions and refuses symlinked entries":
+    let iso = dir / "iso_fail"
+    let hdir = iso / "hist"
+    let target = iso / "outside.txt"
+    let proj = iso / "proj"
+    createDir hdir
+    createDir proj
+    writeFile(target, "keep")
+    let linkPath = historyFilePath(hdir, proj)
+    when defined(posix):
+      createSymlink(target, linkPath)
+      term.historyDir = hdir
+      term.setHistoryProject("")
+      var errors: seq[string]
+      term.onHistoryError = proc(msg: string) = errors.add msg
+      let r = term.clearAllHistoryDetailed()
+      check r.deletedProjects == 0
+      check not r.deletedNoProject
+      check r.failed == 1
+      check r.error.len > 0
+      check fileExists(target) and readFile(target) == "keep"
+      check symlinkExists(linkPath)
+      check errors.len == 1
+      term.onHistoryError = nil
+      removeFile linkPath
+      # Read-only directory causes deletion failure for non-root users
+      if posix.geteuid() != 0:
+        term.setHistoryProject(proj)
+        term.recordHistory "stuck"
+        discard posix.chmod(hdir.cstring, Mode(0o500))
+        defer: discard posix.chmod(hdir.cstring, Mode(0o700))
+        let rr = term.clearAllHistoryDetailed()
+        check rr.deletedProjects == 0
+        check rr.failed == 1
+        check rr.error.len > 0
+        check fileExists(linkPath)
+    term.historyDir = dir
 
 when defined(posix):
   suite "Terminal history private permissions":
