@@ -14,6 +14,17 @@ Baseline 22 December 2026, NimRAD 0.12.2 and nimvcl 0.9.3. This plan groups the 
 
 The first cut is 44–78 hours and 725–1,445 lines. Use patch versions 0.9.4 and 0.12.3 if changes stay compatible. Prepare independent IDE fixes locally. Ship the framework first. Validate the IDE against the released dependency before publishing it. Keep commits atomic and preserve the local review reports outside the release.
 
+### First implementation checkpoint
+
+The branches include V1–V5 and C1–C5, the compact view switch and empty palette state from milestone 2, and corrections to designer and IDE documentation. Keep the remaining Tests panel and discovery changes together. The keyboard and screen reader checks still need a desktop session.
+
+| Compared with baseline | Source added / removed | Tests added / removed | Docs and metadata added / removed |
+|---|---:|---:|---:|
+| nimvcl through `cb0380e` | 453 / 62 | 568 / 6 | 54 / 10 |
+| NimRAD through `14e7647` | 224 / 49 | 255 / 11 | 100 / 17 |
+
+The branches added 1,654 lines and removed 155 before this checkpoint and the IDE version bump. Tests account for 823 additions, including custom highlighters, incremental edits, keyboard overflow and history failures. Estimate regression tests separately for later milestones. The original hours are planning estimates.
+
 ## 2. Compact IDE and accessibility
 
 1. Recheck the desktop and compact captures with the released toolkit. Keep the view switch accessible before secondary build information. Collapse empty Tests details and leave at least three tree rows. Distinguish discovery, failure and no matches. Handle C7 with an explicit pending operation and cancel on project close. Budget 18–31 hours and 290–560 lines for the toolbar, Tests and discovery before deducting work already provided by V2.
