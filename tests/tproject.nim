@@ -670,4 +670,4 @@ suite "the program's name is reserved":
     expect ProjectError: p.renameUnit("Helper", "App")
     check p.units.len == 1 and p.units[0].name == u.name
 
-removeDir root
+removeSmokeProjects(root)

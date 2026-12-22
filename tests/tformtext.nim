@@ -330,4 +330,4 @@ suite "View Form as Text in the IDE":
       check e.textViewVisible
       check e.formText.caretPos.line == 2
 
-removeDir root
+removeSmokeProjects(root)

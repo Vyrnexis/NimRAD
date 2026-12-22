@@ -705,4 +705,4 @@ registerClass(Badge, parent = Panel):
     e.reloadFromDisk()
     check "import badge" notin e.code.text
 
-removeDir root                           # the projects built here are large
+removeSmokeProjects(root)                           # the projects built here are large

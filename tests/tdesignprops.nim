@@ -359,4 +359,4 @@ suite "colours in the designer":
     let saved = Label(r.ed.find("Label1")).font
     check saved.size == 23 and fsBold in saved.style
 
-removeDir root                           # the projects built here are large
+removeSmokeProjects(root)                           # the projects built here are large
