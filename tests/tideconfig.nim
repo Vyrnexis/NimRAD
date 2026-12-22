@@ -395,6 +395,15 @@ suite "settings folder rename":
     check fileExists(cfg / "nimvcl-ide" / "settings.json")
     check not fileExists(cfg / "nimrad" / "settings.json")
 
+  test "a failed migration keeps both the source and the destination":
+    let cfg = dir / "blocked"
+    createDir(cfg / "nimvcl-ide")
+    writeFile(cfg / "nimvcl-ide" / "settings.json", "old")
+    writeFile(cfg / "nimrad", "existing")
+    check not migrateLegacySettings(cfg)
+    check readFile(cfg / "nimrad") == "existing"
+    check readFile(cfg / "nimvcl-ide" / "settings.json") == "old"
+
   test "nothing to migrate":
     check not migrateLegacySettings(dir / "cfg3")
 

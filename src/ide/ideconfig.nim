@@ -482,5 +482,6 @@ proc migrateLegacySettings*(configDir = getConfigDir()): bool =
     moveDir(old, dest)
     true
   except CatchableError:
-    try: removeDir(dest) except CatchableError: discard
+    # A concurrent launch may already have migrated the directory.
+    # We do not own the destination after a failed move.
     false
