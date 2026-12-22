@@ -18,12 +18,29 @@ import std/[os, tables, sets, strutils]
 import nimvcl
 import ./[icons, testmodel, testparse]
 
+const
+  BarPadX = 4'f32
+  BarPadY = 2'f32
+  BarGapX = 4'f32
+  BarGapY = 2'f32
+  BarBtnHeight = 24'f32
+  BarSummaryHeight = 20'f32
+  MinSummaryWidth = 96'f32
+  DefaultDetailsHeight = 76'f32
+  MinDetailsHeight = 36'f32
+  MinVisibleRows = 3
+  MinTreeFallback = 24'f32
+  DefaultEmptyPrompt = "Choose Refresh to find tests or Run All to run them."
+
 type
   TestPanel* = ref object
     root*: Panel
+    bar*: Panel
     tree*: TreeView
     details*: Memo
+    splitter*: Splitter
     summary*: Label
+    emptyLabel*: Label
     runButton*, runAllButton*, rerunButton*, stopButton*, refreshButton*: Button
     onRun*: proc(nodeId: int)          ## nodeId -1: nothing selected
     onRunAll*, onRerunFailed*, onStop*, onRefresh*: proc()
@@ -38,6 +55,12 @@ type
     selectedFailure: int
     syncing: bool
     detailId: int
+    desiredDetailsHeight: float32
+    detailsOpen: bool
+    clamping: bool
+    layingOutBar: bool
+    normalSummary: string
+    discoveryStatus: string
 
 proc stateIcon(s: TestState): int =
   case s
@@ -49,11 +72,114 @@ proc stateIcon(s: TestState): int =
 
 proc firstLine(s: string): string =
   let i = s.find('\n')
-  if i < 0: s.strip else: s[0 ..< i].strip
+  if i < 0: s.strip() else: s[0 ..< i].strip()
 
 proc failureText(f: TestFailure): string =
   let at = if f.file.len > 0: f.file.extractFilename & ":" & $f.line & "  " else: ""
   at & firstLine(f.text)
+
+proc minTreeHeight(p: TestPanel): float32 =
+  ceil(MinVisibleRows.float32 * p.tree.itemHeight() + p.tree.padding.vertical)
+
+proc detailsLimits(p: TestPanel): tuple[show: bool, minH, maxH: float32, feasible: bool] =
+  let barH = if p.bar.visible: p.bar.height + p.bar.margins.vertical else: 0'f32
+  let splitH = p.splitter.height + p.splitter.margins.vertical
+  let avail = max(p.root.height - p.root.padding.vertical - barH, 0'f32)
+  let room = max(avail - splitH - p.details.margins.vertical, 0'f32)
+  let minTree = p.minTreeHeight()
+  if room >= minTree + MinDetailsHeight:
+    (true, MinDetailsHeight, room - minTree, true)
+  elif room > MinTreeFallback:
+    let maxH = room - MinTreeFallback
+    let minH = min(MinDetailsHeight, maxH)
+    (true, minH, maxH, false)
+  else:
+    (false, 0'f32, 0'f32, false)
+
+proc updateDetailsLayout(p: TestPanel) =
+  if p.clamping: return
+  p.clamping = true
+  try:
+    if not p.detailsOpen:
+      p.details.visible = false
+      p.splitter.visible = false
+      return
+    if p.root.height <= 0:
+      p.details.visible = true
+      p.splitter.visible = true
+      p.details.height = round(p.desiredDetailsHeight)
+      return
+    let lim = p.detailsLimits()
+    if not lim.show:
+      p.details.visible = false
+      p.splitter.visible = false
+      return
+    p.details.visible = true
+    p.splitter.visible = true
+    p.splitter.minSize = lim.minH
+    let cap = if lim.feasible: lim.maxH else: lim.minH
+    let target = clamp(round(p.desiredDetailsHeight), lim.minH, cap)
+    p.details.height = target
+  finally:
+    p.clamping = false
+
+proc layoutToolbar(p: TestPanel) =
+  if p.layingOutBar: return
+  var heightChanged = false
+  p.layingOutBar = true
+  try:
+    let rootAvailW = max(p.root.width - p.root.padding.horizontal - p.bar.margins.horizontal, 0'f32)
+    let barW = if p.root.width > 0: rootAvailW else: p.bar.width
+    if barW <= 0: return
+    let availW = max(barW - 2 * BarPadX, 0'f32)
+    let btns = [p.runButton, p.runAllButton, p.rerunButton, p.stopButton, p.refreshButton]
+    var x = BarPadX
+    var y = BarPadY
+    for b in btns:
+      if x > BarPadX and x + b.width > BarPadX + availW:
+        x = BarPadX
+        y += BarBtnHeight + BarGapY
+      b.setBounds(x, y, b.width, BarBtnHeight)
+      x += b.width + BarGapX
+    let remW = BarPadX + availW - (x + BarGapX)
+    let wrap = p.summary.caption.len > 0 and remW < MinSummaryWidth
+    if wrap:
+      y += BarBtnHeight + BarGapY
+      p.summary.setBounds(BarPadX, y, availW, BarSummaryHeight)
+    else:
+      p.summary.setBounds(x + BarGapX, y, max(0'f32, remW), BarBtnHeight)
+    let newH = y + p.summary.height + BarPadY
+    if p.bar.height != newH:
+      p.bar.height = newH
+      heightChanged = true
+  finally:
+    p.layingOutBar = false
+  if heightChanged:
+    p.updateDetailsLayout()
+
+proc refreshStatus(p: TestPanel) =
+  let hasOverride = p.discoveryStatus.len > 0
+  let summaryText = if hasOverride: p.discoveryStatus else: p.normalSummary
+  if p.summary.caption != summaryText:
+    p.summary.caption = summaryText
+    p.layoutToolbar()
+  let prompt =
+    if hasOverride: p.discoveryStatus
+    elif p.normalSummary.len > 0: "No tests found. Add a file such as tests/texample.nim, then choose Refresh."
+    else: DefaultEmptyPrompt
+  if p.emptyLabel.caption != prompt:
+    p.emptyLabel.caption = prompt
+  let isEmpty = p.tree.items.count == 0
+  if p.emptyLabel.visible != isEmpty:
+    p.emptyLabel.visible = isEmpty
+  if p.summary.hint != summaryText:
+    p.summary.hint = summaryText
+
+proc setDiscoveryStatus*(p: TestPanel, text: string) =
+  ## Nonempty `text` overrides the toolbar summary and empty-tree prompt (e.g.
+  ## scanning or discovery error). Empty `text` restores the normal values.
+  p.discoveryStatus = text.strip()
+  p.refreshStatus()
 
 proc identify(p: TestPanel): tuple[id, failure: int] =
   ## What the focused row stands for.
@@ -67,17 +193,33 @@ proc identify(p: TestPanel): tuple[id, failure: int] =
 proc selectedNodeId*(p: TestPanel): int = p.identify().id
 
 proc showDetails*(p: TestPanel, t: TestTree) =
-  ## The details pane for the focused row.
+  ## The details pane for the focused row; collapses when empty.
   let (id, failure) = p.identify()
   p.detailId = id
   var text = ""
   if id >= 0 and id < t.nodes.len and t.nodes[id].alive:
-    if failure >= 0 and failure < t.nodes[id].failures.len:
-      let f = t.nodes[id].failures[failure]
+    let n = t.nodes[id]
+    if failure >= 0 and failure < n.failures.len:
+      let f = n.failures[failure]
       text = (if f.file.len > 0: f.file & "(" & $f.line & ", " & $f.col & ")\n" else: "") & f.text
     else:
       text = t.detailText(id)
-  if p.details.lines.text != text: p.details.text = text
+      if n.kind == nkFile and n.failures.len > 0:
+        var extra: seq[string] = @[]
+        for f in n.failures:
+          let snippet = firstLine(f.text)
+          if snippet.len > 0 and snippet notin text:
+            let loc = if f.file.len > 0: f.file & "(" & $f.line & ", " & $f.col & "): " else: ""
+            extra.add loc & f.text
+        if extra.len > 0:
+          text = (if text.strip().len > 0: extra.join("\n") & "\n\n" & text else: extra.join("\n"))
+  let hasContent = text.strip().len > 0
+  if not hasContent:
+    text = ""
+  if p.details.lines.text != text:
+    p.details.text = text
+  p.detailsOpen = hasContent
+  p.updateDetailsLayout()
 
 proc setRow(p: TestPanel, t: TestTree, id: int) =
   let row = p.nodes.getOrDefault(id)
@@ -145,14 +287,15 @@ proc sync*(p: TestPanel, t: var TestTree) =
     else:
       for id in changed:
         if id >= 0 and id < t.nodes.len and t.nodes[id].alive: p.setRow(t, id)
-    p.summary.caption = t.counts.summary & (if t.notice.len > 0: "  -  " & t.notice else: "")
+    p.normalSummary = t.counts.summary & (if t.notice.len > 0: "  -  " & t.notice else: "")
+    p.refreshStatus()
     p.showDetails(t)
   finally:
     p.tree.endUpdate()
     p.syncing = false
 
 proc setBusy*(p: TestPanel, busy: bool, hasProject = true) =
-  ## While tests (or a build) run, only Stop is available.
+  ## Only a pending scan or test run can be stopped from this panel.
   p.runButton.enabled = hasProject and not busy
   p.runAllButton.enabled = hasProject and not busy
   p.rerunButton.enabled = hasProject and not busy
@@ -167,9 +310,14 @@ proc clear*(p: TestPanel) =
   p.opened.clear()
   p.tree.items.clear()
   p.details.text = ""
-  p.summary.caption = ""
+  p.detailsOpen = false
+  p.normalSummary = ""
+  p.discoveryStatus = ""
   p.selectedId = -1
   p.selectedFailure = -1
+  p.detailId = -1
+  p.refreshStatus()
+  p.updateDetailsLayout()
 
 proc rowOf*(p: TestPanel, id: int, failure = -1): TreeNode =
   ## The row of node `id` (or of its failed check `failure`), nil when it has none.
@@ -187,30 +335,31 @@ proc activate*(p: TestPanel, id, failure: int) =
   if id >= 0 and p.onActivate != nil: p.onActivate(id, failure)
 
 proc newTestPanel*(parent: Container, images: ImageList): TestPanel =
-  result = TestPanel(selectedId: -1, selectedFailure: -1, detailId: -1)
+  result = TestPanel(selectedId: -1, selectedFailure: -1, detailId: -1,
+                     desiredDetailsHeight: DefaultDetailsHeight)
   let p = result
   p.root = newPanel(parent)
   p.root.align = alClient
   p.root.borderStyle = pbNone
-  let bar = newPanel(p.root)
-  bar.align = alTop
-  bar.height = 30
-  bar.borderStyle = pbNone
-  bar.padding = spacing(4, 2, 4, 2)
+  p.bar = newPanel(p.root)
+  p.bar.align = alTop
+  p.bar.height = BarBtnHeight + 2 * BarPadY
+  p.bar.borderStyle = pbNone
+  p.bar.padding = spacing(BarPadX, BarPadY, BarPadX, BarPadY)
+  var bx = BarPadX
   proc button(caption, hint: string, w: float32): Button =
-    result = newButton(bar, caption, 0, 0, w, 26)
-    result.align = alLeft
-    result.margins = spacing(0, 0, 4, 0)
+    result = newButton(p.bar, caption, bx, BarPadY, w, BarBtnHeight)
     result.hint = hint
+    bx += w + BarGapX
   p.runButton = button("Run", "Run the selected file, suite or test (else the file in the editor)", 56)
   p.runAllButton = button("Run All", "Run every test file of the project", 72)
   p.rerunButton = button("Rerun Failed", "Run the failed tests again", 100)
   p.stopButton = button("Stop", "Stop the tests", 56)
   p.refreshButton = button("Refresh", "Look for test files, suites and tests again", 72)
   p.stopButton.enabled = false
-  p.summary = newLabel(bar, "")
-  p.summary.align = alClient
-  p.summary.margins = spacing(8, 4, 0, 0)
+  p.summary = newLabel(p.bar, "", bx + BarGapX, BarPadY, 100, BarBtnHeight)
+  p.summary.layout = vaCenter
+  p.summary.autoSize = false
   p.runButton.onClick = proc(s: Control) =
     if p.onRun != nil: p.onRun(p.selectedNodeId())
   p.runAllButton.onClick = proc(s: Control) =
@@ -225,15 +374,38 @@ proc newTestPanel*(parent: Container, images: ImageList): TestPanel =
   # the details pane first and its splitter after it, before the alClient tree
   p.details = newMemo(p.root)
   p.details.align = alBottom
-  p.details.height = 110
+  p.details.height = DefaultDetailsHeight
   p.details.readOnly = true
   p.details.font = currentTheme().monoFont
-  newSplitter(p.root, alBottom)
+  p.details.visible = false
+  p.splitter = newSplitter(p.root, alBottom)
+  p.splitter.minSize = MinDetailsHeight
+  p.splitter.visible = false
+  p.splitter.onMoved = proc(s: Control) =
+    if p.clamping or not p.details.visible: return
+    p.clamping = true
+    try:
+      let lim = p.detailsLimits()
+      if not lim.show: return
+      let clamped = clamp(round(p.details.height), lim.minH, lim.maxH)
+      p.desiredDetailsHeight = clamped
+      if p.details.height != clamped:
+        p.details.height = clamped
+    finally:
+      p.clamping = false
   p.tree = newTreeView(p.root)
   p.tree.align = alClient
   p.tree.images = images
   p.tree.rowSelect = true
   p.tree.showLines = false
+  p.emptyLabel = newLabel(p.tree, DefaultEmptyPrompt)
+  p.emptyLabel.align = alClient
+  p.emptyLabel.margins = spacing(12, 4, 12, 4)
+  p.emptyLabel.alignment = taCenter
+  p.emptyLabel.layout = vaCenter
+  p.emptyLabel.wordWrap = true
+  p.emptyLabel.autoSize = false
+  p.emptyLabel.muted = true
   p.tree.onChange = proc(s: Control, n: TreeNode) =
     if p.syncing: return
     let (id, failure) = p.identify()
@@ -247,3 +419,9 @@ proc newTestPanel*(parent: Container, images: ImageList): TestPanel =
   p.tree.onDblClick = proc(s: Control) =
     let (id, failure) = p.identify()
     p.activate(id, failure)
+  p.bar.onResize = proc(s: Control) =
+    p.layoutToolbar()
+  p.root.onResize = proc(s: Control) =
+    p.layoutToolbar()
+    p.updateDetailsLayout()
+  p.refreshStatus()

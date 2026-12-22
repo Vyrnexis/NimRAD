@@ -923,7 +923,7 @@ proc buildDocking*(ide: IdeForm) =
   site.dock(ide.pnlInspector, ide.pnlTree, dsBottom, 0.62)
   site.dock(ide.pnlProject, nil, dsRight, 0.17)
   site.dock(ide.pnlPalette, ide.pnlProject, dsBottom, 0.58)
-  site.dock(ide.pnlMessages, ide.pnlEditors, dsBottom, 0.21)
+  site.dock(ide.pnlMessages, ide.pnlEditors, dsBottom, DefaultMessagesShare)
   # the To-Do List is a tab of Messages, closed until View asks for it
   ide.pnlTodo = mk("todo", "To-Do List", ide.todo.root, icHint)
   site.dock(ide.pnlTodo, ide.pnlMessages)

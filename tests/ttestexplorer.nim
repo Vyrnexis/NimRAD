@@ -75,7 +75,7 @@ Application.init()
 suite "test explorer":
   let ide = newIdeForm(settingsFile = root / "settings.json")
   ide.projectLockDir = root / "locks"
-  ide.showWindow(1200, 720)
+  ide.showWindow(1024, 720)
   ide.showError = proc(text: string) = echo "ERROR: " & text
   ide.askSave = proc(unitName: string): SaveChoice = scSave
   let path = mkProject("proj")
@@ -115,6 +115,25 @@ suite "test explorer":
     check ide.stateOf("ta.nim") == tsNotRun
     check ide.messages.tests.rowOf(ta) != nil
     check "10 not run" in ide.messages.tests.summary.caption
+
+  test "compact Tests fits three rows and respects subsequent resizing":
+    ide.settle()
+    let panel = ide.messages.tests
+    check panel.tree.height >= 3 * panel.tree.itemHeight
+    check not panel.details.visible
+    let fid = ide.testTree.findFile("tests/tb.nim")
+    ide.testTree.addLog(fid, ["Example output"])
+    panel.select(fid)
+    ide.settle()
+    check panel.details.visible
+    check panel.tree.height >= 3 * panel.tree.itemHeight() + panel.tree.padding.vertical
+    ide.pnlMessages.setSize(170)
+    ide.settle()
+    let resized = ide.pnlMessages.group.height
+    ide.messages.showMessages()
+    ide.messages.showTests()
+    ide.settle()
+    check ide.pnlMessages.group.height == resized
 
   test "a build first, to see its output survive":
     check ide.compile()

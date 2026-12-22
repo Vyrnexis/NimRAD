@@ -351,9 +351,28 @@ proc jumpToTest*(ide: IdeForm, nodeId, failure: int): bool {.discardable.} =
       break
   ide.jumpTo(file, line, col)
 
+const DefaultMessagesShare* = 0.21f32
+
 proc setupTests*(ide: IdeForm) =
   ## Connects the Tests page to the commands (called once, with the IDE).
   let t = ide.messages.tests
+  var firstVisit = true
+  ide.messages.root.onChange = proc(sender: Control) =
+    if not firstVisit or ide.messages.root.activePageIndex != TestsPage: return
+    if ide.pnlMessages == nil or ide.pnlEditors == nil: return
+    let group = ide.pnlMessages.group
+    if group == nil or not (group.parent of DockSplit): return
+    firstVisit = false
+    # Only grow the default bottom split. Respect custom layouts and later drags.
+    let split = DockSplit(group.parent)
+    let editors = ide.pnlEditors.group
+    # Leave room for the two tab strips, toolbar, splitter and two output lines.
+    let desired = 150 + 3 * t.tree.itemHeight()
+    if split.orientation == orVertical and split.weights.len == 2 and
+        abs(split.weights[1] - DefaultMessagesShare) < 0.0001 and
+        editors != nil and editors.parent == split and group.top > editors.top and
+        group.height < desired:
+      ide.pnlMessages.setSize(desired)
   t.onRun = proc(nodeId: int) = ide.runTestNode(nodeId)
   t.onRunAll = proc() = ide.runAllTests()
   t.onRerunFailed = proc() = ide.rerunFailedTests()
