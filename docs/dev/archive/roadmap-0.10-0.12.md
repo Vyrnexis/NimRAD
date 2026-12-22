@@ -4,7 +4,7 @@ Completed roadmap items from the 0.10.1–0.12.0 release cycle, archived after 0
 
 ## 1. Protect user work and launch the right executable (0.10.1)
 
-The [save command tests](../../tests/tsavesafety.nim) cover the tab menu, metadata, generated imports and pending form text. The [Trash tests](../../tests/ttrash.nim) cover save choices and partial failures.
+The [save command tests](../../../tests/tsavesafety.nim) cover the tab menu, metadata, generated imports and pending form text. The [Trash tests](../../../tests/ttrash.nim) cover save choices and partial failures.
 
 ### Save and code generation
 
