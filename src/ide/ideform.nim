@@ -389,6 +389,8 @@ type
     breadcrumbsLabel*: Label    ## clickable trail inside `breadcrumbsBar`
     bcEd*: UnitEditor           ## editor whose breadcrumbs were last computed
     bcLine*, bcVersion*: int
+    starterStrip*: Panel
+    starterMessagesHidden*: bool  ## only until the first build or project close
     focusedSplit*: UnitEditor     ## tab owning temporary Split focus, nil for ordinary Focus Mode
     focusMode*: bool            ## Maximize Editor / Focus Mode (`Shift+Ctrl+F12`)
     focusSavedPanels*: seq[DockPanel]  ## panels hidden by Focus Mode, fallback if layout restore fails

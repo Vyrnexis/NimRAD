@@ -140,6 +140,7 @@ type
     historyMaxDays*: int           ## older versions go (`MinHistoryMaxDays .. MaxHistoryMaxDays`)
     historyMaxMB*: int             ## per project (`MinHistoryMaxMB .. MaxHistoryMaxMB`)
     splitCodeLeft*: bool           ## split view puts code on the left and designer on the right (default: designer left)
+    starterDismissed*: bool        ## first-run starter project strip was dismissed
 
   ViewMode* = tuple[unit, mode: string]   ## mode: "design", "code" or "split"
   Session* = tuple[project: string, units: seq[string], active: string, views: seq[ViewMode]]
@@ -171,7 +172,7 @@ proc defaultSettings*(): Settings =
            formatter: DefaultFormatter, formatOnSave: false,
            recoveryEnabled: true, historyEnabled: true,
            historyMaxVersions: DefaultHistoryMaxVersions, historyMaxDays: DefaultHistoryMaxDays,
-           historyMaxMB: DefaultHistoryMaxMB, splitCodeLeft: false)
+           historyMaxMB: DefaultHistoryMaxMB, splitCodeLeft: false, starterDismissed: false)
 
 proc normalizeFormatter*(s: string): string =
   ## "nimpretty", "nph" or "none" (anything else).
@@ -363,7 +364,8 @@ proc loadSettings*(path = settingsPath()): Settings =
                        ("formatOnSave", addr result.formatOnSave),
                        ("recoveryEnabled", addr result.recoveryEnabled),
                        ("historyEnabled", addr result.historyEnabled),
-                       ("splitCodeLeft", addr result.splitCodeLeft)]:
+                       ("splitCodeLeft", addr result.splitCodeLeft),
+                       ("starterDismissed", addr result.starterDismissed)]:
     if j.hasKey(key) and j[key].kind == JBool: field[] = j[key].getBool
   if j.hasKey("colorScheme") and j["colorScheme"].kind == JString:
     result.colorScheme = normalizeColorScheme(j["colorScheme"].getStr)
@@ -463,6 +465,7 @@ proc saveSettings*(s: Settings, path = settingsPath()): bool =
                "recoveryEnabled": s.recoveryEnabled, "historyEnabled": s.historyEnabled,
                "historyMaxVersions": s.historyMaxVersions, "historyMaxDays": s.historyMaxDays,
                "historyMaxMB": s.historyMaxMB, "splitCodeLeft": s.splitCodeLeft,
+               "starterDismissed": s.starterDismissed,
                "codeTemplates": s.codeTemplates.mapIt(%*{"name": it.name, "description": it.description, "code": it.code}),
                "sessions": s.sessions.mapIt(sessionJson(it)),
                "profileStates": s.profileStates.mapIt(profileStateJson(it)),

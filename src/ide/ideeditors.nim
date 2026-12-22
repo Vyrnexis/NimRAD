@@ -441,7 +441,13 @@ proc gotoBookmark*(ide: IdeForm, slot: int): bool {.discardable.} =
 
 # panels ----------------------------------------------------------------
 
+proc restoreStarterMessages*(ide: IdeForm) =
+  if ide.starterMessagesHidden and not ide.focusMode:
+    ide.starterMessagesHidden = false
+    if ide.pnlMessages.state == dpHidden: ide.pnlMessages.show()
+
 proc toggleDockPanel*(ide: IdeForm, p: DockPanel) =
+  if p == ide.pnlMessages: ide.starterMessagesHidden = false
   if p.state == dpHidden: p.show() else: p.hide()
 
 proc showPanel*(ide: IdeForm, p: DockPanel) =

@@ -58,6 +58,12 @@ when that project is gone) it creates `Project1` in
 `~/nimvcl-projects/Project1`, or reopens it when it is already there. The
 title bar always reads `NimRAD - <project name>`.
 
+When NimRAD creates your first project, a bar shows its location.
+Use **Open...** to choose another project, **Tutorial** to read the local
+guide when available, or **Focus Mode** to make room for the whole form.
+**Dismiss** hides the bar. On small screens NimRAD temporarily hides an
+empty Messages panel. A build brings it back, or press `Alt+0` yourself.
+
 ## The window
 
 | Part | Where | What it does |
