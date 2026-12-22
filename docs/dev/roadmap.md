@@ -1,10 +1,10 @@
 # NimRAD Roadmap
 
-Active roadmap for NimRAD (after 0.12.1). Completed milestones from 0.10.1–0.12.0 are archived in [roadmap-0.10-0.12.md](archive/roadmap-0.10-0.12.md).
+Active roadmap for NimRAD (after 0.12.2). Completed milestones from 0.10.1–0.12.0 are archived in [roadmap-0.10-0.12.md](archive/roadmap-0.10-0.12.md).
 
 Items marked **↔** depend on companion work in `nimvcl` (see `../nimvcl/docs/dev/roadmap.md`) and ship after `nimvcl` releases its part.
 
-**Licensing note:** Code from [drift](https://github.com/drift-editor/drift) is AGPL-3.0 and must not be copied into NimRAD or nimvcl (both MIT); use it for ideas only. [Araq/focim](https://github.com/Araq/focim) (MIT) and [Merenda](https://github.com/elcritch/merenda) / Kosmo (BSD-3-Clause) may be ported with attribution and preserved copyright notices.
+**Licensing note:** Code from [drift](https://github.com/drift-editor/drift) (AGPL-3.0) and standalone [Kosmo](https://github.com/elcritch/kosmo) (GPL-3.0 as of 1.0.0) must not be copied into NimRAD or nimvcl (both MIT); use them for ideas only. [Araq/focim](https://github.com/Araq/focim) (MIT), [nimui](https://github.com/ghazalialshafi/nimui) (MIT, HaxeUI port), [ACPort](https://github.com/elcritch/ACPort) (MIT), [Merenda](https://github.com/elcritch/merenda) (BSD-3-Clause), and [terminex](https://github.com/elcritch/terminex) (BSD-3-Clause) may be ported with attribution and preserved copyright notices.
 
 ---
 
@@ -17,7 +17,18 @@ Items marked **↔** depend on companion work in `nimvcl` (see `../nimvcl/docs/d
 | Next | ↔ DataModule support | **File > New DataModule** for shared non-visual components (`ActionList`, `ImageList`, `Timer`, app services) and cross-unit component reference pickers in the Object Inspector. | Medium |
 | Next | ↔ Visual Anchor Editor | Lazarus-style dialog for editing sibling anchors (`AnchorSides`) and border spacing. | Medium |
 | Next | Designer polish | **Lock Controls** toggle (prevent accidental drags/resizes) and an **on-form Tab Order overlay** (clickable `0, 1, 2...` badges directly on the form). | Small–medium |
-| Ongoing | Palette wiring for new `nimvcl` controls | Add new input and visual controls (`DateTimePicker`, `Calendar`, `FloatSpinEdit`, `MaskEdit`, `CheckListBox`, `RadioGroup`, `CheckGroup`, `FileNameEdit`, `DirectoryEdit`, `Chart`, `Shape`) to the Tool Palette, icons, and property editors as they land in `nimvcl`. | Small per control |
+| Ongoing | Palette wiring for new `nimvcl` controls | Add new input and visual controls (`DateTimePicker`, `Calendar`, `FloatSpinEdit`, `MaskEdit`, `CheckListBox`, `RadioGroup`, `CheckGroup`, `FileNameEdit`, `DirectoryEdit`, `Accordion`, `Collapsible`, `Spinner`, `RangeSlider`, `Chart`, `Shape`) to the Tool Palette, icons, and property editors as they land in `nimvcl`. | Small per control |
+
+## Editor, Terminal & Workbench Polish
+
+| Priority | Feature | Scope and notes | Effort |
+|---|---|---|---|
+| Next | Single-instance CLI IPC | Loopback TCP server with a per-instance random token in `<config>/cli/current.json` so `nimrad file.nim:line:col` or `--project` opens in the running IDE window instead of launching a second instance (idea from Kosmo). | Small |
+| Next | Kitty-style keyboard hints mode | Overlay prefix-free 1–2 char labels (`F6` family) on visible file paths (`path:line`, `path(line, col)`), URLs, words, and git hashes in the editor, integrated terminal, Messages, and diff views to jump, copy, or insert without the mouse (idea from Kosmo). | Small–medium |
+| Next | Terminal input policies & quote escape | Hybrid vs. Raw terminal input mode plus a configurable quote-next-key escape (not `Ctrl+\`, which toggles Split View in NimRAD) so users can send literal `Ctrl+C` when `Ctrl+C` copies selection; optionally evaluate `elcritch/terminex` (BSD-3-Clause) core in-tree or opt-in for richer VT/ANSI fidelity and worker-thread PTY parsing. | Small–medium |
+| Next | Bounded Git, large-diff guards & scroll-anchor stability | Centralize background Git commands with a hard timeout, output byte cap, `core.fsmonitor=false`, and process-tree cleanup; auto-collapse large diffs (>400 lines / >20 KiB) in Git Changes; preserve the first-visible-file scroll anchor across async `ProjectTree`/`QuickOpen` refreshes (ideas from Kosmo). | Small–medium |
+| Next | ↔ User `keybindings.json` & conflict validation | Allow JSON shortcut overrides (supporting `null` to unbind and arrays for alternatives) backed by `nimvcl` shortcut profile and conflict validation (idea from Kosmo). | Small–medium |
+| Next | ↔ Multi-language highlighting & in-app toasts | Wire `nimvcl`'s JSON/XML/CSS lexers for non-Nim project files and use `nimvcl`'s in-app `Toast` overlay for non-blocking save, build, and LSP notices. | Small |
 
 ## Project & Delivery Workflows
 
@@ -25,6 +36,7 @@ Items marked **↔** depend on companion work in `nimvcl` (see `../nimvcl/docs/d
 |---|---|---|---|
 | Next | Project & Form Templates (Object Repository) | Wizards for common starting points (Dialog with OK/Cancel, Tabbed App, Frame, DataModule, Console/Library) and saving custom forms/projects as reusable templates. | Medium |
 | Next | App Metadata & Bundling | Project Options for application icon and version metadata, plus a **Publish / Bundle** action to package the binary with SDL3 libraries and assets. | Medium |
+| Later | Release debug symbols & `libbacktrace` | Opt-in (`-d:`) `libbacktrace` stack traces in release builds with `--stacktrace:off` and separate `.debug`/`.dSYM` symbol archives so default builds keep minimal dependencies (idea from Kosmo). | Small–medium |
 | Later | i18n / `.po` extraction | Extract form captions and translatable strings into `.po` files for multi-language desktop apps. | Medium |
 
 ## Debugger & AI Assistant
@@ -36,7 +48,7 @@ Items marked **↔** depend on companion work in `nimvcl` (see `../nimvcl/docs/d
 
 ### AI assistant
 
-Goal: describe a form or a program in plain words, and NimRAD produces the NIF form and the Nim code behind it. It must work with all three big providers (Anthropic, OpenAI, Google), for users with a subscription and for users with an API key. Design references: drift's `ai_thread.nim` and `builtin_ai.nim` (ideas only, AGPL), and Kosmo's `kosmo/claudeviewer.nim`, which lists a project's Claude Code prompts and the edits each made (BSD-3).
+Goal: describe a form or a program in plain words, and NimRAD produces the NIF form and the Nim code behind it. It must work with all three big providers (Anthropic, OpenAI, Google), for users with a subscription and for users with an API key. Design references: drift's `ai_thread.nim` and `builtin_ai.nim` (ideas only, AGPL), Kosmo's `kosmo/claudeviewer.nim` for session/edit listing (ideas only, GPL-3.0), and [ACPort](https://github.com/elcritch/ACPort) (MIT, opt-in or ported in-tree) for ACP client transport.
 
 Principles:
 
@@ -71,3 +83,4 @@ Phases:
 Remaining manual verification carried forward from the 0.10–0.12 reviews (all code follow-ups shipped in 0.12.2):
 
 - Manual verification on a real macOS host (PTY terminal, dmon file watching, process-exit checks, native dialogs/HiDPI) and remaining Windows desktop checks (ConPTY/terminal, tray, clipboard history).
+- Audit/test vendored `septag/dmon` (`src/ide/third_party/dmon/dmon.h`, `_dmon_gather_recursive`) on Linux when creating nested subdirectories, following Kosmo's report of a `dmon` 0.5.0 path-concatenation bug.
