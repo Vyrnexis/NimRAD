@@ -441,7 +441,13 @@ proc gotoBookmark*(ide: IdeForm, slot: int): bool {.discardable.} =
 
 # panels ----------------------------------------------------------------
 
+proc restoreStarterMessages*(ide: IdeForm) =
+  if ide.starterMessagesHidden and not ide.focusMode:
+    ide.starterMessagesHidden = false
+    if ide.pnlMessages.state == dpHidden: ide.pnlMessages.show()
+
 proc toggleDockPanel*(ide: IdeForm, p: DockPanel) =
+  if p == ide.pnlMessages: ide.starterMessagesHidden = false
   if p.state == dpHidden: p.show() else: p.hide()
 
 proc showPanel*(ide: IdeForm, p: DockPanel) =
@@ -469,11 +475,48 @@ proc toggleMaximizeEditor*(ide: IdeForm) =
         if p != nil and p.state == dpHidden: p.show()
     ide.focusSavedLayout = ""
     ide.focusSavedPanels.setLen(0)
+    ide.focusedSplit = nil
     ide.focusMode = false
     ide.say "Focus mode off"
   ide.actionsDirty = true
 
+proc toggleFocusSplit*(ide: IdeForm) =
+  ## Temporarily maximize one split editor. Leave ordinary Focus Mode alone.
+  if ide.focusedSplit != nil:
+    ide.toggleMaximizeEditor()
+    return
+  let ed = ide.activeEditor
+  if ide.focusMode or ed == nil or not ed.hasDesigner: return
+  if not ed.splitView and not ide.toggleSplitView(): return
+  ide.toggleMaximizeEditor()
+  ide.focusedSplit = ed
+
+proc restoreSplitPanels(ide: IdeForm) =
+  if ide.focusedSplit != nil and
+      (ide.activeEditor != ide.focusedSplit or not ide.focusedSplit.splitView):
+    ide.toggleMaximizeEditor()
+
+proc toggleCodeLayout*(ide: IdeForm) =
+  ## Preserve the user's dock arrangement independently of the active tab.
+  if ide.focusMode: return
+  if ide.settings.designLayout.len == 0:
+    ide.settings.designLayout = ide.site.saveLayout()
+    ide.showPanel(ide.pnlExplorer)
+    for panel in [ide.pnlInspector, ide.pnlTree, ide.pnlPalette]:
+      if panel.state != dpHidden: panel.hide()
+  else:
+    let restored = ide.site.loadLayoutEx(ide.settings.designLayout)
+    if not restored.ok:
+      ide.say "Cannot restore the previous layout (" & restored.reason & "). Use Reset Layout."
+      return
+    ide.settings.designLayout = ""
+  ide.settings.layout = ide.site.saveLayout()
+  ide.actionsDirty = true
+
 proc resetLayout*(ide: IdeForm) =
+  ide.settings.designLayout = ""
+  ide.focusedSplit = nil
+  ide.actionsDirty = true
   ide.focusMode = false
   ide.focusSavedLayout = ""
   ide.focusSavedPanels.setLen(0)
@@ -483,7 +526,7 @@ proc resetLayout*(ide: IdeForm) =
 
 proc saveLayout*(ide: IdeForm) =
   ## Stores the docking layout in the settings (and writes them).
-  ide.settings.layout = ide.site.saveLayout()
+  ide.settings.layout = if ide.focusMode: ide.focusSavedLayout else: ide.site.saveLayout()
   ide.saveSettings()
 
 # editor decorations ----------------------------------------------------
@@ -676,6 +719,7 @@ proc syncViewSwitch*(ide: IdeForm) =
   ## The toolbar's `Design | Code` switch shows the view of the active editor:
   ## enabled for a form unit only, 0 = Form Designer, 1 = Split, 2 = code. Setting it here
   ## does not run its `onChange` (`viewSwitchSyncing`).
+  ide.restoreSplitPanels()
   let sw = ide.viewSwitch
   if sw == nil: return
   let ed = ide.activeEditor
@@ -869,6 +913,7 @@ proc syncTestButtons*(ide: IdeForm) =
   ide.messages.tests.setBusy(testing, ide.project != nil and not ide.busy)
 
 proc refreshActions*(ide: IdeForm) =
+  ide.restoreSplitPanels()
   let a = ide.acts
   let ed = ide.activeEditor
   let busy = ide.busy
@@ -919,6 +964,11 @@ proc refreshActions*(ide: IdeForm) =
   a[aExtractProc].enabled = writable and nimView and ed.code.hasSelection
   a[aMaximizeEditor].checked = ide.focusMode
   a[aMaximizeEditor].enabled = true
+  a[aCodeLayout].enabled = not ide.focusMode
+  a[aCodeLayout].checked = ide.settings.designLayout.len > 0
+  a[aFocusSplit].enabled = ed != nil and ed.isForm and ed.hasDesigner and
+    (not ide.focusMode or ide.focusedSplit != nil)
+  a[aFocusSplit].checked = ide.focusedSplit != nil
   a[aResetLayout].enabled = true
   for id in [aParamHints, aGotoDef]: a[id].enabled = ed != nil and nimView
   for id in [aCodeComplete, aCodeTemplate]: a[id].enabled = writable and nimView

@@ -75,6 +75,28 @@ proc hidden(c: Control): bool =
     elif not p.visible: return true
     p = p.parent
 
+proc hasVisibleText(c: Control): bool =
+  if c of TabSheet: return false
+  if c.hasCaption: return displayText(c.caption).strip.len > 0
+  c of Edit or c of Memo or c of ComboBox or c of ListBox or
+    c of ListView or c of TreeView or c of SpinEdit or c of DrawGrid
+
+proc effectiveBackdrop(c: Control): Color =
+  let t = c.theme
+  if c of Button:
+    let b = Button(c)
+    if b.ownColor: b.color
+    elif b.isDefault: t.accent
+    elif b.flat: (if b.parent != nil: b.parent.color else: t.window)
+    else: t.surface
+  elif c of ToolButton:
+    if c.parent != nil and c.parent.ownColor: c.parent.color else: t.surface
+  elif c of Edit or c of Memo or c of ComboBox or c of ListBox or
+      c of ListView or c of TreeView or c of SpinEdit or c of DrawGrid:
+    c.fieldFill(t, true)
+  else:
+    c.color
+
 proc snapshot(c: Control): PreviewItem =
   result.name = c.name
   result.bounds = c.boundsRect
@@ -92,6 +114,10 @@ proc snapshot(c: Control): PreviewItem =
   result.focusable = c.acceptsFocus
   result.tabStop = c.focusTarget.tabStop
   result.tabOrder = c.tabOrder
+  if not result.hidden and not result.disabled and c.hasFontColor and c.hasVisibleText:
+    result.hasCustomFg = true
+    result.fg = c.font.color
+    result.bg = c.effectiveBackdrop()
   if not c.hasCaption: return
   let parsed = parseMnemonic(c.caption)
   if not (c of Panel): result.mnemonic = parsed.ch
@@ -174,20 +200,27 @@ proc showDesignerPreview*(preview: Form): string =
   let d = newForm(nil, 900, 690)
   d.caption = "Designer Preview and Accessibility — " & preview.name
   d.position = poScreenCenter
-  d.constraints = constraints(minWidth = 560, minHeight = 400)
+  d.constraints = constraints(minWidth = 656, minHeight = 400)
   let bar = newPanel(d)
   bar.align = alTop
   bar.height = 52
   bar.borderStyle = pbNone
-  let scale = newComboBox(bar, csDropDownList, 78, 10, 104, 32)
+  let scale = newComboBox(bar, csDropDownList, 62, 10, 84, 32)
   scale.items = ["100%", "125%", "150%", "200%"]
   scale.itemIndex = 0
-  newLabel(bar, "&Scale", 14, 10, 60, 32).focusControl = scale
-  let textOnly = newCheckBox(bar, "&Text only", false, 194, 10, 110, 32)
-  let expansion = newComboBox(bar, csDropDownList, 402, 10, 144, 32)
+  newLabel(bar, "&Scale", 12, 10, 46, 32).focusControl = scale
+  let textOnly = newCheckBox(bar, "&Text only", false, 156, 10, 96, 32)
+  let expansion = newComboBox(bar, csDropDownList, 332, 10, 104, 32)
   expansion.items = ["Original", "+30%", "+50%"]
   expansion.itemIndex = 0
-  newLabel(bar, "&Captions", 310, 10, 88, 32).focusControl = expansion
+  newLabel(bar, "&Captions", 260, 10, 68, 32).focusControl = expansion
+  let bg = newComboBox(bar, csDropDownList, 540, 10, 88, 32)
+  bg.items = ["Light", "Dark"]
+  bg.itemIndex = if relativeLuminance(d.theme.surface) < 0.5'f32: 1 else: 0
+  newLabel(bar, "&Background", 448, 10, 88, 32).focusControl = bg
+  let lightTheme = themeLight()
+  let darkTheme = themeDark()
+  let prevTheme = preview.ui.theme
   let footer = newPanel(d)
   footer.align = alBottom
   footer.height = 56
@@ -247,7 +280,8 @@ proc showDesignerPreview*(preview: Form): string =
     picture.invalidate()
 
   proc refresh() =
-    if ctx == nil or scale.itemIndex < 0 or expansion.itemIndex < 0: return
+    if ctx == nil or scale.itemIndex < 0 or expansion.itemIndex < 0 or bg.itemIndex < 0: return
+    preview.ui.theme = if bg.itemIndex == 1: darkTheme else: lightTheme
     let factor = Scales[scale.itemIndex]
     zoom = if textOnly.checked: 1'f32 else: factor
     for (c, original) in fonts:
@@ -319,6 +353,7 @@ proc showDesignerPreview*(preview: Form): string =
   scale.onChange = proc(s: Control) = refresh()
   textOnly.onChange = proc(s: Control) = refresh()
   expansion.onChange = proc(s: Control) = refresh()
+  bg.onChange = proc(s: Control) = refresh()
   d.onShow = proc(s: Control) =
     ctx = newRenderContext(d.ctx.renderer)
     preview.ui.ctx = ctx
@@ -331,6 +366,7 @@ proc showDesignerPreview*(preview: Form): string =
     if d.showModal() == mrOk and selected != nil: result = selected.name
   finally:
     if idleId.len > 0: Application.removeIdleHook(idleId)
+    preview.ui.theme = prevTheme
     preview.ui.ctx = nil
     if ctx != nil: ctx.close()
     d.freeWindow()

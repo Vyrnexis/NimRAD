@@ -131,6 +131,7 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
   ## `phase` is where the controller goes when it started.
   if ide.project == nil or ide.busy or ide.testDiscovering: return false
   if saveFirst and not ide.saveAll(): return false
+  ide.restoreStarterMessages()
   let retrying = phase in {bpRetrying, bpRetryingForRun}
   # the automatic import retry belongs to the build that failed: it keeps that
   # build's profile snapshot and launch configuration, whatever was edited since

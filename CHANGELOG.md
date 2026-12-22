@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- The first project shows its location, Open, Tutorial and Focus Mode.
+  Compact windows temporarily hide idle Messages to make room for the form.
+- View offers a reversible Code Layout and temporary Focus Split View.
+  Each open split tab retains its divider position.
+- Project and object trees reveal clipped names on hover and keyboard focus.
+- Designer Preview switches between light and dark backgrounds independently
+  of the IDE and warns about low contrast for custom text colors.
+
 - F6 and Shift+F6 move between visible workspace panels.
 - Options lists all six categories, wraps help text and supports keyboard
   navigation at enlarged font sizes.

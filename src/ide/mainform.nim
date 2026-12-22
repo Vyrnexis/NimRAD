@@ -359,6 +359,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
     ide.rememberOpenUnits()
     ide.rememberWindow()
     if ide.focusMode: ide.toggleMaximizeEditor()   # never persist Focus Mode's hidden panels
+    ide.restoreStarterMessages()
     ide.saveLayout()
     ide.projectLock.release()
   ide.onClose = proc(sender: Form, action: var CloseAction) =
@@ -412,6 +413,103 @@ proc commandLineProblems*(args: openArray[string]): seq[string] =
     elif not a.toLowerAscii.endsWith(ProjectExt): result.add "ignored argument " & a & " (not a " & ProjectExt & " file)"
     inc i
 
+proc starterTutorialPath(): string =
+  ## Finds `docs/tutorial.md` beside the working directory or executable.
+  for candidate in [getCurrentDir() / "docs" / "tutorial.md",
+                    getAppDir() / "docs" / "tutorial.md",
+                    getAppDir() / ".." / "docs" / "tutorial.md"]:
+    let p = normalizedPath(candidate)
+    if fileExists(p): return p
+  ""
+
+proc openStarterTutorial(ide: IdeForm): bool {.discardable.} =
+  ## Opens the local tutorial read-only inside the IDE when available.
+  let p = starterTutorialPath()
+  if p.len == 0:
+    ide.say "Tutorial not found locally (docs/tutorial.md)"
+    return false
+  let ed = ide.openExternalFile(p, title = "Tutorial [RO]")
+  if ed == nil: return false
+  ide.say "Opened tutorial: " & p
+  true
+
+proc messagesIdle(ide: IdeForm): bool =
+  let m = ide.messages
+  if m == nil: return true
+  m.msgs.len == 0 and m.list.items.count == 0 and m.liveDiags.len == 0 and
+    m.searchHits.len == 0 and m.output.text.len == 0
+
+proc fitStarter(ide: IdeForm) =
+  # Startup precedes SDL window creation. Only now are font metrics available.
+  let strip = ide.starterStrip
+  if strip == nil or not strip.visible: return
+  for child in strip.children:
+    if child of Button:
+      let size = child.preferredSize
+      child.width = max(child.width, size.w)
+      strip.height = max(strip.height, size.h + strip.padding.vertical)
+  ide.layout()
+  let ed = ide.activeEditor
+  if ed != nil and ed.hasDesigner and ed.designerView.height < ed.designedForm.height and
+      ide.pnlMessages.state != dpHidden and ide.messagesIdle():
+    ide.pnlMessages.hide()
+    ide.starterMessagesHidden = true
+
+proc showFirstRunStrip(ide: IdeForm) =
+  ## Shows the compact dismissible strip for an auto-created starter project on
+  ## first launch, reusing existing Open Project and Focus Mode actions.
+  if ide == nil or ide.project == nil: return
+  let starterDir = ide.project.dir
+  let strip = newPanel(ide)
+  ide.starterStrip = strip
+  strip.align = alTop
+  strip.height = 32
+  strip.borderStyle = pbNone
+  strip.padding = spacing(8, 3, 8, 3)
+
+  let loc = newLabel(strip, "Starter project: " & starterDir, 0, 0, 200, 24)
+  loc.name = "firstRunLocation"
+  loc.align = alClient
+  loc.layout = vaCenter
+  loc.muted = true
+  loc.hint = starterDir
+
+  proc addBtn(name, caption, hint: string, minW: float32,
+              onClick: proc(s: Control)) =
+    let b = newButton(strip, caption, 0, 0, minW, 24)
+    b.name = name
+    b.align = alRight
+    b.margins = spacing(4, 0, 0, 0)
+    b.hint = hint
+    b.onClick = onClick
+
+  addBtn("firstRunDismiss", "Dismiss", "Hide this starter bar", 72'f32,
+    proc(s: Control) =
+      strip.visible = false
+      ide.settings.starterDismissed = true
+      ide.saveSettings())
+  addBtn("firstRunFocus", "Focus Mode",
+    (if ide.acts[aMaximizeEditor] != nil: ide.acts[aMaximizeEditor].hint else: "Maximize Editor") & " (Shift+Ctrl+F12)",
+    92'f32, proc(s: Control) =
+      if ide.acts[aMaximizeEditor] != nil:
+        discard ide.acts[aMaximizeEditor].execute())
+  addBtn("firstRunTutorial", "Tutorial", "Open docs/tutorial.md", 74'f32,
+    proc(s: Control) =
+      discard ide.openStarterTutorial())
+  addBtn("firstRunOpen", "Open...",
+    (if ide.acts[aOpenProject] != nil: ide.acts[aOpenProject].hint else: "Open Project") & " (Ctrl+F11)",
+    72'f32, proc(s: Control) =
+      if ide.acts[aOpenProject] != nil:
+        discard ide.acts[aOpenProject].execute())
+  if ide.ctx != nil:
+    ide.fitStarter()
+  else:
+    let previous = ide.onShow
+    ide.onShow = proc(sender: Control) =
+      ide.onShow = previous
+      if previous != nil: previous(sender)
+      ide.fitStarter()
+
 proc startup*(ide: IdeForm, defaultDir = "", project = "") =
   ## Opens `project` when given (`--project path`), else the last project,
   ## else a fresh `Project1` in `defaultDir` (`~/nimvcl-projects/Project1`; an
@@ -423,4 +521,8 @@ proc startup*(ide: IdeForm, defaultDir = "", project = "") =
   let dir = if defaultDir.len > 0: defaultDir else: defaultProjectsDir() / "Project1"
   let existing = dir / "Project1" & ProjectExt
   if fileExists(existing) and ide.openProject(existing): return
-  discard ide.newApplication(dir, "Project1")
+  let isFirstLaunch = not ide.settings.starterDismissed and
+                      ide.settings.recentProjects.len == 0 and
+                      ide.settings.layout.len == 0
+  if ide.newApplication(dir, "Project1") and isFirstLaunch:
+    ide.showFirstRunStrip()

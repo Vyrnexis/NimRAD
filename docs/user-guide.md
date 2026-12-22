@@ -58,6 +58,12 @@ when that project is gone) it creates `Project1` in
 `~/nimvcl-projects/Project1`, or reopens it when it is already there. The
 title bar always reads `NimRAD - <project name>`.
 
+When NimRAD creates your first project, a bar shows its location.
+Use **Open...** to choose another project, **Tutorial** to read the local
+guide when available, or **Focus Mode** to make room for the whole form.
+**Dismiss** hides the bar. On small screens NimRAD temporarily hides an
+empty Messages panel. A build brings it back, or press `Alt+0` yourself.
+
 ## The window
 
 | Part | Where | What it does |
@@ -67,7 +73,7 @@ title bar always reads `NimRAD - <project name>`.
 | Object TreeView | left, upper | The components of the current form as a tree. Click a node to select that component |
 | Object Inspector | left, lower | Properties and events of the selection. Double click an empty event row to create its handler |
 | Editor | centre | One tab per open unit. A tab shows `*` after the name while the unit has unsaved changes. Every tab has a close button (the cross); a middle click on a tab closes it too. Both ask before they drop unsaved changes |
-| Project Manager | right, upper | The project and its units (form units have a window icon). Double click opens a unit; double click on the project node opens the program file; right click offers **Reveal in File Manager** and **Move Unit to Trash...** |
+| Project Manager | right, upper | The project and its units (form units have a window icon). Hover or focus the project root to see the main filename. Clipped names in both trees also have keyboard and pointer hints. Double click opens a unit; double click on the project node opens the program file; right click offers **Reveal in File Manager** and **Move Unit to Trash...** |
 | Messages | bottom | `Messages` lists compiler errors, warnings and hints; `Output` keeps the raw compiler text and, live, what the running program writes |
 | To-Do List | bottom, a tab of Messages, closed at first | **View > To-Do List**: the `# TODO`, `# FIXME`, `# NOTE`, `# HACK` and `# XXX` comments of the program file and the units, with priority, text, unit and line. A priority goes after the marker (`# TODO 1: soon`; 1 is the highest), an owner in brackets (`# FIXME(me): ...`); Delphi's `#[ TODO -oMe -cUI : text ]#` works too. Only real comments count, not text in strings. Units with unsaved changes are read from the editor. Double click (or Enter) opens the place; the list is refreshed by **Refresh**, when the window is shown and after a save |
 | Clipboard History | bottom, a tab of Messages, closed at first | **View > Clipboard History**: the last 30 texts that entered the clipboard, newest first, from any program, with a preview of the selected one on the right (see below) |
@@ -171,6 +177,10 @@ the text of the form file (see "Form files").
   right-click the form, or type `>designer preview` in Quick Open. The preview
   uses a read-only copy including unsaved changes. It leaves the form file,
   undo history and IDE zoom alone.
+  * Switch **Background** between **Light** and **Dark** to preview the form
+    independently of the IDE. Explicit colors stay in place. For custom
+    text colors, a warning estimates contrast against the control background
+    below 4.5:1. Check the rendered result, especially for custom drawing.
   * Choose **100%**, **125%**, **150%** or **200%** to scale the whole form
     and check pixel rounding. Select **Text only** to enlarge fonts inside
     fixed-size controls and spot clipping. Auto-sized controls still adjust.
@@ -498,6 +508,9 @@ when idle, past 500 MB RSS, or when the project closes), alongside the built-in 
   editor, Object TreeView, Object Inspector, Project Manager, Tool Palette
   filter and the selected Messages page. Hidden and floating panels are
   skipped. The active panel is highlighted and named in the status bar.
+* **View > Code Layout** shows Code Explorer and hides the form tools.
+  Choose it again to restore your previous docks, even after restarting.
+  Switching tabs leaves the layout alone. Exit Focus Mode to change layouts.
 * **Maximize Editor / Focus Mode** (`Shift+Ctrl+F12`, View menu): hides all docked side and
   bottom panels to maximize the editor/designer, and restores the exact prior panel visibility
   on the second press.
@@ -795,7 +808,12 @@ and paste of controls in the designer uses NIF text too.
 **View > Split Form & Code** (`Ctrl+\`) shows the designer on the left and
 the code editor on the right by default. Choose **View > Swap Split Panes**
 to put the code on the left. Each split tab keeps its divider position.
-NimRAD remembers your choice for new tabs and future sessions.
+NimRAD remembers your choice of side for new tabs and future sessions.
+
+**View > Focus Split View** opens Split with the panels hidden. Choose it
+again to bring back panels while keeping Split. Leaving Split or changing
+tabs also brings them back. The divider stays where you dragged it when
+you reopen Split in the same tab.
 
 **View > Toggle Form/Text** (`Alt+F12`, also in the designer's right-click menu)
 shows the text of the form file in an editor, like Delphi's *View Form as Text*.

@@ -1,7 +1,9 @@
 ## Value-only checks for a laid-out preview. Geometry and text extents are in
 ## the same logical units, measured at the preview's render scale.
-import std/[tables, unicode]
-import nimvcl/graphics/geometry
+import std/[strutils, tables, unicode]
+import nimvcl/graphics/[color, geometry]
+
+const MinContrast* = 4.5'f32
 
 type
   PreviewItem* = object
@@ -15,10 +17,12 @@ type
     decorative*: bool
     focusable*, tabStop*: bool
     tabOrder*: int
+    hasCustomFg*: bool               ## explicit font.color (alpha > 0)
+    fg*, bg*: Color
 
   PreviewCheck* = enum
     pcClipped, pcOutside, pcOverlap, pcKeyboard, pcTabOrder, pcMnemonic,
-    pcLabelTarget, pcCaption, pcOverlapLimit, pcLayout
+    pcLabelTarget, pcCaption, pcOverlapLimit, pcLayout, pcContrast
 
   PreviewIssue* = object
     component*, message*: string
@@ -95,6 +99,13 @@ func checkSiblings*(items: openArray[PreviewItem]): seq[PreviewIssue] =
           report(pcTabOrder, "TabOrder " & $item.tabOrder & " also used by " &
                  other.name & " (child order breaks the tie)")
     if item.hidden: continue
+    if not item.disabled and item.hasCustomFg and item.fg.a > 0:
+      let effFg = if item.fg.a >= 255: item.fg
+                  else: mix(item.bg, item.fg.withAlpha(255), item.fg.a.float32 / 255'f32)
+      let ratio = contrastRatio(effFg, item.bg)
+      if ratio < MinContrast:
+        report(pcContrast, "Low contrast " & formatFloat(ratio, ffDecimal, 1) &
+               ":1 (" & item.fg.toHex & " on " & item.bg.toHex & "; aim for 4.5:1)")
     if item.textSize.w > item.textArea.w or item.textSize.h > item.textArea.h or
         (not item.wordWrap and ('\n' in item.caption or '\r' in item.caption)):
       report(pcClipped, "Caption does not fit")

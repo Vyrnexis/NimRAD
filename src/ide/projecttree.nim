@@ -7,16 +7,40 @@ import nimvcl
 import ./[project, icons]
 
 type
+  WorkspaceTree = ref object of TreeView
+    rootDetail: string
+
   ProjectTree* = ref object
     tree*: TreeView
     onOpenUnit*: proc(unitName: string)
     onOpenMain*: proc()
     unitNames: seq[string]        ## node.tag = index into this
 
+proc newWorkspaceTree*(): TreeView =
+  ## Project and object trees share pointer and keyboard disclosure.
+  let tree = WorkspaceTree()
+  tree.initTreeView()
+  result = tree
+
+method hasKeyboardHint(tree: WorkspaceTree): bool = true
+
+method clippedHint(tree: WorkspaceTree, local: PointF, keyboard: bool): tuple[text: string, anchor: RectF] =
+  result = (text: "", anchor: RectF())
+  let node = if keyboard: tree.selected else: tree.nodeAt(local)
+  if node == nil: return
+  let label = tree.labelRect(node)
+  result.anchor = tree.nodeRect(node).intersect(tree.viewport)
+  if result.anchor.isEmpty: return
+  if node.parent == nil and tree.rootDetail.len > 0:
+    result.text = tree.rootDetail
+  elif label.x < tree.viewport.x or label.right > tree.viewport.right:
+    result.text = node.text
+
 proc newProjectTree*(parent: Container, images: ImageList): ProjectTree =
   result = ProjectTree()
   let t = result
-  t.tree = newTreeView(parent)
+  t.tree = newWorkspaceTree()
+  t.tree.parent = parent
   t.tree.align = alClient
   t.tree.images = images
   t.tree.readOnly = true
@@ -42,7 +66,10 @@ proc refresh*(t: ProjectTree, p: Project) =
   t.tree.items.clear()
   t.unitNames.setLen 0
   if p != nil:
-    let root = t.tree.items.addChild(nil, p.name & " (" & p.mainFile & ")")
+    let detail = p.name & " (" & p.mainFile & ")"
+    WorkspaceTree(t.tree).rootDetail = detail
+    let title = if p.mainFile == p.name & ".nim": p.name else: detail
+    let root = t.tree.items.addChild(nil, title)
     root.imageIndex = icProject
     root.selectedIndex = icProject
     root.tag = -1

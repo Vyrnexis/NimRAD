@@ -31,6 +31,22 @@ The branches added 1,654 lines and removed 155 before this checkpoint and the ID
 2. Fix Options wrapping, keyboard focus, palette empty state, build details and clipped labels. Coordinate V6 and V15 with IDE keyboard navigation. Verify the accessibility snapshot, then Orca on Linux. Reuse existing draggable columns. Only introduce V14 per-pane sizing if another application demonstrates the same need.
 3. Trial first-run guidance, temporary Split focus, Code layout and independent preview backgrounds without changing saved layouts or form bytes. Test at 1024×720 and 1360×860 with larger fonts and long translated labels. Check V12 showcase reflow at 860×600 and V13 theme boundaries in both modes. Preserve manual layouts and existing shortcuts.
 
+### Milestone 2 implementation checkpoint
+
+- 2A covers compact Tests details, discovery states and cancellation on close.
+- 2B adds keyboard panel navigation, Options and Messages changes, inspector
+  hints and an opt-in Linux AT-SPI bridge. A live Orca session is still due.
+- 2C adds starter guidance, temporary Split focus, reversible Code Layout,
+  tree hints and independent designer preview themes. Keep the workspace
+  changes opt-in. Compact and desktop captures were checked offscreen,
+  including a desktop run at 125% font size with a long translated tree label.
+  At 1024×720 the form can still scroll with the side docks open. Focus Mode
+  releases the full editor width.
+- The 2C framework branch adds 404 lines and removes 4, including 303 new
+  test lines. The corresponding IDE changes before this checkpoint add 711
+  lines and remove 26, including 418 new test lines. Allow for GUI harnesses
+  and failure-path tests when estimating milestone 3.
+
 ## 3. Platform reliability and maintenance
 
 - Reproduce V7 timer reuse and V8 late wakeups with controlled callbacks before changing synchronization. Escalate confirmed lost events or teardown failures ahead of feature work. Cover V9 renderer ownership and V10 allocation retry with close/reopen and forced failures. Include V16 calibration and damage checks with renderer tests. Test V11 native dialog allocation failure independently.
