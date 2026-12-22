@@ -1,7 +1,7 @@
 ## Opt-in layouts preserve personal dock positions, even across a restart.
 import std/[os, unittest]
 import nimvcl
-import ide/[mainform, session, actions, uniteditor, ideconfig]
+import ide/[mainform, session, projecttree, actions, uniteditor, ideconfig]
 
 let root = getTempDir() / ("nimrad-workspace-" & $getCurrentProcessId())
 createDir(root)
@@ -19,6 +19,28 @@ suite "workspace layouts":
   # DockSite normalizes unused tab fractions on its first load.
   doAssert ide.site.loadLayoutEx(ide.site.saveLayout()).ok
   let original = ide.site.saveLayout()
+
+  test "short project title retains the main filename for keyboard and pointer":
+    ide.layout()
+    let tree = ide.projectTree.tree
+    let node = tree.items.top(0)
+    check node.text == "Demo"
+    tree.selected = node
+    let pos = tree.nodeRect(node).center
+    check tree.clippedHint(pos, true).text == "Demo (Demo.nim)"
+    check tree.clippedHint(pos, false).text == "Demo (Demo.nim)"
+
+  test "clipped object names are available to mouse and keyboard":
+    let tree = ide.objTree
+    let node = tree.items.top(0)
+    let old = node.text
+    node.text = "FenêtrePrincipale : FormulaireDeConfiguration"
+    tree.selected = node
+    ide.layout()
+    let pos = tree.nodeRect(node).intersect(tree.viewport).center
+    check tree.clippedHint(pos, true).text == node.text
+    check tree.clippedHint(pos, false).text == node.text
+    node.text = old
 
   test "temporary focus restores a custom layout on exit and tab switch":
     ide.toggleFocusSplit()

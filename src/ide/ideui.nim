@@ -712,7 +712,7 @@ proc buildDocking*(ide: IdeForm) =
     result.images = ide.ideIcons
     result.imageIndex = icon
 
-  ide.objTree = newTreeView(nil)
+  ide.objTree = newWorkspaceTree()
   ide.objTree.images = ide.palIcons
   ide.objTree.readOnly = true
   ide.objTree.onChange = proc(sender: Control, node: TreeNode) =
