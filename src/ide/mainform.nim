@@ -350,9 +350,9 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
     ide.gitChangesClosed = true          # late Git Changes replies are dropped
     shutdownGitChangesWorker()           # likewise, before proctree's escalator
     stopSuggest()                        # before the builder stops proctree's escalator
+    ide.stopProjectLsp()              # may queue process termination for escalation
     shutdownBuilder()
     resetAutoComplete()
-    ide.stopProjectLsp()
     ide.recoveryQuit()                   # every unit was saved or discarded
     shutdownRetention()
     ide.rememberOpenUnits()
