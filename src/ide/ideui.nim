@@ -337,8 +337,15 @@ proc connectActions*(ide: IdeForm) =
   on aClearTerminalHistory: ide.terminal.clearHistory()
   on aClearAllTerminalHistory:
     if ide.askClearAllHistory == nil or ide.askClearAllHistory():
-      let n = ide.terminal.clearAllHistory()
-      ide.say "Cleared the terminal history of " & $n & (if n == 1: " project" else: " projects")
+      let r = ide.terminal.clearAllHistoryDetailed()
+      var msg = "Cleared terminal history for " & $r.deletedProjects &
+        (if r.deletedProjects == 1: " project" else: " projects")
+      if r.deletedNoProject: msg.add " and the no-project history"
+      if r.failed > 0:
+        msg.add ". Could not clear all history (" & $r.failed & " failed). " & r.error
+      elif r.deletedProjects == 0 and not r.deletedNoProject:
+        msg = "No saved terminal history to clear"
+      ide.say msg
   on aClearClipboardHistory: ide.clipboard.clearAll()
   on aKeybinds: showKeybindsDialog(ide)
   on aAbout:
@@ -606,6 +613,8 @@ proc buildToolbars*(ide: IdeForm, parent: Container): ToolBar {.discardable.} =
   ide.viewSwitch = sw
   divider()
   for id in [aTheme, aEditorOptions]: button(id)
+  bar.onResize = proc(sender: Control) = ide.fitProfileTarget()
+  ide.fitProfileTarget()
   bar
 
 proc reorderTreeSelection*(ide: IdeForm, delta: int): bool {.discardable.} =
@@ -859,6 +868,8 @@ proc buildDocking*(ide: IdeForm) =
     if ide.project != nil: ide.project.dir else: getCurrentDir()
   ide.terminal.setFont(ide.editorFont)
   ide.terminal.showHistory(ide.settings.terminalHistory)
+  ide.terminal.onHistoryError = proc(msg: string) =
+    if ide.status != nil: ide.say "Terminal history: " & msg
   ide.terminal.setHistoryProject("")
   ide.terminal.onHistoryToggle = proc(shown: bool) =
     ide.settings.terminalHistory = shown

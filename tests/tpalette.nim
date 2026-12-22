@@ -76,6 +76,14 @@ suite "tool palette":
     check pal.matches == @["Timer"]                        # from the System tab
     filterWith "zzz"
     check pal.matches.len == 0
+    check pal.highlighted == ""
+    check topNames() == @["No matches"]
+    check pal.clearSearch.visible
+    pal.clearSearch.doClick()
+    ide.settle
+    check not pal.clearSearch.visible
+    check pal.matches == pal.classes
+    check pal.filter.focused
 
   test "a word that is not in the class name finds the class":
     filterWith "tabs"

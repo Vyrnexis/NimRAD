@@ -728,6 +728,17 @@ proc profileClickHandler(ide: IdeForm, id: string): MenuItemEvent =
 
 const MaxTargetChars = 32   ## longest target path shown beside Run (the hint has all of it)
 
+proc fitProfileTarget*(ide: IdeForm) =
+  ## Give the view switch priority over the optional executable path.
+  let target = ide.profileTargetLabel
+  if target == nil or ide.viewSwitch == nil or target.parent == nil: return
+  let bar = target.parent
+  var needed = bar.padding.horizontal
+  for child in bar.children:
+    if child.align == alCustom and (child.visible or child == target):
+      needed += child.width + child.margins.horizontal
+  target.visible = target.caption.len > 0 and needed <= bar.width
+
 proc refreshBuildProfiles*(ide: IdeForm) =
   ## Syncs the toolbar profile selector, exact target executable display,
   ## Run > Build Profile submenu, and Run / Rerun Last hints with `ide.project`.
@@ -778,6 +789,7 @@ proc refreshBuildProfiles*(ide: IdeForm) =
       if ide.profileTargetLabel.parent != nil:
         ide.profileTargetLabel.parent.requestLayout()
       ide.profileTargetLabel.hint = ""
+    ide.fitProfileTarget()
 
   if ide.profileMenu != nil:
     ide.profileMenu.clear()

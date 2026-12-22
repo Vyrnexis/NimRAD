@@ -54,7 +54,8 @@ the same code. The few modal dialogs are hooks (`askSave`, `askOverwrite`, `askL
 
 | Module | Holds |
 |---|---|
-| `builder` | `nim c` on a worker thread and the child process of the program; output and the end of a build reach the UI thread through `runOnUi`. The compiler is asked for `-d:nimBetterRun` and uses `<output folder>/nimcache` |
+| `buildprofiles` | Named compiler and run settings, isolated output and cache paths, flag validation |
+| `builder` | `nim c` on a worker thread and the child process of the program; output and the end of a build reach the UI thread through `runOnUi`. The compiler is asked for `-d:nimBetterRun` and uses the profile cache path, defaulting to `<profile output>/nimcache` |
 | `proctree` | Child processes that lead a process group (posix) or a job object (Windows, with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), so `killTree` also ends the C compiler and anything the program started: `startChild` (merged stdout/stderr, stdin `/dev/null`) for builds/runs, and `startChildPiped` (`PipedChild`, separate stdin/stdout/stderr) for `nimlangserver` |
 | `buildcheck` | The up-to-date check behind Run: a snapshot of the project folder before the compiler starts, a stamp (`nimrad-build.json`) after a successful build, and `isUpToDate`. Any doubt builds. Limits: 4000 files, 4 MB per hashed file, 64 MB hashed per check |
 | `sdllink` | The SDL link flags for macOS, one definition shared by `config.nims` (the IDE), `builder` (the projects) and the `nim.cfg` of new projects |
@@ -91,3 +92,19 @@ with `-d:release`, extracts debug symbols into `<outdir>/nimrad.debug` via
 and links the separate symbol file back via `objcopy --add-gnu-debuglink=nimrad.debug`
 (reducing the Linux release binary from ~11.8 MB to ~9.7 MB, ~17% smaller, while
 preserving crash-report symbol resolution when `nimrad.debug` is kept alongside it).
+
+## Background work and persistent state
+
+- `buildcontroller` manages the current build. `testworker` discovers tests,
+  `findjob` runs project searches and `formatjob` runs formatters. `filewatch`
+  signals disk changes. `lspsync` tracks language server document updates.
+- `gitchangesworker` collects repository state for `gitchanges`.
+  `gitchangescmds` connects commands to `gitchangespanel`. `quickpreview` and
+  `quickpreviewview` separate file loading from preview presentation.
+- `recovery` stores unsaved work. `recoverycmds` and `restorecmds` connect
+  snapshots and restore choices to editors. `localhistory` retains saved
+  versions. `undobranches` and `branchcmds` handle alternate edit histories.
+- `replaceinfiles` prepares edits for `changebatch`, which checks file contents
+  before publishing or rolling back changes. `comparecmds` opens comparisons.
+- During IDE exit, stop workers and the language server before
+  `shutdownBuilder()` joins the process cleanup thread.

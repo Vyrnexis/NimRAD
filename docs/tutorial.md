@@ -199,7 +199,7 @@ their `onClick` handlers to save and load notes as text or JSON.
 ### 2. Add a second form (About dialog)
 
 Choose **File > New Form**. NimRAD creates `unit2.nim` / `unit2.nif` (`Form2`),
-adds `import unit2` and `let form2 = newForm2()` to the main program file
+adds `import unit2` and `let form2 {.used.} = newForm2()` to the main program file
 automatically, and opens the new form in the designer. Add a `Label` and an
 `OK` button (`modalResult = mrOk`), then import `unit2` from `unit1.nim` and
 open it with `discard newForm2().showModal()`.
@@ -216,7 +216,7 @@ open it with `discard newForm2().showModal()`.
   `[RO]` tabs).
 
 > **Form files.** NimRAD saves forms as `.nif` files ([NIF](https://github.com/nim-lang/nifspec/blob/master/doc/nif-spec.md),
-> the s-expression format of the Nimony compiler). Projects with Delphi-style
+> the s-expression format of the Nimony compiler).
 > A project from an older version that still has Delphi-style `.nfm` forms
 > offers to convert them to NIF when you open it (**Project > Convert Forms to
 > NIF...** does the same later). To see or edit the text of a form, press `Alt+F12` in the designer

@@ -496,21 +496,19 @@ suite "lspclient":
     check pumpUntil(() => hasDiag("open v1 early"))
     stopLsp()
 
+  # The request timeout also covers process startup and initialization. Keep
+  # the normal mock deadline so a slow launch cannot consume a 300 ms budget.
   test "a hover that is not answered times out with an empty text":
-    var cfg = mockCfg("normal")
-    cfg.timeoutMs = 300
-    check startLsp(cfg)
+    check startLsp(mockCfg("normal"))
     check pumpUntil(() => lspReady())
     var got: seq[string]
     check lspRequestHover(mainNim, 98, 0, proc(t: string) = got.add t)
-    check pumpUntil(() => got.len >= 1, 5.0)
+    check pumpUntil(() => got.len >= 1)
     check got == @[""]
     stopLsp()
 
   test "references and rename that are not answered time out with empty results":
-    var cfg = mockCfg("normal")
-    cfg.timeoutMs = 300
-    check startLsp(cfg)
+    check startLsp(mockCfg("normal"))
     check pumpUntil(() => lspReady())
     var gotRefs, gotRename = false
     var refLocs = @[LspLocation(file: "stale")]
@@ -520,7 +518,7 @@ suite "lspclient":
     var renameErr = ""
     check lspRequestRename(mainNim, 98, 0, "x", proc(e: LspWorkspaceEdit) =
       gotRename = true; edit = e; renameErr = lspLastRenameError())
-    check pumpUntil(() => gotRefs and gotRename, 5.0)
+    check pumpUntil(() => gotRefs and gotRename)
     check refLocs.len == 0
     check edit.files.len == 0
     check "timed out" in renameErr

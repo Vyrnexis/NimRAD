@@ -88,6 +88,8 @@ matching prefixes, substrings, camel-hump initials (`SG` finds `StringGrid`,
 `cb` finds `CheckBox` and `ComboBox`), and keyword aliases in any case (`grid`
 finds `GridPanel`, `StringGrid`, `DrawGrid` and `ColorSwatchGrid`). Clicking a component picks it; clicking it
 again (or `Esc` in the tree) returns to the pointer.
+If the palette shows **No matches**, click **Clear filter** to start a new
+search or press `Esc` in the filter to return to the editor.
 
 | Key (in the edit) | Effect |
 |---|---|
@@ -336,12 +338,11 @@ the unit before it finishes, the result is dropped. Format on save waits at most
 3 seconds and then saves the unformatted text. The code editor has Nim highlighting, folding,
 bracket matching, indent guides and auto indent.
 
-**Tools > Options...** opens a five-tab dialog (with **Reset Defaults**) whose
-settings apply immediately to every open editor and persist in `settings.json`:
+**Tools > Options...** opens six tabs. Choose **OK** to apply your changes to all open editors and save them in `settings.json`.
 
 * **Editor:** font family and size, tab width (1–16), insert spaces for Tab,
   line numbers, indent guides, visible whitespace, current-line highlight,
-  bracket matching, code folding, sticky scroll, and ensure trailing newline on save.
+  bracket matching, code folding, minimap, sticky scroll, and ensure trailing newline on save.
 * **Syntax Colors:** pick from 14 built-in color schemes (*Default*, *One Dark*,
   *Catppuccin Mocha / Macchiato / Latte*, *Dracula*, *Nord*, *Tokyo Night*,
   *Gruvbox Dark*, *Monokai*, *Solarized Dark / Light*, *Delphi Classic*,
@@ -354,6 +355,8 @@ settings apply immediately to every open editor and persist in `settings.json`:
   `nph`, or `None`) and format on save.
 * **Privacy:** remember Terminal commands, remember clipboard texts, and the
   largest clipboard text kept (see *Privacy* below).
+* **Recovery & History** controls recovery copies, saved versions and retention
+  limits. See [Recovery and local history](#recovery-and-local-history).
 
 **Tools > Project Health Check...** reports your toolchain (see *Project Health Check* under Building and running).
 
@@ -560,7 +563,9 @@ compiler flags, program arguments, working folder and, if you want, output and
 nimcache folders. Without your own folders a profile builds into
 `<output folder>/<profile id>/` with its cache in `nimcache` below it, so
 switching profiles never overwrites another profile's program or cache. The
-program for the active profile is shown beside **Run**; choose a profile in the
+program for the active profile appears beside **Run** when space permits.
+Narrow windows hide this path to keep **Design**, **Split** and **Code**
+accessible. Choose a profile in the
 toolbar or in **Run > Build Profile**, and pin favourites to the top. **Project >
 Build Profiles...** adds, duplicates, edits and deletes profiles.
 
@@ -1139,7 +1144,12 @@ Forms in the designer and read-only files have none.
 ## Terminal
 
 Open the Terminal with `Shift+Alt+T`. Enter a command in the bottom bar and
-press `Enter` to run it in the project folder. On Linux and macOS, try `sh`
+press `Enter` or click **Run**. The folder above the input shows where the
+command will run. Both actions clear the input when the command starts.
+Unsent commands stay in memory with their project until you quit. Switching
+projects restores that project's draft without running it.
+
+On Linux and macOS, try `sh`
 for an interactive shell, `nim secret` or `python3` for a REPL, or a full-screen
 tool such as `less`, `htop` or `vim`. The terminal follows the panel size.
 Windows keeps the read-only command log.
@@ -1168,10 +1178,13 @@ by default, saved in `settings.json` as `recordTerminalHistory`,
 `recordClipboardHistory` and `clipboardMaxBytes`, and still off after a restart):
 
 * **Terminal commands** are saved per project in `~/.config/nimrad/history/`,
-  outside the project folder, even while the History list is hidden. With
+  outside the project folder, even while the History list is hidden. On POSIX,
+  the history folder and saved files are restricted to their owner. Clearing
+  all histories reports deleted projects and any failures separately. With
   recording off nothing new is remembered or written, shown or not. A command
   typed with a **leading space** is private: it runs but is never recorded (the
-  bash `HISTCONTROL=ignorespace` convention).
+  bash `HISTCONTROL=ignorespace` convention). The command still appears in
+  terminal output.
 * **Clipboard texts** are kept in memory only, even while the Clipboard History
   is hidden. With recording off nothing new is remembered. A text larger than the
   byte limit (64 KiB by default, 1 KiB to 16 MiB in KiB steps in the dialog) is
@@ -1244,12 +1257,6 @@ Linux is what NimRAD is built and tested on. Windows and macOS are experimental
 | `Ctrl+D` / `Shift+Ctrl+L` / `Alt+Click` | Multi-cursor: select next occurrence / split selection / add caret |
 | `Shift+Ctrl+D` / `Shift+Ctrl+K` | Duplicate line / delete line |
 | `Ctrl+/` | Toggle line comment |
-
-> **Tip:** Open **Help > Keyboard Shortcuts...** (or `Shift+Ctrl+P` → `Keyboard Shortcuts`) for a live-searchable list of all shortcuts. Every major panel — Code Editor, Editor Tabs, Form Designer, Object TreeView, Project Manager, Messages, Output, Terminal, To-Do List, and Code Explorer — also has a right-click context menu, and clicking `Ln:Col` in the status bar opens **Go to Line**.
->
-> **Clipboard History:** the system clipboard holds one text; this window keeps the last 30, filled even while it is hidden. A row shows its first non-blank line (blanks squeezed, cut at 120 characters) and `(+N lines)`; rows 1-9 are numbered. A click or the arrow keys select a row and show its full text in the preview on the right (read-only, in the editor font and colours; you can select and copy a part of it). Double-click a row, press `Enter` or use right-click > **Paste** to insert it at the caret (or into the selected container of the form designer) as one undo step, without changing the clipboard, so the list does not reorder; `Alt+1`..`Alt+9` do the same for rows 1-9 while the window is shown. `Delete` or **Remove** forgets a row, **Copy** puts a row back on the clipboard (it moves to the top), **Clear All** empties the list. When a new text arrives, the selection stays on the same entry. In a panel narrower than 420 px the preview is hidden. Controls copied in the designer show as `[2 controls] Button1, Edit1`. The list is kept in memory only and never saved, because clipboards often hold passwords. Texts larger than the byte limit (64 KiB by default) are not recorded at all; change it in **Tools > Options > Privacy**, which also switches recording of Terminal commands and clipboard texts on or off, independently of whether the lists are shown (see *Privacy* above).
->
-> **Terminal history:** `Up` / `Down` in the input line walk through recent commands. The **History (N)** button of the Terminal (or **View > Terminal History**) shows or hides a list of them (hidden at first; newest first, kept per project outside the project folder). Click one to edit it in the input line, double-click or press `Enter` to run it, `Delete` or right-click to remove it. A command typed with a leading space is **private**: it runs but is never remembered (the bash `HISTCONTROL=ignorespace` convention).
 | `Ctrl+.` | Quick Fix of a compiler message (add a missing import, correct a name) |
 | `Shift+Ctrl+A` | Find Unit: add the import of the identifier at the caret |
 | `F12` | Toggle Form / Unit |
@@ -1276,6 +1283,12 @@ Linux is what NimRAD is built and tested on. Windows and macOS are experimental
 | `Ctrl+F2` | Program Reset |
 | `F8` / `Ctrl+Alt+Down` | Next compiler message |
 | `Alt+F4` | Exit |
+
+> **Tip:** Open **Help > Keyboard Shortcuts...** (or `Shift+Ctrl+P` → `Keyboard Shortcuts`) for a live-searchable list of all shortcuts. Every major panel — Code Editor, Editor Tabs, Form Designer, Object TreeView, Project Manager, Messages, Output, Terminal, To-Do List, and Code Explorer — also has a right-click context menu, and clicking `Ln:Col` in the status bar opens **Go to Line**.
+>
+> **Clipboard History:** the system clipboard holds one text; this window keeps the last 30, filled even while it is hidden. A row shows its first non-blank line (blanks squeezed, cut at 120 characters) and `(+N lines)`; rows 1-9 are numbered. A click or the arrow keys select a row and show its full text in the preview on the right (read-only, in the editor font and colours; you can select and copy a part of it). Double-click a row, press `Enter` or use right-click > **Paste** to insert it at the caret (or into the selected container of the form designer) as one undo step, without changing the clipboard, so the list does not reorder; `Alt+1`..`Alt+9` do the same for rows 1-9 while the window is shown. `Delete` or **Remove** forgets a row, **Copy** puts a row back on the clipboard (it moves to the top), **Clear All** empties the list. When a new text arrives, the selection stays on the same entry. In a panel narrower than 420 px the preview is hidden. Controls copied in the designer show as `[2 controls] Button1, Edit1`. The list is kept in memory only and never saved, because clipboards often hold passwords. Texts larger than the byte limit (64 KiB by default) are not recorded at all; change it in **Tools > Options > Privacy**, which also switches recording of Terminal commands and clipboard texts on or off, independently of whether the lists are shown (see *Privacy* above).
+>
+> **Terminal history:** `Up` / `Down` in the input line walk through recent commands. The **History (N)** button of the Terminal (or **View > Terminal History**) shows or hides a list of them (hidden at first; newest first, kept per project outside the project folder). Click one to edit it in the input line, double-click or press `Enter` to run it, `Delete` or right-click to remove it. A command typed with a leading space is **private**: it runs but is never remembered (the bash `HISTCONTROL=ignorespace` convention).
 
 ## Files the IDE keeps
 
