@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Test Explorer makes room for the tree in compact layouts and hides empty
+  details. It distinguishes discovery, empty results and scan failures.
+- Test runs wait for discovery in the background. Stop, Program Reset and
+  project close cancel a pending run. Duplicate commands no longer replace it.
+
 ## 0.12.3 - 2026-12-22
 
 Requires nimvcl 0.9.4 or later in the 0.9 series.

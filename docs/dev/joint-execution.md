@@ -50,6 +50,13 @@ The branches added 1,654 lines and removed 155 before this checkpoint and the ID
 
 Keep drag/drop, clipboard formats, binding, validation, printing, vector graphics, native bridges and RTL in separate framework sessions. Keep terminal modes, bounded Git and scroll restoration, CLI IPC, Lock Controls and tab order, templates, packaging, symbols, translation extraction, debugger and AI milestones in dedicated IDE sessions. Share test fixtures when useful. Revisit priorities after each release.
 
+## Release timing
+
+Milestone 1 shipped as nimvcl v0.9.4 and NimRAD v0.12.3. Keep both package
+versions and release tags unchanged throughout the remaining milestones.
+Use feature branches and CI for intermediate changes. Defer the following
+release checklist until all milestones are complete.
+
 ## Release checklist
 
-For each dependency pair run targeted tests, full scripts/test.sh with SDL offscreen and software, then review diffs and release metadata. Push the framework branch, open its PR, require Linux green, merge without squash and tag. Update the IDE package range, CI pin, status, changelog and affected generated symbols. Repeat the tests and PR process on the IDE. Record the release tags and remaining device checks here.
+At final release run targeted tests, full scripts/test.sh with SDL offscreen and software, then review diffs and release metadata. Push the framework branch, open its PR, require Linux green, merge without squash and tag. Update the IDE package range, CI pin, status, changelog and affected generated symbols. Repeat the tests and PR process on the IDE. Record the release tags and remaining device checks here.

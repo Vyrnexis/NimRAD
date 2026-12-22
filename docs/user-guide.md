@@ -665,7 +665,15 @@ run never clears them, and a build never clears the tests.
   whose names are made while the program runs (in a loop or a template) appear
   once the file has run. A file that does not use `unittest` is one test: it
   passes when its program ends with exit code 0. **Refresh** looks again
-  (running looks again as well); results are kept.
+  and keeps previous results. **Run Test File** and **Run All Tests** also
+  scan first. While **Finding tests...** is visible, wait for the scan or use
+  **Stop** or **Run > Program Reset** to cancel it. Closing the project
+  cancels the pending run. If discovery fails, check the status bar for the
+  reason, then choose **Refresh**. If no tests are found, check the folder
+  and file names above.
+* **Space for results.** The first visit can enlarge the default Messages
+  dock on small screens. Drag the dock edge to set your preferred size.
+  The details pane appears when the selected row has output or a failure.
 * **Run.** **Run Test File** runs the test file in the editor, else the file,
   suite or test selected on the page. **Run All Tests** runs every file, one
   after the other. Each file is compiled with the settings of the **active build
