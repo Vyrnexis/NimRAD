@@ -25,6 +25,7 @@ proc newWorkspaceTree*(): TreeView =
 method hasKeyboardHint(tree: WorkspaceTree): bool = true
 
 method clippedHint(tree: WorkspaceTree, local: PointF, keyboard: bool): tuple[text: string, anchor: RectF] =
+  result = (text: "", anchor: RectF())
   let node = if keyboard: tree.selected else: tree.nodeAt(local)
   if node == nil: return
   let label = tree.labelRect(node)
