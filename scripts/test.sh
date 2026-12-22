@@ -1,49 +1,42 @@
 #!/usr/bin/env bash
-# Run the whole test suite headless.
-# Usage: scripts/test.sh [extra nim flags, e.g. -d:release]
-# Each run builds into its own folder (build/tests/run-<pid>) with its own
-# compiler cache, so two runs at the same time cannot clash. The folder is
-# removed when all tests pass and kept (with logs) when one fails.
+# Run the whole test suite headless (in parallel by default).
+# Usage: scripts/test.sh [extra nim flags, e.g. -d:release] [test names, e.g. targs]
+# Set TEST_JOBS=N to control concurrency (default: CPU count; TEST_JOBS=1 for serial).
+# Set TEST_TIMEOUT=N to override per-test timeout in seconds (default: 900).
+# Each worker slot reuses its own nimcache (build/tests/run-<pid>/cache-w<N>),
+# so parallel workers never clash while still sharing compiled stdlib/nimvcl objects.
+# Logs are kept on failure and removed when all tests pass.
 set -u
-set -m 2>/dev/null || true
 cd "$(dirname "$0")/.."
 export SDL_VIDEO_DRIVER="${SDL_VIDEO_DRIVER:-offscreen}" SDL_RENDER_DRIVER="${SDL_RENDER_DRIVER:-software}"
 out="build/tests/run-$$"
 mkdir -p "$out"
-flags=(--hints:off --warnings:off "$@" --outdir:"$out" --nimcache:"$out/cache")
-fail=0
-child=""
-interrupted=0
-# seconds one test program (build + run) may take; TEST_TIMEOUT overrides
+jobs="${TEST_JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-4}")}"
+case "$jobs" in ''|*[!0-9]*|0) jobs=4 ;; esac
 test_timeout="${TEST_TIMEOUT:-900}"
 
-stop_child() {
-  local pid="$child"
-  child=""
-  [ -n "$pid" ] || return 0
-  # Kill the child's process group (nim + gcc/cc1 + running test) when job
-  # control placed it in its own group; fall back to the direct PID elsewhere.
-  kill -TERM -- -"$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
-  local i=0
-  while [ $i -lt 20 ] && { kill -0 -- -"$pid" 2>/dev/null || kill -0 "$pid" 2>/dev/null; }; do
-    sleep 0.05
-    i=$((i + 1))
-  done
-  kill -KILL -- -"$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
-  wait "$pid" 2>/dev/null || true
-}
+nimflags=(); names=()
+for a in "$@"; do
+  case "$a" in -*) nimflags+=("$a");; *) names+=("$(basename "$a" .nim)");; esac
+done
+base_flags=(--hints:off --warnings:off ${nimflags[@]+"${nimflags[@]}"} --outdir:"$out")
+
+pids=()
+interrupted=0
 
 cleanup_on_signal() {
   local sig="$1" code="$2"
   trap - INT TERM HUP
   interrupted=1
-  stop_child
-  if [ "$fail" = 0 ]; then
-    rm -rf "$out"
-  else
-    rm -rf "$out/cache"
-    echo "Interrupted ($sig); failed logs preserved in $out" >&2
-  fi
+  for p in "${pids[@]}"; do
+    kill -TERM "$p" 2>/dev/null || true
+  done
+  sleep 0.2
+  for p in "${pids[@]}"; do
+    kill -KILL "$p" 2>/dev/null || true
+  done
+  rm -rf "$out"/cache-w*
+  echo "Interrupted ($sig); partial logs preserved in $out" >&2
   exit "$code"
 }
 
@@ -51,42 +44,83 @@ trap 'cleanup_on_signal INT 130' INT
 trap 'cleanup_on_signal TERM 143' TERM
 trap 'cleanup_on_signal HUP 129' HUP
 
-for f in tests/t*.nim; do
-  name=$(basename "$f" .nim)
-  nim c "${flags[@]}" -r "$f" < /dev/null > "$out/$name.log" 2>&1 &
-  child=$!
-  # A test that hangs must name itself instead of holding the whole run until
-  # the CI job times out. Polling keeps this portable (macOS has no `timeout`).
-  waited=0
-  timed_out=0
+wanted() {
+  [ ${#names[@]} = 0 ] && return 0
+  local n; for n in "${names[@]}"; do [ "$n" = "$1" ] && return 0; done
+  return 1
+}
+
+run_one() {
+  local f="$1" cache="$2"
+  local name; name=$(basename "$f" .nim)
+  local log="$out/$name.log"
+
+  nim c "${base_flags[@]}" --nimcache:"$cache" -r "$f" < /dev/null > "$log" 2>&1 &
+  local child=$!
+  local waited=0 timed_out=0
   while kill -0 "$child" 2>/dev/null; do
     if [ "$waited" -ge "$test_timeout" ]; then
       timed_out=1
-      echo "TIMEOUT $name after ${test_timeout}s; processes:"
-      ps -ax -o pid,ppid,stat,etime,command 2>/dev/null | grep -v 'ps -ax' | tail -n 40
-      echo "----- last 40 lines of $name.log -----"; tail -n 40 "$out/$name.log"
-      stop_child
+      echo "TIMEOUT $name after ${test_timeout}s"
+      echo "----- last 40 lines of $name.log -----"; tail -n 40 "$log"
+      kill -TERM "$child" 2>/dev/null || true
+      sleep 0.2
+      kill -KILL "$child" 2>/dev/null || true
       break
     fi
     sleep 1
     waited=$((waited + 1))
   done
+
   if [ "$timed_out" = 1 ]; then
-    child=""
-    echo "FAIL  $name  (timed out; see $out/$name.log)"; fail=1
+    echo "FAIL  $name  (timed out; see $log)"
+    return 1
   elif wait "$child"; then
-    child=""
     echo "ok    $name"
+    return 0
   else
-    child=""
-    [ "$interrupted" = 0 ] || break
-    echo "FAIL  $name  (see $out/$name.log)"; fail=1
-    # CI keeps no artifacts: show why it failed (the failed checks and the end)
+    echo "FAIL  $name  (see $log)"
     if [ -n "${CI:-}" ]; then
-      grep -n -B2 -A12 '\[FAILED\]\|Check failed\|Error:' "$out/$name.log" | head -80
-      echo "----- last 40 lines of $name.log -----"; tail -n 40 "$out/$name.log"
+      grep -n -B2 -A12 '\[FAILED\]\|Check failed\|Error:' "$log" | head -80
+      echo "----- last 40 lines of $name.log -----"; tail -n 40 "$log"
     fi
+    return 1
   fi
+}
+
+selected=()
+for f in tests/t*.nim; do
+  name=$(basename "$f" .nim)
+  wanted "$name" && selected+=("$f")
 done
-if [ "$fail" = 0 ]; then rm -rf "$out"; fi
-exit "$fail"
+
+count=${#selected[@]}
+[ "$jobs" -gt "$count" ] && jobs="$count"
+
+fail=0
+if [ "$jobs" -le 1 ]; then
+  for f in "${selected[@]}"; do
+    run_one "$f" "$out/cache-w0" || fail=1
+  done
+else
+  run_worker() {
+    local slot="$1" wfail=0 i="$1"
+    local cache="$out/cache-w$slot"
+    while [ "$i" -lt "$count" ]; do
+      run_one "${selected[$i]}" "$cache" || wfail=1
+      i=$((i + jobs))
+    done
+    rm -rf "$cache"
+    return $wfail
+  }
+  for ((slot = 0; slot < jobs; slot++)); do
+    run_worker "$slot" &
+    pids+=("$!")
+  done
+  for p in "${pids[@]}"; do
+    wait "$p" || fail=1
+  done
+fi
+
+if [ "$fail" = 0 ] && [ "$interrupted" = 0 ]; then rm -rf "$out"; fi
+exit $fail
