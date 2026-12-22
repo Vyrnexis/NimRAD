@@ -4,10 +4,27 @@
 
 - Act as a **conductor** for multi-step work: plan first, delegate well-scoped tasks to subagents, and review results via `git diff` and test output.
 - **Small jobs** (a quick fix, single-file edit, or pure question): do them directly—delegating costs more than it saves.
-- **Model & thinking selection:** Use subagents across **Claude** (`Sonnet`, `Opus`) and **Antigravity** (`Hydrogen`, `Neon`) via `delegate_task`, choosing the right model and thinking level for each task's complexity (lighter models/effort for search and routine edits; stronger models/higher effort for architecture, tricky bugs, and deep reviews).
+- **Model & thinking selection:** Default subagents to **Gemini Helium** (`Low` for search/exploration, `Medium`/`High` for scoped edits/tests; `delegate_task` `gemini-helium` for worktrees), use **Gemini Neon** (`Medium`/`High`) or `Orchestrator (Neon)` for planning and primary diff reviews, and reserve partner **Claude 5.5** (`claude-opus-5-5` / `claude-sonnet-5-5` at `medium` via Antigravity) for bounded, high-value cross-family reviews or surgical tasks. Never let subagents silently inherit Neon or Opus.
 - **Parallel subagents:** Either assign disjoint files and let the conductor make the commits, or use `isolation: "worktree"` so each builder produces clean, non-conflicting changes.
 - Fix small review findings directly rather than spawning a new delegate.
 - Keep replies concise.
+
+## Nim 2.4 & Tooling
+
+- **Dialect target:** Nim 2.4 (`nim` 2.4.x). Use the Nim 2.x skills (`nim-style-guide`, `nim-error-handling`, `nim-ownership-hooks`, `nim-testing`, etc.); reserve `nimony-lang` and `nimonyplugins` for Nimony porting/spikes.
+- **MCP tools first:** Use the `nim` MCP server (`nimCheckFile`, `nimCheckProject`, `nimFindSymbols`, `nimFindReferences`, `nimFindTypeDefinition`, `nimListSymbols`) for Nim diagnostics and symbol/type lookup before grepping.
+- **Nimony-ready habits:** Keep exact identifier casing, call zero-arg procs with `()`, use labeled `break` for `block`, initialize `result` explicitly, and verify new/edited modules with `--styleCheck:usages --experimental:strictDefs --experimental:strictEffects`.
+
+## Architecture Map
+
+- `src/nimrad.nim`: CLI entry point and app startup.
+- `src/ide/mainform.nim`, `ideform.nim`, `ideui.nim`, `actions.nim`: main IDE shell, menus, docking, and command dispatch.
+- `src/ide/ideeditors.nim`, `uniteditor.nim`, `codecmds.nim`, `codegen.nim`, `formatter.nim`, `refactor.nim`: code editor tabs, unit/form sync, formatting, and refactoring.
+- `src/ide/formfile.nim`, `designcmds.nim`, `designerpreview*.nim`, `palette.nim`: visual form designer, NIF `.nfm` I/O, and component palette.
+- `src/ide/lsp*.nim`, `nimsuggest.nim`, `codeinsight.nim`, `symbol*.nim`, `quickfix*.nim`, `codeoutline.nim`: LSP/nimsuggest integration, diagnostics, symbols, and quick fixes.
+- `src/ide/project*.nim`, `build*.nim`, `test*.nim`, `toolchain.nim`, `terminal*.nim`, `pty.nim`: project management, build/run/test runners, and embedded terminal.
+- `src/ide/git*.nim`, `find*.nim`, `replaceinfiles.nim`, `localhistory.nim`, `recovery*.nim`, `session.nim`: git panel/diff, project search, history/recovery, and sessions.
+- `tests/`: `t*.nim` test suites; `config.nims` automatically prefers sibling `../nimvcl/src` when present.
 
 ## Commits
 
