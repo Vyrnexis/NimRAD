@@ -20,15 +20,16 @@
 ##
 ## Call shutdown on the UI thread before shutdownBuilder.
 
-import std/[os, strutils, sequtils]
+import std/[os, strutils, sequtils, tables]
 import nimvcl
 import ./[fileio, sha1hex]
 export sha1hex
 when defined(posix):
+  import std/posix except Key
   import ./[terminal, ansi]
   export terminal, ansi.MaxTerminalLines
 else:
-  import std/[atomics, locks, tables, monotimes, times]
+  import std/[atomics, locks, monotimes, times]
   import ./proctree
 
 const MaxHistory* = 100
@@ -67,8 +68,11 @@ type
     historyList*: ListBox      ## the history, newest first
     historySplitter: Splitter
     onHistoryToggle*: proc(shown: bool)   ## the user showed/hid the list (to remember it)
+    onHistoryError*: proc(msg: string)    ## reported once per persistence failure streak
     historyDir*: string        ## where the history files live
     historyKey: string         ## the project folder the history belongs to ("" = none)
+    historyWarned: bool        ## avoids repeating persistence warnings on every command
+    historyWarnedDir: string
     workDir*: proc(): string   ## the folder commands run in ("" = the current one)
     cwd*: string               ## set by a `cd` command ("" = `workDir`); reset per project
     history*: seq[string]      ## oldest first, at most `MaxHistory`
@@ -285,12 +289,46 @@ proc defaultHistoryDir*(): string =
   ## Where the per-project history files live by default.
   getConfigDir() / "nimrad" / "history"
 
+proc projectStorageKey(projectDir: string): string =
+  if projectDir.len == 0: ""
+  elif defined(windows) or defined(macosx): canonicalPath(projectDir).toLowerAscii()
+  else: canonicalPath(projectDir)
+
 proc historyFilePath*(dir, projectDir: string): string =
   ## The history file of `projectDir` ("" = no project) in `dir`.
   if projectDir.len == 0: return dir / NoProjectFile
-  let key = when defined(windows) or defined(macosx): canonicalPath(projectDir).toLowerAscii()
-            else: canonicalPath(projectDir)
-  dir / sha1Hex(key) & ".txt"
+  dir / sha1Hex(projectStorageKey(projectDir)) & ".txt"
+
+proc reportHistoryError(p: TerminalPanel, msg: string) =
+  ## Surfaces a history persistence failure once per error streak for `historyDir`.
+  if p.historyWarned and p.historyWarnedDir == p.historyDir: return
+  p.historyWarned = true
+  p.historyWarnedDir = p.historyDir
+  if p.output != nil: p.appendLines ["[history: " & msg & "]"]
+  if p.onHistoryError != nil: p.onHistoryError(msg)
+
+proc ensurePrivateHistoryDir(dir: string) =
+  ## Creates or tightens `dir` as owner-only (0700) without following links.
+  if symlinkExists(dir):
+    raise newException(IOError, "refusing the link " & dir)
+  let parent = dir.parentDir
+  if parent.len > 0 and not dirExists(parent):
+    createDir parent
+  privateDir dir
+
+proc tightenPrivateFile(path: string) =
+  ## Ensures an existing regular (non-symlink) history file is owner-only (0600).
+  when defined(posix):
+    var st = Stat()
+    if posix.lstat(path.cstring, st) != 0:
+      return
+    if S_ISLNK(st.st_mode):
+      raise newException(IOError, "refusing the link " & path)
+    if not S_ISREG(st.st_mode):
+      raise newException(IOError, path & " is not a regular file")
+    if (st.st_mode.int and 0o777) != 0o600:
+      if posix.chmod(path.cstring, Mode(0o600)) != 0:
+        raiseOSError(osLastError(), path)
 
 proc refreshHistoryList(p: TerminalPanel) =
   if p.historyList == nil: return
@@ -300,42 +338,73 @@ proc refreshHistoryList(p: TerminalPanel) =
   p.historyList.items = rows
   p.historyList.itemIndex = -1
 
+proc resetHistoryState(p: TerminalPanel) =
+  p.history.setLen 0
+  p.histPos = 0
+  p.draft = ""
+  p.refreshHistoryList()
+
+proc currentDir*(p: TerminalPanel): string =
+  ## The folder the next command runs in: the last `cd`, else `workDir`.
+  if p.cwd.len > 0 and dirExists(p.cwd): p.cwd
+  elif p.workDir != nil: p.workDir()
+  else: ""
+
 proc saveHistory*(p: TerminalPanel) =
-  ## Writes the history of the current project; an empty history deletes the
-  ## file instead of leaving an empty one. Errors are ignored.
+  ## Writes the history of the current project to owner-only storage (0700 dir,
+  ## 0600 file, links refused); an empty history deletes the file instead of
+  ## leaving an empty one. Persistence failures are surfaced once without raising.
   if p.historyDir.len == 0: return
+  if symlinkExists(p.historyDir):
+    p.reportHistoryError("cannot save history: refusing the link " & p.historyDir)
+    return
+  let path = historyFilePath(p.historyDir, p.historyKey)
   try:
     if p.history.len == 0:
-      removeFile historyFilePath(p.historyDir, p.historyKey)
+      if symlinkExists(path):
+        raise newException(IOError, "refusing the link " & path)
+      if fileExists(path):
+        removeFile path
+      p.historyWarned = false
       return
     var body = ""
     for c in p.history:
       if '\n' notin c and '\r' notin c: body.add c & "\n"   # a break would split the entry
-    createDir p.historyDir
-    writeFileAtomic(historyFilePath(p.historyDir, p.historyKey), body)
-  except CatchableError:
-    discard
+    ensurePrivateHistoryDir(p.historyDir)
+    writePrivateFile(path, body)
+    p.historyWarned = false
+  except CatchableError as e:
+    p.reportHistoryError("cannot save history: " & e.msg)
 
 proc setHistoryProject*(p: TerminalPanel, projectDir: string) =
   ## Switches to the history of `projectDir` ("" = no project) and loads it.
-  ## The old one was saved after each change already.
   p.historyKey = projectDir
   p.cwd = ""                   # a new project starts in its own folder
   p.history.setLen 0
   if p.historyDir.len > 0:
     try:
-      for line in readFile(historyFilePath(p.historyDir, projectDir)).splitLines:
-        let c = line.strip
-        if c.len == 0: continue
-        let at = p.history.find c
-        if at >= 0: p.history.delete at
-        p.history.add c
-    except CatchableError:
-      discard
+      if symlinkExists(p.historyDir):
+        raise newException(IOError, "refusing the link " & p.historyDir)
+      if dirExists(p.historyDir):
+        privateDir p.historyDir
+        let path = historyFilePath(p.historyDir, projectDir)
+        tightenPrivateFile(path)
+        if fileExists(path):
+          for line in readFile(path).splitLines:
+            let c = line.strip
+            if c.len == 0: continue
+            let at = p.history.find c
+            if at >= 0: p.history.delete at
+            p.history.add c
+          p.historyWarned = false
+    except CatchableError as e:
+      p.reportHistoryError("cannot load history: " & e.msg)
   if p.history.len > MaxHistory:
     p.history = p.history[p.history.len - MaxHistory .. ^1]
   p.histPos = p.history.len
   p.draft = ""
+  if switchedProject and p.cmdEdit != nil:
+    p.cmdEdit.text = p.pendingInput.getOrDefault(nextKey, "")
   p.refreshHistoryList()
 
 proc recordHistory*(p: TerminalPanel, cmd: string) =
@@ -363,10 +432,7 @@ proc removeHistory*(p: TerminalPanel, idx: int) =
 
 proc clearHistory*(p: TerminalPanel) =
   ## Forgets every command of the current project and deletes its saved file.
-  p.history.setLen 0
-  p.histPos = 0
-  p.draft = ""
-  p.refreshHistoryList()
+  p.resetHistoryState()
   p.saveHistory()
 
 proc isHistoryFileName(name: string): bool =
@@ -392,12 +458,6 @@ proc isPrivateCommand*(cmd: string): bool =
   ## A command typed with a leading space is private (the `HISTCONTROL=ignorespace`
   ## convention of bash): it runs but is never remembered.
   cmd.len > 0 and cmd[0] == ' '
-
-proc currentDir*(p: TerminalPanel): string =
-  ## The folder the next command runs in: the last `cd`, else `workDir`.
-  if p.cwd.len > 0 and dirExists(p.cwd): p.cwd
-  elif p.workDir != nil: p.workDir()
-  else: ""
 
 proc builtinCd(p: TerminalPanel, c: string): bool =
   ## Each command runs in a new shell, so a plain `cd <folder>` is done here

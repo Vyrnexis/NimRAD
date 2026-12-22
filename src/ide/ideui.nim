@@ -859,6 +859,8 @@ proc buildDocking*(ide: IdeForm) =
     if ide.project != nil: ide.project.dir else: getCurrentDir()
   ide.terminal.setFont(ide.editorFont)
   ide.terminal.showHistory(ide.settings.terminalHistory)
+  ide.terminal.onHistoryError = proc(msg: string) =
+    if ide.status != nil: ide.say "Terminal history: " & msg
   ide.terminal.setHistoryProject("")
   ide.terminal.onHistoryToggle = proc(shown: bool) =
     ide.settings.terminalHistory = shown

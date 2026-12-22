@@ -1,5 +1,7 @@
 ## Terminal history: move-to-newest, trimming, per-project files, removal, clear.
-import std/[unittest, os]
+import std/[unittest, os, strutils]
+when defined(posix):
+  import std/posix
 import nimvcl
 import ide/terminalpanel
 
@@ -207,6 +209,87 @@ suite "Terminal history clearing":
     check not fileExists(historyFilePath(dir, projB))
     check not fileExists(historyFilePath(dir, ""))
     check fileExists(dir / "notes.txt")
+
+when defined(posix):
+  suite "Terminal history private permissions":
+    test "creates 0700 dir and 0600 file under permissive umask and tightens existing storage":
+      let oldMask = posix.umask(Mode(0))
+      defer: discard posix.umask(oldMask)
+      let iso = dir / "iso_perm"
+      let hdir = iso / "hist"
+      let proj = iso / "proj"
+      createDir proj
+      term.recording = true
+      term.historyDir = hdir
+      term.setHistoryProject(proj)
+      term.recordHistory "echo secret_cmd"
+      var stDir, stFile: Stat
+      check posix.lstat(hdir.cstring, stDir) == 0
+      check (stDir.st_mode.int and 0o777) == 0o700
+      let hf = historyFilePath(hdir, proj)
+      check posix.lstat(hf.cstring, stFile) == 0
+      check (stFile.st_mode.int and 0o777) == 0o600
+
+      # Existing permissive dir/file are tightened when loaded
+      discard posix.chmod(hdir.cstring, Mode(0o755))
+      discard posix.chmod(hf.cstring, Mode(0o644))
+      term.setHistoryProject(proj)
+      check posix.lstat(hdir.cstring, stDir) == 0
+      check (stDir.st_mode.int and 0o777) == 0o700
+      check posix.lstat(hf.cstring, stFile) == 0
+      check (stFile.st_mode.int and 0o777) == 0o600
+      term.historyDir = dir
+
+    test "recording off and leading-space commands do not create history files":
+      let iso = dir / "iso_priv"
+      let hdir = iso / "hist"
+      let proj = iso / "proj"
+      createDir proj
+      term.historyDir = hdir
+      term.setHistoryProject(proj)
+      term.recording = false
+      term.recordHistory "echo disabled_cmd"
+      check not dirExists(hdir)
+      check not fileExists(historyFilePath(hdir, proj))
+      term.recording = true
+      check term.runCommand(" echo leading_space_cmd")
+      check not fileExists(historyFilePath(hdir, proj))
+      term.stop()
+      term.historyDir = dir
+
+    test "symlinked history directory and file are refused and warn once":
+      let iso = dir / "iso_sym"
+      let realDir = iso / "real"
+      let linkDir = iso / "link"
+      let outside = iso / "outside.txt"
+      let proj = iso / "proj"
+      createDir realDir
+      createDir proj
+      writeFile(outside, "untouched")
+      createSymlink(realDir, linkDir)
+      var errors: seq[string]
+      term.onHistoryError = proc(msg: string) = errors.add msg
+      term.historyDir = linkDir
+      term.setHistoryProject(proj)
+      term.recordHistory "nope1"
+      term.recordHistory "nope2"
+      check errors.len == 1
+      check not fileExists(historyFilePath(realDir, proj))
+
+      # Regular dir with symlinked history file
+      let goodDir = iso / "good"
+      createDir goodDir
+      let badFile = historyFilePath(goodDir, proj)
+      createSymlink(outside, badFile)
+      term.historyDir = goodDir
+      errors.setLen 0
+      term.setHistoryProject(proj)
+      term.recordHistory "nope3"
+      term.recordHistory "nope4"
+      check readFile(outside) == "untouched"
+      check errors.len == 1
+      term.onHistoryError = nil
+      term.historyDir = dir
 
 term.shutdown()
 removeDir dir
