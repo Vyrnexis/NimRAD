@@ -75,7 +75,7 @@ Application.init()
 suite "test explorer":
   let ide = newIdeForm(settingsFile = root / "settings.json")
   ide.projectLockDir = root / "locks"
-  ide.showWindow(1200, 720)
+  ide.showWindow(1024, 720)
   ide.showError = proc(text: string) = echo "ERROR: " & text
   ide.askSave = proc(unitName: string): SaveChoice = scSave
   let path = mkProject("proj")
@@ -96,10 +96,14 @@ suite "test explorer":
 
   test "closing a project before delivery drops its pending discovery":
     require ide.openProject(mkProject("old"))
-    ide.refreshTests()
+    require ide.runAllTests()
     check discoveryRunning()
+    check ide.testDiscovering
+    check not ide.testActive
     require ide.closeProject()
+    check not ide.testDiscovering
     require ide.waitTests(30)
+    check not ide.testActive
     check ide.testTree.files.len == 0
     check ide.messages.tests.tree.items.count == 0
 
@@ -116,6 +120,66 @@ suite "test explorer":
     check ide.messages.tests.rowOf(ta) != nil
     check "10 not run" in ide.messages.tests.summary.caption
 
+  test "compact Tests fits three rows and respects subsequent resizing":
+    ide.settle()
+    let panel = ide.messages.tests
+    check panel.tree.height >= 3 * panel.tree.itemHeight
+    check not panel.details.visible
+    let fid = ide.testTree.findFile("tests/tb.nim")
+    ide.testTree.addLog(fid, ["Example output"])
+    panel.select(fid)
+    ide.settle()
+    check panel.details.visible
+    check panel.tree.height >= 3 * panel.tree.itemHeight() + panel.tree.padding.vertical
+    ide.pnlMessages.setSize(170)
+    ide.settle()
+    let resized = ide.pnlMessages.group.height
+    ide.messages.showMessages()
+    ide.messages.showTests()
+    ide.settle()
+    check ide.pnlMessages.group.height == resized
+
+  test "Stop cancels a scan before delivery and a new scan can start immediately":
+    require ide.runAllTests()
+    check "Finding tests" in ide.messages.tests.summary.caption
+    ide.stopTests()
+    check not ide.testDiscovering
+    check ide.messages.tests.runAllButton.enabled
+    ide.refreshTests()
+    require ide.waitTests(30)
+    check not ide.testActive
+    check ide.stateOf("ta.nim") == tsNotRun
+    require ide.runTestFile()
+    ide.programReset()
+    require ide.waitTests(30)
+    check not ide.testDiscovering
+    check not ide.testActive
+
+  test "a missing project directory reports a scan failure and keeps previous results":
+    let saved = ide.project.filePath
+    try:
+      ide.project.filePath = root / "missing" / "lost.nimproj"
+      require ide.runAllTests()
+      require ide.waitTests(30)
+      check "Scan failed" in ide.messages.tests.summary.caption
+      check ide.messages.tests.refreshButton.enabled
+      check ide.testTree.files.len == 4
+      check ide.stateOf("ta.nim") == tsNotRun
+    finally:
+      ide.project.filePath = saved
+    ide.refreshTests()
+    require ide.waitTests(30)
+    check "Scan failed" notin ide.messages.tests.summary.caption
+
+  test "Run Test File keeps the selected target while discovery is pending":
+    let panel = ide.messages.tests
+    panel.select(ide.testTree.findFile("tests/tb.nim"))
+    require ide.runTestFile()
+    panel.select(ide.testTree.findFile("tests/tbad.nim"))
+    require ide.waitTests(180)
+    check ide.stateOf("tb.nim") == tsPassed
+    check ide.stateOf("tbad.nim") == tsNotRun
+
   test "a build first, to see its output survive":
     check ide.compile()
     check ide.waitIdle(180)
@@ -127,7 +191,17 @@ suite "test explorer":
 
   test "run all: results per file, test and failed check":
     check ide.runAllTests()
-    check ide.testActive
+    check ide.testDiscovering
+    check not ide.testActive
+    check not ide.runAllTests()
+    check not ide.runTestFile()
+    check not ide.rerunFailedTests()
+    check not ide.messages.tests.runAllButton.enabled
+    check not ide.messages.tests.refreshButton.enabled
+    check ide.messages.tests.stopButton.enabled
+    check not ide.acts[aRunAllTests].enabled
+    check ide.acts[aReset].enabled
+    ide.refreshTests()  # cannot supersede the pending Run All
     check not ide.run()                              # busy: the project cannot run meanwhile
     check ide.waitTests(600)
     check not ide.testActive

@@ -96,6 +96,8 @@ preserving crash-report symbol resolution when `nimrad.debug` is kept alongside 
 ## Background work and persistent state
 
 - `buildcontroller` manages the current build. `testworker` discovers tests,
+  and `testcmds` continues a pending run on the UI thread after discovery.
+  Stop and project close invalidate the callback before the worker finishes.
   `findjob` runs project searches and `formatjob` runs formatters. `filewatch`
   signals disk changes. `lspsync` tracks language server document updates.
 - `gitchangesworker` collects repository state for `gitchanges`.

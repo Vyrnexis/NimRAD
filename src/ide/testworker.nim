@@ -1,5 +1,5 @@
 ## One scan and one replaceable pending request. Only the UI owns callbacks.
-import std/atomics
+import std/[atomics, os]
 from nimvcl import runOnUi, addShutdownHook
 import ./[testscan, fileio]
 
@@ -27,14 +27,17 @@ proc deliver(id: int) =
   started = 0
   let work = move active
   if id != generation:
-    launch()
+    if onDone != nil: launch()
   else:
     let cb = move onDone
     cb(work.output, work.error)
 
 proc worker(work: ptr Work) {.thread.} =
   try:
-    work.output = discoverTests(canonicalPath(work.dir), addr stop)
+    if not dirExists(work.dir):
+      work.error = "Project folder unavailable"
+    else:
+      work.output = discoverTests(canonicalPath(work.dir), addr stop)
   except CatchableError as e:
     work.error = e.msg
   runOnUi(work.generation, deliver)
@@ -63,10 +66,15 @@ proc discoveryRunning*(): bool = started != 0
 
 proc latestDiscovery*(id: int): bool = id == generation
 
-proc shutdownDiscovery*() =
+proc cancelDiscovery*() =
+  ## Drop queued work immediately. The UI delivery joins the old worker.
+  inc generation
   stop.store(true)
   onDone = nil
   pendingDir = ""
+
+proc shutdownDiscovery*() =
+  cancelDiscovery()
   if started != 0:
     joinThread(thread)
     started = 0

@@ -374,6 +374,7 @@ type
     testProject*: Project       ## the project `testTree` was discovered for
     testQueue*: seq[RunSelector] ## files still to run, the next one first
     testCurrent*: RunSelector   ## the file being compiled or run
+    testDiscovering*: bool      ## waiting for a scan, possibly with a queued Run
     testActive*: bool           ## a test run is going (it ends with the last file)
     testCancelled*: bool
     testParser*: UnittestParser ## the output of the program being run

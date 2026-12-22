@@ -20,7 +20,7 @@ import ./[project, builder, buildprofiles, messages, messagespanel, testpanel, t
 proc syncTests*(ide: IdeForm) =
   ## Brings the Tests page up to date with `testTree`.
   ide.messages.tests.sync(ide.testTree)
-  ide.messages.tests.setBusy(ide.busy or ide.testActive, ide.project != nil)
+  ide.syncTestButtons()
 
 proc useProject(ide: IdeForm) =
   if ide.testProject != ide.project:
@@ -28,35 +28,40 @@ proc useProject(ide: IdeForm) =
     ide.testProject = ide.project
     ide.messages.tests.clear()
 
-proc requestDiscovery(ide: IdeForm, applied: proc()): int =
+proc requestDiscovery(ide: IdeForm, applied: proc()): bool =
+  ## True means accepted. Only the matching scan can continue a run.
+  if ide.project == nil or ide.testDiscovering or ide.testActive or ide.busy: return false
   ide.useProject()
   let project = ide.project
   let dir = project.dir
-  result = startDiscovery(dir, proc(d: Discovery, error: string) =
+  let panel = ide.messages.tests
+  ide.testDiscovering = true
+  ide.showPanel(ide.pnlMessages)
+  ide.messages.showTests()
+  panel.setDiscoveryStatus("Finding tests...")
+  ide.refreshActions()
+  discard startDiscovery(dir, proc(d: Discovery, error: string) =
+    ide.testDiscovering = false
+    panel.setDiscoveryStatus("")
+    ide.refreshActions()
     if ide.project != project or ide.testProject != project or project.dir != dir or
         ide.gitChangesClosed or ide.testActive: return
     if error.len > 0:
+      panel.setDiscoveryStatus("Scan failed. Try Refresh.")
       ide.say "Tests: cannot discover tests: " & error
       return
     ide.testTree.applyDiscovery(d.files)
     var say = $d.files.len & " test files"
     if d.truncated: say.add " (the first " & $MaxFiles & ")"
+    if d.skipped > 0: say.add " (" & $d.skipped & " skipped)"
     ide.syncTests()
     ide.say "Tests: " & say
     if applied != nil: applied())
+  result = true
 
 proc refreshTests*(ide: IdeForm) =
   ## Refresh in the background, preserving existing results.
-  if ide.project != nil: discard ide.requestDiscovery(nil)
-
-proc discoverForRun(ide: IdeForm): bool =
-  ## Run commands report whether a run actually started. Keep pumping events
-  ## until this scan completes or a newer request supersedes it.
-  let project = ide.project
-  var applied = false
-  let id = ide.requestDiscovery(proc() = applied = true)
-  while latestDiscovery(id) and discoveryRunning(): Application.processMessages(20)
-  applied and latestDiscovery(id) and ide.project == project and not ide.gitChangesClosed
+  discard ide.requestDiscovery(nil)
 
 # ------------------------------------------------------------------ running
 
@@ -230,6 +235,7 @@ proc startTests*(ide: IdeForm, selectors: seq[RunSelector]): bool =
   ## False (and said) when nothing can start: no project, something running,
   ## nothing to run, or a save that failed.
   if ide.project == nil: return false
+  if ide.testDiscovering: return false
   if ide.busy or ide.testActive:
     ide.say "Tests: a build or program is running"
     return false
@@ -261,36 +267,29 @@ proc startTests*(ide: IdeForm, selectors: seq[RunSelector]): bool =
   true
 
 proc runAllTests*(ide: IdeForm): bool {.discardable.} =
-  ## Run > Run All Tests: every test file of the project.
-  if ide.project == nil: return false
-  if not ide.discoverForRun(): return false
-  var sels: seq[RunSelector]
-  for fid in ide.testTree.files: sels.add RunSelector(fileId: fid, whole: true)
-  if sels.len == 0:
-    ide.messages.showTests()
-    ide.say "Tests: no test files in tests/ or test/"
-    return false
-  ide.startTests(sels)
-
-proc editorTestFile(ide: IdeForm): int =
-  ## The file node of the file in the editor, -1 when it is not a test file.
-  let ed = ide.activeEditor
-  if ed == nil: return -1
-  ide.testTree.findFileByPath(ide.editorFilePath(ed), proc(a, b: string): bool = cmpPaths(a, b) == 0)
+  ## Queue a run of every test file. Returns whether discovery was accepted.
+  result = ide.requestDiscovery(proc() =
+    var sels: seq[RunSelector]
+    for fid in ide.testTree.files: sels.add RunSelector(fileId: fid, whole: true)
+    if sels.len == 0:
+      ide.say "Tests: no test files in tests/ or test/"
+    else:
+      discard ide.startTests(sels))
 
 proc runTestFile*(ide: IdeForm): bool {.discardable.} =
-  ## Run > Run Test File: the file of the editor when it is a test file, else
-  ## the selected row of the Tests page (its file, suite or test).
+  ## Capture the target now so switching editors during discovery cannot change it.
   if ide.project == nil: return false
-  if not ide.discoverForRun(): return false
-  let fid = ide.editorTestFile()
-  if fid >= 0: return ide.startTests(@[RunSelector(fileId: fid, whole: true)])
+  let ed = ide.activeEditor
+  let path = if ed != nil: ide.editorFilePath(ed) else: ""
   let sel = ide.messages.tests.selectedNodeId()
-  if sel >= 0 and sel < ide.testTree.nodes.len and ide.testTree.nodes[sel].alive:
-    return ide.startTests(@[ide.testTree.selectorFor(sel)])
-  ide.messages.showTests()
-  ide.say "Tests: the file in the editor is not a test file; select one in Tests"
-  false
+  result = ide.requestDiscovery(proc() =
+    let fid = ide.testTree.findFileByPath(path, proc(a, b: string): bool = cmpPaths(a, b) == 0)
+    if fid >= 0:
+      discard ide.startTests(@[RunSelector(fileId: fid, whole: true)])
+    elif sel >= 0 and sel < ide.testTree.nodes.len and ide.testTree.nodes[sel].alive:
+      discard ide.startTests(@[ide.testTree.selectorFor(sel)])
+    else:
+      ide.say "Tests: the file in the editor is not a test file; select one in Tests")
 
 proc runTestNode*(ide: IdeForm, nodeId: int): bool {.discardable.} =
   ## The Run button of the Tests page: the selected file, suite or test, else
@@ -303,7 +302,7 @@ proc runTestNode*(ide: IdeForm, nodeId: int): bool {.discardable.} =
 proc rerunFailedTests*(ide: IdeForm): bool {.discardable.} =
   ## Run > Rerun Failed Tests: only the tests that failed (their files whole
   ## when the file itself failed).
-  if ide.project == nil: return false
+  if ide.project == nil or ide.testDiscovering: return false
   ide.useProject()
   let sels = ide.testTree.failedSelectors()
   if sels.len == 0:
@@ -314,6 +313,9 @@ proc rerunFailedTests*(ide: IdeForm): bool {.discardable.} =
 
 proc stopTests*(ide: IdeForm) =
   ## Stops the running file and drops the ones that wait.
+  if ide.testDiscovering:
+    ide.cancelTestScan()
+    return
   if not ide.testActive: return
   ide.testCancelled = true
   ide.testQueue.setLen 0
@@ -351,9 +353,28 @@ proc jumpToTest*(ide: IdeForm, nodeId, failure: int): bool {.discardable.} =
       break
   ide.jumpTo(file, line, col)
 
+const DefaultMessagesShare* = 0.21f32
+
 proc setupTests*(ide: IdeForm) =
   ## Connects the Tests page to the commands (called once, with the IDE).
   let t = ide.messages.tests
+  var firstVisit = true
+  ide.messages.root.onChange = proc(sender: Control) =
+    if not firstVisit or ide.messages.root.activePageIndex != TestsPage: return
+    if ide.pnlMessages == nil or ide.pnlEditors == nil: return
+    let group = ide.pnlMessages.group
+    if group == nil or not (group.parent of DockSplit): return
+    firstVisit = false
+    # Only grow the default bottom split. Respect custom layouts and later drags.
+    let split = DockSplit(group.parent)
+    let editors = ide.pnlEditors.group
+    # Leave room for the two tab strips, toolbar, splitter and two output lines.
+    let desired = 150 + 3 * t.tree.itemHeight()
+    if split.orientation == orVertical and split.weights.len == 2 and
+        abs(split.weights[1] - DefaultMessagesShare) < 0.0001 and
+        editors != nil and editors.parent == split and group.top > editors.top and
+        group.height < desired:
+      ide.pnlMessages.setSize(desired)
   t.onRun = proc(nodeId: int) = ide.runTestNode(nodeId)
   t.onRunAll = proc() = ide.runAllTests()
   t.onRerunFailed = proc() = ide.rerunFailedTests()

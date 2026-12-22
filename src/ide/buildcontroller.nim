@@ -129,7 +129,7 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
                 force = false, saveFirst = true, profileId = ""): bool =
   ## Saves everything (unless `saveFirst` is false) and starts the compiler;
   ## `phase` is where the controller goes when it started.
-  if ide.project == nil or ide.busy: return false
+  if ide.project == nil or ide.busy or ide.testDiscovering: return false
   if saveFirst and not ide.saveAll(): return false
   let retrying = phase in {bpRetrying, bpRetryingForRun}
   # the automatic import retry belongs to the build that failed: it keeps that
@@ -269,7 +269,7 @@ proc runCheckOnSave*(ide: IdeForm): bool {.discardable.} =
   if not ide.settings.checkOnSave or lspReady() or ide.project == nil:
     ide.checkOnSavePending = false
     return false
-  if ide.busy: return false
+  if ide.busy or ide.testDiscovering: return false
   ide.checkOnSavePending = false
   ide.startBuild(bpChecking, saveFirst = false)
 
@@ -277,7 +277,7 @@ proc runProfile*(ide: IdeForm, profileId = "", notes: seq[string] = @[]): bool =
   ## Builds (if needed) and runs `profileId` (or the active build profile when
   ## empty). Records `lastRunProfile` and its snapshot so Rerun Last can repeat
   ## it and detect edits or removal.
-  if ide.project == nil or ide.busy: return false
+  if ide.project == nil or ide.busy or ide.testDiscovering: return false
   let initial = ide.resolveTargetProfile(profileId)
   if not initial.ok: return false
   if not ide.saveAll(): return false
@@ -309,7 +309,7 @@ proc rerunLast*(ide: IdeForm): bool =
   ## Run > Rerun Last (`Shift+Ctrl+F9`): reruns the last selected build/run
   ## profile. Explicitly reports when that profile was removed or modified
   ## since the previous run instead of silently launching a stale executable.
-  if ide.project == nil or ide.busy: return false
+  if ide.project == nil or ide.busy or ide.testDiscovering: return false
   let lastId = ide.project.lastRunProfile
   if lastId.len == 0:
     ide.say "No build profile has been run yet; use Run (F9) first"
@@ -429,6 +429,7 @@ proc compileDone(ide: IdeForm, ok: bool, exe: string) =
 proc programReset*(ide: IdeForm) =
   ## Run > Program Reset: stops the running program (or the compiler). A test
   ## run stops as a whole: the files that wait are dropped, not started.
+  ide.cancelTestScan()
   if ide.testActive:
     ide.testCancelled = true
     ide.testQueue.setLen 0
