@@ -338,7 +338,10 @@ the unit before it finishes, the result is dropped. Format on save waits at most
 3 seconds and then saves the unformatted text. The code editor has Nim highlighting, folding,
 bracket matching, indent guides and auto indent.
 
-**Tools > Options...** opens six tabs. Choose **OK** to apply your changes to all open editors and save them in `settings.json`.
+**Tools > Options...** lists all six categories on the left. Use the arrow
+keys to browse and Enter to move into the selected page. Ctrl+Tab and
+Ctrl+Shift+Tab switch categories from a field. Resize the dialog or scroll
+the page to reach settings at larger font sizes. Choose **OK** to apply your changes to all open editors and save them in `settings.json`.
 
 * **Editor:** font family and size, tab width (1–16), insert spaces for Tab,
   line numbers, indent guides, visible whitespace, current-line highlight,
@@ -491,6 +494,10 @@ when idle, past 500 MB RSS, or when the project closes), alongside the built-in 
   code occurrences in the active file; lines with `hex"#rrggbb"` color literals display an inline
   color swatch in the gutter; and projects inside a Git repository display added/modified/deleted
   gutter diff stripes alongside the current branch in the status bar.
+* **Next Panel** and **Previous Panel** (`F6` and `Shift+F6`) move between the
+  editor, Object TreeView, Object Inspector, Project Manager, Tool Palette
+  filter and the selected Messages page. Hidden and floating panels are
+  skipped. The active panel is highlighted and named in the status bar.
 * **Maximize Editor / Focus Mode** (`Shift+Ctrl+F12`, View menu): hides all docked side and
   bottom panels to maximize the editor/designer, and restores the exact prior panel visibility
   on the second press.
@@ -1258,6 +1265,7 @@ Linux is what NimRAD is built and tested on. Windows and macOS are experimental
 | `Shift+Ctrl+V` | Introduce Variable |
 | `Shift+Ctrl+M` | Extract Proc |
 | `Alt+Left` / `Alt+Right` | Navigate Back / Forward |
+| `F6` / `Shift+F6` | Next / previous visible workspace panel |
 | `Shift+Ctrl+F12` | Maximize Editor / Focus Mode |
 | `Ctrl+\` | Split Form & Code View (also on the **Design \| Split \| Code** toolbar switch) |
 | `Shift+Alt+T` | Show or hide the integrated Terminal |
@@ -1347,3 +1355,12 @@ same session as an automated test, followed by a smoke run of the built program.
   [component audit](dev/archive/component-audit.md)).
 * Cut, copy and paste in the form designer use the clipboard as text, so they
   also work between two IDE windows.
+
+## Linux accessibility preview
+
+Start with `NIMRAD_ATSPI=1 nimrad` to publish visible windows to the Linux
+accessibility bus. This is optional. Other accessibility clients can read
+control names and values and invoke supported actions. Terminal drafts,
+terminal history and the clipboard history panel are excluded. Full code
+editor text navigation and speech feedback are still unverified. Leave
+the variable unset to disable publishing.

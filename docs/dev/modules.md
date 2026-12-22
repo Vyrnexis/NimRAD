@@ -18,6 +18,7 @@ the same code. The few modal dialogs are hooks (`askSave`, `askOverwrite`, `askL
 | Module | Holds |
 |---|---|
 | `ideform` | The `IdeForm` object and the helpers every part shares |
+| `ideaccessibility` | Optional AT-SPI publishing, workspace names and exclusions for private history and drafts |
 | `ideeditors` | Editor tabs (including read-only external tabs via `openExternalFile`), idle disk-change auto-reload (`checkDiskChanges`), the Object TreeView, the state of the actions, `sync`, the Edit and Search commands that go to the active editor, Revert to Inherited, and revealing files in the OS file manager (`revealActiveFile`, `revealProjectSelection`) |
 | `designcmds` | Edit > Align..., Size... and Tab Order...: the dialog hooks (`askAlign`, `askSize`, `askOrder`) and the work on the designer |
 | `projectcommands` | Opening, creating and changing projects and units; single-instance project locking (`projlock`); fonts; options; rename |
