@@ -561,7 +561,9 @@ compiler flags, program arguments, working folder and, if you want, output and
 nimcache folders. Without your own folders a profile builds into
 `<output folder>/<profile id>/` with its cache in `nimcache` below it, so
 switching profiles never overwrites another profile's program or cache. The
-program for the active profile is shown beside **Run**; choose a profile in the
+program for the active profile appears beside **Run** when space permits.
+Narrow windows hide this path to keep **Design**, **Split** and **Code**
+accessible. Choose a profile in the
 toolbar or in **Run > Build Profile**, and pin favourites to the top. **Project >
 Build Profiles...** adds, duplicates, edits and deletes profiles.
 

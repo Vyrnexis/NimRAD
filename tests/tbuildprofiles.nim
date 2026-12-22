@@ -1219,6 +1219,12 @@ suite "IDE build profiles UI, favourites, Quick Open, and Rerun Last":
     p.save()
     check ide.openProject(p.filePath)
     check ide.selectBuildProfile(amp.id)
+    ide.showWindow(1024, 720)
+    check not ide.profileTargetLabel.visible
+    check ide.viewSwitch.left + ide.viewSwitch.width <= ide.viewSwitch.parent.width
+    ide.showWindow(1360, 860)
+    check ide.profileTargetLabel.visible
+    ide.showWindow(1200, 720)
     let caption = ide.profileTargetLabel.caption
     check mnemonicOf(caption) == Rune(0)             # no letter is underlined
     let shown = ide.displayedTargetExe()

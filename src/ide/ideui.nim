@@ -613,6 +613,8 @@ proc buildToolbars*(ide: IdeForm, parent: Container): ToolBar {.discardable.} =
   ide.viewSwitch = sw
   divider()
   for id in [aTheme, aEditorOptions]: button(id)
+  bar.onResize = proc(sender: Control) = ide.fitProfileTarget()
+  ide.fitProfileTarget()
   bar
 
 proc reorderTreeSelection*(ide: IdeForm, delta: int): bool {.discardable.} =
