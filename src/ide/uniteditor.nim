@@ -634,12 +634,12 @@ proc showSplitView*(e: UnitEditor): bool {.discardable.} =
   e.hideFormText()
   let side = if e.fSplitCodeLeft: alRight else: alLeft
   if e.fSplitter == nil:
+    e.fDividerX = -1
     e.fSplitter = newSplitter(e.fView, side)
     e.fView.onResize = proc(s: Control) = e.sizeSplit()
     e.fSplitter.onMoved = proc(s: Control) =
       e.fDividerX = if e.fSplitCodeLeft: e.splitSpace - e.fScroll.width
                     else: e.fScroll.width
-  e.fDividerX = -1
   e.fScroll.align = side
   e.fScroll.visible = true
   e.fSplitter.align = side

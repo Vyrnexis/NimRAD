@@ -305,6 +305,8 @@ proc connectActions*(ide: IdeForm) =
   on aViewPalette: ide.toggleDockPanel(ide.pnlPalette)
   on aNextPanel: ide.cyclePanel(1)
   on aPreviousPanel: ide.cyclePanel(-1)
+  on aCodeLayout: ide.toggleCodeLayout()
+  on aFocusSplit: ide.toggleFocusSplit()
   on aMaximizeEditor: ide.toggleMaximizeEditor()
   on aResetLayout: ide.resetLayout()
   on aToggleView: ide.toggleView()
@@ -461,10 +463,12 @@ proc buildMenu*(ide: IdeForm) =
   for id in [aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewGitChanges, aViewTerminal, aViewTerminalHistory, aViewClipboard, aViewExplorer, aViewPalette]: view.addAct a[id]
   view.addAct a[aNextPanel]
   view.addAct a[aPreviousPanel]
+  view.addAct a[aCodeLayout]
   view.addAct a[aMaximizeEditor]
   view.addSeparator()
   view.addAct a[aToggleView]
   view.addAct a[aSplitView]
+  view.addAct a[aFocusSplit]
   view.addAct a[aSwapSplitPanes]
   view.addAct a[aViewFormAsText]
   view.addSeparator()

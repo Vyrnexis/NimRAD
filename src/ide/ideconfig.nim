@@ -103,6 +103,7 @@ type
     editorInsertSpaces*: bool      ## Tab inserts spaces instead of a tab character
     editorLineNumbers*: bool       ## line numbers in the gutter
     nimPath*: string               ## the compiler to run ("nim" = look in PATH)
+    designLayout*: string          ## previous dock arrangement while Code Layout is active
     layout*: string                ## docking layout string (opaque to this module)
     showHints*: bool               ## compiler hints are requested and listed
     terminalHistory*: bool         ## the Terminal shows its history list
@@ -318,6 +319,8 @@ proc loadSettings*(path = settingsPath()): Settings =
     result.nimPath = j["nimPath"].getStr.strip
   if j.hasKey("layout") and j["layout"].kind == JString:
     result.layout = j["layout"].getStr
+    if result.layout.len > 0 and j.hasKey("designLayout") and j["designLayout"].kind == JString:
+      result.designLayout = j["designLayout"].getStr
   if j.hasKey("lspPath") and j["lspPath"].kind == JString:
     result.lspPath = j["lspPath"].getStr.strip
   if j.hasKey("lspTimeoutMs") and j["lspTimeoutMs"].kind == JInt:
@@ -439,7 +442,7 @@ proc saveSettings*(s: Settings, path = settingsPath()): bool =
                "editorFontSize": s.editorFontSize, "editorFontFamily": s.editorFontFamily,
                "editorTabWidth": s.editorTabWidth, "editorInsertSpaces": s.editorInsertSpaces,
                "editorLineNumbers": s.editorLineNumbers, "nimPath": s.nimPath,
-               "layout": s.layout, "showHints": s.showHints, "terminalHistory": s.terminalHistory,
+               "layout": s.layout, "designLayout": s.designLayout, "showHints": s.showHints, "terminalHistory": s.terminalHistory,
                "recordTerminalHistory": s.recordTerminalHistory,
                "recordClipboardHistory": s.recordClipboardHistory,
                "clipboardMaxBytes": s.clipboardMaxBytes,

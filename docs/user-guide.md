@@ -502,6 +502,9 @@ when idle, past 500 MB RSS, or when the project closes), alongside the built-in 
   editor, Object TreeView, Object Inspector, Project Manager, Tool Palette
   filter and the selected Messages page. Hidden and floating panels are
   skipped. The active panel is highlighted and named in the status bar.
+* **View > Code Layout** shows Code Explorer and hides the form tools.
+  Choose it again to restore your previous docks, even after restarting.
+  Switching tabs leaves the layout alone. Exit Focus Mode to change layouts.
 * **Maximize Editor / Focus Mode** (`Shift+Ctrl+F12`, View menu): hides all docked side and
   bottom panels to maximize the editor/designer, and restores the exact prior panel visibility
   on the second press.
@@ -799,7 +802,12 @@ and paste of controls in the designer uses NIF text too.
 **View > Split Form & Code** (`Ctrl+\`) shows the designer on the left and
 the code editor on the right by default. Choose **View > Swap Split Panes**
 to put the code on the left. Each split tab keeps its divider position.
-NimRAD remembers your choice for new tabs and future sessions.
+NimRAD remembers your choice of side for new tabs and future sessions.
+
+**View > Focus Split View** opens Split with the panels hidden. Choose it
+again to bring back panels while keeping Split. Leaving Split or changing
+tabs also brings them back. The divider stays where you dragged it when
+you reopen Split in the same tab.
 
 **View > Toggle Form/Text** (`Alt+F12`, also in the designer's right-click menu)
 shows the text of the form file in an editor, like Delphi's *View Form as Text*.
