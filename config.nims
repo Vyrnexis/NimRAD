@@ -3,6 +3,9 @@
 import std/os
 
 switch("path", "src")
+switch("styleCheck", "usages")
+switch("experimental", "strictDefs")
+switch("experimental", "strictEffects")
 let sibling = thisDir() / ".." / "nimvcl" / "src"
 if fileExists(sibling / "nimvcl.nim"):
   switch("path", sibling)
