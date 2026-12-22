@@ -23,6 +23,7 @@ type
   ComponentPalette* = ref object
     root*: Panel                         ## the filter edit and the tree: the dock panel's content
     filter*: Edit
+    clearSearch*: Button
     tree*: TreeView
     onDrop*: proc(className: string)     ## Enter in the filter on the highlighted class
     onLeave*: proc()                     ## Esc: the filter was cleared, focus goes back
@@ -208,6 +209,9 @@ proc rebuild(p: ComponentPalette) =
       var classes: seq[string]
       for item in g.items: classes.add item.cls
       p.addCategory(g.name, classes)
+  p.clearSearch.visible = q.len > 0 and p.nodes.len == 0
+  if p.clearSearch.visible:
+    discard p.tree.items.addChild(nil, "No matches")
   p.tree.endUpdate()
   p.building = false
 
@@ -255,6 +259,11 @@ proc newComponentPalette*(parent: Container, ide: ImageList, paletteImages: Imag
   p.filter.align = alTop
   p.filter.height = filterHeight
   p.filter.placeholder = "Filter components..."
+  p.clearSearch = newButton(p.root, "Clear filter (Esc)")
+  p.clearSearch.align = alTop
+  p.clearSearch.onClick = proc(sender: Control) =
+    p.clearFilter()
+    p.focusFilter()
   p.tree = newTreeView(p.root)
   p.tree.align = alClient
   p.tree.readOnly = true

@@ -88,6 +88,8 @@ matching prefixes, substrings, camel-hump initials (`SG` finds `StringGrid`,
 `cb` finds `CheckBox` and `ComboBox`), and keyword aliases in any case (`grid`
 finds `GridPanel`, `StringGrid`, `DrawGrid` and `ColorSwatchGrid`). Clicking a component picks it; clicking it
 again (or `Esc` in the tree) returns to the pointer.
+If the palette shows **No matches**, click **Clear filter** to start a new
+search or press `Esc` in the filter to return to the editor.
 
 | Key (in the edit) | Effect |
 |---|---|

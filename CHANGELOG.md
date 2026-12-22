@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Narrow toolbars hide the executable path before the view switch.
+- The Tool Palette shows **No matches** and a clear button for empty searches.
 - Terminal drafts stay with their project. **Run** and **Enter** now clear the
   input on successful submission and the panel shows the working folder.
 - Terminal history uses owner-only permissions on POSIX. Clearing all histories
