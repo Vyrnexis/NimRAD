@@ -1,6 +1,7 @@
 ## The Terminal panel: layout, running a real command, history, stop, shutdown.
 import std/[unittest, os, strutils, times, sequtils]
 import nimvcl
+import headless
 import ide/terminalpanel
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
@@ -70,13 +71,14 @@ suite "Terminal panel":
     let hdir = root / "hist"
     createDir projA
     createDir projB
-    defer: removeDir root
-    let prevWorkDir = term.workDir
-    let prevHistDir = term.historyDir
+    # Stop changes the UI immediately. Join the reader before deleting its
+    # working directory, which Windows locks while the child is exiting.
+    let projectHost = newForm(nil, 700, 400)
+    let term = newTerminalPanel(projectHost)
     defer:
-      term.workDir = prevWorkDir
-      term.historyDir = prevHistDir
-      term.setHistoryProject("")
+      term.shutdown()
+      projectHost.freeWindow()
+      removeSmokeProjects(root)
     var activeDir = projA
     term.historyDir = hdir
     term.workDir = proc(): string = activeDir
@@ -88,7 +90,7 @@ suite "Terminal panel":
     term.runBtn.onClick(term.runBtn)
     check term.cmdEdit.text == ""
     check pumpUntil(proc(): bool = not term.isRunning)
-    check "from_a" in logText()
+    check "from_a" in term.output.lines.text
 
     # Switching to B after a successful Run in A leaves nothing to run on Enter
     activeDir = projB

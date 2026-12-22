@@ -488,4 +488,4 @@ suite "opening a project with .nfm forms":
     check fileExists(dir / "unit1.nif") and not fileExists(dir / "unit1.nfm")
     check ide.openUnit("unit1").loadError == ""
 
-removeDir root
+removeSmokeProjects(root)

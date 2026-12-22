@@ -961,4 +961,4 @@ suite "an open descendant after its ancestor was renamed":
     check readFile(p.dir / "unit2.nim") == e2.code.text
     check e2.code.fileName == p.dir / "unit2.nim"
 
-removeDir root                           # the projects built here are large
+removeSmokeProjects(root)                           # the projects built here are large

@@ -598,6 +598,26 @@ proc describe*(s: Shape): string {.inline.} =
 """
 
 type
+  OptionsLayout = ref object
+    categories: ListBox
+    okBtn, cancelBtn: Button
+    scrolls: array[6, ScrollBox]
+    # editor
+    familyLbl, fontSizeLbl, tabWidthLbl: Label
+    displayBox: GroupBox
+    # colors
+    schemeLbl, colorLbl, colorNote: Label
+    # lsp
+    acDelayLbl, acMinCharsLbl: Label
+    lspBox: GroupBox
+    lspPathLbl, lspNote, lspTimeoutLbl: Label
+    # toolchain
+    nimLbl, nimNote, fmtLbl, fmtNote: Label
+    # privacy
+    clipLimitLbl, pvNote: Label
+    # recovery
+    histVerLbl, histDaysLbl, histMBLbl, rhNote: Label
+
   OptionsDialog* = ref object
     ## The Tools > Options dialog, built but not shown (`newOptionsDialog`);
     ## `askEditorOptionsDefault` shows it. Tests drive the controls directly.
@@ -640,9 +660,26 @@ type
       ## Deletes the open project's history now; the text says what was done.
     resetDefaults*: Button
     loading: bool               ## controls are being filled by code (no events)
+    syncingPage: bool           ## syncing category list and PageControl selection
+    browsingCategories: bool    ## user is arrowing through the category list
+    layout: OptionsLayout
 
 const
   FormatterChoices = ["nimpretty", "nph", "none"]
+  OptionsCategories = [
+    "Editor",
+    "Syntax Colors",
+    "Code Insight & LSP",
+    "Toolchain & Lint",
+    "Privacy",
+    "Recovery & History",
+  ]
+  OptionsPageEditor* = 0
+  OptionsPageColors* = 1
+  OptionsPageLsp* = 2
+  OptionsPageToolchain* = 3
+  OptionsPagePrivacy* = 4
+  OptionsPageRecovery* = 5
 
 proc selectedToken*(d: OptionsDialog): TokenKind =
   let i = clamp(d.tokens.itemIndex, 0, EditableTokenKinds.high)
@@ -765,20 +802,348 @@ proc spin(parent: Container, value, lo, hi: int, left, top: float32, width = 96'
   result.minValue = lo
   result.maxValue = hi
 
-proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil): OptionsDialog =
-  ## Builds the Options dialog (640 x 480, six pages) with the values of `o`.
-  let d = OptionsDialog()
-  let f = newForm(nil, 640, 480)
-  d.form = f
-  f.caption = "Options"
-  f.borderStyle = bsSingle
-  f.position = poScreenCenter
-  let pc = newPageControl(f, 12, 12, 616, 404)
-  d.pages = pc
+proc measureTextW(c: Control, text: string): float32 =
+  if c.canMeasure: ceil(c.measure(displayText(text), c.font).w)
+  else: ceil(float32(displayText(text).len) * c.font.size * 0.58'f32)
+
+proc measureLineH(c: Control): float32 =
+  if c.canMeasure: max(ceil(c.measure("Ag", c.font).h), ceil(c.font.size))
+  else: ceil(c.font.size * 1.3'f32)
+
+proc measureWrapH(l: Label, width: float32): float32 =
+  let lineH = measureLineH(l)
+  if width <= 0 or l.caption.len == 0: return lineH
+  if l.canMeasure:
+    max(lineH, ceil(l.measure(displayText(l.caption), l.font, width).h))
+  else:
+    let perLine = max(1, int(floor(width / max(l.font.size * 0.55'f32, 4'f32))))
+    var lines = 0
+    for part in displayText(l.caption).split('\n'):
+      lines += max(1, (part.len + perLine - 1) div perLine)
+    max(lineH, float32(lines) * lineH)
+
+proc checkboxWidth(cb: CheckBox): float32 =
+  measureTextW(cb, cb.caption) + 30'f32
+
+proc firstFieldOfPage(d: OptionsDialog, page: int): Control =
+  case page
+  of OptionsPageEditor: d.family
+  of OptionsPageColors: d.scheme
+  of OptionsPageLsp: d.autoComplete
+  of OptionsPageToolchain: d.nimPath
+  of OptionsPagePrivacy: d.recordTerminal
+  of OptionsPageRecovery: d.recovery
+  else: d.family
+
+proc focusCurrentPage(d: OptionsDialog) =
+  let target = d.firstFieldOfPage(d.pages.activePageIndex)
+  if target != nil:
+    d.form.activeControl = target
+
+proc syncOptionsLayout(d: OptionsDialog) =
+  let f = d.form
+  let l = d.layout
+  let lineH = measureLineH(f)
+  let ctrlH = max(f.theme.controlHeight, lineH + 10'f32)
+  let btnH = max(30'f32, ctrlH + 2'f32)
+  let checkH = max(24'f32, lineH + 8'f32)
+  let gap = max(8'f32, round(lineH * 0.45'f32))
+  let pad = 16'f32
+  let outerPad = 12'f32
+
+  # Outer shell: category list + page host + bottom button bar
+  var maxCatW = 0'f32
+  for cat in OptionsCategories:
+    maxCatW = max(maxCatW, measureTextW(l.categories, cat))
+  let catW = clamp(maxCatW + 32'f32, 168'f32, max(220'f32, f.width * 0.32'f32))
+
+  let resetW = max(130'f32, measureTextW(d.resetDefaults, d.resetDefaults.caption) + 28'f32)
+  let okW = max(90'f32, measureTextW(l.okBtn, l.okBtn.caption) + 28'f32)
+  let cancelW = max(90'f32, measureTextW(l.cancelBtn, l.cancelBtn.caption) + 28'f32)
+  let barY = max(f.height - outerPad - btnH, 120'f32)
+  let bodyH = max(barY - 2 * outerPad, 200'f32)
+
+  l.categories.setBounds(outerPad, outerPad, catW, bodyH)
+  let pcW = max(f.width - 3 * outerPad - catW, 320'f32)
+  d.pages.setBounds(outerPad + catW + outerPad, outerPad, pcW, bodyH)
+
+  d.resetDefaults.setBounds(outerPad, barY, resetW, btnH)
+  l.cancelBtn.setBounds(f.width - outerPad - cancelW, barY, cancelW, btnH)
+  l.okBtn.setBounds(l.cancelBtn.left - outerPad - okW, barY, okW, btnH)
+
+  # Reserve space for a vertical scrollbar so wrapped notes never hide under it.
+  let innerW = max(pcW - 2 * pad - 18'f32, 280'f32)
+  let rowStep = max(ctrlH, lineH) + gap
+  let checkStep = checkH + max(4'f32, gap * 0.5'f32)
+  let labelOffY = max(0'f32, round((ctrlH - lineH) * 0.5'f32))
+  let groupTop = max(24'f32, lineH + 10'f32)
+
+  proc placeNote(lbl: Label, x, y, w: float32): float32 =
+    lbl.wordWrap = true
+    let avail = max(w, 120'f32)
+    let h = measureWrapH(lbl, avail)
+    lbl.setBounds(x, y, avail, h)
+    h
 
   # ---------------------------------------------------------------- Editor
-  let ed = newTabSheet(pc, "Editor")
-  newLabel(ed, "Font:", 16, 20, 120)
+  var y = pad
+  let edLblW = max(measureTextW(l.familyLbl, l.familyLbl.caption),
+                   max(measureTextW(l.fontSizeLbl, l.fontSizeLbl.caption),
+                       measureTextW(l.tabWidthLbl, l.tabWidthLbl.caption))) + 12'f32
+  let edFieldX = pad + edLblW
+  let edSpinW = max(96'f32, measureTextW(d.fontSize, "40") + 52'f32)
+
+  l.familyLbl.setBounds(pad, y + labelOffY, edLblW, lineH + 2'f32)
+  d.family.setBounds(edFieldX, y, max(innerW - edLblW, 160'f32), ctrlH)
+  y += rowStep
+
+  l.fontSizeLbl.setBounds(pad, y + labelOffY, edLblW, lineH + 2'f32)
+  d.fontSize.setBounds(edFieldX, y, edSpinW, ctrlH)
+  y += rowStep
+
+  l.tabWidthLbl.setBounds(pad, y + labelOffY, edLblW, lineH + 2'f32)
+  d.tabWidth.setBounds(edFieldX, y, edSpinW, ctrlH)
+  y += rowStep + 4'f32
+
+  let col1 = [d.insertSpaces, d.lineNumbers, d.indentGuides, d.whitespace, d.minimap]
+  let col2 = [d.currentLine, d.brackets, d.folding, d.trailingNewline, d.sticky]
+  var col1W, col2W = 0'f32
+  for cb in col1: col1W = max(col1W, checkboxWidth(cb))
+  for cb in col2: col2W = max(col2W, checkboxWidth(cb))
+  let twoCols = col1W + col2W + 36'f32 <= innerW
+  let boxW = if twoCols: innerW else: max(innerW, max(col1W, col2W) + 24'f32)
+  var by = groupTop
+  if twoCols:
+    let c1w = max(col1W, floor((innerW - 36'f32) * 0.5'f32))
+    let c2x = 12'f32 + c1w + 12'f32
+    let c2w = max(col2W, innerW - c2x - 12'f32)
+    for i in 0 ..< col1.len:
+      col1[i].setBounds(12'f32, by, c1w, checkH)
+      col2[i].setBounds(c2x, by, c2w, checkH)
+      by += checkStep
+  else:
+    for cb in col1:
+      cb.setBounds(12'f32, by, max(innerW - 24'f32, checkboxWidth(cb)), checkH)
+      by += checkStep
+    for cb in col2:
+      cb.setBounds(12'f32, by, max(innerW - 24'f32, checkboxWidth(cb)), checkH)
+      by += checkStep
+  l.displayBox.setBounds(pad, y, boxW, by + 8'f32)
+
+  # --------------------------------------------------------- Syntax Colors
+  y = pad
+  let scLblW = measureTextW(l.schemeLbl, l.schemeLbl.caption) + 12'f32
+  l.schemeLbl.setBounds(pad, y + labelOffY, scLblW, lineH + 2'f32)
+  d.scheme.setBounds(pad + scLblW, y, max(innerW - scLblW, 180'f32), ctrlH)
+  y += rowStep + 2'f32
+
+  let tokensTop = y
+  var maxTokW = 0'f32
+  for i in 0 ..< d.tokens.items.count:
+    maxTokW = max(maxTokW, measureTextW(d.tokens, d.tokens.items[i]))
+  let tokW = clamp(maxTokW + 30'f32, 160'f32, max(180'f32, floor(innerW * 0.40'f32)))
+  let rightX = pad + tokW + 16'f32
+  let rightW = max(innerW - tokW - 16'f32, 160'f32)
+
+  let colorLblW = measureTextW(l.colorLbl, l.colorLbl.caption) + 8'f32
+  let swatchSz = ctrlH
+  let editW = max(96'f32, min(max(110'f32, measureTextW(d.tokenColor, "#ffffff") + 24'f32),
+                              max(96'f32, rightW - colorLblW - swatchSz - 8'f32)))
+  l.colorLbl.setBounds(rightX, y + labelOffY, colorLblW, lineH + 2'f32)
+  d.tokenColor.setBounds(rightX + colorLblW, y, editW, ctrlH)
+  d.swatch.setBounds(d.tokenColor.left + d.tokenColor.width + 8'f32, y, swatchSz, swatchSz)
+  y += rowStep
+
+  let boldW = checkboxWidth(d.tokenBold)
+  let italicW = checkboxWidth(d.tokenItalic)
+  if boldW + italicW + 12'f32 <= rightW:
+    d.tokenBold.setBounds(rightX, y, boldW, checkH)
+    d.tokenItalic.setBounds(rightX + boldW + 12'f32, y, italicW, checkH)
+    y += checkStep
+  else:
+    d.tokenBold.setBounds(rightX, y, max(boldW, rightW), checkH)
+    y += checkStep
+    d.tokenItalic.setBounds(rightX, y, max(italicW, rightW), checkH)
+    y += checkStep
+
+  let resetTokW = max(120'f32, measureTextW(d.resetToken, d.resetToken.caption) + 28'f32)
+  d.resetToken.setBounds(rightX, y, min(resetTokW, rightW), btnH)
+  y += btnH + gap
+
+  let colorNoteH = placeNote(l.colorNote, rightX, y, rightW)
+  let topSectionBottom = max(tokensTop + 140'f32, l.colorNote.top + colorNoteH)
+  d.tokens.setBounds(pad, tokensTop, tokW, topSectionBottom - tokensTop)
+
+  let previewTop = topSectionBottom + gap + 2'f32
+  let previewH = max(158'f32, bodyH - previewTop - pad - 4'f32)
+  d.preview.setBounds(pad, previewTop, innerW, previewH)
+
+  # ------------------------------------------------- Code Insight & LSP
+  y = pad
+  d.autoComplete.setBounds(pad, y, max(innerW, checkboxWidth(d.autoComplete)), checkH)
+  y += checkStep + 2'f32
+
+  let acLblW = max(measureTextW(l.acDelayLbl, l.acDelayLbl.caption),
+                   measureTextW(l.acMinCharsLbl, l.acMinCharsLbl.caption)) + 12'f32
+  let acSpinX = 36'f32 + acLblW
+  let acSpinW = max(96'f32, measureTextW(d.acDelay, "2000") + 52'f32)
+
+  l.acDelayLbl.setBounds(36'f32, y + labelOffY, acLblW, lineH + 2'f32)
+  d.acDelay.setBounds(acSpinX, y, acSpinW, ctrlH)
+  y += rowStep
+
+  l.acMinCharsLbl.setBounds(36'f32, y + labelOffY, acLblW, lineH + 2'f32)
+  d.acMinChars.setBounds(acSpinX, y, acSpinW, ctrlH)
+  y += rowStep + 4'f32
+
+  var ly = groupTop
+  let lspInnerW = max(innerW - 24'f32, 220'f32)
+  let lspChkW = checkboxWidth(d.lspEnabled)
+  d.lspEnabled.setBounds(12'f32, ly, max(lspInnerW, lspChkW), checkH)
+  ly += checkStep + 2'f32
+
+  let lspLblW = max(measureTextW(l.lspPathLbl, l.lspPathLbl.caption),
+                    measureTextW(l.lspTimeoutLbl, l.lspTimeoutLbl.caption)) + 12'f32
+  let lspFieldX = 12'f32 + lspLblW
+  let lspFieldW = max(lspInnerW - lspLblW, 140'f32)
+
+  l.lspPathLbl.setBounds(12'f32, ly + labelOffY, lspLblW, lineH + 2'f32)
+  d.lspPath.setBounds(lspFieldX, ly, lspFieldW, ctrlH)
+  ly += ctrlH + max(4'f32, gap * 0.5'f32)
+
+  ly += placeNote(l.lspNote, lspFieldX, ly, lspFieldW) + gap
+
+  let lspSpinW = max(110'f32, measureTextW(d.lspTimeout, "60000") + 52'f32)
+  l.lspTimeoutLbl.setBounds(12'f32, ly + labelOffY, lspLblW, lineH + 2'f32)
+  d.lspTimeout.setBounds(lspFieldX, ly, lspSpinW, ctrlH)
+  ly += ctrlH + 12'f32
+
+  let lspBoxW = max(innerW, lspChkW + 24'f32)
+  l.lspBox.setBounds(pad, y, lspBoxW, ly)
+
+  # ------------------------------------------------- Toolchain & Lint
+  y = pad
+  let tcLblW = max(measureTextW(l.nimLbl, l.nimLbl.caption),
+                   measureTextW(l.fmtLbl, l.fmtLbl.caption)) + 12'f32
+  let tcFieldX = pad + tcLblW
+  let tcFieldW = max(innerW - tcLblW, 160'f32)
+
+  l.nimLbl.setBounds(pad, y + labelOffY, tcLblW, lineH + 2'f32)
+  d.nimPath.setBounds(tcFieldX, y, tcFieldW, ctrlH)
+  y += ctrlH + max(4'f32, gap * 0.5'f32)
+
+  y += placeNote(l.nimNote, tcFieldX, y, tcFieldW) + gap
+
+  d.styleCheck.setBounds(pad, y, max(innerW, checkboxWidth(d.styleCheck)), checkH)
+  y += checkStep
+  d.checkOnSave.setBounds(pad, y, max(innerW, checkboxWidth(d.checkOnSave)), checkH)
+  y += checkStep + 4'f32
+
+  var maxFmtW = 0'f32
+  for i in 0 ..< d.formatter.items.count:
+    maxFmtW = max(maxFmtW, measureTextW(d.formatter, d.formatter.items[i]))
+  l.fmtLbl.setBounds(pad, y + labelOffY, tcLblW, lineH + 2'f32)
+  d.formatter.setBounds(tcFieldX, y, max(180'f32, maxFmtW + 44'f32), ctrlH)
+  y += rowStep
+
+  d.formatOnSave.setBounds(pad, y, max(innerW, checkboxWidth(d.formatOnSave)), checkH)
+  y += checkStep + 4'f32
+  discard placeNote(l.fmtNote, pad, y, innerW)
+
+  # ------------------------------------------------------------ Privacy
+  y = pad
+  d.recordTerminal.setBounds(pad, y, max(innerW, checkboxWidth(d.recordTerminal)), checkH)
+  y += checkStep
+  d.recordClipboard.setBounds(pad, y, max(innerW, checkboxWidth(d.recordClipboard)), checkH)
+  y += checkStep + 2'f32
+
+  let pvLblW = measureTextW(l.clipLimitLbl, l.clipLimitLbl.caption) + 12'f32
+  let pvSpinW = max(110'f32, measureTextW(d.clipLimit, "10240") + 52'f32)
+  if 36'f32 + pvLblW + pvSpinW <= pad + innerW:
+    l.clipLimitLbl.setBounds(36'f32, y + labelOffY, pvLblW, lineH + 2'f32)
+    d.clipLimit.setBounds(36'f32 + pvLblW, y, pvSpinW, ctrlH)
+    y += rowStep + 4'f32
+  else:
+    let lblH = placeNote(l.clipLimitLbl, 36'f32, y, innerW - 20'f32)
+    y += lblH + 4'f32
+    d.clipLimit.setBounds(36'f32, y, pvSpinW, ctrlH)
+    y += rowStep + 4'f32
+  discard placeNote(l.pvNote, pad, y, innerW)
+
+  # ------------------------------------------------- Recovery & History
+  y = pad
+  d.recovery.setBounds(pad, y, max(innerW, checkboxWidth(d.recovery)), checkH)
+  y += checkStep
+  d.history.setBounds(pad, y, max(innerW, checkboxWidth(d.history)), checkH)
+  y += checkStep + 2'f32
+
+  let rhLblW = max(measureTextW(l.histVerLbl, l.histVerLbl.caption),
+                   max(measureTextW(l.histDaysLbl, l.histDaysLbl.caption),
+                       measureTextW(l.histMBLbl, l.histMBLbl.caption))) + 12'f32
+  let rhSpinW = max(110'f32, measureTextW(d.historyVersions, "10000") + 52'f32)
+  if 36'f32 + rhLblW + rhSpinW <= pad + innerW:
+    let rhSpinX = 36'f32 + rhLblW
+    l.histVerLbl.setBounds(36'f32, y + labelOffY, rhLblW, lineH + 2'f32)
+    d.historyVersions.setBounds(rhSpinX, y, rhSpinW, ctrlH)
+    y += rowStep
+    l.histDaysLbl.setBounds(36'f32, y + labelOffY, rhLblW, lineH + 2'f32)
+    d.historyDays.setBounds(rhSpinX, y, rhSpinW, ctrlH)
+    y += rowStep
+    l.histMBLbl.setBounds(36'f32, y + labelOffY, rhLblW, lineH + 2'f32)
+    d.historyMB.setBounds(rhSpinX, y, rhSpinW, ctrlH)
+    y += rowStep + 4'f32
+  else:
+    for pair in [(l.histVerLbl, d.historyVersions),
+                 (l.histDaysLbl, d.historyDays),
+                 (l.histMBLbl, d.historyMB)]:
+      y += placeNote(pair[0], 36'f32, y, innerW - 20'f32) + 4'f32
+      pair[1].setBounds(36'f32, y, rhSpinW, ctrlH)
+      y += rowStep
+
+  let clearW = max(220'f32, measureTextW(d.clearHistory, d.clearHistory.caption) + 28'f32)
+  d.clearHistory.setBounds(pad, y, min(clearW, innerW), btnH)
+  let noteRightAvail = innerW - d.clearHistory.width - 12'f32
+  if noteRightAvail >= 160'f32:
+    let chNoteH = placeNote(d.clearHistoryNote, pad + d.clearHistory.width + 12'f32,
+                            y + max(0'f32, round((btnH - lineH) * 0.5'f32)), noteRightAvail)
+    y += max(btnH, chNoteH) + gap
+  else:
+    y += btnH + 6'f32
+    y += placeNote(d.clearHistoryNote, pad, y, innerW) + gap
+  discard placeNote(l.rhNote, pad, y, innerW)
+
+proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil): OptionsDialog =
+  ## Builds the Options dialog (six pages with a category list) with the values of `o`.
+  let d = OptionsDialog()
+  let l = OptionsLayout()
+  d.layout = l
+  let f = newForm(nil, 820, 520)
+  d.form = f
+  f.caption = "Options"
+  f.borderStyle = bsSizeable
+  f.position = poScreenCenter
+  f.constraints = constraints(minWidth = 680, minHeight = 460)
+  f.keyPreview = true
+
+  let cats = newListBox(f, 12, 12, 176, 452)
+  for c in OptionsCategories: cats.items.add c
+  cats.itemIndex = 0
+  l.categories = cats
+
+  let pc = newPageControl(f, 200, 12, 608, 452)
+  pc.showTabs = false
+  d.pages = pc
+
+  proc pageScroll(sheet: TabSheet, idx: int): ScrollBox =
+    let sb = newScrollBox(sheet)
+    sb.align = alClient
+    sb.padding = spacing(0, 0, 0, 12)
+    l.scrolls[idx] = sb
+    sb
+
+  # ---------------------------------------------------------------- Editor
+  let ed = pageScroll(newTabSheet(pc, "Editor"), OptionsPageEditor)
+  l.familyLbl = newLabel(ed, "Font:", 16, 20, 120)
   d.family = newComboBox(ed, csDropDown, 150, 16, 300)
   d.family.items.add "(default monospace)"
   var seen: seq[string]
@@ -786,25 +1151,26 @@ proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil): 
     if fam notin seen:
       seen.add fam
       d.family.items.add fam
-  newLabel(ed, "Font size (6 - 40):", 16, 60, 130)
+  l.fontSizeLbl = newLabel(ed, "Font size (6 - 40):", 16, 60, 130)
   d.fontSize = spin(ed, o.fontSize, 6, 40, 150, 56)
-  newLabel(ed, "Tab width (1 - 16):", 16, 98, 130)
+  l.tabWidthLbl = newLabel(ed, "Tab width (1 - 16):", 16, 98, 130)
   d.tabWidth = spin(ed, o.tabWidth, 1, 16, 150, 94)
-  let box = newGroupBox(ed, "Display", 16, 136, 580, 186)
-  d.insertSpaces = newCheckBox(box, "Insert spaces for Tab", false, 12, 26, 270)
-  d.lineNumbers = newCheckBox(box, "Show line numbers", false, 12, 56, 270)
-  d.indentGuides = newCheckBox(box, "Show indent guides", false, 12, 86, 270)
-  d.whitespace = newCheckBox(box, "Show whitespace", false, 12, 116, 270)
-  d.minimap = newCheckBox(box, "Show minimap", false, 12, 146, 270)
-  d.currentLine = newCheckBox(box, "Highlight the current line", false, 296, 26, 270)
-  d.brackets = newCheckBox(box, "Highlight matching brackets", false, 296, 56, 270)
-  d.folding = newCheckBox(box, "Code folding", false, 296, 86, 270)
-  d.trailingNewline = newCheckBox(box, "End files with a line break on save", false, 296, 116, 270)
-  d.sticky = newCheckBox(box, "Sticky scroll (pin block headers)", false, 296, 146, 270)
+  let box = newGroupBox(ed, "Display", 16, 136, 560, 186)
+  l.displayBox = box
+  d.insertSpaces = newCheckBox(box, "Insert spaces for Tab", false, 12, 26, 260)
+  d.lineNumbers = newCheckBox(box, "Show line numbers", false, 12, 56, 260)
+  d.indentGuides = newCheckBox(box, "Show indent guides", false, 12, 86, 260)
+  d.whitespace = newCheckBox(box, "Show whitespace", false, 12, 116, 260)
+  d.minimap = newCheckBox(box, "Show minimap", false, 12, 146, 260)
+  d.currentLine = newCheckBox(box, "Highlight the current line", false, 286, 26, 260)
+  d.brackets = newCheckBox(box, "Highlight matching brackets", false, 286, 56, 260)
+  d.folding = newCheckBox(box, "Code folding", false, 286, 86, 260)
+  d.trailingNewline = newCheckBox(box, "End files with a line break on save", false, 286, 116, 260)
+  d.sticky = newCheckBox(box, "Sticky scroll (pin block headers)", false, 286, 146, 260)
 
   # --------------------------------------------------------- Syntax Colors
-  let sc = newTabSheet(pc, "Syntax Colors")
-  newLabel(sc, "Color scheme:", 16, 18, 110)
+  let sc = pageScroll(newTabSheet(pc, "Syntax Colors"), OptionsPageColors)
+  l.schemeLbl = newLabel(sc, "Color scheme:", 16, 18, 110)
   d.scheme = newComboBox(sc, csDropDownList, 130, 14, 260)
   for s in builtinSchemes():
     d.schemeIds.add s.id
@@ -812,91 +1178,112 @@ proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil): 
   d.tokens = newListBox(sc, 16, 50, 180, 140)
   for k in EditableTokenKinds: d.tokens.items.add tokenDisplayName(k)
   d.tokens.itemIndex = 0
-  newLabel(sc, "Color:", 212, 54, 60)
+  l.colorLbl = newLabel(sc, "Color:", 212, 54, 60)
   d.tokenColor = newEdit(sc, "", 272, 50, 110)
   d.swatch = newPanel(sc, "", 390, 50, 28, 24)
   d.tokenBold = newCheckBox(sc, "Bold", false, 212, 86, 90)
   d.tokenItalic = newCheckBox(sc, "Italic", false, 308, 86, 90)
   d.resetToken = newButton(sc, "Reset &Token", 212, 120, 120, 30)
-  let note = newLabel(sc, "Changes apply on top of the scheme; Reset Token goes back to it.",
-                      212, 160, 380)
+  let note = newLabel(sc, "Reset Token restores the selected token’s color and style from the current scheme.",
+                      212, 160, 360)
+  note.wordWrap = true
   note.muted = true
-  d.preview = newCodeEdit(sc, OptionsPreviewCode, 16, 200, 580, 158)
+  l.colorNote = note
+  d.preview = newCodeEdit(sc, OptionsPreviewCode, 16, 200, 550, 158)
   d.preview.highlighter = newNimHighlighter()
   d.preview.readOnly = true
 
   # ------------------------------------------------- Code Insight & LSP
-  let ci = newTabSheet(pc, "Code Insight && LSP")
+  let ci = pageScroll(newTabSheet(pc, "Code Insight && LSP"), OptionsPageLsp)
   d.autoComplete = newCheckBox(ci, "Open the completion list automatically while typing",
-                               false, 16, 16, 560)
-  newLabel(ci, "Delay (ms, 0 - 2000):", 36, 54, 200)
+                               false, 16, 16, 540)
+  l.acDelayLbl = newLabel(ci, "Delay (ms, 0 - 2000):", 36, 54, 200)
   d.acDelay = spin(ci, o.autoCompleteDelayMs, MinAutoCompleteDelayMs, MaxAutoCompleteDelayMs, 250, 50)
-  newLabel(ci, "Characters typed first (1 - 8):", 36, 92, 200)
+  l.acMinCharsLbl = newLabel(ci, "Characters typed first (1 - 8):", 36, 92, 200)
   d.acMinChars = spin(ci, o.autoCompleteMinChars, MinAutoCompleteMinChars, MaxAutoCompleteMinChars, 250, 88)
-  let lsp = newGroupBox(ci, "Language server", 16, 134, 580, 176)
+  let lsp = newGroupBox(ci, "Language server", 16, 134, 560, 176)
+  l.lspBox = lsp
   d.lspEnabled = newCheckBox(lsp, "Use nimlangserver (diagnostics, hover, Go to Definition)",
-                             false, 12, 26, 550)
-  newLabel(lsp, "Path:", 12, 64, 100)
-  d.lspPath = newEdit(lsp, "", 120, 60, 440)
+                             false, 12, 26, 530)
+  l.lspPathLbl = newLabel(lsp, "Path:", 12, 64, 100)
+  d.lspPath = newEdit(lsp, "", 120, 60, 420)
   let lspNote = newLabel(lsp, "Empty: nimlangserver is looked for in PATH and ~/.nimble/bin.",
-                         120, 90, 440)
+                         120, 90, 420)
+  lspNote.wordWrap = true
   lspNote.muted = true
-  newLabel(lsp, "Timeout (ms):", 12, 122, 100)
+  l.lspNote = lspNote
+  l.lspTimeoutLbl = newLabel(lsp, "Timeout (ms):", 12, 122, 100)
   d.lspTimeout = spin(lsp, o.lspTimeoutMs, MinLspTimeoutMs, MaxLspTimeoutMs, 120, 118, 110)
 
   # ------------------------------------------------- Toolchain & Lint
-  let tc = newTabSheet(pc, "Toolchain && Lint")
-  newLabel(tc, "Nim compiler:", 16, 20, 120)
-  d.nimPath = newEdit(tc, "", 140, 16, 456)
-  let nimNote = newLabel(tc, "\"nim\" runs the compiler found in PATH.", 140, 46, 456)
+  let tc = pageScroll(newTabSheet(pc, "Toolchain && Lint"), OptionsPageToolchain)
+  l.nimLbl = newLabel(tc, "Nim compiler:", 16, 20, 120)
+  d.nimPath = newEdit(tc, "", 140, 16, 430)
+  let nimNote = newLabel(tc, "\"nim\" runs the compiler found in PATH.", 140, 46, 430)
+  nimNote.wordWrap = true
   nimNote.muted = true
-  d.styleCheck = newCheckBox(tc, "Style check (--styleCheck:hint)", false, 16, 82, 560)
-  d.checkOnSave = newCheckBox(tc, "Syntax check on save (when LSP off)", false, 16, 114, 560)
-  newLabel(tc, "Formatter:", 16, 158, 120)
+  l.nimNote = nimNote
+  d.styleCheck = newCheckBox(tc, "Style check (--styleCheck:hint)", false, 16, 82, 540)
+  d.checkOnSave = newCheckBox(tc, "Syntax check on save (when LSP off)", false, 16, 114, 540)
+  l.fmtLbl = newLabel(tc, "Formatter:", 16, 158, 120)
   d.formatter = newComboBox(tc, csDropDownList, 140, 154, 180)
   for n in ["nimpretty", "nph", "None"]: d.formatter.items.add n
-  d.formatOnSave = newCheckBox(tc, "Format unit on save", false, 16, 192, 560)
+  d.formatOnSave = newCheckBox(tc, "Format unit on save", false, 16, 192, 540)
   let fmtNote = newLabel(tc, "Edit > Format Unit (Shift+Alt+F) formats the current unit at any time.",
-                         16, 224, 560)
+                         16, 224, 540)
+  fmtNote.wordWrap = true
   fmtNote.muted = true
+  l.fmtNote = fmtNote
 
   # ------------------------------------------------------------ Privacy
-  let pv = newTabSheet(pc, "Privacy")
-  d.recordTerminal = newCheckBox(pv, "Remember Terminal commands (saved per project, outside it)",
-                                 false, 16, 16, 560)
+  let pv = pageScroll(newTabSheet(pc, "Privacy"), OptionsPagePrivacy)
+  d.recordTerminal = newCheckBox(pv, "Save Terminal commands separately for each project",
+                                 false, 16, 16, 540)
   d.recordClipboard = newCheckBox(pv, "Remember clipboard texts (kept in memory only)",
-                                  false, 16, 48, 560)
-  newLabel(pv, "Largest clipboard text kept (KiB):", 36, 86, 250)
+                                  false, 16, 48, 540)
+  l.clipLimitLbl = newLabel(pv, "Largest clipboard text kept (KiB):", 36, 86, 250)
   d.clipLimit = spin(pv, max(o.clipboardMaxBytes div 1024, 1), MinClipboardMaxBytes div 1024,
                      MaxClipboardMaxBytes div 1024, 300, 82, 110)
-  let pvNote = newLabel(pv, "Recording is separate from showing the lists: with it off, nothing new is stored even while the list is hidden or shown. Longer clipboard texts are never kept.",
-                        16, 124, 560)
+  let pvNote = newLabel(pv, "Hiding a list does not stop recording. Clear the checkbox to stop saving new entries. Texts larger than the limit are skipped.",
+                        16, 124, 540)
+  pvNote.wordWrap = true
   pvNote.muted = true
+  l.pvNote = pvNote
 
   # ------------------------------------------------- Recovery & History
-  let rh = newTabSheet(pc, "Recovery && History")
+  let rh = pageScroll(newTabSheet(pc, "Recovery && History"), OptionsPageRecovery)
   d.recovery = newCheckBox(rh, "Keep recovery copies of unsaved changes (every few seconds while editing)",
-                           false, 16, 16, 560)
-  d.history = newCheckBox(rh, "Keep a local history of saved versions", false, 16, 48, 560)
-  newLabel(rh, "Versions kept per file:", 36, 86, 250)
+                           false, 16, 16, 540)
+  d.history = newCheckBox(rh, "Keep a local history of saved versions", false, 16, 48, 540)
+  l.histVerLbl = newLabel(rh, "Versions kept per file:", 36, 86, 250)
   d.historyVersions = spin(rh, o.historyMaxVersions, MinHistoryMaxVersions, MaxHistoryMaxVersions, 300, 82, 110)
-  newLabel(rh, "Delete versions older than (days):", 36, 120, 250)
+  l.histDaysLbl = newLabel(rh, "Delete versions older than (days):", 36, 120, 250)
   d.historyDays = spin(rh, o.historyMaxDays, MinHistoryMaxDays, MaxHistoryMaxDays, 300, 116, 110)
-  newLabel(rh, "Largest history per project (MB):", 36, 154, 250)
+  l.histMBLbl = newLabel(rh, "Largest history per project (MB):", 36, 154, 250)
   d.historyMB = spin(rh, o.historyMaxMB, MinHistoryMaxMB, MaxHistoryMaxMB, 300, 150, 110)
   d.onClearHistory = onClearHistory
   d.clearHistory = newButton(rh, "C&lear History for This Project", 16, 196, 240, 30)
   d.clearHistory.enabled = onClearHistory != nil
   d.clearHistoryNote = newLabel(rh, if onClearHistory != nil: "" else: "Open a project to clear its history.",
-                                266, 202, 330)
+                                266, 202, 300)
+  d.clearHistoryNote.wordWrap = true
   d.clearHistoryNote.muted = true
   let rhNote = newLabel(rh, "Both are kept outside the project, in the settings folder. The oldest versions go first.",
-                        16, 244, 560)
+                        16, 244, 540)
+  rhNote.wordWrap = true
   rhNote.muted = true
+  l.rhNote = rhNote
 
   # ----------------------------------------------------------- buttons
-  d.resetDefaults = newButton(f, "Reset &Defaults", 12, 432, 130, 32)
-  addOkCancel(f, 436, 432, 90, 12)
+  d.resetDefaults = newButton(f, "Reset &Defaults", 12, 476, 130, 32)
+  let okBtn = newButton(f, "OK", 616, 476, 90, 32)
+  okBtn.modalResult = mrOk
+  okBtn.isDefault = true
+  l.okBtn = okBtn
+  let cancelBtn = newButton(f, "Cancel", 718, 476, 90, 32)
+  cancelBtn.modalResult = mrCancel
+  cancelBtn.isCancel = true
+  l.cancelBtn = cancelBtn
 
   # ------------------------------------------------------------ events
   d.scheme.onChange = proc(s: Control) =
@@ -931,17 +1318,56 @@ proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil): 
     if messageDlg("Delete every saved version of this project's files?", mtWarning,
                   {mbYes, mbCancel}, mbCancel, "Clear Local History") != mrYes: return
     d.clearHistoryNote.caption = d.onClearHistory()
+    d.syncOptionsLayout()
+
+  cats.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
+    if key == keyUp or key == keyDown or key == keyHome or key == keyEnd or
+       key == keyPageUp or key == keyPageDown:
+      d.browsingCategories = true
+    elif key == keyEnter or key == keySpace:
+      d.browsingCategories = false
+      d.focusCurrentPage()
+      key = Key(0)
+  cats.onMouseDown = proc(s: Control, button: MouseButton, shift: ShiftState,
+                          x, y: float32) =
+    d.browsingCategories = false
+  cats.onExit = proc(s: Control) =
+    d.browsingCategories = false
+  cats.onClick = proc(s: Control) =
+    d.browsingCategories = false
+    d.focusCurrentPage()
+  cats.onChange = proc(s: Control) =
+    if d.syncingPage: return
+    let idx = cats.itemIndex
+    if idx in 0 ..< pc.pageCount:
+      pc.activePageIndex = idx
+  pc.onChange = proc(s: Control) =
+    let idx = pc.activePageIndex
+    if not d.syncingPage and idx in 0 ..< cats.items.count:
+      d.syncingPage = true
+      cats.itemIndex = idx
+      d.syncingPage = false
+    if not d.browsingCategories:
+      d.focusCurrentPage()
+
+  f.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
+    if (key == keyTab or key == keyPageDown or key == keyPageUp) and
+       ssCtrl in shift and ssAlt notin shift:
+      let delta = if key == keyPageUp or ssShift in shift: -1 else: 1
+      let n = pc.pageCount
+      if n > 0:
+        d.browsingCategories = false
+        pc.activePageIndex = (pc.activePageIndex + delta + n) mod n
+        key = Key(0)
+  f.onShow = proc(s: Control) =
+    d.syncOptionsLayout()
+    d.focusCurrentPage()
+  f.onResize = proc(s: Control) =
+    d.syncOptionsLayout()
 
   d.load(o)
+  d.syncOptionsLayout()
   d
-
-const
-  OptionsPageEditor* = 0
-  OptionsPageColors* = 1
-  OptionsPageLsp* = 2
-  OptionsPageToolchain* = 3
-  OptionsPagePrivacy* = 4
-  OptionsPageRecovery* = 5
 
 proc askEditorOptionsDefault*(o: var EditorOptions, initialPage = 0,
                               onClearHistory: proc(): string = nil): bool =
@@ -951,7 +1377,7 @@ proc askEditorOptionsDefault*(o: var EditorOptions, initialPage = 0,
   let d = newOptionsDialog(o, onClearHistory)
   if initialPage in 0 ..< d.pages.pageCount:
     d.pages.activePageIndex = initialPage
-  d.form.activeControl = d.family
+  d.focusCurrentPage()
   withModal(d.form):
     if dlgResult == mrOk:
       o = d.collect()

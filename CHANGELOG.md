@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- F6 and Shift+F6 move between visible workspace panels.
+- Options lists all six categories, wraps help text and supports keyboard
+  navigation at enlarged font sizes.
+- Messages shows a compact build error/warning summary, adapts column widths,
+  and reveals full multiline diagnostics and paths in a collapsible details
+  pane on selection.
+- Linux users can opt into the AT-SPI preview with `NIMRAD_ATSPI=1`.
+
 - Test Explorer makes room for the tree in compact layouts and hides empty
   details. It distinguishes discovery, empty results and scan failures.
 - Test runs wait for discovery in the background. Stop, Program Reset and

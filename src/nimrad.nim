@@ -12,6 +12,7 @@
 
 import std/os
 import nimvcl
+when defined(linux): import ide/ideaccessibility
 import ide/[mainform, nimvclpath, ideconfig, toolchain]
 
 const usage = """NimRAD
@@ -38,6 +39,9 @@ proc main() =
     let ide = newIdeForm()
     ide.installErrorHandler()        # an unhandled error is reported, the work stays
     ide.startup(project = projectArg(args))
+    when defined(linux):
+      let bridge = if getEnv("NIMRAD_ATSPI") == "1": ide.publishAccessibility() else: nil
+      defer: bridge.close()
     Application.run(ide)
 
 main()

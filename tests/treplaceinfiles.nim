@@ -36,10 +36,15 @@ proc plan(r: FindResult): ReplacementPlan =
   result = prepareReplacements(sample, r, ReplaceSnapshot(), fsUnits)
   for f in result.review.files: f.refresh()  # the review builds proposed text on demand
 
-proc settle() =
-  ## The review rebuilds its preview once toggling pauses.
-  let until = getMonoTime() + initDuration(milliseconds = 150)
-  while getMonoTime() < until: Application.processMessages(5)
+proc expectPreview(view: DiffView, firstLine: string) =
+  ## The debounce timer queues a UI event. A busy runner can deliver it late.
+  let deadline = getMonoTime() + initDuration(seconds = 5)
+  while getMonoTime() < deadline:
+    let lines = view.comparison.right
+    if lines.len > 0 and lines[0] == firstLine: return
+    Application.processMessages(5)
+  doAssert view.comparison.right.len > 0 and view.comparison.right[0] == firstLine,
+    "Expected preview " & firstLine & ", got " & $view.comparison.right
 
 block rawSpans:
   let raw = "\xEF\xBB\xBFé🐱éé\r\né\rtest\né"
@@ -133,27 +138,26 @@ block reviewKeyboardAndHeader:
     doAssert tree.selected == tree.items[0] and apply.caption == "Apply 3 Changes"
     press(keyDown)                      # first match
     press(keySpace)                     # uncheck it
-    settle()
+    view.expectPreview("ab x x")
     doAssert apply.caption == "Apply 2 Changes" and tree.items[0].checked == cbGrayed
-    doAssert view.comparison.right[0] == "ab x x", $view.comparison.right
     press(keyDown)
     press(keyDown)                      # last match
     press(keySpace)
-    settle()
-    doAssert apply.caption == "Apply 1 Change" and view.comparison.right[0] == "ab x ab"
+    view.expectPreview("ab x ab")
+    doAssert apply.caption == "Apply 1 Change"
     press(keyUp)
     press(keyUp)
     press(keyUp)                        # back on the file
     press(keySpace)                     # all on again
-    settle()
-    doAssert apply.caption == "Apply 3 Changes" and view.comparison.right[0] == "x x x"
+    view.expectPreview("x x x")
+    doAssert apply.caption == "Apply 3 Changes"
     press(keyDown)
     press(keySpace)
     press(keyDown)                      # same file: the rebuild stays deferred
     doAssert p.review.files[0].dirty and view.comparison.right[0] == "x x x"
     press(keySpace)
-    settle()
-    doAssert apply.caption == "Apply 1 Change" and view.comparison.right[0] == "ab ab x"
+    view.expectPreview("ab ab x")
+    doAssert apply.caption == "Apply 1 Change"
     d.modalResult = mrOk
   doAssert reviewChangesDefault(p.review)
   doAssert captions.anyIt(it == "Skipped 1 open designs.") and
@@ -304,8 +308,8 @@ block menuAndReview:
     doAssert unit.childCount == 2 and "unit1.nim" in unit.text
     doAssert "first.nim" in disk.text and disk.childCount == 3
     tree.toggleCheck(unit.child(0))
-    settle()
-    doAssert unit.checked == cbGrayed and view.comparison.right[0] == "echo token item"
+    view.expectPreview("echo token item")
+    doAssert unit.checked == cbGrayed
     doAssert apply.caption == "Apply 6 Changes"
     tree.toggleCheck(disk)
     doAssert disk.child(1).checked == cbUnchecked and view.changeCount == 0
@@ -316,9 +320,8 @@ block menuAndReview:
     doAssert not apply.enabled and apply.caption == "Apply 0 Changes"
     tree.toggleCheck(unit)
     tree.toggleCheck(disk.child(1))
-    settle()
+    view.expectPreview("token item")
     doAssert apply.enabled and apply.caption == "Apply 3 Changes"
-    doAssert view.comparison.right[0] == "token item"
     unchanged()
     if reviews == 1:
       var key = keyEscape

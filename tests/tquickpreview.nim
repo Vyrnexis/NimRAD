@@ -721,5 +721,10 @@ proc extraWork*(n: int): int =
     check ide.navHistory.current == navCurBefore
     check ide.recentFiles.items() == mruBefore
 
-  shutdownQuickPreview()
-  removeDir root
+  test "closing the IDE releases the preview project before cleanup":
+    # Closing also stops the file watcher and joins the other IDE workers.
+    ide.askSave = proc(name: string): SaveChoice = scDiscard
+    ide.close()
+    require ide.editors.len == 0
+    Application.shutdown()
+    removeDir root

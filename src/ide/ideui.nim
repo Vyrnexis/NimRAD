@@ -191,6 +191,43 @@ proc connectClipPaste(ide: IdeForm, row: int) =
     # only while the window is shown: a row nobody can see is not one to pick
     if ide.pnlClipboard.state != dpHidden: ide.clipboard.pasteRow(row)
 
+proc cyclePanel(ide: IdeForm, step: int) =
+  ## Visit visible workspace panels without changing docking or tab selection.
+  let panels = [ide.pnlEditors, ide.pnlTree, ide.pnlInspector, ide.pnlProject,
+                ide.pnlPalette, ide.pnlMessages]
+  let current = ide.activeControl
+  var start = if step > 0: panels.high else: 0
+  for i, panel in panels:
+    if current != nil and panel.isAncestorOf(current):
+      start = i
+      break
+  for offset in 1..panels.len:
+    let panel = panels[(start + step * offset + panels.len) mod panels.len]
+    if panel.state != dpDocked or not panel.isVisible or not panel.isEnabled: continue
+    var target: Control = nil
+    if panel == ide.pnlEditors:
+      let ed = ide.activeEditor
+      if ed == nil: continue
+      if ed.designerVisible and not ed.splitView: target = ed.designerView
+      else: target = ed.activeCode
+    elif panel == ide.pnlTree: target = ide.objTree
+    elif panel == ide.pnlInspector: target = ide.inspector
+    elif panel == ide.pnlProject: target = ide.projectTree.tree
+    elif panel == ide.pnlPalette: target = ide.palette.filter
+    else:
+      let m = ide.messages
+      case m.root.activePageIndex
+      of 1: target = m.output
+      of SearchPage: target = m.searchList
+      of TestsPage: target = m.tests.tree
+      else: target = m.list
+    if target == nil or not target.focusTarget.canTakeFocus(): continue
+    target.setFocus()
+    if ide.activeControl == nil or not panel.isAncestorOf(ide.activeControl): continue
+    panel.activate()
+    ide.say "Focus: " & panel.caption
+    return
+
 proc connectActions*(ide: IdeForm) =
   let a = ide.acts
   template on(id: ActId, body: untyped) =
@@ -266,6 +303,8 @@ proc connectActions*(ide: IdeForm) =
   on aViewClipboard: ide.toggleDockPanel(ide.pnlClipboard)
   on aViewExplorer: ide.toggleExplorer()
   on aViewPalette: ide.toggleDockPanel(ide.pnlPalette)
+  on aNextPanel: ide.cyclePanel(1)
+  on aPreviousPanel: ide.cyclePanel(-1)
   on aMaximizeEditor: ide.toggleMaximizeEditor()
   on aResetLayout: ide.resetLayout()
   on aToggleView: ide.toggleView()
@@ -420,6 +459,8 @@ proc buildMenu*(ide: IdeForm) =
     gotos.addAct a[ActId(ord(aGotoBookmark0) + i)]
   let view = m.addItem("&View")
   for id in [aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewGitChanges, aViewTerminal, aViewTerminalHistory, aViewClipboard, aViewExplorer, aViewPalette]: view.addAct a[id]
+  view.addAct a[aNextPanel]
+  view.addAct a[aPreviousPanel]
   view.addAct a[aMaximizeEditor]
   view.addSeparator()
   view.addAct a[aToggleView]
