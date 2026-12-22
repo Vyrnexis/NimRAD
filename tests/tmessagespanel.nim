@@ -660,3 +660,80 @@ suite "Tests page":
     check tp.stopButton.enabled and not tp.runAllButton.enabled and not tp.rerunButton.enabled
     tp.setBusy(false)
     check not tp.stopButton.enabled and tp.runAllButton.enabled
+
+suite "Messages build feedback and details":
+  setup:
+    resetPanel()
+    panel.showMessages()
+    host.setBounds(0, 0, 900, 400)
+    host.syncMetrics()
+    discard host.paintIfDirty()
+
+  test "summary shows error and warning counts and hides on clear":
+    let longPath = "/workspace/very/deep/nested/project/src/module_long_name.nim"
+    panel.feedLines(@[
+      longPath & "(14, 9) Error: type mismatch:",
+      "  got <string>",
+      "  but expected one of:",
+      "  proc render(x: int)",
+      longPath & "(22, 3) Warning: unused import foo [UnusedImport]",
+      longPath & "(25, 3) Warning: unused local bar [UnusedImport]"
+    ])
+    panel.finish()
+    check panel.summaryText() == "1 error, 2 warnings"
+    check panel.summaryLabel.visible
+    check panel.summaryLabel.caption == "1 error, 2 warnings"
+    panel.clear()
+    check panel.summaryText() == ""
+    check not panel.summaryLabel.visible
+
+  test "selecting a multiline error opens details with full path and preserves source jump":
+    let longPath = "/workspace/very/deep/nested/project/src/module_long_name.nim"
+    panel.feedLines(@[
+      longPath & "(14, 9) Error: type mismatch:",
+      "  got <string>",
+      "  but expected one of:",
+      "  proc render(x: int)",
+      longPath & "(22, 3) Warning: unused import foo [UnusedImport]"
+    ])
+    panel.finish()
+    panel.addNote("Build failed")
+    check not panel.details.visible
+
+    panel.select(0)
+    discard host.paintIfDirty()
+    check panel.details.visible
+    check panel.detailsSplitter.visible
+    check longPath & "(14, 9)" in panel.details.text
+    check "got <string>" in panel.details.text
+    check "proc render(x: int)" in panel.details.text
+
+    var jumped = ("", 0, 0)
+    panel.onJump = proc(f: string, l, c: int) = jumped = (f, l, c)
+    panel.jump(0)
+    check jumped == (longPath, 14, 9)
+
+    # Selecting a plain note collapses details again.
+    panel.list.itemIndex = panel.list.items.count - 1
+    discard host.paintIfDirty()
+    check not panel.details.visible
+    check not panel.detailsSplitter.visible
+
+  test "compact height hides details when two list rows would not fit":
+    let longPath = "/workspace/very/deep/nested/project/src/module_long_name.nim"
+    panel.feedLines(@[
+      longPath & "(14, 9) Error: type mismatch:",
+      "  got <string>",
+      longPath & "(22, 3) Warning: unused import foo [UnusedImport]"
+    ])
+    panel.finish()
+    panel.select(0)
+    host.setBounds(0, 0, 620, 140)
+    host.syncMetrics()
+    discard host.paintIfDirty()
+    check not panel.details.visible
+    host.setBounds(0, 0, 900, 320)
+    host.syncMetrics()
+    discard host.paintIfDirty()
+    check panel.details.visible
+    check panel.list.height >= panel.list.itemHeight() * 2'f32

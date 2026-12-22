@@ -52,6 +52,14 @@ const
   TestsPage* = 3             ## index of the "Tests" page
   MaxOutputLines* = 5000     ## what the Output tab keeps
   OutputTrimStep = 500       ## trimmed in steps, not line by line
+  DefaultMsgDetailsHeight = 72'f32
+  MinMsgDetailsHeight = 36'f32
+  MinMsgVisibleRows = 2
+  MinMsgFilterEditWidth = 110'f32
+  MsgFileColWidth = 150'f32
+  MsgFileColNarrow = 116'f32
+  MsgLineColWidth = 68'f32
+  MinMsgColWidth = 180'f32
 
 type
   MessagesFilterKind* = enum
@@ -66,10 +74,13 @@ type
   MessagesPanel* = ref object
     root*: PageControl
     list*: ListView
+    details*: Memo
+    detailsSplitter*: Splitter
     output*: Memo
     filterBar*: Panel
     filterKindCtrl*: SegmentedControl
     filterEdit*: Edit
+    summaryLabel*: Label
     onJump*: proc(file: string, line, col: int)
     fixProvider*: proc(m: Message): seq[QuickFix]
     onQuickFix*: proc(msgIndex: int)
@@ -98,6 +109,12 @@ type
     rows: seq[Row]
     parser: MessageParser
     runtime: RuntimeParser
+    desiredDetailsHeight: float32
+    detailsOpen: bool
+    clampingDetails: bool
+    lastAutoColWidths: array[3, float32]
+    userSizedCols: bool
+    fittingCols: bool
 
 proc iconOfKind(m: Message): int =
   case m.kind
@@ -177,6 +194,9 @@ proc addLiveItems(p: MessagesPanel) =
     if p.shownLive(m):
       p.addMessageItem(m, "[live] " & kindLabel(m) & firstLine(m.text), LiveTagBase - i)
 
+proc updateSummary*(p: MessagesPanel)
+proc updateDetails*(p: MessagesPanel)
+
 proc addRow(p: MessagesPanel, m: Message) =
   let r = Row(msg: p.msgs.len)
   p.msgs.add m
@@ -185,6 +205,7 @@ proc addRow(p: MessagesPanel, m: Message) =
   p.addItem r
   if m.kind == MessageKind.mkError: inc p.errorCount
   elif m.kind == MessageKind.mkWarning: inc p.warningCount
+  p.updateSummary()
 
 func fixesOf*(p: MessagesPanel, msgIndex: int): seq[QuickFix] =
   if msgIndex >= 0 and msgIndex < p.fixes.len: p.fixes[msgIndex] else: @[]
@@ -219,6 +240,7 @@ proc rebuildList(p: MessagesPanel) =
     p.list.items.clear()
     p.addLiveItems()
     for r in p.rows: p.addItem r
+  p.updateDetails()
 
 func showHints*(p: MessagesPanel): bool = p.fShowHints
 proc `showHints=`*(p: MessagesPanel, v: bool) =
@@ -317,9 +339,127 @@ proc jumpSelected(p: MessagesPanel) =
   else:
     p.jumpLive p.selectedLive
 
+proc plural(n: int, word: string): string =
+  $n & " " & word & (if n == 1: "" else: "s")
+
+proc summaryText*(p: MessagesPanel): string =
+  ## Compact build error/warning count shown beside the filter controls.
+  if p.errorCount == 0 and p.warningCount == 0: return ""
+  var parts: seq[string] = @[]
+  if p.errorCount > 0: parts.add plural(p.errorCount, "error")
+  if p.warningCount > 0: parts.add plural(p.warningCount, "warning")
+  parts.join(", ")
+
+proc updateSummary*(p: MessagesPanel) =
+  if p.summaryLabel == nil or p.filterBar == nil: return
+  let text = p.summaryText()
+  if p.summaryLabel.caption != text:
+    p.summaryLabel.caption = text
+    p.summaryLabel.hint = text
+  if text.len == 0:
+    p.summaryLabel.visible = false
+    return
+  let needW = max(p.summaryLabel.preferredSize.w + 8'f32, 72'f32)
+  p.summaryLabel.width = needW
+  let avail = p.filterBar.width - p.filterBar.padding.horizontal -
+              p.filterKindCtrl.width - p.filterEdit.margins.horizontal -
+              p.summaryLabel.margins.horizontal
+  p.summaryLabel.visible = p.filterBar.width <= 0 or (avail - needW >= MinMsgFilterEditWidth)
+
+proc detailTextFor(p: MessagesPanel, m: Message, fixes: seq[QuickFix]): string =
+  let body = m.text.strip()
+  let hasLongPath = m.hasLocation and m.file != m.file.extractFilename
+  let hasExtra = ('\n' in body) or hasLongPath or body.len > 80 or fixes.len > 0
+  if not hasExtra: return ""
+  var lines: seq[string] = @[]
+  if m.hasLocation:
+    lines.add m.file & "(" & $m.line & ", " & $m.col & ")"
+  if body.len > 0:
+    lines.add body
+  if fixes.len > 0:
+    lines.add "Quick fix (Ctrl+.): " & fixes[0].title
+  lines.join("\n")
+
+proc selectedDetailText*(p: MessagesPanel): string =
+  ## Full multiline message and path for the selected row, or "" when no extra
+  ## detail pane is needed.
+  let i = p.list.itemIndex
+  if i < 0 or i >= p.list.items.count: return ""
+  let k = p.list.items[i].tag
+  let li = liveIndexOfTag(k)
+  if li >= 0 and li < p.liveDiags.len:
+    return p.detailTextFor(p.liveDiags[li], @[])
+  if k >= 0 and k < p.msgs.len:
+    return p.detailTextFor(p.msgs[k], p.fixesOf(k))
+  ""
+
+proc updateDetailsLayout(p: MessagesPanel) =
+  if p.clampingDetails or p.details == nil or p.detailsSplitter == nil: return
+  p.clampingDetails = true
+  try:
+    if not p.detailsOpen:
+      p.details.visible = false
+      p.detailsSplitter.visible = false
+      return
+    let page = p.details.parent
+    let pageH = if page != nil: page.height - page.padding.vertical else: 0'f32
+    if pageH <= 0:
+      p.details.visible = true
+      p.detailsSplitter.visible = true
+      p.details.height = round(p.desiredDetailsHeight)
+      return
+    let barH = if p.filterBar.visible: p.filterBar.height + p.filterBar.margins.vertical else: 0'f32
+    let splitH = p.detailsSplitter.height + p.detailsSplitter.margins.vertical
+    let headerH = max(p.list.itemHeight() + 2'f32, 24'f32)
+    let minListH = ceil(headerH + MinMsgVisibleRows.float32 * p.list.itemHeight() + p.list.padding.vertical)
+    let room = max(pageH - barH - splitH - p.details.margins.vertical, 0'f32)
+    if room < minListH + MinMsgDetailsHeight:
+      p.details.visible = false
+      p.detailsSplitter.visible = false
+      return
+    let maxH = room - minListH
+    p.details.visible = true
+    p.detailsSplitter.visible = true
+    p.detailsSplitter.minSize = MinMsgDetailsHeight
+    p.details.height = clamp(round(p.desiredDetailsHeight), MinMsgDetailsHeight, maxH)
+  finally:
+    p.clampingDetails = false
+
+proc updateDetails*(p: MessagesPanel) =
+  if p.details == nil: return
+  let text = p.selectedDetailText()
+  let hasContent = text.len > 0
+  if p.details.lines.text != text:
+    p.details.text = text
+  p.detailsOpen = hasContent
+  p.updateDetailsLayout()
+
+proc fitColumns(p: MessagesPanel) =
+  if p.fittingCols or p.list == nil or p.list.columns.count < 3: return
+  if p.lastAutoColWidths[0] > 0:
+    for i in 0 .. 2:
+      if abs(p.list.columns[i].width - p.lastAutoColWidths[i]) > 1'f32:
+        p.userSizedCols = true
+        return
+  if p.userSizedCols: return
+  let avail = p.list.viewport.w
+  if avail <= 0: return
+  p.fittingCols = true
+  try:
+    let lineW = MsgLineColWidth
+    let fileW = if avail < 520'f32: MsgFileColNarrow else: MsgFileColWidth
+    let msgW = max(MinMsgColWidth, floor(avail - fileW - lineW - 4'f32))
+    p.list.columns[0].width = msgW
+    p.list.columns[1].width = fileW
+    p.list.columns[2].width = lineW
+    p.lastAutoColWidths = [msgW, fileW, lineW]
+  finally:
+    p.fittingCols = false
+
 proc newMessagesPanel*(parent: Container, images: ImageList): MessagesPanel =
   ## `images` is the IDE icon list (`makeIdeIcons`).
-  result = MessagesPanel(cursor: -1, searchCursor: -1, fShowHints: true)
+  result = MessagesPanel(cursor: -1, searchCursor: -1, fShowHints: true,
+                         desiredDetailsHeight: DefaultMsgDetailsHeight)
   let p = result
   p.root = newPageControl(parent)
   p.root.align = alClient
@@ -341,12 +481,36 @@ proc newMessagesPanel*(parent: Container, images: ImageList): MessagesPanel =
   p.filterKindCtrl.onChange = proc(s: Control) =
     let i = p.filterKindCtrl.itemIndex
     p.setFilterKind(if i in 0 .. ord(high(MessagesFilterKind)): MessagesFilterKind(i) else: mfAll)
+  p.summaryLabel = newLabel(p.filterBar, "")
+  p.summaryLabel.align = alRight
+  p.summaryLabel.margins = spacing(8, 0, 2, 0)
+  p.summaryLabel.alignment = taRight
+  p.summaryLabel.layout = vaCenter
+  p.summaryLabel.visible = false
   p.filterEdit = newEdit(p.filterBar, "")
   p.filterEdit.align = alClient
   p.filterEdit.margins = spacing(8, 1, 0, 1)
   p.filterEdit.placeholder = "Filter messages..."
   p.filterEdit.onChange = proc(s: Control) =
     p.setFilterText(p.filterEdit.text)
+  p.filterBar.onResize = proc(s: Control) =
+    p.updateSummary()
+
+  p.details = newMemo(t1)
+  p.details.align = alBottom
+  p.details.height = DefaultMsgDetailsHeight
+  p.details.readOnly = true
+  p.details.wordWrap = true
+  p.details.font = currentTheme().monoFont
+  p.details.visible = false
+
+  p.detailsSplitter = newSplitter(t1, alBottom)
+  p.detailsSplitter.minSize = MinMsgDetailsHeight
+  p.detailsSplitter.visible = false
+  p.detailsSplitter.onMoved = proc(s: Control) =
+    if not p.clampingDetails and p.details.visible:
+      p.desiredDetailsHeight = p.details.height
+      p.updateDetailsLayout()
 
   p.list = newListView(t1)
   p.list.align = alClient
@@ -356,6 +520,12 @@ proc newMessagesPanel*(parent: Container, images: ImageList): MessagesPanel =
   p.list.columns.add("Message", 560)
   p.list.columns.add("File", 150)
   p.list.columns.add("Line", 70)
+  p.list.onChange = proc(sender: Control) =
+    p.updateDetails()
+  p.list.onResize = proc(sender: Control) =
+    p.fitColumns()
+  t1.onResize = proc(sender: Control) =
+    p.updateDetailsLayout()
   p.list.onItemDblClick = proc(sender: Control, index, column: int) =
     if index < 0 or index >= p.list.items.count: return
     let k = p.list.items[index].tag
@@ -448,6 +618,8 @@ proc clear*(p: MessagesPanel) =
   p.errorCount = 0
   p.warningCount = 0
   p.parser = MessageParser()
+  p.updateSummary()
+  p.updateDetails()
   p.runtime = RuntimeParser()
   p.runtimeErrors = 0
 
