@@ -16,6 +16,7 @@ from ./gitchangesworker import resetGitChangesWorker
 from ./quickopen import QuickOpenItem, QuickOpenKind
 from ./lspclient import lspReady
 from ./toolchain import toolchainWarming
+from ./testworker import cancelDiscovery
 
 
 # object tree -----------------------------------------------------------
@@ -862,6 +863,11 @@ proc selectBuildProfile*(ide: IdeForm, id: string): bool {.discardable.} =
   ide.say "Active build profile: " & found.prof.name & " (" & ide.project.profileDisplayExe(found.prof) & ")"
   true
 
+proc syncTestButtons*(ide: IdeForm) =
+  ## A project build blocks new tests, but the Tests Stop button only owns tests.
+  let testing = ide.testDiscovering or ide.testActive
+  ide.messages.tests.setBusy(testing, ide.project != nil and not ide.busy)
+
 proc refreshActions*(ide: IdeForm) =
   let a = ide.acts
   let ed = ide.activeEditor
@@ -951,13 +957,15 @@ proc refreshActions*(ide: IdeForm) =
   a[aSwitchProfile].enabled = hasProject and not busy
   a[aToggleProfileFav].enabled = hasProject and not busy
   a[aToggleProfileFav].checked = hasProject and ide.project.activeBuildProfile.favourite
-  a[aCompile].enabled = hasProject and not busy
-  for id in [aBuild, aSyntaxCheck]: a[id].enabled = hasProject and not busy
+  let canBuild = hasProject and not busy and not ide.testDiscovering
+  a[aCompile].enabled = canBuild
+  for id in [aBuild, aSyntaxCheck]: a[id].enabled = canBuild
   a[aFormatUnit].enabled = canFormat(ed)
-  a[aRun].enabled = hasProject and not busy
-  a[aRerunLast].enabled = hasProject and not busy and ide.project.lastRunProfile.len > 0
-  a[aReset].enabled = busy
-  let testIdle = hasProject and not busy and not ide.testActive
+  a[aRun].enabled = canBuild
+  a[aRerunLast].enabled = canBuild and ide.project.lastRunProfile.len > 0
+  a[aReset].enabled = busy or ide.testDiscovering
+  let testIdle = canBuild and not ide.testActive
+  ide.syncTestButtons()
   a[aRunTestFile].enabled = testIdle
   a[aRunAllTests].enabled = testIdle
   a[aRerunFailedTests].enabled = testIdle
@@ -988,6 +996,15 @@ proc refreshActions*(ide: IdeForm) =
   a[aViewPalette].checked = ide.pnlPalette.state != dpHidden
   a[aTheme].checked = ide.isDark
   ide.syncViewSwitch()
+
+proc cancelTestScan*(ide: IdeForm) =
+  ## Cancel before a close prompt can dispatch the pending run.
+  if not ide.testDiscovering: return
+  cancelDiscovery()
+  ide.testDiscovering = false
+  ide.messages.tests.setDiscoveryStatus("")
+  ide.say "Tests: discovery stopped"
+  ide.refreshActions()
 
 proc flushEditorScans(ide: IdeForm, force = false) =
   # Read the live buffer and caret only when due. No text snapshots or

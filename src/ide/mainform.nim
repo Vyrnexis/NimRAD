@@ -324,6 +324,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   ide.onCodeEdit = proc(ed: UnitEditor) = ide.onCodeEdited(ed)
   ide.onCancelAutoComplete = proc() = cancelAutoComplete()
   ide.onCloseQuery = proc(sender: Form, canClose: var bool) =
+    ide.cancelTestScan()
     # ask for every modified unit first (Cancel keeps the window open), then
     # save the chosen ones the way Save All does
     var chosen: seq[UnitEditor]
