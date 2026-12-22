@@ -109,6 +109,8 @@ proc dismissPopups*() =
   hideTip()
   closePicker()
 
+let editorDefaults = defaultBindings()
+
 proc editUndo*(ide: IdeForm) =
   let ed = ide.activeEditor
   if ide.routeToDesigner and not ide.diskStepReady(false): discard ed.designer.undo()
@@ -466,7 +468,9 @@ proc toggleMaximizeEditor*(ide: IdeForm) =
         ide.focusSavedPanels.add p
         p.hide()
     ide.focusMode = true
-    ide.say "Focus mode on (Shift+Ctrl+F12 to restore panels)"
+    let restore = ide.acts[aMaximizeEditor].shortcutLabel()
+    ide.say(if restore.len > 0: "Focus mode on (" & restore & " to restore panels)"
+            else: "Focus mode on")
   else:
     let restored = ide.focusSavedLayout.len > 0 and
                    ide.site.loadLayoutEx(ide.focusSavedLayout).ok
@@ -1192,17 +1196,33 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
   ed.code.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
     # CodeEdit handles these before menu shortcuts.
     let c = CodeEdit(s)
-    if ide.changeHistory.len > 0 and
-       ssCtrl in shift and ssAlt notin shift and
-       ssSuper notin shift and key in ['z'.key, 'y'.key]:
-      # Ctrl+Z after Ctrl+K is no chord either: CodeEdit would undo natively.
+    if ssSuper in shift: return
+    let sc = shortcut(normalizeKey(key), shift)
+    let undo = ide.acts[aUndo].hasShortcut(sc)
+    let redo = ide.acts[aRedo].hasShortcut(sc) or
+      (aRedo notin ide.acts.customized and sc == shortcut('y', {ssCtrl}))
+    if ide.changeHistory.len > 0 and (undo or redo):
       if c.inChord: c.cancelChord()
-      ide.stepHistory(ed, redo = ssShift in shift or key == 'y'.key)
+      ide.stepHistory(ed, redo = redo)
       key = Key(0)
-    elif c.inChord: return
-    elif key == 'h'.key and shift == {ssCtrl, ssShift} and ide.project != nil:
-      ide.acts[aReplaceInFiles].execute()
-      key = Key(0)
+      return
+    if c.inChord: return
+    # Give remapped commands and these Shift combinations precedence over
+    # CodeEdit's less specific Ctrl handlers (e.g. Ctrl+Shift+V must not paste).
+    for id in ide.acts.customized + {aFindInFiles, aReplaceInFiles, aFindUnit, aIntroduceVar}:
+      let act = ide.acts[id]
+      if act.hasShortcut(sc):
+        key = Key(0)
+        if act.enabled and act.visible: act.execute()
+        return
+    # Do not let native editing re-trigger a command the user has moved.
+    if ide.acts.customized != {}:
+      for id in ide.acts.customized:
+        if id in {aUndo, aRedo, aCut, aCopy, aPaste, aSelectAll, aFind, aFindNext, aReplace,
+                  aFindInFiles, aReplaceInFiles, aFindUnit, aIntroduceVar} and
+           sc in editorDefaults[ord(id)].keys:
+          key = Key(0)
+          return
   ed.onFormTextEdit = proc() = ide.detachHistory(ed, formText = true)
   ed.code.onChange = proc(s: Control) =
     ide.detachHistory(ed)

@@ -1262,6 +1262,31 @@ Linux is what NimRAD is built and tested on. Windows and macOS are experimental
 
 ## Keyboard shortcuts
 
+Open **Help > Keyboard Shortcuts** to search current bindings. Select a
+command to see its ID in the footer. Choose **Edit JSON**, edit the object,
+then **Save** to apply it immediately. **Reset** replaces the draft with
+`{}`. Save that draft to restore the defaults. **Reload** reads external
+changes to `keybindings.json` beside your user `settings.json`.
+
+```json
+{
+  "aSave": ["Primary+S", "F5"],
+  "aRun": "Alternate+F6",
+  "aFindUsages": null
+}
+```
+
+IDs are case-sensitive. A string assigns one shortcut. An array replaces
+all shortcuts, with the first shown in menus. Use `null` to unbind a command
+or omit it to keep its defaults. To swap two keys, edit both commands before
+saving. Primary and Control both mean Ctrl (also Command on macOS).
+Alternate means Alt. Use Ctrl or Alt unless the key is F1 through F12.
+
+Duplicate IDs, conflicting shortcuts and invalid keys leave the active
+profile unchanged. At startup a bad profile leaves defaults active.
+Editor gestures, chords and control-specific navigation remain local to
+their controls. The table below shows the factory shortcuts.
+
 | Keys | Command |
 |---|---|
 | `Ctrl+F11` | Open Project |

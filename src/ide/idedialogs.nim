@@ -3,7 +3,7 @@
 
 import std/[os, sequtils, strutils, tables, atomics, monotimes, times, math]
 import nimvcl
-import ./[actions, cmdargs, project, ideform, findinfiles, ideconfig, colorschemes, quickopen,
+import ./[actions, keybindings, cmdargs, project, ideform, findinfiles, ideconfig, colorschemes, quickopen,
           quickpreview, quickpreviewview, icons, healthcheck]
 
 proc addOkCancel(d: Form, x, y: float32, w = 84'f32, gap = 8'f32) =
@@ -1229,7 +1229,7 @@ proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil): 
   d.formatter = newComboBox(tc, csDropDownList, 140, 154, 180)
   for n in ["nimpretty", "nph", "None"]: d.formatter.items.add n
   d.formatOnSave = newCheckBox(tc, "Format unit on save", false, 16, 192, 540)
-  let fmtNote = newLabel(tc, "Edit > Format Unit (Shift+Alt+F) formats the current unit at any time.",
+  let fmtNote = newLabel(tc, "Edit > Format Unit formats the current unit at any time.",
                          16, 224, 540)
   fmtNote.wordWrap = true
   fmtNote.muted = true
@@ -1842,7 +1842,9 @@ proc showKeybindsDialog*(owner: Form) =
   discard lv.columns.add("Command", 260)
   discard lv.columns.add("Shortcut", 190)
 
-  let all = shortcutEntries()
+  let ide = if owner of IdeForm: IdeForm(owner) else: nil
+  let acts = if ide != nil: ide.acts else: nil
+  var all = shortcutEntries(acts)
   var shown: seq[ShortcutEntry]
 
   proc refill(q: string) =
@@ -1873,6 +1875,68 @@ proc showKeybindsDialog*(owner: Form) =
 
   filterEdit.onChange = proc(s: Control) =
     refill(filterEdit.text)
+
+  if acts != nil and ide.settingsFile.len > 0:
+    let path = keybindingsPath(ide.settingsFile)
+    let controls = newPanel(d)
+    controls.align = alBottom
+    controls.height = 40
+    controls.borderStyle = pbNone
+    let edit = newButton(controls, "Edit JSON", 12, 4, 108, 30)
+    let reload = newButton(controls, "Reload", 126, 4, 94, 30)
+    let reset = newButton(controls, "Reset", 226, 4, 94, 30)
+    let save = newButton(controls, "Save", 326, 4, 94, 30)
+    let draft = newMemo(d)
+    draft.align = alBottom
+    draft.height = 116
+    draft.visible = false
+    draft.hint = path
+    save.enabled = false
+    reset.enabled = false
+    var original = ""
+    var existed = false
+    proc finishEdit() =
+      draft.visible = false
+      save.enabled = false
+      reset.enabled = false
+      edit.enabled = true
+      reload.enabled = true
+      all = shortcutEntries(acts)
+      refill(filterEdit.text)
+      d.activeControl = filterEdit
+    edit.onClick = proc(sender: Control) =
+      try:
+        existed = fileExists(path)
+        original = if existed: readFile(path) else: "{}"
+        draft.text = original
+        draft.visible = true
+        edit.enabled = false
+        reload.enabled = false
+        reset.enabled = true
+        save.enabled = true
+        d.activeControl = draft
+      except CatchableError as err:
+        ide.showError(err.msg)
+    reset.onClick = proc(sender: Control) =
+      if messageDlg("Replace the draft with default shortcuts? Save to apply.",
+                    mtWarning, {mbYes, mbCancel}, mbCancel, "Reset shortcuts") == mrYes:
+        draft.text = "{}"
+    save.onClick = proc(sender: Control) =
+      try:
+        acts.saveKeybindings(path, draft.text, original, existed)
+        finishEdit()
+      except CatchableError as err:
+        ide.showError(err.msg)
+    reload.onClick = proc(sender: Control) =
+      let problem = acts.reloadKeybindings(path)
+      if problem.len > 0: ide.showError(problem)
+      else: finishEdit()
+    closeBtn.modalResult = mrNone
+    closeBtn.onClick = proc(sender: Control) = d.close()
+    d.onCloseQuery = proc(sender: Form, canClose: var bool) =
+      if draft.visible and draft.text != original:
+        canClose = messageDlg("Discard unsaved shortcut changes?", mtWarning,
+          {mbYes, mbCancel}, mbCancel, "Keyboard Shortcuts") == mrYes
 
   refill("")
   d.onShow = proc(s: Control) =

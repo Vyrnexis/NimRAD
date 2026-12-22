@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Edit, reload and reset user shortcuts in Help > Keyboard Shortcuts.
+  The IDE validates alternatives and conflicts before changing any bindings.
+
 - Linux CI checks strict compiler warnings and recursive file watching.
   Weekly and manual runs also test release builds.
 

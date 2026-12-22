@@ -388,7 +388,9 @@ proc connectActions*(ide: IdeForm) =
         msg = "No saved terminal history to clear"
       ide.say msg
   on aClearClipboardHistory: ide.clipboard.clearAll()
-  on aKeybinds: showKeybindsDialog(ide)
+  on aKeybinds:
+    showKeybindsDialog(ide)
+    ide.messages.setFixShortcut(ide.acts[aQuickFix].shortcutLabel())
   on aAbout:
     messageDlg(AppName & " " & AppVersion & "\n\nA Delphi-style IDE for building windowed\n" &
                "applications with nimvcl.", mtInformation, {mbOK}, mbOK, "About")
@@ -891,6 +893,7 @@ proc buildDocking*(ide: IdeForm) =
                         ide.canRemoveUnit(sel)
   ide.projectTree.tree.popupMenu = projPm
   ide.messages = newMessagesPanel(nil, ide.ideIcons)
+  ide.messages.setFixShortcut(ide.acts[aQuickFix].shortcutLabel())
   ide.messages.onJump = proc(file: string, line, col: int) = discard ide.jumpTo(file, line, col)
   ide.setupTests()
   ide.messages.showHints = ide.settings.showHints

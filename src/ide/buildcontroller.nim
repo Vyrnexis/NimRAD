@@ -313,7 +313,7 @@ proc rerunLast*(ide: IdeForm): bool =
   if ide.project == nil or ide.busy or ide.testDiscovering: return false
   let lastId = ide.project.lastRunProfile
   if lastId.len == 0:
-    ide.say "No build profile has been run yet; use Run (F9) first"
+    ide.say "No build profile has been run yet; use Run first"
     return false
   let found = ide.project.profileById(lastId)
   if not found.found:

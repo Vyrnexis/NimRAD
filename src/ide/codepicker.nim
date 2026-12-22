@@ -44,6 +44,7 @@ type
 
   PickPanel = ref object of Container
     code: CodeEdit
+    completion: Action
     list: ListBox
     start: CodePos
     refilter: Refilter
@@ -153,7 +154,8 @@ method doKeyDown*(p: PickPanel, key: var Key, shift: ShiftState) =
       p.code.doKeyDown(k, shift)
       if not p.done: p.narrow()
       return
-  if key == keySpace and shift == {ssCtrl}:
+  if (if p.completion != nil: p.completion.hasShortcut(shortcut(normalizeKey(key), shift))
+      else: key == keySpace and shift == {ssCtrl}):
     # Ctrl+Space while the list is already open (e.g. opened by auto-complete):
     # promote to manual mode, or insert at once when only one candidate fits.
     key = Key(0)
@@ -198,7 +200,7 @@ proc textWidth(owner: Form, s: string): float32 =
 
 proc showPicker*(owner: Form, code: CodeEdit, start: CodePos, items: seq[string],
                  refilter: Refilter, accept: Accept,
-                 autoMode = false): bool {.discardable.} =
+                 autoMode = false, completion: Action = nil): bool {.discardable.} =
   ## Opens the list of `items` under `start`, the start of the word being
   ## completed (the caret is at its end or after). False when it cannot be shown.
   ## With `autoMode` (opened by itself while typing) Enter picks only after
@@ -221,7 +223,7 @@ proc showPicker*(owner: Form, code: CodeEdit, start: CodePos, items: seq[string]
   list.setBounds(0, 0, w, h)
   list.itemIndex = 0
   let panel = PickPanel(code: code, list: list, start: start, refilter: refilter, accept: accept,
-                        auto: autoMode)
+                        auto: autoMode, completion: completion)
   panel.initContainer()
   panel.setBounds(0, 0, w, h)
   panel.insertControl list
