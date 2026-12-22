@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Linux CI checks strict compiler warnings and recursive file watching.
+  Weekly and manual runs also test release builds.
+
 - The first project shows its location, Open, Tutorial and Focus Mode.
   Compact windows temporarily hide idle Messages to make room for the form.
 - View offers a reversible Code Layout and temporary Focus Split View.
