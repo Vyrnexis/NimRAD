@@ -154,7 +154,7 @@ proc run() =
           if child of ComboBox: combos.add ComboBox(child)
           if child of CheckBox: textOnly = CheckBox(child)
           if child of PaintBox: picture = PaintBox(child)
-    doAssert picture != nil and combos.len == 2 and rows != nil
+    doAssert picture != nil and combos.len == 3 and rows != nil
     doAssert picture.width == 1600 and picture.height == 1200
     doAssert rows.find("SaveButton", "Alt+s") >= 0
     doAssert rows.find("NameLabel", "Alt+s") >= 0
@@ -259,5 +259,98 @@ proc run() =
     doAssert ide.acts[aDesignerPreview].execute()
     doAssert child.designer.primary.name == "Blank" and child.designer.primary.inherited
     doAssert not child.designModified and not child.designer.canUndo
+
+  block darkLightPreview:
+    let prevTheme = Application.theme
+    defer: Application.theme = prevTheme
+    Application.theme = themeDark()
+    let themeDisk = """(.nif27)
+(form :Form1 Form (width 640) (height 400)
+  (object :RedLabel Label (left 20) (top 20) (caption "Red caption")
+    (font (color (rgb 0xcc0000))))
+  (object :LightLabel Label (left 20) (top 60) (caption "Light caption")
+    (font (color (rgb 0xe6e8ec))))
+  (object :ThemedEdit Edit (left 20) (top 100) (width 160) (height 32)
+    (font (color (rgb 0x1f2328))))
+  (object :AuthoredPanel Panel (left 220) (top 20) (width 220) (height 120)
+    (color (rgb 0x2f6f9f))
+    (object :PanelRed Label (left 16) (top 16) (caption "On panel")
+      (font (color (rgb 0xcc0000))))))
+"""
+    writeFile(path, themeDisk)
+    doAssert ed.reloadFromDisk(nim = false, nfm = true)
+    ed.showDesigner()
+    let beforeNfm = ed.designNfmText
+    let beforeKey = ed.changeKey
+    doAssert not ed.designModified and not ed.designer.canUndo and not ed.designer.canRedo
+    let preview = ed.newPreviewForm()
+    defer: Control(preview).free()
+    let previewBefore = preview.ui.theme
+    modalLoopProc = proc(f: Form) =
+      var combos: seq[ComboBox]
+      for c in f.children:
+        if c of Container:
+          for child in Container(c).children:
+            if child of ComboBox: combos.add ComboBox(child)
+      doAssert combos.len == 3
+      let bgCombo = combos[2]
+      let rows = f.issueRows()
+      doAssert bgCombo.itemIndex == 1
+      doAssert preview.ui.theme.name == "dark"
+      doAssert preview.color == themeDark().window
+      doAssert rows.find("RedLabel", "Low contrast") >= 0
+      doAssert rows.find("LightLabel", "Low contrast") == -1
+      doAssert rows.find("ThemedEdit", "Low contrast") >= 0
+      discard f.paintIfDirty()
+      bgCombo.itemIndex = 0
+      doAssert Application.theme.name == "dark" and f.theme.name == "dark"
+      doAssert preview.ui.theme.name == "light"
+      doAssert preview.color == themeLight().window
+      doAssert rows.find("RedLabel", "Low contrast") == -1
+      doAssert rows.find("LightLabel", "Low contrast") >= 0
+      doAssert rows.find("ThemedEdit", "Low contrast") == -1
+      doAssert preview[0].font.color == hex"#cc0000"
+      doAssert preview[1].font.color == hex"#e6e8ec"
+      doAssert preview[3].color == hex"#2f6f9f"
+      discard f.paintIfDirty()
+      bgCombo.itemIndex = 1
+      doAssert rows.find("RedLabel", "Low contrast") >= 0
+      doAssert rows.find("LightLabel", "Low contrast") == -1
+      f.modalResult = mrCancel
+    doAssert showDesignerPreview(preview) == ""
+    doAssert preview.ui.theme == previewBefore
+    doAssert ed.designNfmText == beforeNfm and readFile(path) == themeDisk
+    doAssert ed.changeKey == beforeKey
+    doAssert not ed.designModified and not ed.designer.canUndo and not ed.designer.canRedo
+
+    let authoredDisk = """(.nif27)
+(form :Form1 Form (width 400) (height 240) (color (rgb 0x101018))
+  (object :RedLabel Label (left 20) (top 20) (caption "Red caption")
+    (font (color (rgb 0xcc0000)))))
+"""
+    writeFile(path, authoredDisk)
+    doAssert ed.reloadFromDisk(nim = false, nfm = true)
+    ed.showDesigner()
+    let authoredBefore = ed.designNfmText
+    let authoredPreview = ed.newPreviewForm()
+    defer: Control(authoredPreview).free()
+    modalLoopProc = proc(f: Form) =
+      var combos: seq[ComboBox]
+      for c in f.children:
+        if c of Container:
+          for child in Container(c).children:
+            if child of ComboBox: combos.add ComboBox(child)
+      let bgCombo = combos[2]
+      let rows = f.issueRows()
+      bgCombo.itemIndex = 0
+      doAssert authoredPreview.color == hex"#101018"
+      doAssert rows.find("RedLabel", "Low contrast") >= 0
+      bgCombo.itemIndex = 1
+      doAssert authoredPreview.color == hex"#101018"
+      doAssert rows.find("RedLabel", "Low contrast") >= 0
+      f.modalResult = mrCancel
+    doAssert showDesignerPreview(authoredPreview) == ""
+    doAssert ed.designNfmText == authoredBefore and readFile(path) == authoredDisk
+    doAssert not ed.designModified and not ed.designer.canUndo and not ed.designer.canRedo
 
 run()

@@ -1,6 +1,6 @@
 ## No window or SDL initialisation required.
-import std/[assertions, unicode, sequtils]
-import nimvcl/graphics/geometry
+import std/[assertions, strutils, unicode, sequtils]
+import nimvcl/graphics/[color, geometry]
 import ide/designerpreview
 
 func item(name: string, x = 0'f32): PreviewItem =
@@ -100,3 +100,35 @@ block captions:
   doAssert checkSiblings([a]).hits(pcClipped) == @["A"]
   a.wordWrap = true
   doAssert checkSiblings([a]).len == 0
+
+block contrast:
+  var a = item("Red")
+  a.hasCustomFg = true
+  a.fg = hex"#cc0000"
+  a.bg = hex"#f3f4f6"
+  doAssert checkSiblings([a]).hits(pcContrast).len == 0
+  a.bg = hex"#16181d"
+  let issues = checkSiblings([a])
+  doAssert issues.hits(pcContrast) == @["Red"]
+  doAssert "3.0:1" in issues[0].message and "#cc0000" in issues[0].message and
+           "#16181d" in issues[0].message
+  var b = item("Light")
+  b.hasCustomFg = true
+  b.fg = hex"#e6e8ec"
+  b.bg = hex"#f3f4f6"
+  doAssert checkSiblings([b]).hits(pcContrast) == @["Light"]
+  b.bg = hex"#16181d"
+  doAssert checkSiblings([b]).hits(pcContrast).len == 0
+  a.hasCustomFg = false
+  doAssert checkSiblings([a]).hits(pcContrast).len == 0
+  a.hasCustomFg = true
+  a.disabled = true
+  doAssert checkSiblings([a]).hits(pcContrast).len == 0
+  a.disabled = false
+  a.hidden = true
+  doAssert checkSiblings([a]).hits(pcContrast).len == 0
+  var c = item("Alpha")
+  c.hasCustomFg = true
+  c.fg = rgba(0, 0, 0, 40)
+  c.bg = hex"#ffffff"
+  doAssert checkSiblings([c]).hits(pcContrast) == @["Alpha"]

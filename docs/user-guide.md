@@ -171,6 +171,10 @@ the text of the form file (see "Form files").
   right-click the form, or type `>designer preview` in Quick Open. The preview
   uses a read-only copy including unsaved changes. It leaves the form file,
   undo history and IDE zoom alone.
+  * Switch **Background** between **Light** and **Dark** to preview the form
+    independently of the IDE. Explicit colors stay in place. For custom
+    text colors, a warning estimates contrast against the control background
+    below 4.5:1. Check the rendered result, especially for custom drawing.
   * Choose **100%**, **125%**, **150%** or **200%** to scale the whole form
     and check pixel rounding. Select **Text only** to enlarge fonts inside
     fixed-size controls and spot clipping. Auto-sized controls still adjust.
