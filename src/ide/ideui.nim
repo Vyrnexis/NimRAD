@@ -338,22 +338,13 @@ proc connectActions*(ide: IdeForm) =
   on aClearAllTerminalHistory:
     if ide.askClearAllHistory == nil or ide.askClearAllHistory():
       let r = ide.terminal.clearAllHistoryDetailed()
-      var msg =
-        if r.deletedProjects == 0 and not r.deletedNoProject:
-          "No saved terminal history to clear"
-        elif r.deletedProjects > 0 and r.deletedNoProject:
-          "Cleared terminal history for " & $r.deletedProjects &
-            (if r.deletedProjects == 1: " project" else: " projects") &
-            " and the no-project history"
-        elif r.deletedProjects > 0:
-          "Cleared terminal history for " & $r.deletedProjects &
-            (if r.deletedProjects == 1: " project" else: " projects")
-        else:
-          "Cleared no-project terminal history"
+      var msg = "Cleared terminal history for " & $r.deletedProjects &
+        (if r.deletedProjects == 1: " project" else: " projects")
+      if r.deletedNoProject: msg.add " and the no-project history"
       if r.failed > 0:
-        msg.add "; failed to delete " & $r.failed &
-          (if r.failed == 1: " file" else: " files") &
-          (if r.error.len > 0: " (" & r.error & ")" else: "")
+        msg.add ". Could not clear all history (" & $r.failed & " failed). " & r.error
+      elif r.deletedProjects == 0 and not r.deletedNoProject:
+        msg = "No saved terminal history to clear"
       ide.say msg
   on aClearClipboardHistory: ide.clipboard.clearAll()
   on aKeybinds: showKeybindsDialog(ide)

@@ -285,6 +285,10 @@ suite "Terminal history clearing":
         check rr.failed == 1
         check rr.error.len > 0
         check fileExists(linkPath)
+        discard posix.chmod(hdir.cstring, Mode(0o100))
+        let unreadable = term.clearAllHistoryDetailed()
+        check unreadable.failed == 1
+        check unreadable.error.len > 0
     term.historyDir = dir
 
 when defined(posix):

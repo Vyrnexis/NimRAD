@@ -413,6 +413,8 @@ proc setHistoryProject*(p: TerminalPanel, projectDir: string) =
       if dirExists(p.historyDir):
         privateDir p.historyDir
         let path = historyFilePath(p.historyDir, projectDir)
+        if symlinkExists(path):
+          raise newException(IOError, "refusing the link " & path)
         tightenPrivateFile(path)
         if fileExists(path):
           for line in readFile(path).splitLines:
@@ -481,10 +483,10 @@ proc clearAllHistoryDetailed*(p: TerminalPanel): ClearHistoryResult =
     return
   if not dirExists(p.historyDir): return
   try:
-    for kind, path in walkDir(p.historyDir):
+    for kind, path in walkDir(p.historyDir, checkDir = true):
       let name = extractFilename(path)
       if not isHistoryFileName(name): continue
-      if kind == pcLinkToFile:
+      if kind in {pcLinkToFile, pcLinkToDir}:
         inc result.failed
         if result.error.len == 0: result.error = "refusing the link " & path
       elif kind == pcFile:
