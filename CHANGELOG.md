@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.12.3 - 2026-12-22
+
+Requires nimvcl 0.9.4 or later in the 0.9 series.
+
 - Narrow toolbars hide the executable path before the view switch.
 - The Tool Palette shows **No matches** and a clear button for empty searches.
 - Terminal drafts stay with their project. **Run** and **Enter** now clear the
