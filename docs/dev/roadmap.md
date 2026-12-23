@@ -32,6 +32,7 @@ Items marked **↔** depend on companion work in `nimvcl` (see `../nimvcl/docs/d
 |---|---|---|---|
 | Next | Project & Form Templates (Object Repository) | Wizards for common starting points (Dialog with OK/Cancel, Tabbed App, Frame, DataModule, Console/Library) and saving custom forms/projects as reusable templates. | Medium |
 | Next | App Metadata & Bundling | Project Options for application icon and version metadata, plus a **Publish / Bundle** action to package the binary with SDL3 libraries and assets. | Medium |
+| Next | Portable Windows `.zip` & Desktop Integration | Publish a portable Windows `.zip` on GitHub Releases (`nimrad.exe` built with `--app:gui`, `AttachConsole` fallback for CLI flags like `--help`/`--nimvcl-path`, embedded `assets/nimrad.ico` Win32 resource, and the 3 official SDL3 DLLs), plus an optional Linux `.desktop` launcher helper. | Small–medium |
 | Later | Release debug symbols & `libbacktrace` | Opt-in (`-d:`) `libbacktrace` stack traces in release builds with `--stacktrace:off` and separate `.debug`/`.dSYM` symbol archives so default builds keep minimal dependencies (idea from Kosmo). | Small–medium |
 | Later | i18n / `.po` extraction | Extract form captions and translatable strings into `.po` files for multi-language desktop apps. | Medium |
 
