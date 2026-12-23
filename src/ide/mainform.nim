@@ -569,7 +569,7 @@ proc startup*(ide: IdeForm, defaultDir = "", project = "") =
   let existing = dir / "Project1" & ProjectExt
   if fileExists(existing) and ide.openProject(existing): return
   let isFirstLaunch = not ide.settings.starterDismissed and
-                      ide.settings.recentProjects.len == 0 and
+                      recents.len == 0 and
                       ide.settings.layout.len == 0
   if ide.newApplication(dir, "Project1") and isFirstLaunch:
     ide.showFirstRunStrip()
