@@ -11,6 +11,7 @@ import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
           lspcmds, osshell, formatter, formatjob, navhistory, colorswatch, occurrences, gitdiff,
           recentfiles, breadcrumbs, fuzzy, formfile, filewatch, recoverycmds, changebatch]
 from ./fileio import writeFileAtomicNew
+from ./findinfiles import readSource
 from ./gitchangespanel import resetPanel
 from ./gitchangesworker import resetGitChangesWorker
 from ./quickopen import QuickOpenItem, QuickOpenKind
@@ -1945,7 +1946,7 @@ proc refreshProject*(ide: IdeForm) =
 
 proc jumpToImpl(ide: IdeForm, file: string, line, col: int): bool =
   ## Opens the unit of `file` in its code view with the caret at `line`,
-  ## `col` (1-based, as the compiler prints them). A `.nim` file outside the
+  ## `col` (1-based, as the compiler prints them). A supported file outside the
   ## project opens as a read-only tab (`openExternalFile`).
   let name = ide.unitOfFile(file)
   if name.len == 0 and isFormFile(file) and ide.project != nil:
@@ -1961,9 +1962,13 @@ proc jumpToImpl(ide: IdeForm, file: string, line, col: int): bool =
       return true
   if name.len == 0:
     # outside the project (nimvcl, the standard library...): a read-only tab
-    let ext = file.splitFile.ext.toLowerAscii
-    if ext in [".nim", ".nims", ".nimble"] and fileExists(file):
-      let ed = ide.openExternalFile(file)
+    let lang = languageForFile(file)
+    if lang != "text" and fileExists(file):
+      var content = ""
+      if lang != "nim" and (not readSource(file, content) or '\0' in content):
+        ide.say "Cannot open binary, oversized or unreadable file: " & file.extractFilename
+        return false
+      let ed = ide.openExternalFile(file, content = content, preloaded = lang != "nim")
       if ed == nil: return false
       ed.gotoLine(line, col)
       ide.activeControl = ed.code

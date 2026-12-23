@@ -4,7 +4,7 @@
 ## need to retain the original bytes of matching sources.
 
 import std/[os, algorithm, strutils, sets, atomics, tables, sequtils]
-import nimvcl/controls/[codemodel, search]
+import nimvcl/controls/[codemodel, search, highlight]
 import ./[project, gitignore, fileio]
 
 const
@@ -166,7 +166,8 @@ proc missingEdited(input: SearchInput): Table[string, string] =
     if not buf.onDisk and not fileExists(buf.path):
       result[fileKey(buf.path)] = buf.path
 
-proc enumerate(input: SearchInput, status: var FindResult, cancel: CancelFlag): seq[string] =
+proc enumerate(input: SearchInput, status: var FindResult, cancel: CancelFlag,
+               forQuickOpen = false): seq[string] =
   let missing = input.missingEdited
   case input.options.scope
   of fsUnits:
@@ -216,7 +217,8 @@ proc enumerate(input: SearchInput, status: var FindResult, cancel: CancelFlag): 
             # one cannot be proven to stay inside the project folder, as
             # Windows does not resolve junctions in a path's folders.
             if kind == pcLinkToDir and input.replacing: continue
-          elif not isSourceExt(name): continue
+          elif not isSourceExt(name) and
+               (not forQuickOpen or languageForFile(name) == "text"): continue
           if pending >= MaxWalkEntries:
             info.walkLimit = true
             return
@@ -262,6 +264,11 @@ proc projectFiles*(p: Project, scope: FindScope): seq[string] =
   var status: FindResult
   enumerate(searchInput(p, FindOptions(scope: scope)), status, nil)
 
+proc quickOpenFiles*(p: Project): seq[string] =
+  ## Include highlighted read-only resources without expanding bulk replace.
+  var status = FindResult()
+  result = enumerate(searchInput(p, FindOptions(scope: fsFolder)), status, nil, true)
+
 proc cut(line: string): string =
   result = line.strip
   if result.len > MaxHitText:
@@ -269,7 +276,8 @@ proc cut(line: string): string =
     while n > 0 and (result[n].ord and 0xC0) == 0x80: dec n
     result = result[0 ..< n] & "..."
 
-proc readSource(path: string, text: var string): bool =
+proc readSource*(path: string, text: var string): bool =
+  ## Read at most MaxFileSize bytes from a regular file. Callers check for NULs.
   try:
     let info = getFileInfo(path)
     if info.isSpecial or info.size < 0 or info.size > MaxFileSize: return false

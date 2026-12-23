@@ -389,6 +389,11 @@ Pause on a file or symbol in Quick Open to preview the destination without
 opening a tab. The preview uses unsaved editor text when available. Press
 `Esc` to return to your original position or `Enter` to go there.
 
+Quick Open highlights JSON, XML, HTML (`.htm` and `.html`) and CSS in both
+the preview and read-only tabs. Try `site.css:24` to open a stylesheet at
+line 24. Files containing NUL bytes or larger than 2 MB cannot be opened
+this way. These resources stay outside folder-wide Find and Replace.
+
 **Find in Files** (`Shift+Ctrl+F`, Search menu) searches every unit of the project or the
 whole project folder (`.nim` and `.nif` files; hidden folders, `nimcache`, the output
 folder, and anything ignored by `.gitignore` or `.git/info/exclude` are left out). The text starts as the selection or the word at the caret. Options:

@@ -113,7 +113,7 @@ Each group is covered in the [user guide](docs/user-guide.md).
 - **Quick Open** (`Ctrl+P`), **File Symbols** (`Shift+Ctrl+O`) and **Command
   Palette** (`Shift+Ctrl+P`): fuzzy-jump to a file, `file:line`, `@symbol` across
   units, `#symbol` in the file, or `>command`. Pausing on a result **previews** it,
-  including unsaved text.
+  including unsaved text. JSON, XML, HTML and CSS open in highlighted read-only tabs.
 - **Find in Files** (`Shift+Ctrl+F`) runs in the background with NimRAD's own
   matcher (no external search tool) and can be cancelled from Messages.
   **Replace in Files** is below.

@@ -336,7 +336,6 @@ proc reviewChangesDefault*(review: ChangeReview): bool =
   split.minSize = 140
   let view = newDiffView(d)
   view.align = alClient
-  let nimLexer = newNimHighlighter()
   var diffs = newSeq[LineDiff](review.files.len)
   var diffed = newSeq[bool](review.files.len)
   proc preview(i: int) =
@@ -347,8 +346,7 @@ proc reviewChangesDefault*(review: ChangeReview): bool =
       diffs[i] = lineDiff(f.current, f.proposed)
       diffed[i] = true
     let source = if f.onDisk: "disk" else: "editor"
-    let lexer = if f.path.splitFile.ext in [".nim", ".nims", ".nimble"]: nimLexer
-                else: nil
+    let lexer = guessHighlighter(f.path)
     view.setComparison(diffs[i], "Current (" & source & ") - " & f.path,
                        "Proposed - " & f.path, lexer)
   # Toggling only marks a file stale. The text and diff of the file on show are
@@ -432,8 +430,7 @@ proc showDiffPairDefault*(title, leftCaption, rightCaption, fileName: string,
   d.position = poScreenCenter
   let view = newDiffView(d)
   view.align = alClient
-  let lexer = if fileName.splitFile.ext in [".nim", ".nims", ".nimble"]: newNimHighlighter()
-              else: nil
+  let lexer = guessHighlighter(fileName)
   view.setComparison(data, leftCaption, rightCaption, lexer)
   d.onShow = proc(s: Control) = d.activeControl = view
   d.keyPreview = true

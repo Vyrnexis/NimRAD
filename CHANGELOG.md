@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Quick Open previews and opens JSON, XML, HTML and CSS with syntax highlighting.
+
 - Edit, reload and reset user shortcuts in Help > Keyboard Shortcuts.
   The IDE validates alternatives and conflicts before changing any bindings.
 

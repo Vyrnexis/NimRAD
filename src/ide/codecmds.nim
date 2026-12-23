@@ -1094,7 +1094,7 @@ proc openQuickOpen*(ide: IdeForm, initialQuery = ""): bool {.discardable.} =
     if ide.project != nil:
       if not loadedFiles and mode == qmAll:
         loadedFiles = true
-        files = projectFiles(ide.project, fsFolder)
+        files = quickOpenFiles(ide.project)
       if not loadedSyms and (mode == qmSymbols or
           (mode == qmAll and parsed.text.len >= 2 and parsed.line == 0)):
         loadedSyms = true

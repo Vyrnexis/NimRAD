@@ -2739,7 +2739,6 @@ proc newExternalEditor*(parent: Container, filePath: string, title = "",
   except IOError, OSError:
     view.free()
     raise
-  ed.highlighter = newNimHighlighter()
   ed.fileName = path
   ed.readOnly = true
   e.fLastCodeModified = false

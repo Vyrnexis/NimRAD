@@ -6,10 +6,10 @@
 ##   contents, commands/narrow compact layouts, keyboard navigation, and Esc
 ##   leaving tabs, navigation history, MRU, and caret unchanged).
 
-import std/[unittest, os, strutils, sequtils, atomics, locks, monotimes, times]
+import std/[importutils, unittest, os, strutils, sequtils, atomics, locks, monotimes, times]
 import nimvcl
 import ide/[mainform, session, project, idedialogs, quickopen, quickpreview, quickpreviewview,
-            actions, uniteditor, navhistory, recentfiles]
+            actions, uniteditor, navhistory, recentfiles, findinfiles]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -37,6 +37,18 @@ proc waitUntil(timeoutMs: int, cond: proc(): bool): bool =
   cond()
 
 suite "quickpreview excerpt and guards":
+  test "preview carries CSS comment state and clears tokens when the file changes":
+    privateAccess(QuickPreviewView)
+    let view = newQuickPreviewView()
+    defer: view.free()
+    view.setExcerpt(QuickPreviewExcerpt(status: psReady, path: "site.CSS",
+      firstLine: 2, lexPrefixLines: @["/*"], lines: @["inside */", ".box {}"]))
+    check view.fTokens[0][0].kind == tkComment
+    check view.fTokens[1][0].kind == tkType
+    view.setExcerpt(QuickPreviewExcerpt(status: psReady, path: "notes.txt",
+      firstLine: 1, lines: @["plain"]))
+    check view.fTokens[0].len == 0
+
   test "previewRequestForItem maps files, symbols, and skips commands":
     let projDir = "/tmp/demo"
     let fItem = QuickOpenItem(kind: qkFile, label: "unit1.nim",
@@ -585,6 +597,31 @@ proc extraWork*(n: int): int =
   let firstUnit = ide.project.units[0].name
   discard ide.openUnit(firstUnit)
   ide.sync()
+
+  test "Quick Open includes highlighted resources without widening Find in Files":
+    let savedPicker = ide.askQuickOpen
+    defer: ide.askQuickOpen = savedPicker
+    ide.askQuickOpen = proc(q: string, search: proc(q: string): seq[QuickOpenItem]):
+        tuple[ok: bool, item: QuickOpenItem] =
+      for item in search(q):
+        if item.kind == qkFile and item.file.extractFilename == q:
+          return (true, item)
+      result = (false, QuickOpenItem())
+    for (name, lang) in [("view.HTML", "html"), ("layout.xml", "xml"),
+                         ("data.json", "json"), ("site.css", "css")]:
+      let path = projDir / name
+      writeFile(path, "test")
+      check path notin projectFiles(ide.project, fsFolder)
+      require ide.openQuickOpen(name)
+      let ed = ide.activeEditor
+      check ed.isExternal and ed.code.readOnly and ed.code.language == lang
+      check ide.closeEditor(ed, promptSave = false)
+      removeFile(path)
+    writeFile(projDir / "binary.json", "data\0data")
+    check not ide.openQuickOpen("binary.json")
+    removeFile(projDir / "binary.json")
+    discard ide.openUnit(firstUnit)
+    ide.sync()
 
   test "uses unsaved open editor contents (.nim and .nif) with zero disk IO":
     let u1 = ide.activeEditor
