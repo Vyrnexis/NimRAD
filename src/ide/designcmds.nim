@@ -7,7 +7,7 @@
 
 import std/[sequtils, tables]
 import nimvcl
-import ./[ideform, uniteditor, designerpreviewview]
+import ./[ideform, uniteditor, anchoreditor, designerpreviewview]
 
 proc freeControls(d: FormDesigner): seq[Control] =
   ## The selected controls that can be resized: not tiles, not aligned ones.
@@ -91,6 +91,23 @@ proc tabOrderDialog*(ide: IdeForm): bool {.discardable.} =
   let order = ide.askOrder("Tab Order", comps.mapIt(it.name))
   if order.len != comps.len: return false
   ed.designer.setTabOrder(order.mapIt(comps[it]).filterIt(it of Control).mapIt(Control(it)))
+  true
+
+proc anchorEditorDialog*(ide: IdeForm): bool {.discardable.} =
+  ## Edit > Anchor Editor...: configures Lazarus-style side-to-side anchoring
+  ## for the single selected control. False when cancelled or nothing selected.
+  if not ide.hasDesignSelection: return false
+  let ed = ide.activeEditor
+  if ed.isDataModule or ed.designer.selection.len != 1: return false
+  let c = ed.designer.primary
+  if c == nil or c == Control(ed.designedForm) or c of NonVisualTile: return false
+  var spec = readAnchorSpec(c)
+  let ok = if ide.askAnchors != nil: ide.askAnchors(c, spec)
+           else: showAnchorEditorDialog(ide, c, spec)
+  if not ok: return false
+  if not ed.designer.applyAnchorSpec(c, spec):
+    ide.say "Cannot apply anchors: circular dependency detected."
+    return false
   true
 
 proc designerPreviewDialog*(ide: IdeForm) =

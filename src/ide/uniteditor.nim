@@ -980,6 +980,10 @@ proc buildDesign(e: UnitEditor, text: string, strict = true) =
       else:
         cont.removeControl c
         body.insertControl c
+        for k in Anchor:
+          let s = c.anchorSide(k)
+          if s.control == Control(cont):
+            discard c.setAnchorSide(k, Control(body), s.side, s.space)
   e.installDesigner()
   for m in menus: e.addTile(m, "MainMenu")
   for c in comps: e.addTile(c, c.className)
@@ -1762,7 +1766,19 @@ proc designNode(e: UnitEditor): NfmNode =
   var kids: seq[Obj]
   for c in e.fBody.children: kids.add Obj(c)
   for t in e.tiles: kids.add Obj(t.component)
-  formToNfmNode(e.fForm, kids)
+  result = formToNfmNode(e.fForm, kids)
+  if e.fForm.name.len > 0:
+    const propNames: array[Anchor, string] = [
+      akLeft: "anchorLeftControl", akTop: "anchorTopControl",
+      akRight: "anchorRightControl", akBottom: "anchorBottomControl"
+    ]
+    for c in e.fBody.children:
+      for k in Anchor:
+        if c.anchorSide(k).control == Control(e.fBody):
+          for chNode in result.children:
+            if chNode.name == c.name:
+              chNode.props.add NfmProp(name: propNames[k], value: nfmIdent(e.fForm.name))
+              break
 
 proc newPreviewForm*(e: UnitEditor): Form =
   ## A detached copy with no event bindings, window or running timers.

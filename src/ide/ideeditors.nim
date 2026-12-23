@@ -1015,6 +1015,11 @@ proc refreshActions*(ide: IdeForm) =
   a[aSelectAll].enabled = ed != nil
   for id in [aAlignDlg, aSizeDlg]: a[id].enabled = hasCompSel
   a[aTabOrder].enabled = hasSel
+  a[aAnchorEditor].enabled = designer and not ed.isDataModule and
+                             ed.designer.selection.len == 1 and
+                             ed.designer.primary != nil and
+                             ed.designer.primary != Control(ed.designedForm) and
+                             not (ed.designer.primary of NonVisualTile)
   a[aRevertProp].enabled = designer and ide.canRevertProperty      # the Inspector's selected row differs
   a[aRevertComponent].enabled = designer and ide.canRevertComponent
   for id in [aFind, aReplace, aFindNext, aGotoLine]: a[id].enabled = ed != nil
