@@ -189,3 +189,41 @@ block r5RedoSuppression:
   ed.code.doKeyDown(plainY, {ssCtrl})
   doAssert plainY == Key(0) and not batch.undone and readFile(otherPath) == "echo item\n"
   doAssert ed.code.text == edTextBefore and fileExists(unit1Path)
+
+block r11StarterHints:
+  let root = createTempDir("nimrad-r11-", "")
+  defer: removeDir(root)
+  let cfg = root / "settings.json"
+  let kbPath = keybindingsPath(cfg)
+  writeFile(kbPath, """{"aMaximizeEditor":null,"aOpenProject":"F5"}""")
+  Application.init()
+  let ide = newIdeForm(settingsFile = cfg, width = 1200, height = 760)
+  ide.showWindow(1200, 760)
+  ide.askSave = proc(unitName: string): SaveChoice = scDiscard
+  ide.showError = proc(text: string) = raise newException(ValueError, text)
+  defer: ide.close()
+  ide.startup(defaultDir = root / "Project1")
+  let strip = ide.starterStrip
+  doAssert strip != nil
+  var focusBtn, openBtn: Button = nil
+  for c in strip.children:
+    if c.name == "firstRunFocus": focusBtn = Button(c)
+    if c.name == "firstRunOpen": openBtn = Button(c)
+  doAssert focusBtn != nil and openBtn != nil
+  # Initial hints reflect loaded profile (unbound vs remapped)
+  doAssert "Shift+Ctrl+F12" notin focusBtn.hint
+  doAssert "Ctrl+Shift+F12" notin focusBtn.hint
+  doAssert "(F5)" in openBtn.hint
+  # Apply updates hints live
+  ide.acts.applyKeybindings("""{"aMaximizeEditor":"Alt+F10","aOpenProject":null}""")
+  doAssert "(Alt+F10)" in focusBtn.hint
+  doAssert "F5" notin openBtn.hint and "Ctrl+F11" notin openBtn.hint
+  # Reload from disk updates hints live
+  writeFile(kbPath, """{"aMaximizeEditor":"Alt+F9","aOpenProject":"Alt+F10"}""")
+  doAssert ide.acts.reloadKeybindings(kbPath) == ""
+  doAssert "(Alt+F9)" in focusBtn.hint
+  doAssert "(Alt+F10)" in openBtn.hint
+  # Reset (empty JSON) restores default shortcut labels
+  ide.acts.applyKeybindings("{}")
+  doAssert "(Ctrl+Shift+F12)" in focusBtn.hint
+  doAssert "(Ctrl+F11)" in openBtn.hint

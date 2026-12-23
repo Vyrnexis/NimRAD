@@ -490,13 +490,26 @@ proc showFirstRunStrip(ide: IdeForm) =
     b.hint = hint
     b.onClick = onClick
 
+  proc actionHint(act: Action, fallback: string): string =
+    if act == nil: return fallback
+    let label = act.shortcutLabel()
+    if label.len > 0: act.hint & " (" & label & ")" else: act.hint
+
+  proc refreshStarterHints() =
+    if ide.starterStrip == nil: return
+    for child in ide.starterStrip.children:
+      if child.name == "firstRunFocus":
+        child.hint = actionHint(ide.acts[aMaximizeEditor], "Maximize Editor")
+      elif child.name == "firstRunOpen":
+        child.hint = actionHint(ide.acts[aOpenProject], "Open Project")
+
   addBtn("firstRunDismiss", "Dismiss", "Hide this starter bar", 72'f32,
     proc(s: Control) =
       strip.visible = false
       ide.settings.starterDismissed = true
       ide.saveSettings())
   addBtn("firstRunFocus", "Focus Mode",
-    (if ide.acts[aMaximizeEditor] != nil: ide.acts[aMaximizeEditor].hint else: "Maximize Editor") & " (Shift+Ctrl+F12)",
+    actionHint(ide.acts[aMaximizeEditor], "Maximize Editor"),
     92'f32, proc(s: Control) =
       if ide.acts[aMaximizeEditor] != nil:
         discard ide.acts[aMaximizeEditor].execute())
@@ -504,10 +517,14 @@ proc showFirstRunStrip(ide: IdeForm) =
     proc(s: Control) =
       discard ide.openStarterTutorial())
   addBtn("firstRunOpen", "Open...",
-    (if ide.acts[aOpenProject] != nil: ide.acts[aOpenProject].hint else: "Open Project") & " (Ctrl+F11)",
+    actionHint(ide.acts[aOpenProject], "Open Project"),
     72'f32, proc(s: Control) =
       if ide.acts[aOpenProject] != nil:
         discard ide.acts[aOpenProject].execute())
+  let prevActsChanged = ide.acts.onChanged
+  ide.acts.onChanged = proc() =
+    if prevActsChanged != nil: prevActsChanged()
+    refreshStarterHints()
   if ide.ctx != nil:
     ide.fitStarter()
   else:

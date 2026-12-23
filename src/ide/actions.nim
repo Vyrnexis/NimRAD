@@ -31,6 +31,7 @@ type
     icons*: ImageList          ## the `ic*` icons (`ActionList.images`)
     acts: array[ActId, Action]
     customized*: set[ActId]  ## Commands whose current keys differ from defaults.
+    onChanged*: proc()       ## Called after a keybinding profile is installed.
 
   ActDef = tuple[id: ActId, caption, hint, key: string, icon: int]
 
