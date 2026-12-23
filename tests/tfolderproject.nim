@@ -95,22 +95,10 @@ suite "folder project model":
     var rels: seq[string] = @[]
     for e in p.folderIndex.entries:
       rels.add e.relativePath
-    check rels == @[
-      "Alpha",
-      "Alpha/amod.nim",
-      "zeta",
-      "zeta/zmod.nim",
-      "A.nim",
-      "a.nim",
-      "z.nim"
-    ]
-    check p.folderIndex.nimFiles == @[
-      "Alpha/amod.nim",
-      "zeta/zmod.nim",
-      "A.nim",
-      "a.nim",
-      "z.nim"
-    ]
+    # on a case-insensitive disk `A.nim` and `a.nim` are one file
+    let upper = if sameFile(d / "A.nim", d / "a.nim"): @[] else: @["A.nim"]
+    check rels == @["Alpha", "Alpha/amod.nim", "zeta", "zeta/zmod.nim"] & upper & @["a.nim", "z.nim"]
+    check p.folderIndex.nimFiles == @["Alpha/amod.nim", "zeta/zmod.nim"] & upper & @["a.nim", "z.nim"]
 
   test "configured profile output and cache dirs are skipped":
     let d = root / "profile-skip"

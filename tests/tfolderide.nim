@@ -743,7 +743,9 @@ suite "hierarchical project tree for folders":
     var topLabels: seq[string] = @[]
     for ch in treeRoot.children:
       topLabels.add ch.text
-    check topLabels == @["A_dir", "b_dir", "Alpha.nim", "alpha.nim", "main.nim [main]", "README.md", "zeta.nim"]
+    # on a case-insensitive disk `Alpha.nim` and `alpha.nim` are one file
+    let lower = if sameFile(appDir / "Alpha.nim", appDir / "alpha.nim"): @[] else: @["alpha.nim"]
+    check topLabels == @["A_dir", "b_dir", "Alpha.nim"] & lower & @["main.nim [main]", "README.md", "zeta.nim"]
 
     # Node metadata stays clean (no [main] suffix in relativePath or unitName)
     let mainNode = ide.projectTree.nodeOf("main.nim")
