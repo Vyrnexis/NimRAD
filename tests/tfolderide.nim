@@ -3,7 +3,7 @@
 
 import std/[os, strutils, tables, unittest]
 import nimvcl
-import ide/[actions, fileio, ideconfig, ideform, mainform, project, projlock, session, uniteditor]
+import ide/[actions, fileio, ideconfig, ideeditors, ideform, mainform, project, projlock, session, uniteditor]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -31,6 +31,7 @@ var
   convertPrompts = 0
 
 ide.showError = proc(text: string) = errors.add text
+ide.askOverwrite = proc(text: string): bool = false
 ide.askSave = proc(unitName: string): SaveChoice =
   askedSave.add unitName
   saveAnswer
@@ -402,5 +403,217 @@ suite "CLI, Reopen menu, and startup with folders":
       check ide.project.name == "Project1"
       check missingDir notin ide.settings.recentProjects
       check ide.closeProject()
+
+suite "editable workspace text files and routing":
+  setup:
+    errors.setLen 0
+
+  test "openWorkspaceFile opens in-root text files editable with language highlighters":
+    let appDir = makePlainApp(root / "text_types", @[
+      ("main.nim", "echo \"main\"\n"),
+      ("app.nimble", "version = \"0.1.0\"\n"),
+      ("script.nims", "echo \"nims\"\n"),
+      ("nim.cfg", "--hints:off\n"),
+      ("README.md", "# Title\n"),
+      ("data.json", "{\"a\": 1}\n"),
+      ("page.html", "<html></html>\n"),
+      ("style.css", "body { color: red; }\n"),
+      ("config.xml", "<cfg/>\n"),
+      ("loose.nif", "not a real nimvcl form\n")
+    ])
+    check ide.openFolder(appDir)
+    let cases = [
+      ("main.nim", "nim"),
+      ("app.nimble", "nim"),
+      ("script.nims", "nim"),
+      ("nim.cfg", "text"),
+      ("README.md", "markdown"),
+      ("data.json", "json"),
+      ("page.html", "html"),
+      ("style.css", "css"),
+      ("config.xml", "xml"),
+      ("loose.nif", "text")
+    ]
+    for (rel, wantLang) in cases:
+      let ed = ide.openWorkspaceFile(appDir / rel)
+      check ed != nil
+      check not ed.isExternal
+      check not ed.code.readOnly
+      check ed.unitName == rel
+      check ed.code.language == wantLang
+      check ide.project.findUnit(rel) >= 0
+
+    # Non-.nim files keep Undo Branches enabled but gate Nim-only actions and formatting
+    let nimbleEd = ide.openWorkspaceFile(appDir / "app.nimble")
+    check not nimbleEd.isNimFile
+    check not canFormat(nimbleEd)
+    ide.refreshActions()
+    check not ide.acts[aFormatUnit].enabled
+    check not ide.acts[aCodeComplete].enabled
+    check not ide.acts[aParamHints].enabled
+    check not ide.acts[aGotoDef].enabled
+    check not ide.acts[aFindUsages].enabled
+    check not ide.acts[aRenameSymbol].enabled
+    check not ide.acts[aFileSymbols].enabled
+    check not ide.acts[aCodeTemplate].enabled
+    check ide.acts[aUndoBranches].enabled
+    check not ide.formatEditor(nimbleEd).ok
+    check not ide.formatActiveUnit()
+
+    let cfgEd = ide.openWorkspaceFile(appDir / "nim.cfg")
+    check not cfgEd.isNimFile
+    check not canFormat(cfgEd)
+    cfgEd.code.text = "--hints:off\n--verbosity:0\n"
+    cfgEd.code.modified = true
+    check ide.trySave(cfgEd)
+    check readFile(appDir / "nim.cfg") == "--hints:off\n--verbosity:0\n"
+
+    let mainEd = ide.openWorkspaceFile(appDir / "main.nim")
+    check mainEd.isNimFile
+    check canFormat(mainEd)
+    ide.refreshActions()
+    check ide.acts[aFormatUnit].enabled
+    check ide.acts[aCodeComplete].enabled
+    check ide.acts[aGotoDef].enabled
+    check ide.acts[aFindUsages].enabled
+    check ide.acts[aRenameSymbol].enabled
+    check ide.acts[aFileSymbols].enabled
+    check mainEd.propHost.imagesDir == appDir / "images"
+    check ide.closeProject()
+
+  test "openWorkspaceFile routes recognized paired .nif and treats coincidental .nif as text":
+    let pairNif = "(.nif27)\n(form :Form1 Form\n (caption \"Hello\")\n)\n"
+    let pairNim = "import nimvcl\nvar f = loadForm(\"Form1.nif\")\n"
+    let coincNif = "(.nif27)\n(form :Other Form\n (caption \"Coinc\")\n)\n"
+    let coincNim = "echo \"no loadForm here\"\n"
+    let appDir = makePlainApp(root / "paired_nif_ws", @[
+      ("Form1.nim", pairNim),
+      ("Form1.nif", pairNif),
+      ("Coinc.nim", coincNim),
+      ("Coinc.nif", coincNif)
+    ])
+    check ide.openFolder(appDir)
+    let pairedEd = ide.openWorkspaceFile(appDir / "Form1.nif")
+    check pairedEd != nil
+    check not pairedEd.isExternal
+    check pairedEd.isForm
+    check pairedEd.unitName == "Form1.nim"
+    check pairedEd.textViewVisible
+
+    let coincEd = ide.openWorkspaceFile(appDir / "Coinc.nif")
+    check coincEd != nil
+    check not coincEd.isExternal
+    check not coincEd.isForm
+    check coincEd.unitName == "Coinc.nif"
+    check coincEd.code.language == "text"
+    check ide.closeProject()
+
+  test "openWorkspaceFile refuses binary and NUL-containing files cleanly":
+    let appDir = makePlainApp(root / "bin_ws", @[
+      ("main.nim", "echo \"ok\"\n"),
+      ("bad.bin", "abc\0def\n"),
+      ("sneaky.nim", "echo 1\0echo 2\n")
+    ])
+    check ide.openFolder(appDir)
+    let beforeCount = ide.editors.len
+    check ide.openWorkspaceFile(appDir / "bad.bin") == nil
+    check "binary" in ide.status.panels[ord spMessage].text.toLowerAscii
+    check ide.openWorkspaceFile(appDir / "sneaky.nim") == nil
+    check "binary" in ide.status.panels[ord spMessage].text.toLowerAscii
+    check ide.editors.len == beforeCount
+    check ide.closeProject()
+
+  test "external files and escaping symlinks open read-only and save rejects escaping symlink":
+    let outsideDir = makePlainApp(root / "outside_ro", @[
+      ("ext.nim", "echo \"ext\"\n"),
+      ("secret.nim", "echo \"secret\"\n")
+    ])
+    let appDir = makePlainApp(root / "link_ws", @[
+      ("main.nim", "echo \"main\"\n"),
+      ("victim.nim", "echo \"v1\"\n")
+    ])
+    check ide.openFolder(appDir)
+
+    let extEd = ide.openWorkspaceFile(outsideDir / "ext.nim")
+    check extEd != nil
+    check extEd.isExternal
+    check extEd.code.readOnly
+
+    # jumpTo on in-root file opens editable; on external file opens read-only
+    check ide.jumpTo(appDir / "main.nim", 1, 1)
+    check not ide.activeEditor.isExternal
+    check ide.jumpTo(outsideDir / "ext.nim", 1, 1)
+    check ide.activeEditor.isExternal
+
+    when defined(posix):
+      let escapeLink = appDir / "escape.nim"
+      createSymlink(outsideDir / "secret.nim", escapeLink)
+      let escEd = ide.openWorkspaceFile(escapeLink)
+      check escEd != nil
+      check escEd.isExternal
+      check escEd.code.readOnly
+
+      # Replacing an already-open file with a symlink escaping the root blocks saving
+      let victimEd = ide.openWorkspaceFile(appDir / "victim.nim")
+      check victimEd != nil
+      check not victimEd.isExternal
+      removeFile(appDir / "victim.nim")
+      createSymlink(outsideDir / "secret.nim", appDir / "victim.nim")
+      victimEd.code.text = "echo \"pwned\"\n"
+      victimEd.code.modified = true
+      check not ide.trySave(victimEd)
+      check readFile(outsideDir / "secret.nim") == "echo \"secret\"\n"
+      victimEd.code.modified = false
+    check ide.closeProject()
+
+  test "nested duplicate basenames open in separate editable tabs and save independently":
+    let appDir = makePlainApp(root / "dup_names", @[
+      ("main.nim", "echo \"main\"\n"),
+      ("src/utils.nim", "proc srcUtil*() = discard\n"),
+      ("tests/utils.nim", "proc testUtil*() = discard\n")
+    ])
+    check ide.openFolder(appDir)
+    let edA = ide.openWorkspaceFile(appDir / "src/utils.nim")
+    let edB = ide.openWorkspaceFile(appDir / "tests/utils.nim")
+    check edA != nil and edB != nil
+    check edA != edB
+    check not edA.isExternal and not edB.isExternal
+    check ide.tabCaption(edA) != ide.tabCaption(edB)
+    check edA.unitName == "src/utils.nim"
+    check edB.unitName == "tests/utils.nim"
+
+    edA.code.text = "proc srcUtil*() = echo 1\n"
+    edA.code.modified = true
+    edB.code.text = "proc testUtil*() = echo 2\n"
+    edB.code.modified = true
+    check ide.trySave(edA)
+    check ide.trySave(edB)
+    check readFile(appDir / "src/utils.nim") == "proc srcUtil*() = echo 1\n"
+    check readFile(appDir / "tests/utils.nim") == "proc testUtil*() = echo 2\n"
+    check ide.closeProject()
+
+  test "openMain opens resolved main as an ordinary unit without shadow project or duplicate tab":
+    let appDir = makePlainApp(root / "main_unit_ws", @[
+      ("src/app.nim", "echo \"app\"\n"),
+      ("main_unit_ws.nimble", "srcDir = \"src\"\nbin = @[\"app\"]\n")
+    ])
+    check ide.openFolder(appDir)
+    check ide.editors.len == 1
+    let initialEd = ide.activeEditor
+    check initialEd.unitName == "src/app.nim"
+    check initialEd.project == ide.project
+    check not ide.isMainEditor(initialEd)
+
+    let againEd = ide.openMain()
+    check againEd == initialEd
+    check ide.editors.len == 1
+    check not ide.isMainEditor(againEd)
+    check ide.closeProject()
+
+    let emptyDir = makePlainApp(root / "no_main_ws", @[])
+    check ide.openFolder(emptyDir)
+    check ide.openMain() == nil
+    check "No Nim main file" in ide.status.panels[ord spMessage].text
+    check ide.closeProject()
 
 removeDir(root)

@@ -376,7 +376,7 @@ proc loadFormTargets(src: string): seq[string] =
     state = h.lexLine(line, state, toks)
     if inside: continue
 
-    var atStmtStart = true
+    var afterDot = false
     for t in toks:
       if t.kind in {tkComment, tkDocComment}:
         break
@@ -397,11 +397,11 @@ proc loadFormTargets(src: string): seq[string] =
             result.add unquoted
           awaitingTarget = false
           depth = 0
-      elif t.kind == tkIdent and text == "loadForm" and atStmtStart:
+      elif t.kind == tkIdent and text == "loadForm" and not afterDot:
         awaitingTarget = true
         depth = 0
 
-      atStmtStart = t.kind == tkPunct and text in [";", ":"]
+      afterDot = t.kind == tkPunct and text == "."
 
     if awaitingTarget and depth <= 0 and not line.strip().endsWith(","):
       awaitingTarget = false

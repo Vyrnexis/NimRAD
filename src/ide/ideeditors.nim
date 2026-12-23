@@ -6,11 +6,12 @@ import nimvcl
 import nimvcl/controls/inspector
 import std/[os, strutils, algorithm, times, tables, sets, monotimes, sequtils, math, unicode]
 import nimvcl/dsl/[props, props_std, nfmsyntax]
-import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
+import ./[bookmarks, project, folderproject, builder, ideconfig, icons, actions, palette,
           projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker,
           lspcmds, osshell, formatter, formatjob, navhistory, colorswatch, occurrences, gitdiff,
           recentfiles, breadcrumbs, fuzzy, formfile, filewatch, recoverycmds, changebatch]
-from ./fileio import writeFileAtomicNew, canonicalPath
+from ./fileio import writeFileAtomicNew, canonicalPath, relPosix
+from ./fastsyms import FileSyms
 from ./findinfiles import readSource
 from ./gitchangespanel import resetPanel
 from ./gitchangesworker import resetGitChangesWorker
@@ -229,7 +230,8 @@ proc updateBreadcrumbs*(ide: IdeForm) =
   ide.bcVersion = ver
   let fp = ide.editorFilePath(ed)
   let fileName = if fp.len > 0: extractFilename(fp) else: ed.unitName & ".nim"
-  let items = breadcrumbsAt(fileName, ed.codeSymbols, p.line)
+  let items = if ed.isNimFile: breadcrumbsAt(fileName, ed.codeSymbols, p.line)
+              else: breadcrumbsAt(fileName, FileSyms(), p.line)
   let text = formatBreadcrumbs(items)
   if ide.breadcrumbsLabel.caption != text: ide.breadcrumbsLabel.caption = text
   ide.breadcrumbsBar.visible = true
@@ -287,7 +289,7 @@ proc singleSelected(ide: IdeForm): Component =
   if sel.len == 1: sel[0] else: nil
 
 proc refreshActions*(ide: IdeForm)
-proc openUnit*(ide: IdeForm, unitName: string): UnitEditor
+proc openUnit*(ide: IdeForm, unitName: string, content = "", preloaded = false): UnitEditor
 
 proc selectedLinkedFrame*(ide: IdeForm): Frame =
   ## The enclosing linked `Frame` of the single selected design control, or nil.
@@ -823,8 +825,8 @@ proc trashTargetUnit*(ide: IdeForm, unitName = ""): string =
   ""
 
 proc canFormat*(ed: UnitEditor): bool =
-  ## A unit whose code can be formatted: open in the code view, not read-only.
-  ed != nil and not ed.isExternal and not ed.code.readOnly and
+  ## A unit whose code can be formatted: open in the code view, Nim source, not read-only.
+  ed != nil and not ed.isExternal and ed.isNimFile and not ed.code.readOnly and
     not (ed.isForm and (ed.designerVisible or ed.textViewVisible))
 
 proc refreshBuildProfiles*(ide: IdeForm)
@@ -981,7 +983,8 @@ proc refreshActions*(ide: IdeForm) =
   let busy = ide.busy
   let hasProject = ide.project != nil
   let designer = ide.routeToDesigner
-  let nimView = not designer and not (ed != nil and ed.textViewVisible)  # Nim code is what is shown
+  let codeView = not designer and not (ed != nil and ed.textViewVisible)
+  let nimView = ed != nil and ed.isNimFile and codeView  # Nim code is what is shown
   let ro = ed != nil and ed.isExternal       # a read-only file outside the project
   let writable = ed != nil and not ro
   let hasSel = designer and ed.designer.selection.len > 0
@@ -1007,7 +1010,7 @@ proc refreshActions*(ide: IdeForm) =
   a[aClose].enabled = ed != nil
   a[aUndo].enabled = ide.diskStepReady(false) or (writable and (not designer or ed.designer.canUndo))
   a[aRedo].enabled = ide.diskStepReady(true) or (writable and (not designer or ed.designer.canRedo))
-  a[aUndoBranches].enabled = writable and nimView
+  a[aUndoBranches].enabled = writable and codeView
   a[aCut].enabled = writable and (not designer or hasCompSel)
   a[aCopy].enabled = ed != nil and (not designer or hasCompSel)
   a[aPaste].enabled = writable
@@ -1373,7 +1376,7 @@ proc mainEditor*(ide: IdeForm): UnitEditor =
   for ed in ide.editors:
     if ide.isMainEditor(ed): return ed
 
-proc openUnit*(ide: IdeForm, unitName: string): UnitEditor =
+proc openUnit*(ide: IdeForm, unitName: string, content = "", preloaded = false): UnitEditor =
   ## Opens (or activates) the editor tab of a unit; nil when there is no such unit.
   if ide.project == nil or unitName.len == 0: return nil
   let isMain = not ide.project.isFolder() and unitName == ide.project.mainEditorName and
@@ -1394,9 +1397,9 @@ proc openUnit*(ide: IdeForm, unitName: string): UnitEditor =
       let p = ide.project
       let shadow = Project(filePath: p.filePath, name: p.name, mainFile: p.mainFile,
                            units: @[ProjectUnit(name: unitName, nimPath: p.mainFile)])
-      ed = newUnitEditor(shadow, unitName, sheet)
+      ed = newUnitEditor(shadow, unitName, sheet, content, preloaded)
     else:
-      ed = newUnitEditor(ide.project, unitName, sheet)
+      ed = newUnitEditor(ide.project, unitName, sheet, content, preloaded)
   except CatchableError as e:
     sheet.free()
     ide.fail "Cannot open " & unitName & ": " & e.msg
@@ -1420,8 +1423,10 @@ proc openExternalFile*(ide: IdeForm, filePath: string, title = "",
   ## bytes the caller already read and checked, instead of reading the file again.
   if filePath.len == 0 or not fileExists(filePath): return nil
   let path = normalizedPath(absolutePath(filePath))
-  let unit = ide.unitOfFile(path)
-  if unit.len > 0: return ide.openUnit(unit)
+  if ide.project == nil or not ide.project.isFolder() or
+     resolveContainedPath(ide.project.rootDir, path).len > 0:
+    let unit = ide.unitOfFile(path)
+    if unit.len > 0: return ide.openUnit(unit)
   let key = externalKey(path)
   for i, e in ide.editors:
     if e.isExternal and externalKey(e.externalPath) == key:
@@ -1468,9 +1473,130 @@ proc openExternalFile*(ide: IdeForm, filePath: string, title = "",
   ide.say "Opened " & path & " (read-only)"
   ed
 
+proc ensureFolderFormUnit(ide: IdeForm, nimPath, nifPath: string): string =
+  ## Registers `nimPath` in the active folder project if needed and attaches
+  ## its recognized paired `.nif` form metadata so the designer/form-text
+  ## views can open it. Returns the unit name.
+  let p = ide.project
+  let u = p.registerFolderFile(nimPath)
+  let relNif = normalizeRelPath(relPosix(nifPath, p.rootDir))
+  let idx = p.findUnit(u.name)
+  if idx >= 0 and (not p.units[idx].isForm or p.units[idx].nfmPath != relNif):
+    p.units[idx].isForm = true
+    p.units[idx].nfmPath = relNif
+    p.units[idx].formType = formTypeOfNfm(nifPath)
+  u.name
+
+proc openWorkspaceFile*(ide: IdeForm, path: string): UnitEditor =
+  ## Shared entry point for opening a file within the active workspace.
+  ## - In folder projects, in-root text files open editable (non-`.nim`
+  ##   files are lazily registered in `project.units`), recognized paired
+  ##   `.nif` files route to their paired form unit's form-text view,
+  ##   binary/NUL/oversized/unreadable files are refused, and files outside
+  ##   the workspace (including escaping symlinks) open read-only external.
+  ## - In `.nimproj` projects, existing units open editable, form files open
+  ##   their unit's form-text view, and external files open read-only.
+  if path.len == 0: return nil
+  if ide.project == nil:
+    if not fileExists(path): return nil
+    let lang = languageForFile(path)
+    if lang == "nim":
+      return ide.openExternalFile(path)
+    var data = ""
+    if not readSource(path, data) or '\0' in data:
+      ide.say "Cannot open binary, oversized or unreadable file: " & path.extractFilename
+      return nil
+    return ide.openExternalFile(path, content = data, preloaded = true)
+  if not ide.project.isFolder():
+    let unit = ide.unitOfFile(path)
+    if unit.len > 0:
+      return ide.openUnit(unit)
+    if isFormFile(path):
+      let formUnit = ide.project.unitOfFormFile(path)
+      if formUnit.len > 0:
+        let ed = ide.openUnit(formUnit)
+        if ed == nil: return nil
+        discard ed.viewFormAsText(preferFile = true)
+        ide.applyEditorOptions ed
+        return ed
+    if fileExists(path):
+      let lang = languageForFile(path)
+      var data = ""
+      if lang != "nim" and (not readSource(path, data) or '\0' in data):
+        ide.say "Cannot open binary, oversized or unreadable file: " & path.extractFilename
+        return nil
+      return ide.openExternalFile(path, content = data, preloaded = lang != "nim")
+    return nil
+
+  # Folder project
+  let p = ide.project
+  let absPath = if path.isAbsolute: normalizedPath(path) else: normalizedPath(p.rootDir / path)
+  let resolved = resolveContainedPath(p.rootDir, absPath)
+  if resolved.len == 0:
+    if fileExists(absPath):
+      let lang = languageForFile(absPath)
+      if lang != "nim":
+        var extData = ""
+        if not readSource(absPath, extData) or '\0' in extData:
+          ide.say "Cannot open binary, oversized or unreadable file: " & absPath.extractFilename
+          return nil
+        return ide.openExternalFile(absPath, content = extData, preloaded = true)
+      return ide.openExternalFile(absPath)
+    return nil
+
+  var data = ""
+  if not readSource(resolved, data) or '\0' in data:
+    ide.say "Cannot open binary, oversized or unreadable file: " & path.extractFilename
+    return nil
+
+  if isFormFile(resolved):
+    var formUnit = p.unitOfFormFile(resolved)
+    if formUnit.len > 0:
+      let ed = ide.openUnit(formUnit)
+      if ed == nil: return nil
+      discard ed.viewFormAsText(preferFile = true)
+      ide.applyEditorOptions ed
+      return ed
+    var pairedNim = ""
+    let siblingNim = resolved.changeFileExt(".nim")
+    if fileExists(siblingNim) and isRecognizedFormPair(p.rootDir, siblingNim, resolved):
+      pairedNim = resolveContainedPath(p.rootDir, siblingNim)
+    else:
+      for u in p.units:
+        if not isNimFilePath(u.nimPath): continue
+        let cand = p.nimPathOf(u)
+        if isRecognizedFormPair(p.rootDir, cand, resolved):
+          pairedNim = resolveContainedPath(p.rootDir, cand)
+          break
+    if pairedNim.len > 0:
+      formUnit = ide.ensureFolderFormUnit(pairedNim, resolved)
+      let ed = ide.openUnit(formUnit)
+      if ed == nil: return nil
+      discard ed.viewFormAsText(preferFile = true)
+      ide.applyEditorOptions ed
+      return ed
+    # Unpaired .nif: fall through to open as editable text.
+
+  let u = p.registerFolderFile(resolved)
+  if isNimFilePath(resolved):
+    let pairedNif = findPairedForm(p.rootDir, resolved)
+    if pairedNif.len > 0:
+      let idx = p.findUnit(u.name)
+      let fullNif = p.resolve(pairedNif)
+      if idx >= 0 and (not p.units[idx].isForm or p.units[idx].nfmPath != pairedNif):
+        p.units[idx].isForm = true
+        p.units[idx].nfmPath = pairedNif
+        p.units[idx].formType = formTypeOfNfm(fullNif)
+  ide.openUnit(u.name, content = data, preloaded = true)
+
 proc openMain*(ide: IdeForm): UnitEditor =
   ## Project > View Source: the program file in the editor.
   if ide.project == nil: return nil
+  if ide.project.isFolder():
+    if not ide.project.hasMainFile():
+      ide.say "No Nim main file found. Open a .nim file or choose Set as Main File in Project Manager."
+      return nil
+    return ide.openWorkspaceFile(ide.project.mainPath())
   ide.openUnit(ide.project.mainEditorName)
 
 proc afterMainEdit*(ide: IdeForm, ed: UnitEditor) =
@@ -1501,6 +1627,8 @@ proc formatEditor*(ide: IdeForm, ed: UnitEditor): tuple[ok: bool, changed: bool,
   ## toolchain discovery. Edit > Format Unit uses `formatActiveUnit` instead.
   if ed == nil or ed.isExternal or ed.code.readOnly:
     return (false, false, "The unit is read-only")
+  if not ed.isNimFile:
+    return (false, false, ed.unitName & " is not a Nim source file")
   let kind = parseFormatterKind(ide.settings.formatter)
   if kind == fkNone:
     return (false, false, "No formatter is selected (Tools > Options > Toolchain & Lint)")
@@ -1522,6 +1650,9 @@ proc formatActiveUnit*(ide: IdeForm): bool =
   if ed == nil: return false
   if ed.isExternal or ed.code.readOnly:
     ide.say ed.unitName & " is read-only"
+    return false
+  if not ed.isNimFile:
+    ide.say ed.unitName & " is not a Nim source file"
     return false
   let kind = parseFormatterKind(ide.settings.formatter)
   if kind == fkNone:
@@ -1965,7 +2096,12 @@ proc trySave*(ide: IdeForm, ed: UnitEditor): bool =
   ## gives false instead of raising. A file that someone else changed since it was
   ## read is only overwritten when `askOverwrite` agrees; if not, nothing is
   ## written and the answer is false (a failed save).
-  if ed.isExternal: return true         # read-only: there is nothing to save
+  if ed.isExternal: return true         # read-only: nothing to save
+  if ide.project != nil and ide.project.isFolder():
+    let targetPath = ide.editorFilePath(ed)
+    if targetPath.len > 0 and resolveContainedPath(ide.project.rootDir, targetPath).len == 0:
+      ide.fail "Cannot save " & ed.unitName & ": file resolves outside workspace root"
+      return false
   if ed.vanishedFiles.len > 0:
     # Recreate saves below; Locate, Close and Cancel write nothing
     if not ide.resolveMissing(ed): return false
@@ -2131,15 +2267,38 @@ proc refreshProject*(ide: IdeForm) =
 # jumping ---------------------------------------------------------------
 
 proc jumpToImpl(ide: IdeForm, file: string, line, col: int): bool =
-  ## Opens the unit of `file` in its code view with the caret at `line`,
-  ## `col` (1-based, as the compiler prints them). A supported file outside the
-  ## project opens as a read-only tab (`openExternalFile`).
+  ## Opens `file` in the editor with the caret at `line`, `col` (1-based, as
+  ## the compiler prints them) via `openWorkspaceFile`. In folder projects,
+  ## in-root text files open editable and external files open read-only.
+  if file.len == 0: return false
+  if ide.project != nil and ide.project.isFolder():
+    let resolved = resolveContainedPath(ide.project.rootDir, file)
+    if resolved.len == 0:
+      let lang = languageForFile(file)
+      if lang == "text" or not fileExists(file):
+        ide.say "Not a unit of this project: " & file.extractFilename
+        return false
+    let ed = ide.openWorkspaceFile(file)
+    if ed == nil: return false
+    if ed.isForm and isFormFile(file) and not ed.isExternal and
+       ide.project.unitOfFormFile(file).len > 0:
+      ed.gotoFormText(line, col)
+      ide.applyEditorOptions ed
+      ide.activeControl = ed.activeCode
+      ide.say file.extractFilename & " line " & $line & ": the form of " & ed.unitName
+      return true
+    if line == 0 and ed.hasMarkdownPreview:
+      ed.showMarkdownPreview(true)
+    else:
+      ed.gotoLine(line, col)
+      ide.activeControl = ed.code
+    return true
   let name = ide.unitOfFile(file)
   if name.len == 0 and isFormFile(file) and ide.project != nil:
     # a line of a form file: the text view of that unit's form, at the line
     let formUnit = ide.project.unitOfFormFile(file)
     if formUnit.len > 0:
-      let ed = ide.openUnit(formUnit)
+      let ed = ide.openWorkspaceFile(file)
       if ed == nil: return false
       ed.gotoFormText(line, col)
       ide.applyEditorOptions ed
@@ -2150,11 +2309,7 @@ proc jumpToImpl(ide: IdeForm, file: string, line, col: int): bool =
     # outside the project (nimvcl, the standard library...): a read-only tab
     let lang = languageForFile(file)
     if lang != "text" and fileExists(file):
-      var content = ""
-      if lang != "nim" and (not readSource(file, content) or '\0' in content):
-        ide.say "Cannot open binary, oversized or unreadable file: " & file.extractFilename
-        return false
-      let ed = ide.openExternalFile(file, content = content, preloaded = lang != "nim")
+      let ed = ide.openWorkspaceFile(file)
       if ed == nil: return false
       if line == 0 and ed.hasMarkdownPreview:
         ed.showMarkdownPreview(true)
@@ -2164,7 +2319,7 @@ proc jumpToImpl(ide: IdeForm, file: string, line, col: int): bool =
       return true
     ide.say "Not a unit of this project: " & file.extractFilename
     return false
-  let ed = ide.openUnit(name)
+  let ed = ide.openWorkspaceFile(file)
   if ed == nil: return false
   ed.gotoLine(line, col)
   ide.activeControl = ed.code
