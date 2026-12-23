@@ -19,6 +19,16 @@ when defined(windows):
   proc getLongPathNameW(short, long: WideCString, size: uint32): uint32 {.
     stdcall, dynlib: "kernel32", importc: "GetLongPathNameW".}
 
+proc folderAbove*(path: string, windowsStyle = defined(windows)): string =
+  ## `parentDir`, but a drive root stays one: std gives `D:` for the parent of
+  ## `D:\a`, which Windows reads as the current directory of that drive. Every
+  ## walk up the folders goes through here. "" above a root.
+  if windowsStyle and path.len >= 2 and path[1] == ':':
+    let rest = path[2 .. ^1].strip(leading = false, chars = {'/', '\\'})
+    if rest.len == 0: return ""
+    if rest.rfind({'/', '\\'}) == 0: return path[0 .. 1] & "\\"
+  parentDir(path)
+
 proc expandLong(path: string): string =
   ## `expandFilename`, plus long names for 8.3 short names on Windows
   ## (`RUNNER~1`): Git and other tools report the long form of a folder.
@@ -43,7 +53,7 @@ proc canonicalPath*(path: string): string =
   var cur = normalizedPath(absolutePath(path))
   var tail: seq[string] = @[]
   while cur.len > 0:
-    let parent = parentDir(cur)
+    let parent = folderAbove(cur)
     let leaf = extractFilename(cur)
     if parent == cur or leaf.len == 0: break
     tail.add leaf
@@ -84,7 +94,7 @@ proc isInside*(path, dir: string): bool =
   var cur = canonicalPath(path)
   while true:
     if canonicalKey(cur) == target: return true
-    let parent = parentDir(cur)
+    let parent = folderAbove(cur)
     if parent.len == 0 or parent == cur: return false
     cur = parent
 

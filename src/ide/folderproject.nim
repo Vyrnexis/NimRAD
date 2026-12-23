@@ -846,7 +846,7 @@ proc isHomeOrAbove*(dir: string): bool =
 proc workspaceRootOf*(file: string): string =
   ## The folder to open for a single source file: the nearest one above it with
   ## a `.nimble` file, else the nearest git checkout, else the file's own folder.
-  let own = canonicalPath(file).parentDir
+  let own = folderAbove(canonicalPath(file))
   result = own
   var gitRoot = ""
   var dir = own
@@ -854,7 +854,7 @@ proc workspaceRootOf*(file: string): string =
     if findRootNimble(dir).len > 0: return dir
     if gitRoot.len == 0 and (dirExists(dir / ".git") or fileExists(dir / ".git")):
       gitRoot = dir
-    dir = dir.parentDir
+    dir = folderAbove(dir)
   if gitRoot.len > 0: result = gitRoot
 
 proc validateNimCandidate(realRoot, path: string): tuple[ok: bool, rel: string] =
