@@ -153,5 +153,7 @@ suite "Visual Anchor Editor in IDE":
     check outSpec[akRight].enabled
     check outSpec[akRight].space == 12.5'f32
     check not outSpec[akBottom].enabled
+    ui.spaceEdits[akLeft].text = "1e100"
+    check ui.readAnchorEditor()[akLeft].space == 2.5'f32
 
 removeSmokeProjects(root)

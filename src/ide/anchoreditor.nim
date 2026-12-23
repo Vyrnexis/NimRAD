@@ -125,9 +125,9 @@ proc parseAnchorSpace(text: string, origText: string, origVal: float32): float32
   if trimmed.len == 0:
     return origVal
   try:
-    let v = parseFloat(trimmed)
+    let v = float32(parseFloat(trimmed))
     if classify(v) in {fcNormal, fcSubnormal, fcZero, fcNegZero}:
-      return float32(v)
+      return v
   except ValueError:
     discard
   origVal
