@@ -1,4 +1,16 @@
-# NimRAD
+<p align="center">
+  <img src="assets/nimrad.svg" width="96" height="96" alt="NimRAD logo">
+</p>
+
+<h1 align="center">NimRAD</h1>
+
+<p align="center">
+  <a href="https://github.com/Vyrnexis/NimRAD/actions/workflows/ci.yml"><img src="https://github.com/Vyrnexis/NimRAD/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/Vyrnexis/NimRAD/tags"><img src="https://img.shields.io/github/v/tag/Vyrnexis/NimRAD?label=version&color=F5B800" alt="Version"></a>
+  <a href="https://nim-lang.org/"><img src="https://img.shields.io/badge/Nim-%3E%3D%202.4.0-FFE953?logo=nim&logoColor=181C24" alt="Nim >= 2.4.0"></a>
+  <a href="https://github.com/Vyrnexis/nimvcl"><img src="https://img.shields.io/badge/nimvcl-0.10.0-1E2638" alt="nimvcl 0.10.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License"></a>
+</p>
 
 NimRAD (Rapid Application Development) is a Delphi 7-like RAD IDE for Nim,
 built on [nimvcl](https://github.com/Vyrnexis/nimvcl), the Delphi VCL-style GUI
