@@ -236,11 +236,14 @@ proc updateBreadcrumbs*(ide: IdeForm) =
   if ide.breadcrumbsLabel.caption != text: ide.breadcrumbsLabel.caption = text
   ide.breadcrumbsBar.visible = true
 
+proc syncDesignerChrome*(ide: IdeForm)   # forward, see "panels"
+
 proc toggleView*(ide: IdeForm) =
   let ed = ide.activeEditor
   if ed != nil and ed.isForm:
     dismissPopups()
     ed.toggleView()
+    ide.syncDesignerChrome()
     ide.actionsDirty = true     # the toolbar's Design | Code switch follows
     ide.updateBreadcrumbs()
 
@@ -253,6 +256,7 @@ proc toggleFormText*(ide: IdeForm) =
     dismissPopups()
     ed.toggleFormText()
     ide.applyEditorOptions ed             # the text view is made on first use
+    ide.syncDesignerChrome()
     ide.actionsDirty = true
     ide.updateBreadcrumbs()
 
@@ -262,6 +266,7 @@ proc toggleSplitView*(ide: IdeForm): bool {.discardable.} =
   if ed == nil or not ed.isForm or not ed.hasDesigner: return false
   dismissPopups()
   result = ed.toggleSplitView()
+  ide.syncDesignerChrome()
   ide.actionsDirty = true
   ide.updateBreadcrumbs()
 
@@ -300,7 +305,7 @@ proc insertFrame*(ide: IdeForm, frameUnitName = ""): bool {.discardable.} =
   ## Component > Insert Frame...: inserts a live-linked instance of a project
   ## Frame unit onto the active form's designer.
   let ed = ide.activeEditor
-  if ide.project == nil or ed == nil or not ed.hasDesigner: return false
+  if ide.project == nil or ide.project.isFolder() or ed == nil or not ed.hasDesigner: return false
   var frames: seq[ProjectUnit] = @[]
   for u in ide.project.frameUnits:
     if u.name != ed.unitName: frames.add u
@@ -560,11 +565,73 @@ proc restoreSplitPanels(ide: IdeForm) =
       (ide.activeEditor != ide.focusedSplit or not ide.focusedSplit.splitView):
     ide.toggleMaximizeEditor()
 
+proc editorShowsDesigner(ed: UnitEditor): bool =
+  ed != nil and ed.isForm and ed.hasDesigner and not ed.textViewVisible and
+    (ed.splitView or ed.designerVisible)
+
+proc clearAutoCodeLayout(ide: IdeForm) =
+  ide.autoCodeLayoutActive = false
+  ide.autoSavedDesignLayout = ""
+  ide.autoHiddenPanels.setLen(0)
+  ide.autoShownExplorer = false
+
+proc restoreAutoDesignerChrome(ide: IdeForm) =
+  if not ide.autoCodeLayoutActive: return
+  let restored = ide.autoSavedDesignLayout.len > 0 and
+                 ide.site.loadLayoutEx(ide.autoSavedDesignLayout).ok
+  if not restored:
+    for p in ide.autoHiddenPanels:
+      if p != nil and p.state == dpHidden: p.show()
+    if ide.autoShownExplorer and ide.pnlExplorer != nil and ide.pnlExplorer.state != dpHidden:
+      ide.pnlExplorer.hide()
+  ide.clearAutoCodeLayout()
+  ide.actionsDirty = true
+
+proc syncDesignerChrome*(ide: IdeForm) =
+  ## Automatically hides designer panels for non-designer documents in
+  ## folder-backed workspaces and restores them for recognized forms in design
+  ## or split view, without touching `settings.designLayout`. Manifest
+  ## `.nimproj` projects keep their established default layout.
+  if ide.focusMode: return
+  let isFolder = ide.project != nil and ide.project.isFolder()
+  if not isFolder:
+    if ide.autoCodeLayoutActive:
+      ide.restoreAutoDesignerChrome()
+    return
+  if ide.settings.designLayout.len > 0:
+    # Manual Code Layout owns the dock arrangement.
+    if ide.autoCodeLayoutActive:
+      ide.clearAutoCodeLayout()
+    return
+  let wantAutoHide = not editorShowsDesigner(ide.activeEditor)
+  if wantAutoHide == ide.autoCodeLayoutActive: return
+  if wantAutoHide:
+    ide.autoSavedDesignLayout = ide.site.saveLayout()
+    ide.autoHiddenPanels.setLen(0)
+    ide.autoShownExplorer = false
+    for panel in [ide.pnlTree, ide.pnlInspector, ide.pnlPalette]:
+      if panel != nil and panel.state != dpHidden:
+        ide.autoHiddenPanels.add panel
+        panel.hide()
+    if ide.pnlExplorer != nil and ide.pnlExplorer.state == dpHidden:
+      ide.pnlExplorer.show()
+      ide.autoShownExplorer = true
+    ide.autoCodeLayoutActive = true
+    ide.actionsDirty = true
+  else:
+    ide.restoreAutoDesignerChrome()
+
 proc toggleCodeLayout*(ide: IdeForm) =
   ## Preserve the user's dock arrangement independently of the active tab.
   if ide.focusMode: return
   if ide.settings.designLayout.len == 0:
-    ide.settings.designLayout = ide.site.saveLayout()
+    if ide.autoCodeLayoutActive:
+      ide.settings.designLayout =
+        if ide.autoSavedDesignLayout.len > 0: ide.autoSavedDesignLayout
+        else: ide.site.saveLayout()
+      ide.clearAutoCodeLayout()
+    else:
+      ide.settings.designLayout = ide.site.saveLayout()
     ide.showPanel(ide.pnlExplorer)
     for panel in [ide.pnlInspector, ide.pnlTree, ide.pnlPalette]:
       if panel.state != dpHidden: panel.hide()
@@ -574,11 +641,13 @@ proc toggleCodeLayout*(ide: IdeForm) =
       ide.say "Cannot restore the previous layout (" & restored.reason & "). Use Reset Layout."
       return
     ide.settings.designLayout = ""
+    ide.clearAutoCodeLayout()
   ide.settings.layout = ide.site.saveLayout()
   ide.actionsDirty = true
 
 proc resetLayout*(ide: IdeForm) =
   ide.settings.designLayout = ""
+  ide.clearAutoCodeLayout()
   ide.focusedSplit = nil
   ide.actionsDirty = true
   ide.focusMode = false
@@ -587,10 +656,17 @@ proc resetLayout*(ide: IdeForm) =
   discard ide.site.loadLayoutEx(ide.defaultLayout)
   for p in ide.site.panels:
     if p.state == dpHidden and p notin [ide.pnlTodo, ide.pnlGitChanges, ide.pnlTerminal, ide.pnlClipboard, ide.pnlExplorer]: p.show()   # these stay closed until asked for
+  ide.syncDesignerChrome()
 
 proc saveLayout*(ide: IdeForm) =
   ## Stores the docking layout in the settings (and writes them).
-  ide.settings.layout = if ide.focusMode: ide.focusSavedLayout else: ide.site.saveLayout()
+  ide.settings.layout =
+    if ide.autoCodeLayoutActive and ide.autoSavedDesignLayout.len > 0:
+      ide.autoSavedDesignLayout
+    elif ide.focusMode:
+      ide.focusSavedLayout
+    else:
+      ide.site.saveLayout()
   ide.saveSettings()
 
 # editor decorations ----------------------------------------------------
@@ -802,6 +878,7 @@ proc bindActive*(ide: IdeForm) =
   if ed != nil:
     ide.recentFiles.touch(ide.editorFilePath(ed))
     ide.refreshOccurrences(ed)
+  ide.syncDesignerChrome()
   ide.updateBreadcrumbs()
 
 # actions state ---------------------------------------------------------
@@ -811,6 +888,7 @@ proc syncViewSwitch*(ide: IdeForm) =
   ## enabled for a form unit only, 0 = Form Designer, 1 = Split, 2 = code. Setting it here
   ## does not run its `onChange` (`viewSwitchSyncing`).
   ide.restoreSplitPanels()
+  ide.syncDesignerChrome()
   let sw = ide.viewSwitch
   if sw == nil: return
   let ed = ide.activeEditor
@@ -1010,10 +1088,13 @@ proc syncTestButtons*(ide: IdeForm) =
 
 proc refreshActions*(ide: IdeForm) =
   ide.restoreSplitPanels()
+  ide.syncDesignerChrome()
   let a = ide.acts
   let ed = ide.activeEditor
   let busy = ide.busy
   let hasProject = ide.project != nil
+  let isFolder = hasProject and ide.project.isFolder()
+  let isManifest = hasProject and not isFolder
   let designer = ide.routeToDesigner
   let codeView = not designer and not (ed != nil and ed.textViewVisible)
   let nimView = ed != nil and ed.isNimFile and codeView  # Nim code is what is shown
@@ -1027,13 +1108,13 @@ proc refreshActions*(ide: IdeForm) =
         hasCompSel = true
         break
   for id in [aNewApp, aOpenProject, aOpenFolder]: a[id].enabled = not busy     # the build belongs to this project
-  a[aNewForm].enabled = hasProject
-  a[aNewFrame].enabled = hasProject
-  a[aNewDataModule].enabled = hasProject
-  a[aNewInheritedForm].enabled = hasProject and ide.project.formUnits.len > 0
+  a[aNewForm].enabled = isManifest
+  a[aNewFrame].enabled = isManifest
+  a[aNewDataModule].enabled = isManifest
+  a[aNewInheritedForm].enabled = isManifest and ide.project.formUnits.len > 0
   a[aSave].enabled = writable
   a[aSaveAs].enabled = writable
-  a[aSaveProjectAs].enabled = hasProject and not ide.project.isFolder()
+  a[aSaveProjectAs].enabled = isManifest
   a[aSaveAll].enabled = hasProject
   a[aRevealFile].enabled = ed != nil or hasProject
   a[aCompareSaved].enabled = ed != nil
@@ -1094,19 +1175,19 @@ proc refreshActions*(ide: IdeForm) =
   a[aViewFormAsText].enabled = ed != nil and ed.isForm and not ed.isExternal
   a[aViewFormAsText].checked = ed != nil and ed.textViewVisible
   a[aSplitView].checked = ed != nil and ed.splitView
-  a[aAddToProject].enabled = hasProject
-  a[aAddFont].enabled = hasProject
-  a[aRemoveFont].enabled = hasProject and ide.project.fonts.len > 0
-  a[aRemoveFromProject].enabled = writable and not ide.isMainEditor(ed)
-  a[aDeleteUnit].enabled = hasProject and not busy and ide.canRemoveUnit(ide.trashTargetUnit())
+  a[aAddToProject].enabled = isManifest
+  a[aAddFont].enabled = isManifest
+  a[aRemoveFont].enabled = isManifest and ide.project.fonts.len > 0
+  a[aRemoveFromProject].enabled = isManifest and writable and not ide.isMainEditor(ed)
+  a[aDeleteUnit].enabled = isManifest and not busy and ide.canRemoveUnit(ide.trashTargetUnit())
   a[aViewSource].enabled = hasProject
-  a[aConvertForms].enabled = hasProject and not busy and ide.project.nfmFormUnits.len > 0
+  a[aConvertForms].enabled = isManifest and not busy and ide.project.nfmFormUnits.len > 0
   a[aViewUnits].enabled = hasProject
   a[aViewForms].enabled = hasProject
   a[aRunParameters].enabled = hasProject
   a[aShowHints].checked = ide.settings.showHints
   a[aNextMessage].enabled = ide.messages.hasJumpTarget()
-  a[aProjectOptions].enabled = hasProject
+  a[aProjectOptions].enabled = isManifest
   a[aBuildProfiles].enabled = hasProject and not busy
   a[aSwitchProfile].enabled = hasProject and not busy
   a[aToggleProfileFav].enabled = hasProject and not busy
@@ -1131,7 +1212,7 @@ proc refreshActions*(ide: IdeForm) =
       if item.action == nil and item.caption != "(no project)" and item.caption != "-":
         item.enabled = hasProject and not busy
   a[aPointer].enabled = designer
-  a[aInsertFrame].enabled = designer and hasProject and not ed.isDataModule and ide.project.frameUnits.len > 0
+  a[aInsertFrame].enabled = designer and isManifest and not ed.isDataModule and ide.project.frameUnits.len > 0
   a[aOpenSourceFrame].enabled = designer and ide.selectedLinkedFrame != nil
   a[aDesignerPreview].enabled = designer and not ed.isDataModule
   for id in [aBringToFront, aSendToBack, aAlignLefts, aAlignTops, aCenterH, aCenterV]:

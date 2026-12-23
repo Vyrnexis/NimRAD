@@ -127,6 +127,7 @@ proc closeProject*(ide: IdeForm): bool =
   if ide.terminal != nil: ide.terminal.setHistoryProject("")
   ide.messages.clear()
   ide.refreshProject()
+  ide.syncDesignerChrome()
   true
 
 proc rememberProject*(ide: IdeForm) =
@@ -180,6 +181,7 @@ proc activateProject(ide: IdeForm) =
         discard ide.openUnit(ide.project.mainFile)
     elif ide.project.units.len > 0:
       discard ide.openUnit(ide.project.units[0].name)
+  ide.syncDesignerChrome()
   ide.refreshGitBranch()
   ide.gitChangesDirty = true
   discard ide.startFileWatch()
@@ -392,18 +394,27 @@ proc createUnitAtomically(ide: IdeForm, make: proc(): ProjectUnit, kind = "form"
 proc newForm*(ide: IdeForm): UnitEditor =
   ## File > New Form: adds a form unit to the project and opens it.
   if ide.project == nil: return nil
+  if ide.project.isFolder():
+    ide.fail "New Form is not available for folder workspaces."
+    return nil
   let p = ide.project
   ide.createUnitAtomically(proc(): ProjectUnit = p.newFormUnit())
 
 proc newFrameUnit*(ide: IdeForm): UnitEditor =
   ## File > New Frame: adds a frame unit to the project and opens it.
   if ide.project == nil: return nil
+  if ide.project.isFolder():
+    ide.fail "New Frame is not available for folder workspaces."
+    return nil
   let p = ide.project
   ide.createUnitAtomically(proc(): ProjectUnit = p.newFrameUnit(), kind = "frame")
 
 proc newDataModuleUnit*(ide: IdeForm): UnitEditor =
   ## File > New DataModule: adds a non-visual data module unit and opens it.
   if ide.project == nil: return nil
+  if ide.project.isFolder():
+    ide.fail "New DataModule is not available for folder workspaces."
+    return nil
   let p = ide.project
   ide.createUnitAtomically(proc(): ProjectUnit = p.newDataModuleUnit(), kind = "data module")
 
@@ -411,6 +422,9 @@ proc addToProject*(ide: IdeForm, path: string): bool =
   ## Adds an existing `.nim` unit (a form unit when a `.nif` of the same name
   ## sits next to it). A relative `path` is taken from the project's folder.
   if ide.project == nil: return false
+  if ide.project.isFolder():
+    ide.fail "Add to Project is not available for folder workspaces."
+    return false
   let file = if path.isAbsolute: path else: ide.project.dir / path
   let name = file.splitFile.name
   let nfm = file.changeFileExt(NifExt)
@@ -450,6 +464,9 @@ proc addFontFile*(ide: IdeForm, path: string): bool =
   ## Project > Add Font File: copies the font into `<project>/fonts/`, records it
   ## in the project and makes the main file register it at startup.
   if ide.project == nil: return false
+  if ide.project.isFolder():
+    ide.fail "Add Font File is not available for folder workspaces."
+    return false
   let (ok, mainEd) = ide.beforeMainEdit()
   if not ok: return false
   # one step: the copied file, the project file and the main file all change, or
@@ -489,6 +506,9 @@ proc removeFont*(ide: IdeForm, file = ""): bool =
   ## this IDE session (faces still in the project are registered again), so it
   ## leaves the Object Inspector's list; it is gone from the next build too.
   if ide.project == nil: return false
+  if ide.project.isFolder():
+    ide.fail "Remove Font is not available for folder workspaces."
+    return false
   if ide.project.fonts.len == 0:
     ide.say "The project has no fonts"
     return false
@@ -581,6 +601,9 @@ proc removeFromProject*(ide: IdeForm, unitName: string): bool =
   ## Takes a unit out of the project (its files stay on disk). The unit that
   ## makes the main form cannot be removed.
   if ide.project == nil: return false
+  if ide.project.isFolder():
+    ide.fail "Remove from Project is not available for folder workspaces."
+    return false
   var u: ProjectUnit
   if not ide.validateUnitRemovable(unitName, u): return false
   let ed = ide.editorOf(unitName)
@@ -632,6 +655,9 @@ proc deleteUnitToTrash*(ide: IdeForm, unitName = ""): bool =
   ## has descendants.
   if ide.refuseWhileBusy("delete a unit"): return false
   if ide.project == nil: return false
+  if ide.project.isFolder():
+    ide.fail "Move Unit to Trash is not available for folder workspaces; use Delete in Project Manager."
+    return false
   let target = ide.trashTargetUnit(unitName)
   if target.len == 0: return false
   var u: ProjectUnit
@@ -689,6 +715,9 @@ proc convertFormsToNif*(ide: IdeForm, atOpen = false): bool =
   ## question is the one asked when a project with `.nfm` forms is opened.
   if ide.refuseWhileBusy("convert the forms"): return false
   if ide.project == nil: return false
+  if ide.project.isFolder():
+    ide.fail "Convert Forms to NIF is not available for folder workspaces."
+    return false
   let forms = ide.project.nfmFormUnits
   if forms.len == 0:
     ide.say "The project has no .nfm forms"
@@ -767,6 +796,9 @@ proc currentOptions*(ide: IdeForm): ProjectOptions =
 proc applyOptions*(ide: IdeForm, o: ProjectOptions) =
   ## Project > Options, after OK: stores the options and saves the project.
   if ide.project == nil: return
+  if ide.project.isFolder():
+    ide.fail "Project Options is not available for folder workspaces."
+    return
   let p = ide.project
   let flags = splitArgs(o.flags)
   var conflict = compilerFlagError(flags)
@@ -1040,6 +1072,9 @@ proc newInheritedForm*(ide: IdeForm, ancestor = ""): UnitEditor =
   ## from (`ancestor`, a unit name, skips the question), adds the descendant
   ## unit and opens it.
   if ide.project == nil: return nil
+  if ide.project.isFolder():
+    ide.fail "New Inherited Form is not available for folder workspaces."
+    return nil
   var anc = ancestor
   if anc.len == 0:
     if ide.project.formUnits.len == 0:
@@ -1061,6 +1096,9 @@ proc renameUnit*(ide: IdeForm, oldName, newName: string): bool =
   ## `Project.renameUnit` (its files, the imports and the `loadForm` path);
   ## the unit stays open under its new name. The form type keeps its name.
   if ide.project == nil: return false
+  if ide.project.isFolder():
+    ide.fail "Rename Unit is not available for folder workspaces; use Rename in Project Manager."
+    return false
   let name = newName.strip
   if ide.project.findUnit(oldName) < 0:
     ide.fail oldName & " is not a unit of the project"

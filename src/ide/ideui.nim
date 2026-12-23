@@ -117,6 +117,9 @@ proc showProjectOptions*(ide: IdeForm) =
   ## Project > Options: output folder, compiler flags, conditional defines,
   ## application title and version.
   if ide.project == nil: return
+  if ide.project.isFolder():
+    ide.fail "Project Options is not available for folder workspaces."
+    return
   let o = ide.currentOptions
   let d = newForm(nil, 520, 420)
   d.caption = "Project Options"
@@ -655,6 +658,7 @@ proc buildToolbars*(ide: IdeForm, parent: Container): ToolBar {.discardable.} =
       if ed != nil and ed.isForm:
         dismissPopups()
         ed.showDesigner()
+        ide.syncDesignerChrome()
         ide.updateBreadcrumbs()
         ide.sync()
         ide.actionsDirty = true
@@ -662,6 +666,7 @@ proc buildToolbars*(ide: IdeForm, parent: Container): ToolBar {.discardable.} =
       if ed != nil and ed.isForm and ed.hasDesigner:
         dismissPopups()
         discard ed.showSplitView()
+        ide.syncDesignerChrome()
         ide.updateBreadcrumbs()
         ide.sync()
         ide.actionsDirty = true
@@ -669,6 +674,7 @@ proc buildToolbars*(ide: IdeForm, parent: Container): ToolBar {.discardable.} =
       if ed != nil and ed.isForm:
         dismissPopups()
         ed.showCode()
+        ide.syncDesignerChrome()
         ide.updateBreadcrumbs()
         ide.sync()
         ide.actionsDirty = true

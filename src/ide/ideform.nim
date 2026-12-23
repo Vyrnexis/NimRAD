@@ -399,6 +399,10 @@ type
     focusMode*: bool            ## Maximize Editor / Focus Mode (`Shift+Ctrl+F12`)
     focusSavedPanels*: seq[DockPanel]  ## panels hidden by Focus Mode, fallback if layout restore fails
     focusSavedLayout*: string   ## exact DockSite layout snapshot before entering Focus Mode
+    autoCodeLayoutActive*: bool ## true while designer chrome is automatically hidden in a folder workspace
+    autoSavedDesignLayout*: string ## base DockSite layout before automatic hiding (not persisted as designLayout)
+    autoHiddenPanels*: seq[DockPanel] ## designer panels hidden by automatic switching
+    autoShownExplorer*: bool    ## true when automatic switching revealed Code Explorer
     gitBranch*: string          ## current git branch of the open project ("" outside git)
     gitDiffs*: Table[UnitEditor, Table[int, GitLineKind]]
     colorSwatches*: Table[UnitEditor, Table[int, Color]]
