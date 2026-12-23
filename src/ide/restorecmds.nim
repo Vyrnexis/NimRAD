@@ -273,7 +273,7 @@ proc historyOf*(ide: IdeForm, ed: UnitEditor): seq[HistoryVersion] =
 
 proc historyRows*(ide: IdeForm, ed: UnitEditor, vs: seq[HistoryVersion]): seq[HistoryRow] =
   for v in vs:
-    let file = if v.ext == ".nim": ed.watchedFiles[0] else:
+    let file = if not v.isForm: ed.watchedFiles[0] else:
                (if ed.watchedFiles.len > 1: ed.watchedFiles[1] else: ed.unitName & v.ext)
     result.add HistoryRow(time: formatLocalTime(v.time), file: file.extractFilename,
                           size: sizeText(v.size))
@@ -281,7 +281,7 @@ proc historyRows*(ide: IdeForm, ed: UnitEditor, vs: seq[HistoryVersion]): seq[Hi
 proc historyAct*(ide: IdeForm, ed: UnitEditor, v: HistoryVersion, a: HistoryAction): ActResult =
   ## One button of the Local History window for the version `v` of `ed`'s unit.
   let files = ed.watchedFiles
-  let original = if v.ext == ".nim" or files.len < 2: files[0] else: files[1]
+  let original = if not v.isForm or files.len < 2: files[0] else: files[1]
   let name = original.extractFilename
   case a
   of haOpen:
@@ -291,6 +291,7 @@ proc historyAct*(ide: IdeForm, ed: UnitEditor, v: HistoryVersion, a: HistoryActi
     let tab = ide.openExternalFile(v.path, name & " @ " & formatLocalTime(v.time) & " [RO]",
                                    text, preloaded = true)   # the bytes just checked
     if tab == nil: return (false, "Cannot open the version")
+    tab.code.language = languageForFile(original)     # not that of the kept `.txt`
     (true, "Opened " & name & " of " & formatLocalTime(v.time))
   of haCompare:
     var text: string
@@ -298,7 +299,7 @@ proc historyAct*(ide: IdeForm, ed: UnitEditor, v: HistoryVersion, a: HistoryActi
     if err.len > 0: return (false, err)
     if ed notin ide.editors: return (false, "The editor is closed")
     try:
-      ide.compareVersion(ed, v.ext != ".nim", text, "History " & formatLocalTime(v.time))
+      ide.compareVersion(ed, v.isForm, text, "History " & formatLocalTime(v.time))
     except CatchableError as e:
       (false, "Cannot compare this version: " & e.msg)
   of haRestore:
@@ -312,7 +313,7 @@ proc historyAct*(ide: IdeForm, ed: UnitEditor, v: HistoryVersion, a: HistoryActi
       if cur == nil: return (false, "Cannot open " & ed.unitName)
     else: discard ide.openUnit(cur.unitName)
     var changed: bool
-    if v.ext == ".nim":
+    if not v.isForm:
       if cur.isForm and not cur.codeShown: cur.showCode()
       changed = cur.code.putText(text)
     else:

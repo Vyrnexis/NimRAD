@@ -390,8 +390,9 @@ proc recordHistory*(ide: IdeForm, ed: UnitEditor) =
   if ed.savedFiles.len == 0: return
   let root = ide.projectHistoryRoot
   let folder = ide.project.isFolder()
+  let files = ed.watchedFiles
   for (f, content) in ed.savedFiles:
-    let ext = if f.toLowerAscii.endsWith(".nim"): ".nim" else: ".nif"
+    let ext = versionExt(f, isForm = files.len > 1 and f == files[1])
     try:
       if addVersion(root, ed.unitName, ext, content, isFolder = folder).len > 0:
         discard pruneUnit(root, ed.unitName, ext, ide.settings.historyMaxVersions, isFolder = folder)

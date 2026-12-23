@@ -1,8 +1,8 @@
 ## Local history of saved versions: the store, without any UI.
 ##
 ## Every successful save also keeps the saved file under
-## `<base>/history/<project key>/<unit>/<UTC time>.nim` (or `.nif` for a form
-## file), `<base>` being the folder of the settings file and the project key
+## `<base>/history/<project key>/<unit>/<UTC time>.nim` (`.nif` for a form
+## file, `.txt` for any other text file of a folder workspace), `<base>` being the folder of the settings file and the project key
 ## the one of `recovery.projectKey`. A save identical to the newest kept
 ## version of that file is skipped (compared byte for byte, which needs no
 ## hash). The Terminal keeps its history files (`<sha1>.txt`) in the same
@@ -28,19 +28,31 @@ var retentionUnitHook*: proc(dir: string) {.nimcall, gcsafe.}
   ## unit folder is removed if it is empty.
 
 const
+  FormVersionExt* = ".nif"
+  VersionExts = [".nim", FormVersionExt, ".txt"]
   StampFormat = "yyyyMMdd'T'HHmmssfff'Z'"
 
 type
   HistoryVersion* = object
     path*: string     ## the kept file
     unit*: string     ## the folder it is in (the unit's safe name)
-    ext*: string      ## ".nim" or ".nif"
+    ext*: string      ## one of `VersionExts`
     time*: float      ## when it was saved (seconds since the epoch)
     size*: int64
 
   RetentionLimits* = object
     maxVersions*, maxDays*: int
     maxBytes*: int64
+
+proc versionExt*(file: string, isForm: bool): string =
+  ## How the versions of the saved `file` are kept; `isForm`: it is the form file
+  ## of a unit (a `.nif` edited as plain text is not).
+  if isForm: FormVersionExt
+  elif file.toLowerAscii.endsWith(".nim"): ".nim"
+  else: ".txt"
+
+proc isForm*(v: HistoryVersion): bool = v.ext == FormVersionExt
+  ## A version of the unit's form file, not of its code or text.
 
 proc historyRoot*(base, projectFile: string): string =
   ## Where the history of the project `projectFile` (its `.nimproj`) goes.
@@ -66,7 +78,7 @@ proc versionsIn(dir: string): seq[HistoryVersion] =
   for kind, path in walkDir(dir):
     if kind != pcFile: continue
     let (_, name, ext) = splitFile(path)
-    if ext notin [".nim", ".nif"]: continue
+    if ext notin VersionExts: continue
     var t: float
     if not parseStamp(name, t): continue
     var size = 0'i64

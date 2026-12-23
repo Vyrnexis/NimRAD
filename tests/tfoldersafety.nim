@@ -3,6 +3,7 @@
 
 import std/[os, strutils, unittest]
 import nimvcl
+import nimvcl/controls/linediff
 import ide/[actions, fileio, folderproject, ideconfig, ideeditors, ideform, mainform, project,
             projectcommands, projecttree, recoverycmds, restorecmds, session, uniteditor]
 
@@ -29,6 +30,7 @@ ide.showError = proc(text: string) = errors.add text
 ide.askOverwrite = proc(text: string): bool = false
 ide.askTrash = proc(unitName: string, files: seq[string]): bool = true
 ide.trashPath = proc(path: string) = removeFile(path)
+ide.showDiff = proc(file, caption: string, data: sink LineDiff) = discard
 ide.askMissing = proc(unitName: string, files: seq[string]): MissingChoice = missingAnswer
 ide.askSave = proc(unitName: string): SaveChoice =
   if onAskSave != nil: onAskSave()
@@ -135,6 +137,26 @@ suite "folder workspace file safety":
     check ide.activeEditor.unitName == "docs/b.md"
     check readFile(ws / "docs/b.md") == "# b\n"
     check not fileExists(ws / "docs/a.md")
+    check ide.closeProject()
+    check errors.len == 0
+
+  test "Local History compares and restores files that are not Nim":
+    let ws = makeFolder("history", [("main.nim", "echo 1\n"), ("README.md", "one\n")])
+    check ide.openFolder(ws)
+    let ed = ide.openWorkspaceFile(ws / "README.md")
+    for text in ["two\n", "three\n"]:
+      ed.edit(text)
+      check ide.trySave(ed)
+    let vs = ide.historyOf(ed)
+    check vs.len == 2
+    check ide.historyRows(ed, vs)[1].file == "README.md"
+    check ide.historyAct(ed, vs[1], haCompare).ok
+    let restored = ide.historyAct(ed, vs[1], haRestore)
+    check restored.ok and "README.md" in restored.msg
+    check ed.code.text == "two\n"
+    check ide.historyAct(ed, vs[1], haOpen).ok
+    check ide.activeEditor.isExternal and ide.activeEditor.code.language == "markdown"
+    check ide.trySave(ed)
     check ide.closeProject()
     check errors.len == 0
 
