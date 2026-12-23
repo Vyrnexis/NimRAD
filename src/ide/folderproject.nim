@@ -68,6 +68,10 @@ proc isNimFilePath*(path: string): bool =
   ## True when `path` has a `.nim` extension (case-insensitive).
   path.splitFile.ext.toLowerAscii == ".nim"
 
+proc isNimSourcePath*(path: string): bool =
+  ## A file **File > Open...** and the command line take besides a `.nimproj`.
+  path.splitFile.ext.toLowerAscii in [".nim", ".nims", ".nimble"]
+
 proc isIgnoredDirName*(name: string): bool =
   ## True when a directory basename is always skipped during folder discovery.
   result = false
@@ -825,6 +829,26 @@ proc findRootNimble*(rootDir: string): string =
       return m.resolved
   if manifests.len == 1:
     return manifests[0].resolved
+
+proc isHomeOrAbove*(dir: string): bool =
+  ## True for the home folder, its parents and the filesystem root: never a
+  ## project, and far too much to index because of one file in it.
+  let d = canonicalPath(dir)
+  d.isRootDir or insideDestination(canonicalPath(getHomeDir()), d)
+
+proc workspaceRootOf*(file: string): string =
+  ## The folder to open for a single source file: the nearest one above it with
+  ## a `.nimble` file, else the nearest git checkout, else the file's own folder.
+  let own = canonicalPath(file).parentDir
+  result = own
+  var gitRoot = ""
+  var dir = own
+  while dir.len > 0 and not isHomeOrAbove(dir):
+    if findRootNimble(dir).len > 0: return dir
+    if gitRoot.len == 0 and (dirExists(dir / ".git") or fileExists(dir / ".git")):
+      gitRoot = dir
+    dir = dir.parentDir
+  if gitRoot.len > 0: result = gitRoot
 
 proc validateNimCandidate(realRoot, path: string): tuple[ok: bool, rel: string] =
   ## Checks that `path` (absolute or relative to `realRoot`) refers to an

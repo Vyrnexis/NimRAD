@@ -20,7 +20,7 @@ import std/[math, os, strutils]
 import nimvcl
 from sdl3 import Rect, getDisplayContentScale, getDisplayForRect,
                  getDisplayUsableBounds, getPrimaryDisplay
-import ./[fileio, project, ideconfig, icons, actions, keybindings, palette, uniteditor, projlock, osshell]
+import ./[fileio, project, folderproject, ideconfig, icons, actions, keybindings, palette, uniteditor, projlock, osshell]
 from ./builder import shutdownBuilder
 from ./formatjob import shutdownFormatJob
 from ./findjob import shutdownFindJob
@@ -395,12 +395,12 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
 
 proc isProjectOrDirArg(a: string): bool =
   a.len > 0 and not a.startsWith("-") and
-    (a.toLowerAscii.endsWith(ProjectExt) or dirExists(a))
+    (a.toLowerAscii.endsWith(ProjectExt) or dirExists(a) or (isNimSourcePath(a) and fileExists(a)))
 
 proc projectArg*(args: openArray[string]): string =
   ## The project on the command line: the path after `--project` (or of
   ## `--project=path`), else the first plain argument that is a `.nimproj`
-  ## file or an existing directory. "" when there is none.
+  ## file, an existing Nim source file or a directory. "" when there is none.
   var positional = ""
   var i = 0
   while i < args.len:
@@ -416,7 +416,7 @@ proc projectArg*(args: openArray[string]): string =
 
 proc commandLineProblems*(args: openArray[string]): seq[string] =
   ## What is wrong with the command line: unknown options, a `--project` without
-  ## a path, arguments that are neither a `.nimproj` nor an existing directory.
+  ## a path, arguments that are not something `projectArg` opens.
   ## One line each, for stderr.
   var i = 0
   while i < args.len:
@@ -429,7 +429,7 @@ proc commandLineProblems*(args: openArray[string]): seq[string] =
     elif a in ["-h", "--help", "--nimvcl-path"]: discard
     elif a.startsWith("-"): result.add "unknown option " & a
     elif not isProjectOrDirArg(a):
-      result.add "ignored argument " & a & " (not a " & ProjectExt & " file or directory)"
+      result.add "ignored argument " & a & " (not a " & ProjectExt & ", Nim source file or directory)"
     inc i
 
 proc openStarterTutorial(ide: IdeForm): bool {.discardable.} =
@@ -478,7 +478,7 @@ proc fitStarter(ide: IdeForm) =
 
 proc showFirstRunStrip(ide: IdeForm) =
   ## Shows the compact dismissible strip for an auto-created starter project on
-  ## first launch, reusing existing Open Project and Focus Mode actions.
+  ## first launch, reusing existing Open and Focus Mode actions.
   if ide == nil or ide.project == nil: return
   let starterDir = ide.project.dir
   let strip = newPanel(ide)
@@ -515,7 +515,7 @@ proc showFirstRunStrip(ide: IdeForm) =
       if child.name == "firstRunFocus":
         child.hint = actionHint(ide.acts[aMaximizeEditor], "Maximize Editor")
       elif child.name == "firstRunOpen":
-        child.hint = actionHint(ide.acts[aOpenProject], "Open Project")
+        child.hint = actionHint(ide.acts[aOpenProject], "Open")
 
   addBtn("firstRunDismiss", "Dismiss", "Hide this starter bar", 72'f32,
     proc(s: Control) =
@@ -531,7 +531,7 @@ proc showFirstRunStrip(ide: IdeForm) =
     proc(s: Control) =
       discard ide.openStarterTutorial())
   addBtn("firstRunOpen", "Open...",
-    actionHint(ide.acts[aOpenProject], "Open Project"),
+    actionHint(ide.acts[aOpenProject], "Open"),
     72'f32, proc(s: Control) =
       if ide.acts[aOpenProject] != nil:
         discard ide.acts[aOpenProject].execute())

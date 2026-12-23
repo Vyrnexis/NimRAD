@@ -131,7 +131,7 @@ suite "open folder action and menu":
       pickedTitle = title
       appDir
     check ide.acts[aOpenFolder].execute()
-    check pickedTitle == "Open Folder"
+    check pickedTitle.startsWith("Open Folder")
     check ide.project != nil
     check ide.project.isFolder()
     check ide.project.projectKeyPath() == appDir
@@ -322,6 +322,49 @@ suite "openFolder and openWorkspace lifecycle":
     check ide.projectTree.nodeOf("src/one.nim").parent.expanded
     check ide.closeProject()
 
+  test "opening a single source file brings its project":
+    let repo = makePlainApp(root / "single_repo", @[
+      ("single_repo.nimble", "srcDir = \"src\"\nbin = @[\"app\"]\n"),
+      ("src/app.nim", "echo 1\n"), ("src/deep/util.nim", "discard\n")])
+    check ide.openWorkspace(repo / "src/deep/util.nim")
+    check ide.project.isFolder() and ide.project.dir == repo
+    check ide.project.mainFile == "src/app.nim"
+    check ide.activeEditor.unitName == "src/deep/util.nim"
+    check not ide.activeEditor.isExternal
+    let opened = ide.project
+    check ide.openWorkspace(repo / "src/app.nim")
+    check ide.project == opened                  # part of the open folder: nothing is reopened
+    check ide.openWorkspace(repo / "single_repo.nimble")
+    check ide.project == opened
+
+    # no repository around it: the file's own folder
+    let loose = makePlainApp(root / "loose", @[("script.nim", "echo 1\n")])
+    check ide.openWorkspace(loose / "script.nim")
+    check ide.project.dir == loose
+    check ide.activeEditor.unitName == "script.nim"
+
+    # a unit of a NimRAD project opens that project, with its designer
+    let formDir = root / "single_form"
+    discard newApplicationProject(formDir, "SingleForm")
+    check ide.openWorkspace(formDir / "unit1.nim")
+    check not ide.project.isFolder()
+    check ide.activeEditor.isForm
+    check ide.closeProject()
+    check errors.len == 0
+
+  test "Open passes the picked source file on and home is never indexed for one file":
+    let repo = makePlainApp(root / "picked_file", @[("tool.nim", "echo 1\n")])
+    ide.pickFile = proc(title: string, filters: seq[(string, string)]): string =
+      check "nim" in filters[0][1].split(';')
+      repo / "tool.nim"
+    check ide.acts[aOpenProject].execute()
+    check ide.activeEditor.unitName == "tool.nim"
+    check ide.closeProject()
+    ide.pickFile = proc(title: string, filters: seq[(string, string)]): string = ""
+    check isHomeOrAbove(getHomeDir())
+    check isHomeOrAbove(getHomeDir().parentDir)
+    check not isHomeOrAbove(repo)
+
   test "lock conflict and cancel preserve current project and distinct lock identity":
     let projDir = root / "lock_host"
     check ide.newApplication(projDir, "LockHost")
@@ -374,6 +417,9 @@ suite "CLI, Reopen menu, and startup with folders":
     check projectArg(@[dirArg, "--project", "other.nimproj"]) == "other.nimproj"
     check projectArg(@["a.nimproj", "--project", dirArg]) == dirArg
     check projectArg(@["nonexistent_notes.txt"]) == ""
+    check projectArg(@[currentSourcePath()]) == currentSourcePath()
+    check commandLineProblems(@[currentSourcePath()]).len == 0
+    check projectArg(@["missing_file.nim"]) == ""
 
     check commandLineProblems(@[dirArg]).len == 0
     check commandLineProblems(@["."]).len == 0

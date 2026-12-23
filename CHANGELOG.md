@@ -4,6 +4,7 @@
 
 - **Open Folder & plain Nim projects**: **File > Open Folder...** (and `nimrad /path/to/folder` or `nimrad .`) opens any existing Nim repository or legacy console application without creating a `.nimproj` or modifying `nim.cfg`.
   - **Files** panel: in a folder the Project Manager moves to the left as a file tree, with the Code Explorer below it. The source folder starts unfolded, the selection follows the active tab, and the panel sizes are remembered apart from the designer layout.
+  - **File > Open...** (was Open Project) also takes a single `.nim`, `.nims` or `.nimble` file, as does `nimrad file.nim`: the file opens together with the NimRAD project, Nimble package, git checkout or folder it belongs to.
   - Hierarchical tree with file-watch refresh and folder context actions (**New File...**, **Rename...**, **Delete...**, **Set as Main File**, **Clear Main File**, **Refresh**, **Reveal**).
   - Automatic main-file target resolution (user override → static `.nimble` `srcDir`/`bin` → `src/<folder>.nim` → `<folder>.nim` → `src/main.nim` / `main.nim` → active `.nim` tab) and plain `nim c` builds without injecting `nimvcl` or SDL flags unless the project explicitly uses `nimvcl`.
   - Automatic Code Layout in folder workspaces (Tool Palette and Object Inspector hide while editing code and appear when viewing a recognized paired `.nim`/`.nif` form) without overwriting the user's saved layout.

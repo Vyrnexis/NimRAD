@@ -328,9 +328,41 @@ proc openProject*(ide: IdeForm, path: string): bool =
     return false
   ide.installWorkspace(p)
 
+proc manifestOwning(file: string): string =
+  ## The `.nimproj` beside `file` that has it as a unit or program ("" when none).
+  result = ""
+  for manifest in walkFiles(file.parentDir / "*" & ProjectExt):
+    try:
+      if loadProject(manifest).unitOfFile(file).len > 0: return manifest
+    except CatchableError: discard        # a broken neighbour does not stop the file from opening
+
+proc openSourceFile*(ide: IdeForm, path: string): bool =
+  ## Opens one source file for editing, together with the project it belongs to:
+  ## the current one when the file is part of it, else the NimRAD project beside
+  ## it, else the folder `workspaceRootOf` finds.
+  let file = canonicalPath(path)
+  let p = ide.project
+  let inCurrent = p != nil and
+    (if p.isFolder(): resolveContainedPath(p.rootDir, file).len > 0
+     else: p.unitOfFile(file).len > 0)
+  if not inCurrent:
+    let manifest = manifestOwning(file)
+    if manifest.len > 0:
+      if not ide.openProject(manifest): return false
+    else:
+      let root = workspaceRootOf(file)
+      if isHomeOrAbove(root):
+        ide.fail "Cannot open " & file.extractFilename & " from " & root &
+          ": its whole folder would be indexed. Move the file into a folder of its own first."
+        return false
+      if not ide.openFolder(root): return false
+  ide.openWorkspaceFile(file) != nil
+
 proc openWorkspace*(ide: IdeForm, path: string): bool =
-  ## Dispatches directories to `openFolder()` and files to `openProject()`.
+  ## Dispatches directories to `openFolder()`, source files to
+  ## `openSourceFile()` and `.nimproj` files to `openProject()`.
   if path.len == 0: return false
+  if fileExists(path) and isNimSourcePath(path): return ide.openSourceFile(path)
   if dirExists(path) or (not fileExists(path) and not path.toLowerAscii.endsWith(ProjectExt)):
     ide.openFolder(path)
   else:

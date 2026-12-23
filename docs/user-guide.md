@@ -831,7 +831,7 @@ formatter, the language server and the IDE version.
 | Command | What it does |
 |---|---|
 | File > New Application | A new project with one form |
-| File > Open Project... (`Ctrl+F11`) | Opens a `.nimproj` file |
+| File > Open... (`Ctrl+F11`) | Opens a `.nimproj` project, a `.nimble` package or a single `.nim`/`.nims` file. A source file opens together with what it belongs to: the open project, the NimRAD project beside it, or the nearest Nimble package or git checkout above it, else its own folder (also `nimrad file.nim`) |
 | File > Open Folder... | Opens any existing Nim folder or `.nimble` repository without creating a `.nimproj` or touching `nim.cfg` (also `nimrad /path/to/dir` or `nimrad .`) |
 | File > Reopen | The last ten projects. An entry whose project file is gone is removed when you click it. A project opens with the units that were open when it was closed (or the IDE was left) and the same one active; the list is kept in `settings.json` for the last 20 projects, not in the `.nimproj` |
 | File > Save (`Ctrl+S`) / Save All (`Shift+Ctrl+S`) | Saves the unit / everything and the project |
@@ -1400,7 +1400,7 @@ The table below shows the factory shortcuts.
 
 | Keys | Command |
 |---|---|
-| `Ctrl+F11` | Open Project |
+| `Ctrl+F11` | Open project or file |
 | `Ctrl+S` / `Shift+Ctrl+S` | Save / Save All |
 | `Ctrl+W` | Close the current unit |
 | `Ctrl+Z` / `Shift+Ctrl+Z` | Undo / Redo |

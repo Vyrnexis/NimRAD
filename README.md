@@ -291,7 +291,7 @@ instead of the nimble package (see `config.nims`).
 
 | Keys | Command | Keys | Command |
 |---|---|---|---|
-| `Ctrl+F11` | Open Project | `Ctrl+F9` | Compile |
+| `Ctrl+F11` | Open project or file | `Ctrl+F9` | Compile |
 | `Ctrl+S` | Save | `F9` | Run |
 | `Shift+Ctrl+S` | Save All | `Ctrl+F2` | Program Reset |
 | `Ctrl+W` | Close unit | `F12` | Toggle Form / Unit (from the text view: the unit) |

@@ -243,11 +243,12 @@ proc connectActions*(ide: IdeForm) =
   on aNewDataModule: discard ide.newDataModuleUnit()
   on aNewInheritedForm: discard ide.newInheritedForm()
   on aOpenProject:
-    let f = ide.pickFile("Open Project", @[("nimvcl projects", "nimproj")])
-    if f.len > 0: discard ide.openProject(f)
+    let f = ide.pickFile("Open", @[("Nim projects and source files", "nimproj;nimble;nim;nims"),
+                                   ("NimRAD projects", "nimproj")])
+    if f.len > 0: discard ide.openWorkspace(f)
   on aOpenFolder:
     if ide.pickFolder != nil:
-      let d = ide.pickFolder("Open Folder")
+      let d = ide.pickFolder("Open Folder (choose the top folder of the project)")
       if d.len > 0: discard ide.openFolder(d)
   on aSave: ide.saveActive()
   on aSaveAs: discard ide.saveAs()

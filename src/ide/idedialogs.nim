@@ -152,22 +152,22 @@ proc showErrorDefault*(text: string) = messageDlg(text, mtError)
 
 proc pickFileDefault*(ide: IdeForm): proc(title: string, filters: seq[(string, string)]): string =
   ## A file open dialog; it starts in the project's folder (the projects
-  ## folder when there is none, and for "Open Project").
+  ## folder when there is none, and for "Open" over a NimRAD project).
   result = proc(title: string, filters: seq[(string, string)]): string =
     let dlg = newOpenDialog(ide)
     dlg.title = title
-    dlg.initialDir = if ide.project != nil and title != "Open Project": ide.project.dir
+    dlg.initialDir = if ide.project != nil and (title != "Open" or ide.project.isFolder()): ide.project.dir
                      else: defaultProjectsDir()
     dlg.filters = filters & @[("All files", "*")]
     if dlg.executeModal(): dlg.fileName else: ""
 
 proc pickFolderDefault*(ide: IdeForm): proc(title: string): string =
-  ## A folder chooser dialog; it starts in the open project's folder (or the
+  ## A folder chooser dialog; it starts beside the open project (or in the
   ## default projects folder when there is none).
   result = proc(title: string): string =
     let dlg = newSelectFolderDialog(ide)
     dlg.title = title
-    dlg.initialDir = if ide.project != nil: ide.project.dir
+    dlg.initialDir = if ide.project != nil: ide.project.dir.parentDir
                      else: defaultProjectsDir()
     if dlg.executeModal(): dlg.fileName else: ""
 
