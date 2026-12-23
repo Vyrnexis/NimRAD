@@ -42,6 +42,21 @@ type
     nimFiles*: seq[string]  ## normalized relative paths of discovered `.nim` files
     truncated*: bool        ## true when entry or depth limits were hit
 
+  MainFileSource* = enum
+    msNone, msUser, msNimble, msConvention, msActiveEditor
+
+  MainFileResolution* = object
+    relativePath*: string
+    source*: MainFileSource
+    warning*: string
+    staleOverride*: bool
+
+  NimbleMeta* = object
+    packageName*: string
+    srcDir*: string
+    bin*: seq[string]
+    binDir*: string
+
 proc normalizeRelPath*(path: string): string =
   ## Normalizes a workspace-relative path to POSIX `/` separators with no leading `./`.
   result = toPosixPath(path)
@@ -469,3 +484,497 @@ proc folderUsesNimvcl*(rootDir: string, nimFiles: openArray[string], mainFile = 
     if findPairedForm(realRoot, realFile).len > 0: return true
     let (ok, text) = readBoundedText(realFile)
     if ok and importsNimvcl(text): return true
+
+# ------------------------------------------------------- static .nimble / main
+
+proc skipBlockComment(src: string, i: var int) =
+  ## Assumes `src[i]` starts `#[`. Advances past the matching `]#` (nested).
+  var depth = 1
+  i += 2
+  while i < src.len and depth > 0:
+    if src[i] == '#' and i + 1 < src.len and src[i + 1] == '[':
+      inc depth
+      i += 2
+    elif src[i] == ']' and i + 1 < src.len and src[i + 1] == '#':
+      dec depth
+      i += 2
+    else:
+      inc i
+
+proc skipNimbleWsAndComments(src: string, i: var int) =
+  while i < src.len:
+    let c = src[i]
+    if c in {' ', '\t', '\r', '\n'}:
+      inc i
+    elif c == '#':
+      if i + 1 < src.len and src[i + 1] == '[':
+        skipBlockComment(src, i)
+      else:
+        while i < src.len and src[i] != '\n':
+          inc i
+    else:
+      break
+
+proc skipHorizWsAndComments(src: string, i: var int) =
+  while i < src.len:
+    let c = src[i]
+    if c in {' ', '\t'}:
+      inc i
+    elif c == '#':
+      if i + 1 < src.len and src[i + 1] == '[':
+        skipBlockComment(src, i)
+      else:
+        while i < src.len and src[i] != '\n':
+          inc i
+    else:
+      break
+
+proc readLineRemainderEmpty(src: string, i: var int): bool =
+  ## Skips trailing horizontal whitespace and comments on the current line.
+  ## Returns true when nothing else remains before `\r`, `\n`, or EOF.
+  skipHorizWsAndComments(src, i)
+  result = i >= src.len or src[i] in {'\r', '\n'}
+
+proc readNimbleString(src: string, i: var int): tuple[ok: bool, val: string] =
+  ## Parses a Nim string literal (`"..."`, `r"..."`, `R"..."`, `"""..."""`)
+  ## starting at `src[i]`. Returns `(false, "")` on unsupported or unclosed input.
+  result = (false, "")
+  if i >= src.len: return
+  let start = i
+
+  # Triple-quoted string literal.
+  if src.continuesWith("\"\"\"", i):
+    i += 3
+    let bodyStart = i
+    while i < src.len:
+      if src.continuesWith("\"\"\"", i):
+        # In Nim, consecutive quotes keep the extra quotes inside the string.
+        var closeEnd = i + 3
+        while closeEnd < src.len and src[closeEnd] == '"':
+          inc closeEnd
+        let bodyEnd = closeEnd - 3
+        i = closeEnd
+        return (true, src[bodyStart ..< bodyEnd])
+      inc i
+    return (false, "")
+
+  # Raw string literal: r"..." / R"...".
+  if src[i] in {'r', 'R'} and i + 1 < src.len and src[i + 1] == '"':
+    i += 2
+    var buf = ""
+    while i < src.len:
+      if src[i] == '\n':
+        return (false, "")
+      if src[i] == '"':
+        if i + 1 < src.len and src[i + 1] == '"':
+          buf.add '"'
+          i += 2
+        else:
+          inc i
+          return (true, buf)
+      else:
+        buf.add src[i]
+        inc i
+    return (false, "")
+
+  # Regular string literal: "...".
+  if src[i] == '"':
+    inc i
+    var buf = ""
+    while i < src.len:
+      let c = src[i]
+      if c == '\n':
+        return (false, "")
+      if c == '\\' and i + 1 < src.len:
+        let next = src[i + 1]
+        case next
+        of '\\': buf.add '\\'
+        of '"': buf.add '"'
+        of '/': buf.add '/'
+        of 'n': buf.add '\n'
+        of 'r': buf.add '\r'
+        of 't': buf.add '\t'
+        else: buf.add next
+        i += 2
+      elif c == '"':
+        inc i
+        return (true, buf)
+      else:
+        buf.add c
+        inc i
+    return (false, "")
+
+  i = start
+
+proc readNimbleIdent(src: string, i: var int): string =
+  result = ""
+  if i >= src.len or src[i] notin {'A' .. 'Z', 'a' .. 'z', '_'}:
+    return
+  let start = i
+  while i < src.len and src[i] in {'A' .. 'Z', 'a' .. 'z', '0' .. '9', '_'}:
+    inc i
+  result = src[start ..< i]
+
+proc skipStatement(src: string, i: var int) =
+  ## Advances past the current statement (and any multiline string literal,
+  ## block comment, or balanced bracket group opened on it) up to the next line.
+  var depth = 0
+  while i < src.len:
+    let c = src[i]
+    if c == '#':
+      if i + 1 < src.len and src[i + 1] == '[':
+        skipBlockComment(src, i)
+      else:
+        while i < src.len and src[i] != '\n':
+          inc i
+    elif c == '"' or (c in {'r', 'R'} and i + 1 < src.len and src[i + 1] == '"'):
+      let saved = i
+      let strRes = readNimbleString(src, i)
+      if not strRes.ok and i == saved:
+        inc i
+    elif c in {'[', '(', '{'}:
+      inc depth
+      inc i
+    elif c in {']', ')', '}'}:
+      if depth > 0: dec depth
+      inc i
+    elif c == '\n':
+      inc i
+      if depth == 0:
+        break
+    else:
+      inc i
+
+proc skipToClosingBracket(src: string, i: var int) =
+  ## Advances past the matching `]` (assuming we are currently inside `[...]`
+  ## with depth 1), respecting strings, comments, and nested brackets.
+  var depth = 1
+  while i < src.len and depth > 0:
+    let c = src[i]
+    if c == '#':
+      if i + 1 < src.len and src[i + 1] == '[':
+        skipBlockComment(src, i)
+      else:
+        while i < src.len and src[i] != '\n':
+          inc i
+    elif c == '"' or (c in {'r', 'R'} and i + 1 < src.len and src[i + 1] == '"'):
+      let saved = i
+      let strRes = readNimbleString(src, i)
+      if not strRes.ok and i == saved:
+        inc i
+    elif c == '[':
+      inc depth
+      inc i
+    elif c == ']':
+      dec depth
+      inc i
+    else:
+      inc i
+
+proc readBinArray(src: string, i: var int): tuple[ok: bool, items: seq[string]] =
+  ## Parses a static `@["...", ...]` sequence literal (supporting multiline
+  ## entries, trailing commas, and comments). Rejects dynamic/non-literal
+  ## elements or trailing expressions without raising.
+  result = (false, @[])
+  if i >= src.len or src[i] != '@':
+    return
+  inc i
+  while i < src.len and src[i] in {' ', '\t'}:
+    inc i
+  if i >= src.len or src[i] != '[':
+    return
+  inc i
+
+  var items: seq[string] = @[]
+  while i < src.len:
+    skipNimbleWsAndComments(src, i)
+    if i >= src.len:
+      return (false, @[])
+    if src[i] == ']':
+      inc i
+      if not readLineRemainderEmpty(src, i):
+        return (false, @[])
+      return (true, items)
+    let strRes = readNimbleString(src, i)
+    if not strRes.ok:
+      skipToClosingBracket(src, i)
+      return (false, @[])
+    items.add strRes.val
+    skipNimbleWsAndComments(src, i)
+    if i >= src.len:
+      return (false, @[])
+    if src[i] == ',':
+      inc i
+    elif src[i] == ']':
+      inc i
+      if not readLineRemainderEmpty(src, i):
+        return (false, @[])
+      return (true, items)
+    else:
+      skipToClosingBracket(src, i)
+      return (false, @[])
+
+proc parseNimbleStatic*(src: string, defaultPackage = ""): NimbleMeta =
+  ## Statically extracts literal `srcDir`, `bin`, `binDir`, and `packageName`
+  ## declarations from a `.nimble` manifest without executing NimScript or
+  ## spawning `nimble`. Indented (conditional/block) statements and dynamic
+  ## expressions are safely ignored.
+  result = NimbleMeta(
+    packageName: defaultPackage,
+    srcDir: "",
+    bin: @[],
+    binDir: ""
+  )
+  var i = 0
+  while i < src.len:
+    # Skip blank lines and comments while tracking whether we start at column 0.
+    var col = 0
+    while i < src.len:
+      let c = src[i]
+      if c in {' ', '\t'}:
+        inc col
+        inc i
+      elif c == '\r':
+        inc i
+      elif c == '\n':
+        col = 0
+        inc i
+      elif c == '#':
+        if i + 1 < src.len and src[i + 1] == '[':
+          skipBlockComment(src, i)
+          # If anything remains on the line after `]#`, mark as non-column-0.
+          if i > 0 and src[i - 1] != '\n':
+            col = 1
+        else:
+          while i < src.len and src[i] != '\n':
+            inc i
+      else:
+        break
+    if i >= src.len:
+      break
+
+    # Skip indented statements (e.g., bodies of `when`, `if`, `task`, `proc`).
+    if col > 0:
+      skipStatement(src, i)
+      continue
+
+    let ident = readNimbleIdent(src, i)
+    if ident notin ["srcDir", "bin", "binDir", "packageName"]:
+      skipStatement(src, i)
+      continue
+
+    skipHorizWsAndComments(src, i)
+    if i >= src.len or src[i] != '=':
+      skipStatement(src, i)
+      continue
+    inc i
+    skipHorizWsAndComments(src, i)
+
+    case ident
+    of "bin":
+      let parsed = readBinArray(src, i)
+      if parsed.ok:
+        result.bin = parsed.items
+      else:
+        skipStatement(src, i)
+    of "srcDir", "binDir", "packageName":
+      let parsed = readNimbleString(src, i)
+      if parsed.ok and readLineRemainderEmpty(src, i):
+        case ident
+        of "srcDir": result.srcDir = parsed.val
+        of "binDir": result.binDir = parsed.val
+        of "packageName": result.packageName = parsed.val
+        else: discard
+      else:
+        skipStatement(src, i)
+    else:
+      skipStatement(src, i)
+
+proc findRootNimble*(rootDir: string): string =
+  ## Returns the canonical path of the root `.nimble` manifest to inspect:
+  ## prefers `<foldername>.nimble`, otherwise a single root `.nimble` file.
+  ## Returns "" when none exists or multiple unrelated manifests are present.
+  result = ""
+  let realRoot = canonicalPath(rootDir)
+  if realRoot.len == 0 or not dirExists(realRoot):
+    return
+  let folderName = realRoot.splitPath.tail
+  var manifests: seq[tuple[name: string, resolved: string]] = @[]
+  try:
+    for kind, name in walkDir(realRoot, relative = true, checkDir = true):
+      if kind notin {pcFile, pcLinkToFile}:
+        continue
+      if name.splitFile.ext.toLowerAscii != ".nimble":
+        continue
+      let resolved = resolveContainedPath(realRoot, name)
+      if resolved.len == 0 or not fileExists(resolved):
+        continue
+      manifests.add (name, resolved)
+  except OSError:
+    return
+  if manifests.len == 0:
+    return
+  manifests.sort(proc(a, b: tuple[name: string, resolved: string]): int =
+    result = cmpIgnoreCase(a.name, b.name)
+    if result == 0:
+      result = cmp(a.name, b.name)
+  )
+  let preferred = folderName & ".nimble"
+  for m in manifests:
+    if cmpIgnoreCase(m.name, preferred) == 0:
+      return m.resolved
+  if manifests.len == 1:
+    return manifests[0].resolved
+
+proc validateNimCandidate(realRoot, path: string): tuple[ok: bool, rel: string] =
+  ## Checks that `path` (absolute or relative to `realRoot`) refers to an
+  ## existing regular `.nim` file physically contained inside `realRoot`.
+  result = (false, "")
+  if realRoot.len == 0:
+    return
+  let trimmed = path.strip()
+  if trimmed.len == 0:
+    return
+  let candidateAbs = if trimmed.isAbsolute: trimmed else: realRoot / normalizeRelPath(trimmed)
+  let resolved = resolveContainedPath(realRoot, candidateAbs)
+  if resolved.len == 0 or not fileExists(resolved):
+    return
+  var rel = ""
+  if trimmed.isAbsolute:
+    let lexRel = normalizeRelPath(relPosix(normalizedPath(candidateAbs), realRoot))
+    if lexRel.len > 0 and not lexRel.startsWith("..") and lexRel != ".":
+      rel = lexRel
+    else:
+      rel = normalizeRelPath(relPosix(resolved, realRoot))
+  else:
+    rel = normalizeRelPath(relPosix(normalizedPath(candidateAbs), realRoot))
+  if rel.len == 0 or rel == "." or rel.startsWith("..") or rel.isAbsolute:
+    return
+  if not isNimFilePath(rel) or not isNimFilePath(resolved):
+    return
+  result = (true, rel)
+
+proc joinWarning(a, b: string): string =
+  if a.len == 0: b
+  elif b.len == 0: a
+  else: a & " " & b
+
+proc resolveFolderMain*(rootDir: string, overridePath = "",
+                        activeFile = ""): MainFileResolution =
+  ## Resolves the runnable `.nim` target for a folder-backed project.
+  ## Priority:
+  ## 1. Valid user-selected `overridePath`
+  ## 2. Static `.nimble` `bin` entries combined with `srcDir`
+  ## 3. `src/<folder>.nim`
+  ## 4. `<folder>.nim`
+  ## 5. `src/main.nim`, then `main.nim`
+  ## 6. Currently active editable in-root `.nim` file (`activeFile`)
+  ## 7. `msNone`
+  result = MainFileResolution(
+    relativePath: "",
+    source: msNone,
+    warning: "",
+    staleOverride: false
+  )
+  let realRoot = canonicalPath(rootDir)
+  let hasRoot = realRoot.len > 0 and dirExists(realRoot)
+  let folderName = if hasRoot: realRoot.splitPath.tail else: ""
+
+  var staleWarning = ""
+  var stale = false
+
+  # Priority 1: explicit user override.
+  if overridePath.strip().len > 0:
+    if hasRoot:
+      let checked = validateNimCandidate(realRoot, overridePath)
+      if checked.ok:
+        return MainFileResolution(
+          relativePath: checked.rel,
+          source: msUser,
+          warning: "",
+          staleOverride: false
+        )
+    stale = true
+    staleWarning = "Saved main file '" & normalizeRelPath(overridePath.strip()) &
+                   "' is missing, invalid, or outside the workspace; using automatic detection."
+
+  if not hasRoot:
+    result.warning = staleWarning
+    result.staleOverride = stale
+    return
+
+  # Priority 2: static .nimble manifest bin entries combined with srcDir.
+  let nimblePath = findRootNimble(realRoot)
+  if nimblePath.len > 0:
+    let (ok, text) = readBoundedText(nimblePath)
+    if ok:
+      let manifestPkg = nimblePath.splitFile.name
+      let meta = parseNimbleStatic(text, manifestPkg)
+      let srcPrefix = normalizeRelPath(meta.srcDir.strip())
+      var validBins: seq[string] = @[]
+      for rawEntry in meta.bin:
+        let entry = normalizeRelPath(rawEntry.strip())
+        if entry.len == 0 or entry.isAbsolute or rawEntry.strip().isAbsolute:
+          continue
+        let withExt = if isNimFilePath(entry): entry else: entry & ".nim"
+        let combined = if srcPrefix.len == 0 or srcPrefix == ".": withExt
+                       else: srcPrefix & "/" & withExt
+        let checked = validateNimCandidate(realRoot, combined)
+        if checked.ok and checked.rel notin validBins:
+          validBins.add checked.rel
+      if validBins.len > 0:
+        var chosen = validBins[0]
+        var matched = false
+        if meta.packageName.len > 0:
+          for cand in validBins:
+            if cmpIgnoreCase(cand.splitFile.name, meta.packageName) == 0:
+              chosen = cand
+              matched = true
+              break
+        if not matched and folderName.len > 0:
+          for cand in validBins:
+            if cmpIgnoreCase(cand.splitFile.name, folderName) == 0:
+              chosen = cand
+              break
+        var nimbleWarning = ""
+        if validBins.len > 1:
+          nimbleWarning = "Multiple Nimble binaries found (" & validBins.join(", ") &
+                          "); selected '" & chosen & "'."
+        return MainFileResolution(
+          relativePath: chosen,
+          source: msNimble,
+          warning: joinWarning(staleWarning, nimbleWarning),
+          staleOverride: stale
+        )
+
+  # Priorities 3-5: conventional entry points.
+  var conventions: seq[string] = @[]
+  if folderName.len > 0:
+    conventions.add "src/" & folderName & ".nim"
+    conventions.add folderName & ".nim"
+  conventions.add "src/main.nim"
+  conventions.add "main.nim"
+  for cand in conventions:
+    let checked = validateNimCandidate(realRoot, cand)
+    if checked.ok:
+      return MainFileResolution(
+        relativePath: checked.rel,
+        source: msConvention,
+        warning: staleWarning,
+        staleOverride: stale
+      )
+
+  # Priority 6: active editable in-root .nim file.
+  if activeFile.strip().len > 0:
+    let checked = validateNimCandidate(realRoot, activeFile)
+    if checked.ok:
+      return MainFileResolution(
+        relativePath: checked.rel,
+        source: msActiveEditor,
+        warning: staleWarning,
+        staleOverride: stale
+      )
+
+  # Priority 7: unresolved.
+  result.warning = staleWarning
+  result.staleOverride = stale

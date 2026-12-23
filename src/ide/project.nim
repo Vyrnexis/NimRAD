@@ -65,7 +65,7 @@ import std/[algorithm, json, os, sets, strutils, sequtils, tables, times]
 import nimvcl/graphics/[font, context]
 import nimvcl/dsl/[nfmsyntax, nifform, props]
 import ./[buildprofiles, codegen, fileio, folderproject, formfile, mainfile, nimsource, nimvclpath, sdllink, unitimports]
-export buildprofiles
+export buildprofiles, folderproject.MainFileSource, folderproject.MainFileResolution
 
 const
   ProjectExt* = ".nimproj"
@@ -127,6 +127,7 @@ type
     outputs: Table[string, string]  ## path -> the bytes the project edits wrote since the last `takeSnapshot`
     name*: string
     mainFile*: string
+    mainFileSource*: MainFileSource
     mainAlias: string    ## separate editor and recovery key for a legacy name collision
     unitNameWarning*: string
     units*: seq[ProjectUnit]
@@ -1355,6 +1356,24 @@ proc registerFolderFile*(p: Project, path: string): ProjectUnit =
       return u
   result = ProjectUnit(name: rel, nimPath: rel)
   p.units.add result
+
+proc resolveFolderMain*(p: Project, overridePath = "",
+                        activeFile = ""): MainFileResolution =
+  ## Resolves the main `.nim` target for a folder-backed project without
+  ## mutating project state. For manifest projects, returns the configured
+  ## main file with `msUser` (or `msNone` when empty).
+  if not p.isFolder():
+    return MainFileResolution(
+      relativePath: p.mainFile,
+      source: if p.hasMainFile(): msUser else: msNone
+    )
+  folderproject.resolveFolderMain(p.rootDir, overridePath, activeFile)
+
+proc applyResolvedMain*(p: Project, res: MainFileResolution) =
+  ## Applies a `MainFileResolution` to a folder-backed project.
+  if not p.isFolder(): return
+  p.mainFile = res.relativePath
+  p.mainFileSource = res.source
 
 proc editMain(p: Project, change: proc(src: string): string): bool =
   ## Applies `change` to the main file; true when the file changed.
