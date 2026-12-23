@@ -2,7 +2,7 @@
 ##
 ## * Pure unified-0 diff parser (`parseUnifiedZeroDiff`), synchronous helpers
 ##   (`gitAvailable`, `queryGitBranchSync`, `queryGitDiffSync`) backed by
-##   `proctree.runChildCapture`, and a single on-demand worker thread that
+##   `runGit` (`proctree.runChildCapture`), and a single on-demand worker thread that
 ##   posts results back to the UI thread via `setGitPosters`.
 ## * Zero UI / SDL / nimvcl imports and zero `std/re` / `std/nre`.
 ## * Call `requestGitDiff`, `requestGitBranch`, `deliverGitDiff`,
@@ -124,6 +124,15 @@ proc hasGitDir*(startDir: string): bool =
     cur = parent
   false
 
+proc runGit*(args: openArray[string], workDir: string, timeoutMs = 10_000,
+             maxBytes = 1024 * 1024, cancel: ptr Atomic[bool] = nil,
+             stdoutOnly = false, gitExe = "git"): ChildCapture =
+  ## Every Git command of the IDE runs through here. They run by themselves when
+  ## a folder is opened, so the repository's own configuration must not name a
+  ## program for them to start: `core.fsmonitor` may be a hook command.
+  runChildCapture(gitExe, @["-c", "core.fsmonitor=false"] & @args, workDir,
+                  timeoutMs, maxBytes, cancel, stdoutOnly)
+
 proc queryGitBranchSync*(dir: string, timeoutMs = 2000): tuple[inRepo: bool, branch: string] =
   ## Queries the current git branch for `dir` (or `@<short-sha>` when detached).
   ## Never raises.
@@ -131,13 +140,13 @@ proc queryGitBranchSync*(dir: string, timeoutMs = 2000): tuple[inRepo: bool, bra
   if dir.len == 0 or not dirExists(dir) or not hasGitDir(dir) or not gitAvailable():
     return
   try:
-    let r = runChildCapture("git", ["rev-parse", "--abbrev-ref", "HEAD"],
-                            dir, timeoutMs = timeoutMs, maxBytes = 4096)
+    let r = runGit(["rev-parse", "--abbrev-ref", "HEAD"],
+                   dir, timeoutMs = timeoutMs, maxBytes = 4096)
     if r.ok and r.exitCode == 0:
       let b = r.output.strip()
       if b == "HEAD":
-        let sha = runChildCapture("git", ["rev-parse", "--short", "HEAD"],
-                                  dir, timeoutMs = timeoutMs, maxBytes = 4096)
+        let sha = runGit(["rev-parse", "--short", "HEAD"],
+                         dir, timeoutMs = timeoutMs, maxBytes = 4096)
         if sha.ok and sha.exitCode == 0:
           let s = sha.output.strip()
           if s.len > 0:
@@ -156,12 +165,12 @@ proc queryGitDiffSync*(file: string, timeoutMs = 3000): tuple[inRepo: bool, diff
   try:
     let dir = parentDir(file)
     let name = extractFilename(file)
-    var r = runChildCapture("git", ["diff", "--unified=0", "--no-color", "--no-ext-diff", "HEAD", "--", name],
-                            dir, timeoutMs = timeoutMs, maxBytes = 512 * 1024)
+    var r = runGit(["diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "HEAD", "--", name],
+                   dir, timeoutMs = timeoutMs, maxBytes = 512 * 1024)
     if not (r.ok and r.exitCode == 0):
       # Unborn branch (no HEAD commit yet): fall back to index diff
-      r = runChildCapture("git", ["diff", "--unified=0", "--no-color", "--no-ext-diff", "--", name],
-                          dir, timeoutMs = timeoutMs, maxBytes = 512 * 1024)
+      r = runGit(["diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "--", name],
+                 dir, timeoutMs = timeoutMs, maxBytes = 512 * 1024)
     if r.ok and r.exitCode == 0:
       return (true, parseUnifiedZeroDiff(r.output))
   except CatchableError:
@@ -177,12 +186,12 @@ proc queryGitHeadSync*(file: string, timeoutMs = 3000, maxBytes = MaxCompareByte
     if not gitAvailable(): return ("", "Git was not found on PATH")
     let dir = file.parentDir
     if not hasGitDir(dir): return ("", "This file is outside a Git working tree")
-    let r = runChildCapture("git", ["show", "--no-textconv", "HEAD:./" & file.extractFilename, "--"],
-                            dir, timeoutMs, maxBytes + 1, stdoutOnly = true)
+    let r = runGit(["show", "--no-textconv", "HEAD:./" & file.extractFilename, "--"],
+                   dir, timeoutMs, maxBytes + 1, stdoutOnly = true)
     if r.timedOut: return ("", "Reading Git HEAD timed out")
     if not r.ok: return ("", "Cannot read Git HEAD")
     if r.exitCode != 0:
-      let head = runChildCapture("git", ["rev-parse", "--verify", "HEAD"], dir, timeoutMs)
+      let head = runGit(["rev-parse", "--verify", "HEAD"], dir, timeoutMs)
       if not head.ok or head.exitCode != 0:
         return ("", "No commit at Git HEAD")
       return ("", "Cannot find this file at Git HEAD (it may be untracked)")

@@ -2,7 +2,7 @@
 ## parsing, synchronous `git` queries, and async worker + UI delivery.
 
 import std/[unittest, os, tables, strutils, times]
-import ide/[gitdiff, proctree]
+import ide/[gitchanges, gitdiff, proctree]
 
 var
   headChan: Channel[GitHeadReply]
@@ -233,6 +233,24 @@ suite "gitdiff live queries":
       check dirty.diffs.getOrDefault(1) == glModified
       check dirty.diffs.getOrDefault(2) == glDeleted
       check dirty.diffs.getOrDefault(4) == glAdded
+
+    when defined(posix):
+      test "a program named in the repository's configuration is not started":
+        let ran = tmpRoot / "hook-ran"
+        let hook = repoDir / "hook.sh"
+        writeFile(hook, "#!/bin/sh\ntouch '" & ran & "'\necho x\n")
+        setFilePermissions(hook, {fpUserRead, fpUserWrite, fpUserExec})
+        runGit(repoDir, ["config", "core.fsmonitor", hook])
+        discard runChildCapture("git", ["status"], repoDir)
+        check fileExists(ran)                       # plain Git does start it
+        removeFile(ran)
+        check queryGitBranchSync(repoDir).inRepo
+        check queryGitDiffSync(tracked).inRepo
+        check queryGitHeadSync(nested).error == ""
+        check buildGitStatusSnapshot(repoDir).state == grsReady
+        check not fileExists(ran)
+        runGit(repoDir, ["config", "--unset", "core.fsmonitor"])
+        removeFile(hook)
 
     test "detached HEAD reports @shortsha":
       let headSha = runChildCapture("git", ["rev-parse", "--short", "HEAD"], repoDir).output.strip()

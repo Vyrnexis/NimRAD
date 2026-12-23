@@ -1,6 +1,6 @@
 ## Pure Git status, diff-content, and index staging/unstaging model.
 ##
-## * Zero UI / SDL / nimvcl imports; uses `proctree.runChildCapture` with
+## * Zero UI / SDL / nimvcl imports; uses `gitdiff.runGit` with
 ##   explicit argument arrays (never a shell command string) and
 ##   `git status --porcelain=v1 -z` for safe parsing of spaces, quotes,
 ##   Unicode, renames, deletions, and merge conflicts.
@@ -327,9 +327,9 @@ proc buildGitStatusSnapshot*(dir: string, unsavedBuffers: openArray[UnsavedBuffe
     return
 
   try:
-    let top = runChildCapture(gitExe, ["rev-parse", "--show-toplevel"],
-                              dir, timeoutMs = timeoutMs, maxBytes = 16 * 1024,
-                              stdoutOnly = true, cancel = cancel)
+    let top = runGit(["rev-parse", "--show-toplevel"],
+                     dir, timeoutMs = timeoutMs, maxBytes = 16 * 1024,
+                     stdoutOnly = true, cancel = cancel, gitExe = gitExe)
     if top.timedOut:
       result.state = grsError
       result.error = "Git repository check timed out"
@@ -347,9 +347,9 @@ proc buildGitStatusSnapshot*(dir: string, unsavedBuffers: openArray[UnsavedBuffe
       result.error = "Project is outside a Git repository"
       return
     result.repoRoot = root
-    let gd = runChildCapture(gitExe, ["rev-parse", "--absolute-git-dir"],
-                             root, timeoutMs = timeoutMs, maxBytes = 16 * 1024,
-                             stdoutOnly = true, cancel = cancel)
+    let gd = runGit(["rev-parse", "--absolute-git-dir"],
+                    root, timeoutMs = timeoutMs, maxBytes = 16 * 1024,
+                    stdoutOnly = true, cancel = cancel, gitExe = gitExe)
     if gd.ok and gd.exitCode == 0:
       result.gitDir = normalizedPath(stripLineEnd(gd.output))
     # The stamp must predate the status command: an external `git add` that
@@ -362,9 +362,9 @@ proc buildGitStatusSnapshot*(dir: string, unsavedBuffers: openArray[UnsavedBuffe
       result.state = grsError
       result.error = "Git status cancelled"
       return
-    let headCheck = runChildCapture(gitExe, ["rev-parse", "--verify", "--quiet", "HEAD"],
-                                    root, timeoutMs = timeoutMs, maxBytes = 4096,
-                                    stdoutOnly = true, cancel = cancel)
+    let headCheck = runGit(["rev-parse", "--verify", "--quiet", "HEAD"],
+                           root, timeoutMs = timeoutMs, maxBytes = 4096,
+                           stdoutOnly = true, cancel = cancel, gitExe = gitExe)
     if not headCheck.ok or headCheck.exitCode notin [0, 1]:
       result.state = grsError
       result.error = "Cannot determine Git HEAD"
@@ -372,15 +372,15 @@ proc buildGitStatusSnapshot*(dir: string, unsavedBuffers: openArray[UnsavedBuffe
     result.hasHead = headCheck.exitCode == 0
 
     if result.hasHead:
-      let br = runChildCapture(gitExe, ["rev-parse", "--abbrev-ref", "HEAD"],
-                               root, timeoutMs = timeoutMs, maxBytes = 4096,
-                               stdoutOnly = true, cancel = cancel)
+      let br = runGit(["rev-parse", "--abbrev-ref", "HEAD"],
+                      root, timeoutMs = timeoutMs, maxBytes = 4096,
+                      stdoutOnly = true, cancel = cancel, gitExe = gitExe)
       if br.ok and br.exitCode == 0:
         let b = stripLineEnd(br.output)
         if b == "HEAD":
-          let sha = runChildCapture(gitExe, ["rev-parse", "--short", "HEAD"],
-                                    root, timeoutMs = timeoutMs, maxBytes = 4096,
-                                    stdoutOnly = true, cancel = cancel)
+          let sha = runGit(["rev-parse", "--short", "HEAD"],
+                           root, timeoutMs = timeoutMs, maxBytes = 4096,
+                           stdoutOnly = true, cancel = cancel, gitExe = gitExe)
           if sha.ok and sha.exitCode == 0 and stripLineEnd(sha.output).len > 0:
             result.branch = "@" & stripLineEnd(sha.output)
           else:
@@ -388,9 +388,9 @@ proc buildGitStatusSnapshot*(dir: string, unsavedBuffers: openArray[UnsavedBuffe
         else:
           result.branch = b
     else:
-      let sym = runChildCapture(gitExe, ["symbolic-ref", "--short", "HEAD"],
-                                root, timeoutMs = timeoutMs, maxBytes = 4096,
-                                stdoutOnly = true, cancel = cancel)
+      let sym = runGit(["symbolic-ref", "--short", "HEAD"],
+                       root, timeoutMs = timeoutMs, maxBytes = 4096,
+                       stdoutOnly = true, cancel = cancel, gitExe = gitExe)
       if sym.ok and sym.exitCode == 0 and stripLineEnd(sym.output).len > 0:
         result.branch = stripLineEnd(sym.output)
       else:
@@ -404,10 +404,10 @@ proc buildGitStatusSnapshot*(dir: string, unsavedBuffers: openArray[UnsavedBuffe
     # `--no-optional-locks`: a background status must not rewrite the index
     # (stat refresh) or hold its lock against the user's own `git add`; it also
     # keeps the index stamp above stable across refreshes.
-    let st = runChildCapture(gitExe, ["--no-optional-locks", "status", "--porcelain=v1", "-z",
-                                      "--untracked-files=all"],
-                             root, timeoutMs = timeoutMs, maxBytes = statusLimit + 1,
-                             stdoutOnly = true, cancel = cancel)
+    let st = runGit(["--no-optional-locks", "status", "--porcelain=v1", "-z",
+                     "--untracked-files=all"],
+                    root, timeoutMs = timeoutMs, maxBytes = statusLimit + 1,
+                    stdoutOnly = true, cancel = cancel, gitExe = gitExe)
     if st.timedOut:
       result.state = grsError
       result.error = "Git status timed out"
@@ -443,9 +443,9 @@ proc readGitBlobSync*(repoRoot, objectSpec: string, timeoutMs = 5000,
   if repoRoot.len == 0 or not dirExists(repoRoot):
     return (false, false, "", "Repository folder is unavailable")
   try:
-    let r = runChildCapture(gitExe, ["cat-file", "blob", objectSpec],
-                            repoRoot, timeoutMs = timeoutMs,
-                            maxBytes = maxBytes + 1, stdoutOnly = true, cancel = cancel)
+    let r = runGit(["cat-file", "blob", objectSpec],
+                   repoRoot, timeoutMs = timeoutMs,
+                   maxBytes = maxBytes + 1, stdoutOnly = true, cancel = cancel, gitExe = gitExe)
     if r.timedOut:
       return (false, false, "", "Reading Git object timed out")
     if not r.ok:
@@ -662,9 +662,9 @@ proc unsafeSelection(root: string, paths: seq[string], gitExe: string,
     for i, ch in path:
       if ch == '/': parents.incl path[0 ..< i]
   try:
-    let head = runChildCapture(gitExe, ["rev-parse", "--verify", "--quiet", "HEAD"],
-                               root, timeoutMs = timeoutMs, maxBytes = 4096,
-                               cancel = cancel)
+    let head = runGit(["rev-parse", "--verify", "--quiet", "HEAD"],
+                      root, timeoutMs = timeoutMs, maxBytes = 4096,
+                      cancel = cancel, gitExe = gitExe)
     if not head.ok or head.exitCode notin [0, 1] or
        (expectedHead >= 0 and ord(head.exitCode == 0) != expectedHead):
       return "Git HEAD changed or is unavailable. Refresh Git Changes."
@@ -673,8 +673,8 @@ proc unsafeSelection(root: string, paths: seq[string], gitExe: string,
       if fromHead and head.exitCode != 0: break
       let args = if fromHead: @["ls-tree", "-rz", "--name-only", "HEAD"]
                  else: @["ls-files", "-z", "--cached"]
-      let listing = runChildCapture(gitExe, args, root, timeoutMs = timeoutMs,
-                                    maxBytes = limit + 1, stdoutOnly = true, cancel = cancel)
+      let listing = runGit(args, root, timeoutMs = timeoutMs,
+                           maxBytes = limit + 1, stdoutOnly = true, cancel = cancel, gitExe = gitExe)
       if not listing.ok or listing.exitCode != 0 or listing.output.len > limit:
         return "Cannot verify the complete Git file list. No changes made."
       for name in listing.output.split('\0'):
@@ -700,14 +700,14 @@ proc verifyRepoRoot(root, gitExe: string, timeoutMs: int,
     if expectedGitDir.len > 0: expectedGitDir else: gitIndexPath(root).parentDir
   if expectedGitDir.len == 0: return stale
   try:
-    let top = runChildCapture(gitExe, ["rev-parse", "--show-toplevel"], root,
-                              timeoutMs = timeoutMs, maxBytes = 16 * 1024,
-                              stdoutOnly = true, cancel = cancel)
+    let top = runGit(["rev-parse", "--show-toplevel"], root,
+                     timeoutMs = timeoutMs, maxBytes = 16 * 1024,
+                     stdoutOnly = true, cancel = cancel, gitExe = gitExe)
     if not top.ok or top.exitCode != 0: return stale
     if gitPathKey(normalizedPath(stripLineEnd(top.output))) != gitPathKey(root): return stale
-    let gitDir = runChildCapture(gitExe, ["rev-parse", "--absolute-git-dir"], root,
-                                 timeoutMs = timeoutMs, maxBytes = 16 * 1024,
-                                 stdoutOnly = true, cancel = cancel)
+    let gitDir = runGit(["rev-parse", "--absolute-git-dir"], root,
+                        timeoutMs = timeoutMs, maxBytes = 16 * 1024,
+                        stdoutOnly = true, cancel = cancel, gitExe = gitExe)
     if not gitDir.ok or gitDir.exitCode != 0: return stale
     if gitPathKey(normalizedPath(stripLineEnd(gitDir.output))) != gitPathKey(expectedGitDir):
       return stale
@@ -767,8 +767,8 @@ proc stagePathsSync*(repoRoot: string, repoPaths: openArray[string],
   var args = pinnedRepoArgs(repoRoot, gitDir) & @["--literal-pathspecs", "add", "--"]
   args.add paths
   try:
-    let r = runChildCapture(gitExe, args, repoRoot, timeoutMs = timeoutMs,
-                            maxBytes = 64 * 1024, stdoutOnly = false)
+    let r = runGit(args, repoRoot, timeoutMs = timeoutMs,
+                   maxBytes = 64 * 1024, stdoutOnly = false, gitExe = gitExe)
     if r.timedOut:
       result.message = "Staging timed out"
       return
@@ -831,14 +831,14 @@ proc unstagePathsSync*(repoRoot: string, hasHead: bool, repoPaths: openArray[str
     if missing.len > 0:
       try:
         let pinned = pinnedRepoArgs(repoRoot, gitDir)
-        let r = runChildCapture(gitExe, pinned &
+        let r = runGit(pinned &
           @["--literal-pathspecs", "ls-tree", "-rz", "HEAD", "--"] & missing,
           repoRoot, timeoutMs = timeoutMs, maxBytes = 1024 * 1024,
-          stdoutOnly = true, cancel = cancel)
-        let ri = runChildCapture(gitExe, pinned &
+          stdoutOnly = true, cancel = cancel, gitExe = gitExe)
+        let ri = runGit(pinned &
           @["--literal-pathspecs", "ls-files", "-s", "-z", "--"] & missing,
           repoRoot, timeoutMs = timeoutMs, maxBytes = 1024 * 1024,
-          stdoutOnly = true, cancel = cancel)
+          stdoutOnly = true, cancel = cancel, gitExe = gitExe)
         if not r.ok or r.exitCode != 0 or not ri.ok or ri.exitCode != 0:
           result.message = "Cannot verify the complete Git file list. No changes made."
           return
@@ -880,8 +880,8 @@ proc unstagePathsSync*(repoRoot: string, hasHead: bool, repoPaths: openArray[str
      else: @["--literal-pathspecs", "rm", "--cached", "-q", "--"])
   args.add paths
   try:
-    let r = runChildCapture(gitExe, args, repoRoot, timeoutMs = timeoutMs,
-                            maxBytes = 64 * 1024, stdoutOnly = false)
+    let r = runGit(args, repoRoot, timeoutMs = timeoutMs,
+                   maxBytes = 64 * 1024, stdoutOnly = false, gitExe = gitExe)
     if r.timedOut:
       result.message = "Unstaging timed out"
       return
