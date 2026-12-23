@@ -1,6 +1,6 @@
 # NimRAD Roadmap
 
-Active roadmap for NimRAD (after 0.12.2). Completed milestones from 0.10.1–0.12.0 are archived in [roadmap-0.10-0.12.md](archive/roadmap-0.10-0.12.md).
+Active roadmap for NimRAD (post-0.13.0 / Milestone 5 planning). Completed milestones from 0.10.1–0.12.0 are archived in [roadmap-0.10-0.12.md](archive/roadmap-0.10-0.12.md).
 
 Items marked **↔** depend on companion work in `nimvcl` (see `../nimvcl/docs/dev/roadmap.md`) and ship after `nimvcl` releases its part.
 
@@ -13,11 +13,8 @@ Items marked **↔** depend on companion work in `nimvcl` (see `../nimvcl/docs/d
 | Priority | Feature | Scope and notes | Effort |
 |---|---|---|---|
 | Next | Custom controls in the designer | Render forms that use user-defined component subclasses via their `nimvcl` base class or a typed placeholder box instead of forcing the whole form into code-only view, keeping property editing for inherited properties. | Medium |
-| Next | ↔ Live Frame designer & insertion | **File > New Frame**, embed live `.nif`-backed `Frame` instances onto forms (instead of one-time copying), and edit or revert overridden child properties. | Medium–large |
-| Next | ↔ DataModule support | **File > New DataModule** for shared non-visual components (`ActionList`, `ImageList`, `Timer`, app services) and cross-unit component reference pickers in the Object Inspector. | Medium |
-| Next | ↔ Visual Anchor Editor | Lazarus-style dialog for editing sibling anchors (`AnchorSides`) and border spacing. | Medium |
 | Next | Designer polish | **Lock Controls** toggle (prevent accidental drags/resizes) and an **on-form Tab Order overlay** (clickable `0, 1, 2...` badges directly on the form). | Small–medium |
-| Ongoing | Palette wiring for new `nimvcl` controls | Add new input and visual controls (`DateTimePicker`, `Calendar`, `FloatSpinEdit`, `MaskEdit`, `CheckListBox`, `RadioGroup`, `CheckGroup`, `FileNameEdit`, `DirectoryEdit`, `Accordion`, `Collapsible`, `Spinner`, `RangeSlider`, `Chart`, `Shape`) to the Tool Palette, icons, and property editors as they land in `nimvcl`. | Small per control |
+| Ongoing | Palette wiring for remaining wishlist `nimvcl` controls | Add remaining wishlist controls (`MaskEdit`, `RangeSlider`, pie series on `SimpleChart`) to the Tool Palette, icons, and property editors as they land in `nimvcl`. | Small per control |
 
 ## Editor, Terminal & Workbench Polish
 
@@ -27,8 +24,7 @@ Items marked **↔** depend on companion work in `nimvcl` (see `../nimvcl/docs/d
 | Next | Kitty-style keyboard hints mode | Overlay prefix-free 1–2 char labels (`F6` family) on visible file paths (`path:line`, `path(line, col)`), URLs, words, and git hashes in the editor, integrated terminal, Messages, and diff views to jump, copy, or insert without the mouse (idea from Kosmo). | Small–medium |
 | Next | Terminal input policies & quote escape | Hybrid vs. Raw terminal input mode plus a configurable quote-next-key escape (not `Ctrl+\`, which toggles Split View in NimRAD) so users can send literal `Ctrl+C` when `Ctrl+C` copies selection; optionally evaluate `elcritch/terminex` (BSD-3-Clause) core in-tree or opt-in for richer VT/ANSI fidelity and worker-thread PTY parsing. | Small–medium |
 | Next | Bounded Git, large-diff guards & scroll-anchor stability | Centralize background Git commands with a hard timeout, output byte cap, `core.fsmonitor=false`, and process-tree cleanup; auto-collapse large diffs (>400 lines / >20 KiB) in Git Changes; preserve the first-visible-file scroll anchor across async `ProjectTree`/`QuickOpen` refreshes (ideas from Kosmo). | Small–medium |
-| Next | ↔ User `keybindings.json` & conflict validation | Allow JSON shortcut overrides (supporting `null` to unbind and arrays for alternatives) backed by `nimvcl` shortcut profile and conflict validation (idea from Kosmo). | Small–medium |
-| Next | ↔ Multi-language highlighting & in-app toasts | Wire `nimvcl`'s JSON/XML/CSS lexers for non-Nim project files and use `nimvcl`'s in-app `Toast` overlay for non-blocking save, build, and LSP notices. | Small |
+| Next | In-app `Toast` notices | Wire `nimvcl`'s `Toast` overlay for non-blocking save, build, and LSP notices. | Small |
 
 ## Project & Delivery Workflows
 
@@ -83,4 +79,3 @@ Phases:
 Remaining manual verification carried forward from the 0.10–0.12 reviews (all code follow-ups shipped in 0.12.2):
 
 - Manual verification on a real macOS host (PTY terminal, dmon file watching, process-exit checks, native dialogs/HiDPI) and remaining Windows desktop checks (ConPTY/terminal, tray, clipboard history).
-- Audit/test vendored `septag/dmon` (`src/ide/third_party/dmon/dmon.h`, `_dmon_gather_recursive`) on Linux when creating nested subdirectories, following Kosmo's report of a `dmon` 0.5.0 path-concatenation bug.

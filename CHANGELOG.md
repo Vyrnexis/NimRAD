@@ -2,7 +2,25 @@
 
 ## Unreleased
 
-- Quick Open previews and opens JSON, XML, HTML and CSS with syntax highlighting.
+- Live-linked reusable `Frame`s: **File > New Frame**, insert live `.nif`-backed
+  `Frame` instances onto forms, jump to source frame, and edit or revert
+  overridden child properties.
+- Non-visual `DataModule` support: **File > New DataModule** with a dedicated
+  non-visual designer for shared `ActionList`, `ImageList`, `Timer`, and
+  components.
+- Visual Anchor Editor: edit Lazarus-style sibling/parent `AnchorSides` and
+  border spacing directly from the Form Designer context menu with cycle
+  prevention.
+- Expanded Tool Palette with 14 new `nimvcl` controls (`CheckListBox`,
+  `RadioGroup`, `CheckGroup`, `FileNameEdit`, `DirectoryEdit`, `FloatSpinEdit`,
+  `CalendarView`, `DateEdit`, `CollapsiblePanel`, `Accordion`, `BusyIndicator`,
+  `Toast`, `Shape`, `SimpleChart`), complete with procedural duotone icons and
+  unit import mappings.
+- Markdown support: external Markdown files (including the first-run **Tutorial**
+  and `.md` files opened via Quick Open) open rendered in `RichView` with a
+  **View Source / View Rendered** toggle, syntax highlighting, and clickable
+  relative `.md` link navigation.
+- Quick Open previews and opens JSON, XML, HTML, CSS, and Markdown with syntax highlighting.
 
 - Edit, reload and reset user shortcuts in Help > Keyboard Shortcuts.
   The IDE validates alternatives and conflicts before changing any bindings.

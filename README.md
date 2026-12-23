@@ -48,10 +48,14 @@ Each group is covered in the [user guide](docs/user-guide.md).
   opens (also **Project > Convert Forms to NIF...**).
 - **Tool Palette search** (`Ctrl+Alt+C`): filter by prefix, substring, camel-hump
   initials (`SG` for `StringGrid`) or keyword alias; `Enter` drops the match.
-- **Inherited forms** (**File > New Inherited Form**): a descendant stores only
-  its differences and follows the ancestor, like Delphi's visual form
-  inheritance. Changed properties show in bold; **Revert to Inherited** puts one
-  back. See [Inherited forms](docs/user-guide.md#inherited-forms).
+- **Inherited forms & live-linked Frames** (**File > New Inherited Form**,
+  **File > New Frame**): a descendant form or embedded live `Frame` stores only
+  its differences and follows the source unit. Changed properties show in bold;
+  **Revert to Inherited** puts one back.
+- **DataModules** (**File > New DataModule**): non-visual container units for
+  shared `ActionList`, `ImageList`, `Timer`, and components.
+- **Visual Anchor Editor**: configure Lazarus-style sibling/parent `AnchorSides`
+  and spacing directly from the designer context menu with cycle prevention.
 - **Property editors** for pictures, image lists, string lists, collections
   (columns, panels, pages, buttons, actions, menu items), the `ListView` and
   `TreeView` item editors, the `StringGrid` cell editor, and drop-downs for
@@ -80,9 +84,11 @@ Each group is covered in the [user guide](docs/user-guide.md).
 
 - **Syntax and layout**: 14 built-in colour schemes (*One Dark*, *Catppuccin*,
   *Dracula*, *Nord*, *Tokyo Night*, *Gruvbox*, *Monokai*, *Solarized*, *Delphi
-  Classic*, *GitHub Light* and more, editable in **Tools > Options...**), code
-  folding, bracket matching, indent guides, optional minimap and breadcrumbs, and
-  `hex"#rrggbb"` colour swatches in the gutter.
+  Classic*, *GitHub Light* and more, editable in **Tools > Options...**), built-in
+  highlighting for Nim, JSON, XML, HTML, CSS, and Markdown, rendered `RichView`
+  preview for external Markdown files (including the built-in Tutorial) with a
+  Source/Rendered toggle, code folding, bracket matching, indent guides, optional
+  minimap and breadcrumbs, and `hex"#rrggbb"` colour swatches in the gutter.
 - **Sticky scroll**: the headers of the blocks around the top of the view stay
   pinned while you scroll; click one to jump to it (**Tools > Options... >
   Editor**).
