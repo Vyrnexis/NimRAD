@@ -1974,17 +1974,30 @@ proc resolveMissing*(ide: IdeForm, ed: UnitEditor): bool =
   let gone = ed.vanishedFiles
   if gone.len == 0: return true
   let choice = if ide.askMissing == nil: mcCancel else: ide.askMissing(ed.unitName, gone)
+  # The parent folders may have changed too (one replaced by a link that leads
+  # out of the workspace, say): checked again before anything is made there.
+  proc prepare(f: string): bool =
+    if ide.project != nil and ide.project.isFolder() and
+       not isInsideWorkspace(ide.project.rootDir, f):
+      ide.fail "Cannot restore " & f.extractFilename & ": it resolves outside workspace root"
+      return false
+    try:
+      createDir f.parentDir
+      result = true
+    except CatchableError as e:
+      ide.fail "Cannot restore " & f.extractFilename & ": " & e.msg
   case choice
   of mcRecreate:
+    for f in gone:
+      if not prepare(f): return false
     ed.recreateVanished()
     result = true
   of mcLocate:
     if ide.pickFile == nil: return false
     for f in gone:
       let src = ide.pickFile("Locate " & f.extractFilename, @[("All files", "*")])
-      if src.len == 0: return false
+      if src.len == 0 or not prepare(f): return false
       try:
-        createDir f.parentDir
         # Staged beside the destination and published only while nothing is
         # there: the file may have come back (a branch switch) while the picker was open.
         if not writeFileAtomicNew(f, readFile(src)):
@@ -2284,7 +2297,8 @@ proc trySave*(ide: IdeForm, ed: UnitEditor): bool =
   if ed.isExternal: return true         # read-only: nothing to save
   if ide.project != nil and ide.project.isFolder():
     let targetPath = ide.editorFilePath(ed)
-    if targetPath.len > 0 and resolveContainedPath(ide.project.rootDir, targetPath).len == 0:
+    # a file that is gone still belongs here (`resolveMissing` below)
+    if targetPath.len > 0 and not isInsideWorkspace(ide.project.rootDir, targetPath):
       ide.fail "Cannot save " & ed.unitName & ": file resolves outside workspace root"
       return false
   if ed.vanishedFiles.len > 0:
