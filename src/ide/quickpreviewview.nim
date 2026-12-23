@@ -1,7 +1,7 @@
 ## Read-only Quick Open preview pane (`QuickPreviewPane` + `QuickPreviewView`)
 ## and compact/wide layout policy helpers.
 
-import std/[os, strutils, tables]
+import std/[strutils, tables]
 import nimvcl
 import nimvcl/controls/textutil
 import ./[quickopen, quickpreview, colorschemes]
@@ -60,8 +60,6 @@ func quickOpenInitialSize*(initialQuery: string, hostWidth = 0'f32,
 type
   QuickPreviewView* = ref object of ScrollingControl
     fExcerpt: QuickPreviewExcerpt
-    fNimLexer: Highlighter
-    fActiveLexer: Highlighter
     fTokens: seq[seq[Token]]
     fMonoFont: FontSpec
     fHasFont: bool
@@ -137,32 +135,23 @@ method beforeLayout*(v: QuickPreviewView) =
   if v.fPendingScroll and v.viewport.h > 0:
     v.scrollTargetIntoView()
 
-proc isNimExt(path: string): bool =
-  let ext = path.splitFile.ext.toLowerAscii
-  ext in [".nim", ".nims", ".nimble"]
-
 proc setExcerpt*(v: QuickPreviewView, ex: QuickPreviewExcerpt) =
   v.fExcerpt = ex
   v.fTokens.setLen(0)
   v.fMaxCols = 0
   if ex.status == psReady and ex.lines.len > 0:
-    let useNim = isNimExt(ex.path)
-    if useNim and v.fNimLexer == nil:
-      v.fNimLexer = newNimHighlighter()
-    v.fActiveLexer = if useNim: v.fNimLexer else: nil
+    let lexer = guessHighlighter(ex.path)
     var state: LexState = 0
-    if v.fActiveLexer != nil:
-      var scratch: seq[Token]
+    if lexer != nil:
+      var scratch: seq[Token] = @[]
       for pre in ex.lexPrefixLines:
         scratch.setLen(0)
-        state = v.fActiveLexer.lexLine(pre, state, scratch)
+        state = lexer.lexLine(pre, state, scratch)
     v.fTokens = newSeq[seq[Token]](ex.lines.len)
     for i, line in ex.lines:
       v.fMaxCols = max(v.fMaxCols, visualWidth(line, v.fTabWidth))
-      if v.fActiveLexer != nil:
-        state = v.fActiveLexer.lexLine(line, state, v.fTokens[i])
-  else:
-    v.fActiveLexer = nil
+      if lexer != nil:
+        state = lexer.lexLine(line, state, v.fTokens[i])
   v.refreshMetrics()
   v.fPendingScroll = true
   v.scrollTargetIntoView()
