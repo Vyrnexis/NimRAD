@@ -19,7 +19,7 @@ on:
 # During a feature cycle set it to main so unreleased nimvcl features can be
 # used; at release set it back to the nimvcl tag.
 env:
-  NIMVCL_REF: main
+  NIMVCL_REF: v0.10.0
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
