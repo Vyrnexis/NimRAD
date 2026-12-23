@@ -1023,6 +1023,76 @@ proc descendantsUsing*(p: Project, unitName, component: string,
   ## `descendantDependencies`' users alone.
   p.descendantDependencies(unitName, component, live).users
 
+proc rootClassOf*(p: Project, u: ProjectUnit): string =
+  ## The resolved NIF root class of `u` (`Form`, `Frame`, `DataModule`, ...),
+  ## following inherited form files safely.
+  result = ""
+  if not u.isForm or u.nfmPath.len == 0: return ""
+  var path = p.nfmPathOf(u)
+  var seen: seq[string] = @[]
+  while path.len > 0 and fileExists(path):
+    let key = canonicalPath(path)
+    if key in seen: return ""
+    seen.add key
+    var root: NfmNode = nil
+    try:
+      root = parseFormText(readFile(path), path)
+    except CatchableError:
+      return ""
+    if not root.inherited or root.ancestor.len == 0:
+      return root.className
+    path = normalizedPath(if root.ancestor.isAbsolute: root.ancestor
+                          else: path.parentDir / root.ancestor)
+
+proc nfmFrameSources*(nfmText, nfmFile: string): seq[string] =
+  ## Canonical paths of every `frameSource` referenced by `nfmText` (resolved
+  ## relative to `nfmFile.parentDir` when not absolute).
+  result = @[]
+  if nfmText.len == 0: return
+  let root = parseFormText(nfmText, nfmFile)
+  let hostDir = nfmFile.parentDir
+  for n in walk(root):
+    if n.frameSource.len == 0: continue
+    let raw = if n.frameSource.isAbsolute: n.frameSource else: hostDir / n.frameSource
+    let key = canonicalPath(normalizedPath(raw))
+    if key notin result: result.add key
+
+proc frameHostDependencies*(p: Project, unitName, nfmPath: string,
+                            live: DescendantLookup = nil):
+    tuple[users, unreadable: seq[string]] =
+  ## Forms/frames in the project that embed `nfmPath` via `frameSource`
+  ## (matched by canonical path). Protect both open drafts and the last saved
+  ## host, since users may discard a draft after deleting the source unit.
+  result = (users: @[], unreadable: @[])
+  if nfmPath.len == 0: return
+  let targetKey = canonicalPath(nfmPath)
+  for o in p.units:
+    if o.name == unitName or not o.isForm or o.nfmPath.len == 0: continue
+    let hostNfm = p.nfmPathOf(o)
+    try:
+      let lv = if live != nil: live(o.name) else: (false, "", "")
+      if (lv.open and targetKey in nfmFrameSources(lv.nfm, hostNfm)) or
+         (fileExists(hostNfm) and targetKey in nfmFrameSources(readFile(hostNfm), hostNfm)):
+        result.users.add o.name
+    except CatchableError:
+      result.unreadable.add o.name
+
+proc frameHostDependencies*(p: Project, unitName: string,
+                            live: DescendantLookup = nil):
+    tuple[users, unreadable: seq[string]] =
+  ## Convenience overload resolving `unitName`'s `.nif`/`.nfm` path in `p`.
+  let i = p.findUnit(unitName)
+  if i < 0 or not p.units[i].isForm or p.units[i].nfmPath.len == 0:
+    return (users: @[], unreadable: @[])
+  if p.rootClassOf(p.units[i]) in ["Form", "DataModule"]:
+    return (users: @[], unreadable: @[])
+  p.frameHostDependencies(unitName, p.nfmPathOf(p.units[i]), live)
+
+proc frameHostsOf*(p: Project, unitName: string,
+                   live: DescendantLookup = nil): seq[string] =
+  ## Units whose form embeds `unitName`'s form file via `frameSource`.
+  p.frameHostDependencies(unitName, live).users
+
 # --------------------------------------------------------------------- fonts
 
 const FontExts = [".ttf", ".otf"]
@@ -1207,27 +1277,6 @@ proc classesOf(p: Project, u: ProjectUnit): seq[string] =
     result = found
   except CatchableError: discard
 
-proc rootClassOf*(p: Project, u: ProjectUnit): string =
-  ## The resolved NIF root class of `u` (`Form`, `Frame`, `DataModule`, ...),
-  ## following inherited form files safely.
-  result = ""
-  if not u.isForm or u.nfmPath.len == 0: return ""
-  var path = p.nfmPathOf(u)
-  var seen: seq[string] = @[]
-  while path.len > 0 and fileExists(path):
-    let key = canonicalPath(path)
-    if key in seen: return ""
-    seen.add key
-    var root: NfmNode = nil
-    try:
-      root = parseFormText(readFile(path), path)
-    except CatchableError:
-      return ""
-    if not root.inherited or root.ancestor.len == 0:
-      return root.className
-    path = normalizedPath(if root.ancestor.isAbsolute: root.ancestor
-                          else: path.parentDir / root.ancestor)
-
 proc isFrame*(p: Project, u: ProjectUnit): bool =
   ## True when `u` is a form unit whose NIF root class is `Frame`
   ## (directly or through inherited form files).
@@ -1285,7 +1334,8 @@ proc inheritorsOf*(p: Project, name: string): seq[string] =
   ## The units whose form inherits directly from `name`'s form.
   p.units.filterIt(it.ancestor == name).mapIt(it.name)
 
-proc removeUnit*(p: Project, name: string, deleteFiles = false) =
+proc removeUnit*(p: Project, name: string, deleteFiles = false,
+                 live: DescendantLookup = nil) =
   ## Drops the unit from the project (and its import and create line from the
   ## main file, see `removeFromMain`); with `deleteFiles` its files go too.
   let i = p.findUnit(name)
@@ -1298,6 +1348,14 @@ proc removeUnit*(p: Project, name: string, deleteFiles = false) =
   if kids.len > 0:
     raise newException(ProjectError, "unit " & name & " is the ancestor of " &
                        kids.join(", ") & "; remove those forms first")
+  let (hosts, unreadableHosts) = p.frameHostDependencies(name, live)
+  if hosts.len > 0:
+    raise newException(ProjectError, "unit " & name & " is used as a linked frame by " &
+                       hosts.join(", ") & "; remove those frame instances first")
+  if unreadableHosts.len > 0:
+    raise newException(ProjectError, "cannot verify whether unit " & name &
+                       " is used as a linked frame by " & unreadableHosts.join(", ") &
+                       " (unreadable form file)")
   let unitsBefore = p.units
   p.units.delete i
   try: p.removeFromMain(u)
