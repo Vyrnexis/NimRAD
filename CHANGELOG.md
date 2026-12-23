@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.13.1 - 2026-12-24
+
+Requires nimvcl 0.10.1 or later in the 0.10 series, which fixes many controls and
+gives the built-in dialogs the main form's icon.
 
 - **Open Folder & plain Nim projects**: **File > Open Folder...** (and `nimrad /path/to/folder` or `nimrad .`) opens any existing Nim repository or legacy console application without creating a `.nimproj` or modifying `nim.cfg`.
   - **Files** panel: in a folder the Project Manager moves to the left as a file tree, with the Code Explorer below it. The source folder starts unfolded, the selection follows the active tab, and the panel sizes are remembered apart from the designer layout.
