@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E2638"/>
+      <stop offset="100%" stop-color="#121722"/>
+    </linearGradient>
+    <linearGradient id="goldL" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFF06A"/>
+      <stop offset="100%" stop-color="#F7C600"/>
+    </linearGradient>
+    <linearGradient id="goldR" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F7C600"/>
+      <stop offset="100%" stop-color="#E09B00"/>
+    </linearGradient>
+    <linearGradient id="handleGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFF06A"/>
+      <stop offset="100%" stop-color="#E5A200"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Squircle tile -->
+  <rect x="8" y="8" width="496" height="496" rx="112" fill="url(#bg)" stroke="#33415C" stroke-width="10"/>
+
+  <!-- Subtle blueprint alignment snap lines -->
+  <g stroke="#3B4E70" stroke-width="8" stroke-linecap="round">
+    <line x1="256" y1="158" x2="256" y2="194"/>
+    <line x1="256" y1="432" x2="256" y2="466"/>
+    <line x1="34" y1="312" x2="72" y2="312"/>
+    <line x1="440" y1="312" x2="478" y2="312"/>
+  </g>
+
+  <!-- Nim Crown (larger, crisp 2-tone facet) -->
+  <g>
+    <polygon points="140,152 120,68 198,108 256,38 256,152" fill="url(#goldL)"/>
+    <polygon points="256,38 314,108 392,68 372,152 256,152" fill="url(#goldR)"/>
+    <rect x="140" y="136" width="232" height="18" rx="7" fill="url(#goldL)"/>
+  </g>
+
+  <!-- Selected Form Frame (fills tile generously) -->
+  <rect x="86" y="196" width="340" height="236" rx="14" fill="#171E2E" stroke="#F8FAFC" stroke-width="18"/>
+
+  <!-- Mini RAD form layout inside: input field + secondary bar + gold primary button -->
+  <rect x="134" y="242" width="244" height="50" rx="11" fill="#2E3D59"/>
+  <rect x="134" y="318" width="132" height="50" rx="11" fill="#2E3D59"/>
+  <rect x="284" y="318" width="94" height="50" rx="11" fill="url(#goldL)"/>
+
+  <!-- 4 Chunky Nim Gold Corner Resize Handles -->
+  <g fill="url(#handleGrad)" stroke="#121722" stroke-width="7">
+    <rect x="52" y="162" width="68" height="68" rx="14"/>
+    <rect x="392" y="162" width="68" height="68" rx="14"/>
+    <rect x="52" y="398" width="68" height="68" rx="14"/>
+    <rect x="392" y="398" width="68" height="68" rx="14"/>
+  </g>
+</svg>

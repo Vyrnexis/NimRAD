@@ -168,6 +168,9 @@ proc quickOpenPreviewOptions*(ide: IdeForm): QuickPreviewOptions =
     tokenOverrides: ide.settings.tokenOverrides
   )
 
+const
+  AppIconPng = staticRead("../../assets/nimrad.png")
+
 proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
                  diskCheckDelay = 2.0): IdeForm =
   ## Builds the window (no project yet; see `startup`). `Application.init()`
@@ -181,6 +184,10 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   ide.lsp.autoStart = defaultLspAutoStart()
   ide.initRecovery()
   ide.initForm()
+  try:
+    ide.icon = imageFromMemory(AppIconPng, "nimrad.png")
+  except CatchableError:
+    discard
   ide.settingsFile = settingsFile
   ide.settings = loadSettings(settingsFile)
   ide.setBounds(0, 0, width.float32, height.float32)

@@ -36,6 +36,7 @@ proc main() =
     discard migrateLegacySettings()
     warmToolchain()                  # `nim dump` runs in the background, not on first use
     Application.init()
+    Application.appId = "org.vyrnexis.nimrad"
     let ide = newIdeForm()
     ide.installErrorHandler()        # an unhandled error is reported, the work stays
     ide.startup(project = projectArg(args))
