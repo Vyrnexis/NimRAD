@@ -1,5 +1,5 @@
 import std/[unittest, os, strutils, sequtils, tables, json]
-import ide/ideconfig
+import ide/[ideconfig, buildprofiles]
 
 let dir = getTempDir() / ("nimrad-cfg-" & $getCurrentProcessId())
 removeDir dir
@@ -367,6 +367,102 @@ suite "settings":
     check s.theme == "light" and s.editorFontSize == DefaultFontSize and s.nimPath == "nim"
     check s.recentProjects == @["/a", "/b"]
     check s.layout == "L" and not s.showHints
+
+  test "folder states: round trip, helpers, capping, malformed fallback":
+    var s = defaultSettings()
+    check s.folderStates.len == 0
+    let rootA = "/home/me/my.app"
+    let rootB = "/home/me/other"
+    check s.folderStateOf(rootA) == FolderState(root: rootA)
+    s.setFolderMainFile(rootA, r"src\main.nim")
+    s.setFolderRunArgs(rootA, @["--port", "8080"])
+    let custom = BuildProfile(id: "fast", name: "Fast", buildMode: bmCustom,
+                              compilerArgs: @["-d:fast"], runArgs: @["--bench"], favourite: true)
+    s.setFolderBuildProfiles(rootA, defaultBuildProfiles() & @[custom])
+    s.setFolderMainFile(rootB, "app.nim")
+    check s.folderStates.len == 2
+    check s.folderStates[0].root == rootB
+    check s.folderStates[1].root == rootA
+    check s.folderStateOf(rootA).mainFile == "src/main.nim"
+    check s.folderStateOf(rootA).runArgs == @["--port", "8080"]
+    check s.folderStateOf(rootA).buildProfiles.len == 3
+    check s.folderStateOf(rootA).buildProfiles[2].id == "fast"
+    check saveSettings(s, path)
+    let loaded = loadSettings(path)
+    check loaded.folderStates == s.folderStates
+    check loaded.folderStateOf(rootA).buildProfiles[2].favourite
+    # clearing fields removes the entry once empty
+    s.setFolderMainFile(rootB, "")
+    check s.folderStates.len == 1
+    s.clearFolderState(rootA)
+    check s.folderStates.len == 0
+    # cap at MaxFolderStates
+    for i in 1 .. MaxFolderStates + 10:
+      s.setFolderMainFile("/p/folder" & $i, "main.nim")
+    check s.folderStates.len == MaxFolderStates
+    check s.folderStates[0].root == "/p/folder" & $(MaxFolderStates + 10)
+    # missing field defaults cleanly
+    writeFile(path, """{"theme": "dark"}""")
+    check loadSettings(path).folderStates.len == 0
+    # malformed entries are dropped safely without failing load
+    writeFile(path, """{
+      "theme": "dark",
+      "folderStates": [
+        "not-an-object",
+        {"root": ""},
+        {"root": 42, "mainFile": "a.nim"},
+        {"root": "/empty"},
+        {"root": "/ok", "mainFile": "src/app.nim", "runArgs": ["--x", 7, "y"],
+         "buildProfiles": [
+           {"id": "release", "name": "Release", "buildMode": "release", "compilerArgs": ["--opt:speed"]},
+           {"id": "bad", "buildMode": "bogus"},
+           "nope",
+           {"id": "custom1", "name": "Custom 1", "buildMode": "custom", "runArgs": ["a"]}
+         ]},
+        {"root": "/ok", "mainFile": "duplicate.nim"},
+        {"root": "/badprofiles", "mainFile": "main.nim", "buildProfiles": "nope", "runArgs": "nope"}
+      ]
+    }""")
+    let mal = loadSettings(path)
+    check mal.theme == "dark"
+    check mal.folderStates.len == 2
+    let okSt = mal.folderStateOf("/ok")
+    check okSt.mainFile == "src/app.nim"
+    check okSt.runArgs == @["--x", "y"]
+    check okSt.buildProfiles.len == 3
+    check okSt.buildProfiles[0].id == "debug"
+    check okSt.buildProfiles[1].id == "release" and okSt.buildProfiles[1].compilerArgs == @["--opt:speed"]
+    check okSt.buildProfiles[2].id == "custom1" and okSt.buildProfiles[2].runArgs == @["a"]
+    let bpSt = mal.folderStateOf("/badprofiles")
+    check bpSt.mainFile == "main.nim" and bpSt.buildProfiles.len == 0 and bpSt.runArgs.len == 0
+    writeFile(path, """{"folderStates": "nope"}""")
+    check loadSettings(path).folderStates.len == 0
+
+  test "mixed .nimproj and folder paths in recentProjects, sessions, and profileStates":
+    var s = defaultSettings()
+    let projFile = "/home/me/app/app.nimproj"
+    let folderDir = "/home/me/my.nim.folder"
+    let nestedDir = "/home/me/app"
+    s.addRecent(projFile)
+    s.addRecent(folderDir)
+    s.addRecent(nestedDir)
+    s.rememberSession(projFile, @["app", "unit1"], "unit1", @[("unit1", "split")])
+    s.rememberSession(folderDir, @["src/main.nim", "tests/utils.nim", "src/utils.nim"], "src/utils.nim")
+    s.rememberSession(nestedDir, @["main.nim"], "main.nim")
+    s.rememberProfileState((projFile, "release", "release", "Release", "fp-p", @[]))
+    s.rememberProfileState((folderDir, "custom", "custom", "Custom", "fp-f", @["/tmp/out"]))
+    s.rememberProfileState((nestedDir, "debug", "", "", "", @[]))
+    check saveSettings(s, path)
+    let q = loadSettings(path)
+    check q.recentProjects == @[nestedDir, folderDir, projFile]
+    check q.sessionOf(projFile).units == @["app", "unit1"]
+    check q.sessionOf(folderDir).units == @["src/main.nim", "tests/utils.nim", "src/utils.nim"]
+    check q.sessionOf(folderDir).active == "src/utils.nim"
+    check q.sessionOf(nestedDir).units == @["main.nim"]
+    check q.profileStateOf(projFile).active == "release"
+    check q.profileStateOf(folderDir).active == "custom"
+    check q.profileStateOf(folderDir).approvedOutside == @["/tmp/out"]
+    check q.profileStateOf(nestedDir).active == "debug"
 
   test "unwritable location":
     # a plain file where the settings folder should be: createDir cannot succeed

@@ -46,7 +46,8 @@ proc historyRoot*(base, projectFile: string): string =
   ## Where the history of the project `projectFile` (its `.nimproj`) goes.
   base / "history" / projectKey(projectFile)
 
-proc unitDir*(root, unit: string): string = root / safeName(unit)
+proc unitDir*(root, unit: string, isFolder = false): string =
+  root / storageUnitId(unit, isFolder)
 
 proc stampName(t: Time): string = t.utc.format(StampFormat)
 
@@ -76,9 +77,9 @@ proc versionsIn(dir: string): seq[HistoryVersion] =
     result = cmp(b.time, a.time)
     if result == 0: result = cmp(b.path, a.path))
 
-proc listVersions*(root, unit: string, ext = ""): seq[HistoryVersion] =
+proc listVersions*(root, unit: string, ext = "", isFolder = false): seq[HistoryVersion] =
   ## The kept versions of `unit` (only those of `ext` when given), newest first.
-  for v in versionsIn(unitDir(root, unit)):
+  for v in versionsIn(unitDir(root, unit, isFolder)):
     if ext.len == 0 or v.ext == ext: result.add v
 
 type
@@ -118,8 +119,8 @@ proc newestOnDisk(dir, ext: string): string =
   for v in versionsIn(dir):
     if v.ext == ext: return v.path
 
-proc addVersionLocked(root, unit, ext, content: string, now: Time): string =
-  let dir = unitDir(root, unit)
+proc addVersionLocked(root, unit, ext, content: string, now: Time, isFolder = false): string =
+  let dir = unitDir(root, unit, isFolder)
   var n = addr newestOf(dir)
   let hash = sha1Hex(content)
   var at = -1
@@ -167,12 +168,12 @@ proc addVersionLocked(root, unit, ext, content: string, now: Time): string =
       found = true
   if not found: n.count.add (ext, 1)
 
-proc addVersion*(root, unit, ext, content: string, now = getTime()): string =
+proc addVersion*(root, unit, ext, content: string, now = getTime(), isFolder = false): string =
   ## Keeps `content` as the newest version of `unit`'s `ext` file. Gives the
   ## path, or "" when it equals the newest kept version (nothing written).
   ## Raises on a write error.
   withLock historyLock:
-    result = addVersionLocked(root, unit, ext, content, now)
+    result = addVersionLocked(root, unit, ext, content, now, isFolder)
 
 proc readVersion*(v: HistoryVersion, text: var string): string =
   ## The content of the kept version `v` in `text`; "" when it could be read
@@ -194,13 +195,13 @@ proc removeQuietly(path: string): bool =
   except OSError:
     false
 
-proc pruneUnit*(root, unit, ext: string, maxVersions: int): int =
+proc pruneUnit*(root, unit, ext: string, maxVersions: int, isFolder = false): int =
   ## Keeps the newest `maxVersions` versions of one file; gives how many went.
   withLock historyLock:
-    let dir = unitDir(root, unit)
+    let dir = unitDir(root, unit, isFolder)
     for c in newestOf(dir).count:
       if c[0] == ext and c[1] <= max(maxVersions, 1): return   # nothing to list
-    let vs = listVersions(root, unit, ext)
+    let vs = listVersions(root, unit, ext, isFolder)
     for i in max(maxVersions, 0) ..< vs.len:
       if removeQuietly(vs[i].path): inc result
     inc historyEpoch
@@ -287,36 +288,38 @@ proc retireDir(src: string, now: Time) =
     inc n
   moveDir(src, dst)
 
-proc retireLocked(root, unit: string, now: Time): bool =
+proc retireLocked(root, unit: string, now: Time, isFolder = false): bool =
   ## Moves the history of `unit` aside (`<unit>.retired-<time>`): no unit
   ## shows it any more, the cleanup deletes it with age.
-  let src = unitDir(root, unit)
+  let src = unitDir(root, unit, isFolder)
   if not isStoreDir(src, 3): return false
   retireDir(src, now)
   true
 
-proc retireUnitHistory*(root, unit: string, now = getTime()): bool =
+proc retireUnitHistory*(root, unit: string, now = getTime(), isFolder = false): bool =
   ## The unit left the project: its versions are no longer shown for a unit
   ## of that name made later. False when it had none.
   withLock historyLock:
     inc historyEpoch
-    result = retireLocked(root, unit, now)
+    result = retireLocked(root, unit, now, isFolder)
 
-proc renameUnitHistory*(root, oldUnit, newUnit: string, now = getTime()): bool =
+proc renameUnitHistory*(root, oldUnit, newUnit: string, now = getTime(), isFolder = false): bool =
   ## The unit `oldUnit` is called `newUnit` now: its versions go with it.
   ## Versions an earlier unit called `newUnit` left are moved aside first
   ## (also when `oldUnit` has none), so the two are never mixed. A rename
   ## that only changes the case, where file names ignore case, moves the
   ## folder through another name. False when there was nothing to move.
-  if safeName(oldUnit) == safeName(newUnit): return false
+  let oldId = storageUnitId(oldUnit, isFolder)
+  let newId = storageUnitId(newUnit, isFolder)
+  if oldId == newId: return false
   withLock historyLock:
     inc historyEpoch
     if not isStoreDir(root, 2): return false
-    let src = unitDir(root, oldUnit)
-    let dst = unitDir(root, newUnit)
+    let src = unitDir(root, oldUnit, isFolder)
+    let dst = unitDir(root, newUnit, isFolder)
     let hasSrc = isStoreDir(src, 3)
     var sameDir = false
-    if hasSrc and cmpIgnoreCase(safeName(oldUnit), safeName(newUnit)) == 0 and dirExists(dst):
+    if hasSrc and cmpIgnoreCase(oldId, newId) == 0 and dirExists(dst):
       try: sameDir = os.sameFile(src, dst)
       except OSError: discard
     if sameDir:                         # one folder: rename it in two steps
@@ -324,20 +327,20 @@ proc renameUnitHistory*(root, oldUnit, newUnit: string, now = getTime()): bool =
       moveDir(src, tmp)
       moveDir(tmp, dst)
       return true
-    discard retireLocked(root, newUnit, now)
+    discard retireLocked(root, newUnit, now, isFolder)
     if not hasSrc: return false
     moveDir(src, dst)
     result = true
 
-proc mergeUnitHistory*(srcRoot, srcUnit, dstRoot, dstUnit: string): int =
+proc mergeUnitHistory*(srcRoot, srcUnit, dstRoot, dstUnit: string, isFolder = false): int =
   ## Moves the versions of `srcUnit` in `srcRoot` to `dstUnit` in `dstRoot`
   ## (a rename within the store), beside the versions there; one whose name
   ## is taken there stays where it is. Gives how many moved.
   withLock historyLock:
     inc historyEpoch
-    let src = unitDir(srcRoot, srcUnit)
+    let src = unitDir(srcRoot, srcUnit, isFolder)
     if not isStoreDir(src, 3): return
-    let dst = unitDir(dstRoot, dstUnit)
+    let dst = unitDir(dstRoot, dstUnit, isFolder)
     privateStore(dst, 3)                    # made when missing; a link is refused
     for v in versionsIn(src):
       let target = dst / v.path.extractFilename

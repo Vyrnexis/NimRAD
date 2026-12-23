@@ -56,6 +56,8 @@ type
   RecoveryManifest* = object
     session*: string      ## the session that wrote it
     unit*: string         ## the unit's name (the project's name for the program file)
+    relPath*: string      ## normalized relative path for folder editors ("" for manifest units)
+    isFolder*: bool       ## true for folder-backed workspace units (collision-resistant storage ID)
     gen*: int             ## the generation of the payloads
     nimFile*: string      ## the unit's `.nim`
     formFile*: string     ## its form file ("" for a plain unit)
@@ -87,6 +89,36 @@ proc safeName*(unit: string): string =
   for c in unit:
     result.add(if c in {'a'..'z', 'A'..'Z', '0'..'9', '_', '-', '.'}: c else: '_')
   if result.len == 0 or result[0] == '.': result = "_" & result
+
+const
+  MaxUnitLen* = 200          ## longer manifest unit names get no recovery copy (file name limits)
+  MaxStorageIdLen* = 120     ## maximum length of a hashed storage identifier (well under 255-byte limits)
+  MaxRelativePathLen* = 4096 ## maximum relative path stored for folder editors
+
+proc storageUnitId*(unit: string, isFolder = false): string =
+  ## Stable, bounded, filesystem-safe identifier for recovery manifests,
+  ## payload filenames, adopted marks, and local-history directories.
+  ##
+  ## For manifest projects (`isFolder = false`), returns `safeName(unit)`
+  ## verbatim for 100% backward compatibility.
+  ##
+  ## For folder projects (`isFolder = true`), returns
+  ## `<safe-slug>-<16-hex-sha1>` derived from the normalized POSIX path
+  ## so distinct paths like `src/a.nim` and `src_a.nim` never collide and
+  ## long relative paths (>200 chars) stay bounded and filesystem-safe.
+  if not isFolder:
+    return safeName(unit)
+  let norm = toPosixPath(unit)
+  let hash = sha1Hex(norm)[0 ..< 16]
+  const MaxSlug = MaxStorageIdLen - 17   # "-" + 16 hex chars
+  var slug = safeName(norm)
+  if slug.len > MaxSlug:
+    slug.setLen(MaxSlug)
+  result = slug & "-" & hash
+
+proc storageUnit*(m: RecoveryManifest): string =
+  ## The key used to derive on-disk recovery storage names for `m`.
+  if m.isFolder and m.relPath.len > 0: m.relPath else: m.unit
 
 
 proc hashBounded(path: string): string =
@@ -234,27 +266,27 @@ proc sessionAlive*(dir, session: string): bool =
 
 var liveAdopters: HashSet[string]   ## the windows of this process holding restored copies
 
-proc adoptedPath*(dir, session, unit: string): string =
-  dir / session & "." & safeName(unit) & ".adopted"
+proc adoptedPath*(dir, session, unit: string, isFolder = false): string =
+  dir / session & "." & storageUnitId(unit, isFolder) & ".adopted"
 
-proc markAdopted*(dir: string, session, unit, adopter: string) =
+proc markAdopted*(dir: string, session, unit, adopter: string, isFolder = false) =
   ## The copy of `unit` by `session` was restored into the window `adopter`
   ## (an id of the form of a session's), whose own copy of the text could not
   ## be written: the copy stays and is that window's, so another window
   ## neither offers nor discards it. Raises when the mark cannot be written.
   liveAdopters.incl adopter
   let pid = getCurrentProcessId()
-  writePrivateFile(adoptedPath(dir, session, unit),
+  writePrivateFile(adoptedPath(dir, session, unit, isFolder),
                    adopter & " " & $pid & " " & processToken(pid) & "\n")
 
 proc releaseAdopter*(adopter: string) =
   ## The window `adopter` no longer holds restored copies (its project closed).
   liveAdopters.excl adopter
 
-proc adoptedBy*(dir, session, unit: string): string =
+proc adoptedBy*(dir, session, unit: string, isFolder = false): string =
   ## The window holding the copy of `unit` by `session`, while it runs ("" when
   ## none does).
-  let path = adoptedPath(dir, session, unit)
+  let path = adoptedPath(dir, session, unit, isFolder)
   var text: string
   try:
     if symlinkExists(path) or not fileExists(path) or getFileSize(path) > MaxMarkerBytes + 17:
@@ -271,11 +303,11 @@ proc adoptedBy*(dir, session, unit: string): string =
 
 # ------------------------------------------------------------------ files
 
-proc manifestPath*(dir, session, unit: string): string =
-  dir / session & "." & safeName(unit) & ".json"
+proc manifestPath*(dir, session, unit: string, isFolder = false): string =
+  dir / session & "." & storageUnitId(unit, isFolder) & ".json"
 
-proc payloadName(session, unit: string, gen: int, ext: string): string =
-  session & "." & safeName(unit) & "." & $gen & ext
+proc payloadName(session, unit: string, gen: int, ext: string, isFolder = false): string =
+  session & "." & storageUnitId(unit, isFolder) & "." & $gen & ext
 
 proc `%`(d: DiskState): JsonNode =
   %*{"stamp": d.stamp, "size": d.size, "mtime": d.mtime, "sha1": d.sha1}
@@ -296,7 +328,6 @@ proc saneMtime(t: float): bool =
   t.classify in {fcNormal, fcZero, fcSubnormal} and abs(t) <= MaxTime
 
 const
-  MaxUnitLen* = 200          ## longer unit names get no recovery copy (file name limits)
   MaxPathLen = 4096
 
 proc strField(j: JsonNode, key: string, v: var string): bool =
@@ -333,9 +364,11 @@ proc toPayload(j: JsonNode, p: var Payload): bool =
   strField(j, "file", p.file) and intField(j, "size", p.size) and strField(j, "sha1", p.sha1)
 
 proc toJson*(m: RecoveryManifest): JsonNode =
-  %*{"version": ManifestVersion, "session": m.session, "unit": m.unit, "gen": m.gen,
+  result = %*{"version": ManifestVersion, "session": m.session, "unit": m.unit, "gen": m.gen,
      "nimFile": m.nimFile, "formFile": m.formFile, "time": m.time,
      "code": %m.code, "form": %m.form, "nimDisk": %m.nimDisk, "formDisk": %m.formDisk}
+  if m.isFolder: result["isFolder"] = %true
+  if m.relPath.len > 0: result["relPath"] = %m.relPath
 
 proc checkDisk(d: DiskState): bool =
   d.stamp.len <= 64 and d.size >= 0 and saneMtime(d.mtime) and (d.sha1.len == 0 or isSha1(d.sha1))
@@ -344,11 +377,21 @@ proc validManifest*(m: RecoveryManifest): string =
   ## "" when `m` is a whole, consistent copy, else what is wrong. The writer
   ## checks a copy with it before publishing and the reader every manifest
   ## it reads, so nothing published is ever rejected: the session id, a unit
-  ## name of at most `MaxUnitLen`, a generation, absolute paths, a time that
-  ## is a time, the payload names this session, unit and generation have
-  ## (with a size and SHA-1), at least one text, and the disk states.
+  ## name of at most `MaxUnitLen` (or relative path of at most
+  ## `MaxRelativePathLen` for folder copies), a generation, absolute paths, a
+  ## time that is a time, the payload names this session, unit and generation
+  ## have (with a size and SHA-1), at least one text, and the disk states.
   if not isSessionId(m.session): return "not a session id"
-  if m.unit.len == 0 or m.unit.len > MaxUnitLen: return "the unit name is too long for a recovery copy"
+  if m.isFolder:
+    if m.unit.len == 0 or m.unit.len > MaxRelativePathLen:
+      return "the unit path is too long for a recovery copy"
+    if m.relPath.len > MaxRelativePathLen:
+      return "the relative path is too long for a recovery copy"
+    if '\0' in m.unit or '\0' in m.relPath:
+      return "the unit path contains a NUL byte"
+  else:
+    if m.relPath.len > 0: return "relative path set on a non-folder copy"
+    if m.unit.len == 0 or m.unit.len > MaxUnitLen: return "the unit name is too long for a recovery copy"
   if m.gen < 1 or m.gen > high(int32): return "not a generation"
   if m.nimFile.len == 0 or m.nimFile.len > MaxPathLen or not m.nimFile.isAbsolute:
     return "not a path of the unit"
@@ -357,9 +400,10 @@ proc validManifest*(m: RecoveryManifest): string =
   if not saneTime(m.time): return "not a time"
   if not (m.code.present or m.form.present): return "no text"
   if m.form.present and m.formFile.len == 0: return "a form text without a form"
+  let key = m.storageUnit
   for (p, ext) in [(m.code, ".nim"), (m.form, ".nif")]:
     if p.present:
-      if p.file != payloadName(m.session, m.unit, m.gen, ext) or p.size < 0 or not isSha1(p.sha1):
+      if p.file != payloadName(m.session, key, m.gen, ext, m.isFolder) or p.size < 0 or not isSha1(p.sha1):
         return "a text without its file"
     elif p.file.len > 0 or p.size != 0 or p.sha1.len > 0:
       return "a file of a text that is not there"
@@ -375,6 +419,14 @@ proc parseManifest*(text: string, m: var RecoveryManifest): bool =
     if j.kind != JObject: return false
     let v = j{"version"}
     if v == nil or v.kind != JInt or v.num != ManifestVersion: return false
+    m.isFolder = false
+    m.relPath = ""
+    if j.hasKey("isFolder"):
+      if j["isFolder"].kind != JBool: return false
+      m.isFolder = j["isFolder"].bval
+    if j.hasKey("relPath"):
+      if j["relPath"].kind != JString: return false
+      m.relPath = j["relPath"].str
     var gen: int64
     if not (strField(j, "session", m.session) and strField(j, "unit", m.unit) and
             intField(j, "gen", gen) and strField(j, "nimFile", m.nimFile) and
@@ -441,12 +493,15 @@ proc writeRecovery*(dir: string, m: var RecoveryManifest, code, form: string): b
   ## the folder sync failed (it may not survive a power loss: what it was to
   ## replace must stay).
   privateStore(dir, 2)
-  let mp = manifestPath(dir, m.session, m.unit)
+  if m.isFolder and m.relPath.len == 0:
+    m.relPath = toPosixPath(m.unit)
+  let key = m.storageUnit
+  let mp = manifestPath(dir, m.session, key, m.isFolder)
   var old: RecoveryManifest
   let hadOld = fileExists(mp) and readManifest(mp, old)
   for (p, text, ext) in [(addr m.code, code, ".nim"), (addr m.form, form, ".nif")]:
     if p[].present:
-      p[].file = payloadName(m.session, m.unit, m.gen, ext)
+      p[].file = payloadName(m.session, key, m.gen, ext, m.isFolder)
       p[].size = text.len
       p[].sha1 = sha1Hex(text)
     else:
@@ -473,7 +528,8 @@ proc removeRecovery*(dir: string, m: RecoveryManifest): bool {.discardable.} =
   ## copy's too, and its adopted mark); true when nothing of it is left. The
   ## folder goes too once it is empty.
   if not isStoreDir(dir, 2): return not dirExists(dir)
-  let mp = manifestPath(dir, m.session, m.unit)
+  let key = m.storageUnit
+  let mp = manifestPath(dir, m.session, key, m.isFolder)
   var cur: RecoveryManifest
   var files = m.payloadFiles
   if readManifest(mp, cur) and cur.session == m.session:
@@ -487,12 +543,12 @@ proc removeRecovery*(dir: string, m: RecoveryManifest): bool {.discardable.} =
   for f in files:
     discard removeQuietly(dir / f)
     if fileExists(dir / f): result = false
-  discard removeQuietly(adoptedPath(dir, m.session, m.unit))
+  discard removeQuietly(adoptedPath(dir, m.session, key, m.isFolder))
   discard removeEmptyDir(dir)
 
-proc removeSessionCopy*(dir, session, unit: string): bool {.discardable.} =
+proc removeSessionCopy*(dir, session, unit: string, isFolder = false): bool {.discardable.} =
   ## Deletes the copy of `unit` that `session` wrote (true when nothing of it is left).
-  var m = RecoveryManifest(session: session, unit: unit)
+  var m = RecoveryManifest(session: session, unit: unit, isFolder: isFolder)
   removeRecovery(dir, m)
 
 proc listRecovery*(dir: string, all = false): seq[RecoveryManifest] =
@@ -504,8 +560,9 @@ proc listRecovery*(dir: string, all = false): seq[RecoveryManifest] =
     if kind != pcFile or not path.endsWith(".json"): continue
     var m: RecoveryManifest
     if not readManifest(path, m): continue
-    if manifestPath(dir, m.session, m.unit).extractFilename != path.extractFilename: continue
-    if not all and (sessionAlive(dir, m.session) or adoptedBy(dir, m.session, m.unit).len > 0):
+    let key = m.storageUnit
+    if manifestPath(dir, m.session, key, m.isFolder).extractFilename != path.extractFilename: continue
+    if not all and (sessionAlive(dir, m.session) or adoptedBy(dir, m.session, key, m.isFolder).len > 0):
       continue
     m.dir = dir
     result.add m
@@ -560,7 +617,8 @@ proc sweepDeadSessions*(dir: string, now = getTime()): int =
   for name in names:
     if not name.endsWith(".json") or not ofDeadSession(name): continue
     var m: RecoveryManifest
-    if readManifest(dir / name, m) and manifestPath(dir, m.session, m.unit).extractFilename == name:
+    if readManifest(dir / name, m) and
+       manifestPath(dir, m.session, m.storageUnit, m.isFolder).extractFilename == name:
       let prefix = copyPrefix(name)
       # an older generation goes only when the copy is whole: else the
       # copy, and all it has, is put aside (the older text with it)

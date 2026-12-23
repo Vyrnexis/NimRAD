@@ -55,7 +55,8 @@ proc recoverRows*(ide: IdeForm, ms: seq[RecoveryManifest]): seq[RecoverRow] =
     if m.hasCode or m.formFile.len == 0: files.add ide.projectRel(m.nimFile)
     if m.hasForm and m.formFile.len > 0: files.add ide.projectRel(m.formFile)
     let st = statusOf(m)
-    result.add RecoverRow(unit: m.unit, file: files.join(", "), time: formatLocalTime(m.time),
+    let displayUnit = if m.relPath.len > 0: m.relPath else: m.unit
+    result.add RecoverRow(unit: displayUnit, file: files.join(", "), time: formatLocalTime(m.time),
                           status: statusText(st), changed: st != dsUnchanged)
 
 proc readCopy(dir: string, m: RecoveryManifest, code, form: var string): string =
@@ -132,7 +133,7 @@ proc recoverAct*(ide: IdeForm, m: RecoveryManifest, a: RecoverAction): ActResult
   ## One button of the Recover dialog for the copy `m`. The texts of the copy
   ## are read and checked before anything else is done with them.
   let dir = ide.copyDir(m)
-  let holder = adoptedBy(dir, m.session, m.unit)
+  let holder = adoptedBy(dir, m.session, m.storageUnit, m.isFolder)
   if holder.len > 0 and holder != ide.recovery.adopter and a != raSaveCopy:
     return (false, "The copy of " & m.unit & " was restored in another window, which keeps it")
   case a
@@ -174,7 +175,7 @@ proc recoverAct*(ide: IdeForm, m: RecoveryManifest, a: RecoverAction): ActResult
     let published = ide.recoveryPublish(ed) and not ide.holdsAdopted(ed, m)
     var marked = true
     if not published:                 # another window must not discard it meanwhile
-      try: markAdopted(dir, m.session, m.unit, ide.adopterId)
+      try: markAdopted(dir, m.session, m.storageUnit, ide.adopterId, m.isFolder)
       except CatchableError: marked = false
     ide.updateTabs()
     ide.updateStatus()
@@ -249,8 +250,9 @@ proc sizeText*(n: int64): string =
 proc historyOf*(ide: IdeForm, ed: UnitEditor): seq[HistoryVersion] =
   ## The kept versions of the unit of `ed`, newest first.
   if ide.project == nil or ed == nil or ed.isExternal: return
+  let folder = ide.project.isFolder()
   for (root, unit) in ide.historySources(ed.unitName):   # also from before a Save Project As
-    result.add listVersions(root, unit)
+    result.add listVersions(root, unit, isFolder = folder)
   result.sort(proc(a, b: HistoryVersion): int =
     result = cmp(b.time, a.time)
     if result == 0: result = cmp(b.path, a.path))

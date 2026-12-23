@@ -191,6 +191,7 @@ type
     written*: EditKey           ## the key of the copy on disk
     hasCopy*: bool              ## a copy of this editor is on disk
     unit*: string               ## the unit name its copy was written under
+    isFolder*: bool             ## true when the copy belongs to a folder-backed workspace
     retired*: seq[string]       ## earlier names of the unit whose copies go once the copy under
                                 ## the current name is durable (a rename keeps the old one till then)
     adopted*: seq[RecoveryManifest]  ## copies of ended sessions restored into it
@@ -593,7 +594,7 @@ proc persistProfileState*(ide: IdeForm, modal = true): bool =
   # rejected choice cannot leak into a later, unrelated save
   var staged = ide.settings
   staged.rememberProfileState(
-    (p.filePath, p.activeProfile, p.lastRunProfile,
+    (p.projectKeyPath(), p.activeProfile, p.lastRunProfile,
      if mine: snap.name else: "", if mine: snap.fingerprint else: "", p.approvedDestinations))
   if ideconfig.saveSettings(staged, ide.settingsFile):
     ide.settings = staged

@@ -40,7 +40,7 @@ proc rememberOpenUnits*(ide: IdeForm) =
                  else: "design"
       views.add (e.unitName, mode)
   let a = ide.activeEditor
-  ide.settings.rememberSession(ide.project.filePath, units,
+  ide.settings.rememberSession(ide.project.projectKeyPath(), units,
                                if a != nil and not a.isExternal: a.unitName else: "", views)
   ide.saveSettings()
 
@@ -48,7 +48,7 @@ proc restoreOpenUnits*(ide: IdeForm): bool {.discardable.} =
   ## Opens the units that were open when the project was closed (the ones that
   ## are gone are skipped) and activates the remembered one. False when nothing
   ## was remembered or nothing could be opened.
-  let s = ide.settings.sessionOf(ide.project.filePath)
+  let s = ide.settings.sessionOf(ide.project.projectKeyPath())
   for name in s.units:
     let i = ide.project.findUnit(name)
     let path = if i >= 0: ide.project.nimPathOf(ide.project.units[i])
@@ -109,7 +109,7 @@ proc closeProject*(ide: IdeForm): bool =
   true
 
 proc rememberProject*(ide: IdeForm) =
-  ide.settings.addRecent(ide.project.filePath)
+  ide.settings.addRecent(ide.project.projectKeyPath())
   ide.saveSettings()
 proc openProject*(ide: IdeForm, path: string): bool
 proc convertFormsToNif*(ide: IdeForm, atOpen = false): bool
@@ -149,7 +149,7 @@ proc restoreProfileState(ide: IdeForm) =
   ## Applies the user's own build-profile state (active profile, last-run
   ## profile and its fingerprint) from the settings to the project just opened.
   let p = ide.project
-  let st = ide.settings.profileStateOf(p.filePath)
+  let st = ide.settings.profileStateOf(p.projectKeyPath())
   ide.lastRunProfileSnapshot = BuildProfileSnapshot()
   p.lastRunProfile = st.lastRun
   p.approvedDestinations = st.approvedOutside
@@ -185,24 +185,25 @@ proc openProject*(ide: IdeForm, path: string): bool =
              else: "Cannot open " & path & ": " & e.msg)
     return false
   let ldir = ide.lockDir
+  let keyPath = p.projectKeyPath()
   let sameHeld = ide.project != nil and ide.projectLock.isHeld and
-    lockFilePath(ide.project.filePath, ldir) == lockFilePath(p.filePath, ldir)
+    lockFilePath(ide.project.projectKeyPath(), ldir) == lockFilePath(keyPath, ldir)
   var newLock: ProjectLock
   if not sameHeld:
     var lockedByOther = false
     try:
-      lockedByOther = not tryAcquire(p.filePath, newLock, ldir)
+      lockedByOther = not tryAcquire(keyPath, newLock, ldir)
     except CatchableError as e:
       ide.say "Cannot lock project: " & e.msg
     if lockedByOther:
-      let pid = lockOwnerPid(p.filePath, ldir)
+      let pid = lockOwnerPid(keyPath, ldir)
       if ide.askLocked == nil or not ide.askLocked(p.name, pid):
         return false
   if not ide.closeProject():
     newLock.release()
     return false
   if sameHeld:
-    ide.acquireLock(p.filePath, newLock)
+    ide.acquireLock(keyPath, newLock)
   ide.projectLock = newLock
   ide.project = p
   ide.restoreProfileState()
@@ -255,7 +256,7 @@ proc newApplication*(ide: IdeForm, dir = "", name = ""): bool =
     if previous.len > 0: discard ide.openProject(previous)   # the old project stays open
     ide.fail "Cannot create the project: " & e.msg
     return false
-  ide.acquireLock(ide.project.filePath, ide.projectLock)
+  ide.acquireLock(ide.project.projectKeyPath(), ide.projectLock)
   ide.activateProject()
   ide.say "Created project " & ide.project.name & " in " & ide.project.dir
   true
@@ -990,7 +991,7 @@ proc renameProject*(ide: IdeForm, newName: string): bool =
     return false
   ide.storeProjectRenamed(oldPath, oldName)
   ide.projectLock.release()
-  ide.acquireLock(ide.project.filePath, ide.projectLock)
+  ide.acquireLock(ide.project.projectKeyPath(), ide.projectLock)
   if lspState() != lsOff: ide.startProjectLsp()   # the main file has a new name
   ide.settings.removeRecent(oldPath)
   ide.rememberProject()
