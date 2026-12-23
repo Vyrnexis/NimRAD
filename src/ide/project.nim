@@ -150,6 +150,7 @@ type
 
 proc expand*(tmpl: string, vars: openArray[(string, string)]): string =
   ## Replaces `${key}`; a key that is not in `vars` raises `ProjectError`.
+  result = ""
   var i = 0
   while i < tmpl.len:
     if tmpl[i] == '$' and i + 1 < tmpl.len and tmpl[i + 1] == '{':
@@ -300,6 +301,7 @@ proc allProfileIgnoredDirs*(p: Project): seq[string] =
     for existing in acc:
       if sameDestination(existing, np): return
     acc.add np
+  result = @[]
   addUnique(result, p.baseOutputPath)
   for prof in p.profiles:
     addUnique(result, p.profileOutputPath(prof))
@@ -310,6 +312,7 @@ proc isApprovedDestination(p: Project, path: string, extra: openArray[string]): 
     if sameDestination(a, path): return true
   for a in extra:
     if sameDestination(a, path): return true
+  false
 
 type OutsideDestination* = tuple[path, profile, what: string]
   ## A resolved output or nimcache folder of a profile that is outside the project.
@@ -320,6 +323,7 @@ proc outsideDestinations*(p: Project, list: openArray[BuildProfile],
   ## project and that this user has not approved (every one with
   ## `includeApproved`), each folder once.
   let projDir = resolveDestination(p.dir)
+  result = @[]
   for raw in list:
     let prof = sanitizeProfilePaths(raw)
     for (path, what) in [(p.destinationOutput(prof), "output folder"),
@@ -335,7 +339,7 @@ proc pruneApprovedDestinations*(p: Project, list: openArray[BuildProfile], keepS
   ## on those would block the build and ask for the same approval for ever.
   let needed = p.outsideDestinations(list, includeApproved = true).mapIt(it.path)
   var room = max(0, keepStale - needed.len)      # stale ones that may stay
-  var kept: seq[string]
+  var kept: seq[string] = @[]
   for i in countdown(p.approvedDestinations.high, 0):      # newest first
     let a = p.approvedDestinations[i]
     if needed.anyIt(sameDestination(it, a)):
@@ -362,10 +366,10 @@ proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile],
   if p.rawBuildProfiles != nil and not isDefaultProfileSet(list):
     return "The buildProfiles field of " & p.filePath.extractFilename & " is not a list, so the " &
            "profiles cannot be changed. Fix it in the file and reopen the project."
-  var seenIds: seq[string]
-  var seenNames: seq[string]
+  var seenIds: seq[string] = @[]
+  var seenNames: seq[string] = @[]
   type Dest = tuple[path, profile, what: string]
-  var dests: seq[Dest]
+  var dests: seq[Dest] = @[]
   let projDir = resolveDestination(p.dir)
   var sources = @[resolveDestination(p.mainPath)]      # a destination may not hold these
   for u in p.units:
@@ -435,6 +439,7 @@ proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile],
       return "The " & a.what & " of profile '" & a.profile & "' and the " & b.what &
              " of profile '" & b.profile & "' are the same folder (" & toPosixPath(a.path) &
              "). Each profile needs its own isolated output and nimcache folders."
+  ""
 
 proc effectiveProfiles*(p: Project, prof: BuildProfile): seq[BuildProfile] =
   ## The profiles a build of `prof` really goes by: the project's, with the
@@ -442,6 +447,7 @@ proc effectiveProfiles*(p: Project, prof: BuildProfile): seq[BuildProfile] =
   ## build started, or an explicit profile), or `prof` added when the project
   ## no longer has it (deleted while the build ran). Validation has to look at
   ## this set, not at the project's list alone.
+  result = @[]
   var found = false
   for q in p.profiles:
     if q.id == prof.id:
@@ -459,7 +465,7 @@ const BlockedPrefix = "Builds are blocked until this is fixed: "
 proc refreshBlockedNotice*(p: Project) =
   ## Brings the "builds are blocked" line of `profileWarning` up to date with
   ## the profiles as they validate now (also after this user's approvals are known).
-  var lines: seq[string]
+  var lines: seq[string] = @[]
   for l in p.profileWarning.splitLines:
     if l.len > 0 and not l.startsWith(BlockedPrefix): lines.add l
   let invalid = p.validateProjectProfiles(p.profiles)
@@ -569,7 +575,7 @@ proc migrateModeFlags*(p: Project): string =
   ## Returns the notice for the user ("" when nothing moved).
   var parts = splitModeFlags(p.nimFlags)
   # the conditional defines are flags too: `release` there would also hit every profile
-  var keptDefines: seq[string]
+  var keptDefines: seq[string] = @[]
   for d in p.defines:
     case modeFlagKind("-d:" & d)
     of mfRelease: parts.release.add "-d:" & d
@@ -592,7 +598,7 @@ proc migrateModeFlags*(p: Project): string =
   if parts.optimize.len > 0:
     let oi = p.findProfile(optId)
     p.buildProfiles[oi].compilerArgs.addUniqueFlags(parts.optimize, skipPlainRelease = false)
-  var moved: seq[string]
+  var moved: seq[string] = @[]
   if parts.release.len > 0: moved.add "'" & parts.release.join(" ") & "' to Release"
   if parts.debug.len > 0: moved.add "'" & parts.debug.join(" ") & "' to Debug"
   if parts.optimize.len > 0:
@@ -630,6 +636,7 @@ proc fileClash*(p: Project, nimPath: string): string =
   if fileKey(p.mainPath) == key: return "the program file"
   for u in p.units:
     if fileKey(p.nimPathOf(u)) == key: return "the file of unit " & u.name
+  ""
 
 proc styleClash(p: Project, name: string, ignore = -1): int =
   ## The unit (other than number `ignore`) whose name is the same identifier to Nim as
@@ -663,6 +670,7 @@ proc unitOfFile*(p: Project, file: string): string =
     for u in p.units:
       if p.nimPathOf(u) == f: return u.name
     if p.mainPath == f: return p.mainEditorName
+    ""
   if file.len == 0: return ""
   result = find(normalizedPath(absolutePath(file)))
   if result.len == 0:
@@ -682,6 +690,7 @@ proc unitOfFormFile*(p: Project, file: string): string =
   let cf = canonicalPath(file)
   for u in p.units:
     if u.isForm and u.nfmPath.len > 0 and canonicalPath(p.nfmPathOf(u)) == cf: return u.name
+  ""
 
 # --------------------------------------------------------------- load / save
 
@@ -689,12 +698,14 @@ proc str(j: JsonNode, key, default: string): string =
   if j.kind == JObject and j.hasKey(key) and j[key].kind == JString: j[key].getStr else: default
 
 proc strs(j: JsonNode, key: string): seq[string] =
+  result = @[]
   if j.kind == JObject and j.hasKey(key) and j[key].kind == JArray:
     for e in j[key]:
       if e.kind == JString: result.add e.getStr
 
 proc unknownKeys(j: JsonNode, known: openArray[string]): JsonNode =
   ## The keys of the record `j` that are not in `known` (nil when there are none).
+  result = nil
   for k, v in j:
     if k notin known:
       if result == nil: result = newJObject()
@@ -786,8 +797,8 @@ proc loadProject*(path: string): Project =
   ## project's path is stored canonical, so the paths of the files in it agree
   ## with the ones the compiler prints.
   let abs = canonicalPath(path)
-  var j: JsonNode
-  var raw: string
+  var j: JsonNode = nil
+  var raw = ""
   try:
     raw = readFile(abs)
     j = parseJson(raw)
@@ -860,10 +871,10 @@ proc loadProject*(path: string): Project =
         result.retireProfileIds([e.getStr.strip])
   if j.hasKey("defaultProfile") and j["defaultProfile"].kind == JString:
     result.defaultProfile = j["defaultProfile"].getStr.strip
-  var profileIssues: seq[string]
+  var profileIssues: seq[string] = @[]
   if j.hasKey("buildProfiles") and j["buildProfiles"].kind == JArray:
-    var loadedProfiles: seq[BuildProfile]
-    var seenIds: seq[string]
+    var loadedProfiles: seq[BuildProfile] = @[]
+    var seenIds: seq[string] = @[]
     var lastUsed = ""
     var n = 0
     for e in j["buildProfiles"]:
@@ -936,6 +947,7 @@ proc addUnit*(p: Project, name, nimPath: string, nfmPath = "", isForm = false,
 proc ancestorUnitOf*(p: Project, nfmPath: string): string =
   ## For the form file `nfmPath` that starts with `inherited`, the project unit
   ## whose form file it names as `ancestor`; "" otherwise.
+  result = ""
   try:
     let root = parseFormText(readFile(nfmPath), nfmPath)
     if not root.inherited: return ""
@@ -953,6 +965,7 @@ proc formTypeOfNfm*(nfmPath: string): string =
 
 proc descendantsOf*(p: Project, unitName: string): seq[string] =
   ## Units whose form inherits (directly or through others) from `unitName`'s.
+  result = @[]
   var todo = @[unitName]
   while todo.len > 0:
     let a = todo.pop()
@@ -964,6 +977,7 @@ proc descendantsOf*(p: Project, unitName: string): seq[string] =
 proc hasInheritedObject(n: NfmNode, name: string): bool =
   for c in n.children:
     if (c.inherited and c.name == name) or c.hasInheritedObject(name): return true
+  false
 
 type
   LiveForm* = tuple[open: bool, nfm, code: string]
@@ -979,6 +993,7 @@ proc descendantDependencies*(p: Project, unitName, component: string,
   ## form text and design changes first), else from disk. `unreadable` lists the
   ## ones that exist but whose form or code cannot be read, so the dependency
   ## cannot be ruled out.
+  result = (users: @[], unreadable: @[])
   for d in p.descendantsOf(unitName):
     let u = p.units[p.findUnit(d)]
     var uses = false
@@ -1018,6 +1033,7 @@ func styleName(st: set[FontStyle]): string =
 
 proc fontFamilies*(p: Project): seq[string] =
   ## The distinct families of the project's fonts, in the order they were added.
+  result = @[]
   for f in p.fonts:
     if f.family notin result: result.add f.family
 
@@ -1029,6 +1045,7 @@ func styleIndex(style: string): int =
   else: 0
 
 proc groupFonts(p: Project): seq[tuple[family: string, files: array[4, string]]] =
+  result = @[]
   var byFam = initTable[string, int]()
   for f in p.fonts:
     var idx = byFam.getOrDefault(f.family, -1)
@@ -1042,7 +1059,7 @@ proc registerFonts*(p: Project) =
   ## Registers the project's fonts in this process (the designer and the
   ## Object Inspector use them); missing files are skipped.
   for (fam, files) in p.groupFonts:
-    var data: array[4, string]
+    var data: array[4, string] = ["", "", "", ""]
     for i, path in files:
       if path.len > 0 and fileExists(path):
         try: data[i] = readFile(path)
@@ -1063,12 +1080,12 @@ proc fontsBlockLines*(p: Project): seq[string] =
   ## The lines of the main file's `fonts` block: one `registerFontFamilyData`
   ## per family, the files read at compile time into constants (`staticRead`, so
   ## they travel inside the executable).
-  if p.fonts.len == 0: return
-  result.add "import nimvcl/graphics/font"
+  if p.fonts.len == 0: return @[]
+  result = @["import nimvcl/graphics/font"]
   let mainDir = p.mainPath.parentDir
-  var calls: seq[string]
+  var calls: seq[string] = @[]
   for n, (fam, files) in p.groupFonts:
-    var args: array[4, string]
+    var args: array[4, string] = ["", "", "", ""]
     for i, path in files:
       if path.len == 0: continue
       let cn = "projectFont" & $(n + 1) & ["Regular", "Bold", "Italic", "BoldItalic"][i]
@@ -1177,6 +1194,7 @@ proc importPath*(p: Project, u: ProjectUnit, fromDir: string): string =
 proc classesOf(p: Project, u: ProjectUnit): seq[string] =
   ## The classes the unit declares or registers (cached until the file changes).
   let path = p.nimPathOf(u)
+  result = @[]
   try:
     let fi = getFileInfo(path)
     if p.classScan.hasKey(path):
@@ -1257,7 +1275,7 @@ proc removeUnit*(p: Project, name: string, deleteFiles = false) =
 
 proc sourceFiles*(p: Project): seq[string] =
   ## The program file and every unit's `.nim`.
-  result.add p.mainPath
+  result = @[p.mainPath]
   for u in p.units: result.add p.nimPathOf(u)
 
 type Undo* = seq[proc() {.closure.}]
@@ -1266,6 +1284,7 @@ type Undo* = seq[proc() {.closure.}]
 proc rollback*(undo: Undo): seq[string] {.discardable.} =
   ## Puts the steps back, last to first. Gives what could not be put back (one
   ## message each); the callers report it with `failedAndRolledBack`.
+  result = @[]
   for i in countdown(undo.high, 0):
     try: undo[i]()
     except CatchableError as e: result.add e.msg
@@ -1288,14 +1307,12 @@ type ProjectSnapshot* = object
 proc takeSnapshot*(p: Project, paths: openArray[string]): ProjectSnapshot =
   ## Also starts the record of what the change writes (`recordWrite`): a file
   ## the change did not write is never put back by `restore`.
+  result = ProjectSnapshot(units: p.units, fonts: p.fonts,
+                           project: p.diskProject, savedBytes: p.savedBytes,
+                           savedModel: p.savedModel)
   for f in paths:
     let ex = fileExists(f)
     result.files.add (f, ex, if ex: readFile(f) else: "")
-  result.units = p.units
-  result.fonts = p.fonts
-  result.project = p.diskProject
-  result.savedBytes = p.savedBytes
-  result.savedModel = p.savedModel
   p.outputs.clear()
 
 proc recordWrite*(p: Project, path, content: string) =
@@ -1308,6 +1325,7 @@ proc removeOwnWrite*(p: Project, path: string): string =
   ## Takes a file the change made (`recordWrite`) away again, but only while it
   ## still holds exactly that output. "" when it is gone or was never written by
   ## the change (nothing is touched then), else why it was kept or not removed.
+  result = ""
   if path notin p.outputs or not fileExists(path): return ""
   if not fileHolds(path, p.outputs[path]):
     return path.extractFilename & ": changed since it was made; the newer file was kept"
@@ -1320,6 +1338,7 @@ proc restore*(s: ProjectSnapshot, p: Project, created: openArray[string] = []): 
   ## is put back, and only while it still holds exactly that output (checked right
   ## before the replacement): a file someone else saved meanwhile is kept and
   ## named in the result, as is anything else that could not be put back.
+  result = @[]
   for f in created:
     let failure = p.removeOwnWrite(f)
     if failure.len > 0: result.add failure
@@ -1424,7 +1443,7 @@ proc renameUnit*(p: Project, oldName, newName: string) =
     if f.len > 0 and fileExists(f) and not isAlias(caseOnly, old, f):
       raise newException(ProjectError, f & " already exists")
   # the new contents first, in memory: a file that cannot be read stops us before any change
-  var rewrites: seq[(string, string)]            # (file to write, content)
+  var rewrites: seq[(string, string)] = @[]            # (file to write, content)
   for f in p.sourceFiles:
     if not fileExists(f): continue
     let src = readFile(f)
@@ -1435,7 +1454,7 @@ proc renameUnit*(p: Project, oldName, newName: string) =
       res = renameLoadFormPath(res, oldNfm.extractFilename, newNfm.extractFilename)
     let target = if f == oldNim: newNim else: f
     if res != src or f == oldNim: rewrites.add((target, res))
-  var kids: seq[int]
+  var kids: seq[int] = @[]
   if newNfm.len > 0:
     # forms that inherit from this one name its file: `(ancestor "unit1.nif")`
     for k in 0 ..< p.units.len:
@@ -1448,7 +1467,7 @@ proc renameUnit*(p: Project, oldName, newName: string) =
           root.ancestor = relPosix(newNfm, kidNfm.parentDir)
           rewrites.add((kidNfm, writeNifForm(root)))
   let unitsBefore = p.units
-  var undo: Undo
+  var undo: Undo = @[]
   try:
     for (old, new) in [(oldNim, newNim), (oldNfm, newNfm)]:
       if old.len == 0 or not fileExists(old): continue
@@ -1494,7 +1513,7 @@ proc renameProject*(p: Project, newName: string,
   let oldBytes = p.savedBytes
   let oldAlias = p.mainAlias
   let (oldProj, oldName, oldMainFile) = (p.filePath, p.name, p.mainFile)
-  var undo: Undo
+  var undo: Undo = @[]
   try:
     if renameMain:
       if fileExists(p.mainPath):
@@ -1567,7 +1586,8 @@ proc unitAndForm(p: Project, name: string): tuple[unit, form: string] =
 
 proc createFormUnit(p: Project, unit, form, ancestor, nimSrc, formSrc: string): ProjectUnit =
   ## `formSrc` is the NIF text of the new form.
-  var undo: Undo
+  result = ProjectUnit()
+  var undo: Undo = @[]
   try:
     let formPath = p.dir / unit & NifExt
     let nimPath = p.dir / unit & ".nim"
@@ -1591,6 +1611,7 @@ proc newFormUnit*(p: Project, name = ""): ProjectUnit =
 
 proc formUnits*(p: Project): seq[ProjectUnit] =
   ## The form units (what File > New Inherited Form offers as ancestors).
+  result = @[]
   for u in p.units:
     if u.isForm and u.formType.len > 0 and u.nfmPath.len > 0: result.add u
 
@@ -1630,7 +1651,8 @@ proc newApplicationProject*(dir, name: string, nimvclPath = ""): Project =
   for f in [name & ProjectExt, name & ".nim", "nim.cfg", "unit1.nim", "unit1.nif"]:
     if fileExists(d / f):
       raise newException(ProjectError, d / f & " already exists; choose an empty folder")
-  var undo: Undo
+  result = nil
+  var undo: Undo = @[]
   try:
     undo.mkdirTracked absolutePath(dir)
     result = Project(filePath: d / name & ProjectExt, name: name,
@@ -1656,7 +1678,8 @@ proc rewriteImports*(p: Project): seq[string] =
   ## the form. Units and programs that never had the IDE's lines are left alone.
   ## Returns the files that changed; save open editors first and reload them after.
   ## All or nothing: when a file cannot be written the ones already rewritten are put back.
-  var undo: Undo
+  result = @[]
+  var undo: Undo = @[]
   try:
     for f in p.sourceFiles:
       if not fileExists(f): continue
@@ -1675,6 +1698,7 @@ proc rewriteImports*(p: Project): seq[string] =
 
 proc nfmFormUnits*(p: Project): seq[ProjectUnit] =
   ## The units whose form file is a `.nfm` (what Convert Forms to NIF converts).
+  result = @[]
   for u in p.units:
     if u.nfmPath.len > 0 and u.nfmPath.toLowerAscii.endsWith(NfmExt): result.add u
 
@@ -1691,6 +1715,7 @@ proc nfmLiterals(src: string): seq[Slice[int]] =
   ## The contents (without the quotes) of the string literals of Nim source
   ## `src` that end in `.nfm`, in any case. Comments are skipped; `r"..."` and
   ## `"""..."""` strings have no escapes.
+  result = @[]
   var i = 0
   while i < src.len:
     let c = src[i]
@@ -1745,6 +1770,7 @@ proc namesConverted(src, file: string, oldPaths: seq[string]): seq[Slice[int]] =
   ## The `.nfm` string literals of the source `src` of `file` that name one of
   ## the form files `oldPaths` (relative ones from the folder of `file`, in any
   ## spelling: `./`, `..`, backslashes, other case on Windows).
+  result = @[]
   for sl in nfmLiterals(src):
     let v = literalPath(sl, src)
     let full = normalizedPath(if v.isAbsolute: v else: file.parentDir / v)
@@ -1766,17 +1792,19 @@ proc convertFormsToNif*(p: Project): ConvertResult =
   ## removes them). All or nothing: every form is converted and parsed back, and
   ## the sources are rewritten and checked, in memory first; a failure of any
   ## step (`ProjectError` listing every problem) leaves files and units as they were.
+  result = (converted: @[], oldFiles: @[], stale: @[])
   let targets = p.nfmFormUnits
   if targets.len == 0: return
-  var errors: seq[string]
-  var oldPaths, newPaths: seq[string]
+  var errors: seq[string] = @[]
+  var oldPaths: seq[string] = @[]
+  var newPaths: seq[string] = @[]
   for u in targets:
     let old = p.nfmPathOf(u)
     oldPaths.add old
     newPaths.add old[0 ..< old.len - NfmExt.len] & NifExt
   # nimvcl parses each form once, links the ancestors in the set and checks the read-back
   let conv = convertNfmFiles(oldPaths)
-  var newText: seq[string]
+  var newText: seq[string] = @[]
   const NotConverted = " is not converted in this run; unchanged"
   for i, u in targets:
     var err = conv[i].error
@@ -1794,7 +1822,7 @@ proc convertFormsToNif*(p: Project): ConvertResult =
   if errors.len > 0:
     raise newException(ProjectError, errors.join("\n"))
   # the new text of the sources, in memory: a file that cannot be read stops us before any change
-  var rewrites: seq[(string, string)]
+  var rewrites: seq[(string, string)] = @[]
   for f in p.sourceFiles:
     if not fileExists(f): continue
     let src = readFile(f)
@@ -1816,7 +1844,7 @@ proc convertFormsToNif*(p: Project): ConvertResult =
   if errors.len > 0:
     raise newException(ProjectError, errors.join("\n"))
   let unitsBefore = p.units
-  var undo: Undo
+  var undo: Undo = @[]
   try:
     for i in 0 ..< targets.len:
       undo.writeTracked(newPaths[i], newText[i])
@@ -1867,7 +1895,7 @@ proc isNimvclFolderName*(name: string): bool =
   ## whole name is checked: `nimvcl-2extras` or `nimvcl-0.8.0-extras` is somebody else's.
   let n = name.toLowerAscii
   if n == "nimvcl": return true
-  var rest: string
+  var rest = ""
   if n.startsWith("nimvcl-#"): rest = n["nimvcl-#".len .. ^1]
   elif n.startsWith("nimvcl#"): rest = n["nimvcl#".len .. ^1]
   if rest.len > 0:

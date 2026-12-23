@@ -53,6 +53,29 @@ The branches added 1,654 lines and removed 155 before this checkpoint and the ID
 - Add compiler warning baselines per repository (V17 and C6), deduplicate by location and clean ProveInit paths first (V18). Keep the Nimony port separate. Add V20 generated example checks and release coverage. Verify docs against the property registry and generated examples (V19).
 - Test Linux D-Bus and nested dmon changes, then real Windows and macOS input, scaling, popup, clipboard, terminal, file watching and process exit. Track hardware-specific results separately from offscreen checks.
 
+### 3C checkpoint
+
+The [quality checks](quality.md) compare warnings per module and category
+on Linux with Nim 2.4.4. Deduplicating before and after the first pass gives
+the following counts.
+
+| Scope | All warnings before | After | ProveInit before | After |
+|---|---:|---:|---:|---:|
+| nimvcl, six entry points | 1,042 | 955 | 205 | 166 |
+| NimRAD, IDE entry point | 1,551 | 1,377 | 312 | 268 |
+
+Explicit sequence results across 21 framework modules removed 87 diagnostics
+with 39 initializers. That ratio applies to this sample only. Review remaining
+paths individually, especially ownership and early exits. The IDE pass covers
+project loading, build profiles and file operations. Keep lowering the baselines
+with each cleanup.
+
+Linux checks cover a private D-Bus tray host, an invalid menu request,
+notification subscription failure and writes in a new nested directory.
+The generator produced 65 component pages and 130 type-checked examples.
+Real Windows and macOS device checks, physical DPI transitions and live screen
+reader checks remain separate from headless CI.
+
 ## 4. Paired roadmap sessions
 
 | Framework first | IDE follow-up | Boundary |

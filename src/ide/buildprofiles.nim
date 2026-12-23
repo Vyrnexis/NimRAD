@@ -72,6 +72,7 @@ func buildModeLabel*(m: BuildMode): string =
 
 func slugifyProfileId*(name: string): string =
   ## Deterministic, filesystem-safe, lowercase ASCII slug for a profile ID.
+  result = ""
   var prevDash = false
   for c in name.strip.toLowerAscii:
     if c in {'a' .. 'z', '0' .. '9'}:
@@ -116,6 +117,7 @@ proc nextProfileId*(existing: openArray[BuildProfile], name: string,
 
 proc removedProfileIds*(before, after: openArray[BuildProfile]): seq[string] =
   ## IDs of custom profiles in `before` that `after` no longer has.
+  result = @[]
   for p in before:
     if isBuiltinProfileId(p.id): continue
     var kept = false
@@ -148,7 +150,8 @@ proc parseNimOptions*(flag: string): seq[NimOption] =
   ## with whitespace around it, and short options in a cluster (`-fd:release`
   ## is `-f` and `-d:release`). Nothing for an argument that is not an option.
   let f = flag.strip
-  if not f.startsWith("-"): return
+  if not f.startsWith("-"): return @[]
+  result = @[]
   var p = initOptParser(@[f])
   while true:
     p.next()
@@ -171,15 +174,17 @@ proc joinsNextArg(token: string): bool =
   while true:
     p.next()
     case p.kind
-    of cmdEnd: return false
+    of cmdEnd: break
     of cmdShortOption, cmdLongOption:
       if p.val == SplitProbe: return true
     of cmdArgument: discard
+  false
 
 proc optionGroups*(flags: openArray[string]): seq[seq[string]] =
   ## `flags` as the compiler groups them: an option that ends in its separator
   ## and the argument it takes (`["--define:", "release"]`, which is
   ## `--define:release`) are one group, every other argument is a group of its own.
+  result = @[]
   var i = 0
   while i < flags.len:
     if i + 1 < flags.len and flags[i].joinsNextArg:
@@ -195,6 +200,7 @@ func joined*(group: openArray[string]): string =
 
 proc joinedOptions*(flags: openArray[string]): seq[string] =
   ## `flags` with every split option written as one argument.
+  result = @[]
   for g in flags.optionGroups: result.add g.joined
 
 proc danglingOption*(flags: openArray[string]): string =
@@ -228,17 +234,20 @@ proc isOutputFlag*(flag: string): bool =
     of "r", "run", "c", "compileonly", "nolinking", "genscript":
       if val.len == 0 or val.normalize notin ["off", "false", "0"]: return true
     else: discard
+  false
 
 proc isNimcacheFlag*(flag: string): bool =
   ## Compiler options that override `--nimcache`, which would bypass a profile's
   ## isolated cache folder.
   for (key, _) in parseNimOptions(flag):
     if key == "nimcache": return true
+  false
 
 proc conflictingNimcacheFlag*(flags: openArray[string]): string =
   ## First `--nimcache` flag in `flags`, or "" when none is present.
   for f in flags.joinedOptions:
     if isNimcacheFlag(f): return f
+  ""
 
 type ModeFlagKind* = enum
   mfNone       ## not a build-mode flag
@@ -251,6 +260,7 @@ proc modeFlagKind*(flag: string): ModeFlagKind =
   ## a profile, not the project). A release define wins over a debug one in the
   ## same argument; `--opt:` never selects a mode (Nim leaves `defined(release)`
   ## false for it).
+  result = mfNone
   for (key, val) in parseNimOptions(flag):
     if key in ["d", "define"]:
       case defineName(val)
@@ -268,10 +278,12 @@ proc isReleaseDefine*(flag: string): bool =
   ## `-d:release` itself (not `danger`): what a Release profile adds on its own.
   for (key, val) in parseNimOptions(flag):
     if key in ["d", "define"] and defineName(val) == "release": return true
+  false
 
 proc definesRelease(flags: openArray[string]): bool =
   for f in flags.joinedOptions:
     if f.selectsReleaseBuild: return true
+  false
 
 proc modeFlagError*(flags: openArray[string]): string =
   ## Non-empty message for the first project-level flag that selects the build
@@ -288,10 +300,12 @@ proc modeFlagError*(flags: openArray[string]): string =
       return "Move '" & f.strip & "' from the project flags to a build profile " &
              "(Project > Build Profiles): a project-wide build-mode flag would apply to " &
              "every profile, including Debug."
+  ""
 
 proc splitModeFlags*(flags: openArray[string]): tuple[kept, release, debug, optimize: seq[string]] =
   ## Partitions `flags` into the ones that are not about the build mode, the
   ## release and debug defines and the optimisation-only ones (order kept).
+  result = (kept: @[], release: @[], debug: @[], optimize: @[])
   for g in flags.optionGroups:
     let f = g.joined
     case modeFlagKind(f)
@@ -383,8 +397,8 @@ proc normalizeBuildProfiles*(raw: seq[BuildProfile]): seq[BuildProfile] =
   var dbg = defaultDebugProfile()
   var rel = defaultReleaseProfile()
   var hasDbg, hasRel = false
-  var customs: seq[BuildProfile]
-  var seen: seq[string]
+  var customs: seq[BuildProfile] = @[]
+  var seen: seq[string] = @[]
   for item in raw:
     var p = sanitizeProfilePaths(item)
     if not isValidProfileId(p.id): continue
@@ -457,6 +471,7 @@ proc profileFromJson*(j: JsonNode): tuple[ok: bool, prof: BuildProfile, reason: 
   proc getStrField(k: string, def = ""): string =
     if j.hasKey(k): j[k].getStr else: def
   proc getStrSeq(k: string): seq[string] =
+    result = @[]
     if j.hasKey(k):
       for e in j[k]: result.add e.getStr
   var id = getStrField("id").strip

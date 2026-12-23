@@ -26,10 +26,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  warnings:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: nimrad
+      - name: Get nimvcl
+        run: git clone --depth 1 --branch "${{ env.NIMVCL_REF }}" https://github.com/Vyrnexis/nimvcl.git nimvcl
+      - uses: jiro4989/setup-nim-action@v2
+        with:
+          nim-version: '2.4.4'
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install dependencies
+        working-directory: nimvcl
+        run: nimble install -d -y
+      - name: Check warning budget
+        working-directory: nimrad
+        run: python3 scripts/check_warnings.py
+
   linux:
     name: linux
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     container: archlinux:latest
     env:
       SDL_VIDEO_DRIVER: offscreen
@@ -53,6 +73,10 @@ jobs:
       - name: Test
         working-directory: nimrad
         run: bash scripts/test.sh
+      - name: Test release build
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        working-directory: nimrad
+        run: bash scripts/test.sh -d:release
       - name: Show failed test logs
         if: failure()
         working-directory: nimrad

@@ -72,6 +72,29 @@ suite "filewatch path filtering":
     check not shouldIgnoreWatchPath("output.nim", extraIgnore = "out")
     check not shouldIgnoreWatchPath("dist/unit1.nim", extraIgnore = "dist/bin")
 
+when defined(linux) and FileWatchSupported:
+  suite "recursive inotify watches":
+    test "new subdirectories deliver subsequent edits without a safety poll":
+      let folder = root / "nested"
+      createDir(folder)
+      require startFileWatch(root)
+      defer: shutdownFileWatch()
+      let child = folder / "new"
+      createDir(child)
+      # Wait for inotify to register the new directory before testing edits.
+      proc sawWrite(name: string): bool =
+        let path = child / name
+        let deadline = epochTime() + 4.0
+        while epochTime() < deadline:
+          writeFile(path, $epochTime())
+          sleep(100)
+          if "nested/new/" & name in drainWatchBatch().paths: return true
+        false
+      require sawWrite("probe.nim")
+      discard drainWatchBatch()
+      check sawWrite("probe.nim")
+      check sawWrite("another.nim")
+
 Application.init()
 when not FileWatchSupported:
   suite "event-based file watching in the IDE":
