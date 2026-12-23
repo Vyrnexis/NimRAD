@@ -295,6 +295,21 @@ suite "openFolder and openWorkspace lifecycle":
     check ide.activeEditor.unitName == "src/helper.nim"
     check ide.closeProject()
 
+  test "session brings back text files, not only Nim units":
+    let appDir = makePlainApp(root / "session_text_ws", @[
+      ("main.nim", "echo 1\n"), ("docs/notes.md", "# notes\n"), ("gone.txt", "x\n")])
+    check ide.openFolder(appDir)
+    check ide.openWorkspaceFile(appDir / "gone.txt") != nil
+    check ide.openWorkspaceFile(appDir / "docs/notes.md") != nil
+    check ide.projectTree.selectedPath() == "docs/notes.md"     # the tree follows the tab
+    check ide.closeProject()
+    removeFile(appDir / "gone.txt")
+    check ide.openFolder(appDir)
+    check ide.editors.len == 2
+    check ide.activeEditor.unitName == "docs/notes.md"
+    check ide.closeProject()
+    check errors.len == 0
+
   test "a repository opens with its source folder unfolded and dot folders last":
     let appDir = makePlainApp(root / "reveal_ws", @[
       ("src/one.nim", "echo 1\n"), ("src/two.nim", "echo 2\n"),

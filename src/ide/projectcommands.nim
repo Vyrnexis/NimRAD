@@ -66,14 +66,17 @@ proc restoreOpenUnits*(ide: IdeForm): bool {.discardable.} =
   ## are gone are skipped) and activates the remembered one. False when nothing
   ## was remembered or nothing could be opened.
   let s = ide.settings.sessionOf(ide.project.projectKeyPath())
+  let isFolder = ide.project.isFolder()
   for name in s.units:
+    if isFolder and resolveContainedPath(ide.project.rootDir, name).len == 0: continue
     let i = ide.project.findUnit(name)
     let path = if i >= 0: ide.project.nimPathOf(ide.project.units[i])
-               elif not ide.project.isFolder() and ide.project.hasMainFile() and name == ide.project.mainEditorName:
+               elif isFolder: ide.project.resolve(name)       # a text file: a unit only once opened
+               elif ide.project.hasMainFile() and name == ide.project.mainEditorName:
                  ide.project.mainPath
                else: ""
     if path.len > 0 and fileExists(path):
-      let ed = ide.openUnit(name)
+      let ed = if isFolder: ide.openWorkspaceFile(path) else: ide.openUnit(name)
       if ed == nil: continue
       result = true
       for (u, mode) in s.views:            # how the form was shown last time
