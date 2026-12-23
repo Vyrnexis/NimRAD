@@ -9,8 +9,8 @@
 ##     bpRetryingForRun, once; a failure or a stop ends in bpIdle.
 
 import nimvcl
-import std/[os, strutils, times]
-import ./[nimvclpath, project, builder, messages, ideconfig, icons, configscan,
+import std/[os, sets, strutils, times]
+import ./[nimvclpath, project, folderproject, builder, messages, ideconfig, icons, configscan,
           messagespanel, uniteditor, ideform, ideeditors, quickfixes]
 from ./lspclient import lspReady
 
@@ -28,11 +28,10 @@ proc currentBuildOptions*(ide: IdeForm): BuildOptions =
 
 proc countLines(ide: IdeForm): int =
   if ide.project == nil: return 0
-  var files: seq[string] = @[]
-  if ide.project.hasMainFile(): files.add ide.project.mainPath
+  var files = initHashSet[string]()
+  if ide.project.hasMainFile(): files.incl ide.project.mainPath
   for u in ide.project.units:
-    let up = ide.project.nimPathOf(u)
-    if up.len > 0 and up notin files: files.add up
+    if isNimFilePath(u.nimPath): files.incl ide.project.nimPathOf(u)
   for f in files:
     try: result += readFile(f).countLines
     except CatchableError: discard
