@@ -234,6 +234,12 @@ suite "end-to-end folder recovery restoration":
       gen: 1, nimFile: formNim, formFile: wsDir / "src" / "old.nif", time: epochTime() + 5.0,
       form: Payload(present: true))
     writeRecovery(rdir, mForm, "", nif)
+    # now.nif was edited as plain text; its unit came into the folder since
+    var mText = RecoveryManifest(
+      session: deadSession, unit: "src/now.nif", relPath: "src/now.nif", isFolder: true,
+      gen: 1, nimFile: wsDir / "src" / "now.nif", time: epochTime() + 6.0,
+      code: Payload(present: true))
+    writeRecovery(rdir, mText, "form text", "")
     writeRecovery(rdir, mSrc, "let x = 99\n", "")
     writeRecovery(rdir, mTest, "let t = 88\n", "")
     writeRecovery(rdir, mReadme, "# recovered\n", "")
@@ -242,7 +248,7 @@ suite "end-to-end folder recovery restoration":
     forgetSession(deadSession)
 
     var offeredRows: seq[RecoverRow] = @[]
-    var rSrc, rTest, rReadme, rMissing, rOutside, rForm: ActResult
+    var rSrc, rTest, rReadme, rMissing, rOutside, rForm, rText: ActResult
     ide.askRecover = proc(rows: seq[RecoverRow],
                           act: proc(i: int, a: RecoverAction): ActResult) =
       offeredRows = rows
@@ -254,10 +260,11 @@ suite "end-to-end folder recovery restoration":
         of "src/deleted.nim": rMissing = act(i, raRestore)
         of "src/escaped.nim": rOutside = act(i, raRestore)
         of "src/dialog.nim": rForm = act(i, raRestore)
+        of "src/now.nif": rText = act(i, raRestore)
         else: discard
 
     check ide.openFolder(wsDir)
-    check offeredRows.len == 6
+    check offeredRows.len == 7
     check rSrc.ok
     check rTest.ok
     check rReadme.ok
@@ -267,6 +274,9 @@ suite "end-to-end folder recovery restoration":
     check "Save as Copy" in rOutside.msg
     check not rForm.ok
     check "another form" in rForm.msg
+    check not rText.ok
+    check "Save as Copy" in rText.msg
+    check "form text" notin ide.editorOf("src/dialog.nim").code.text
 
     check ide.editorOf("src/utils.nim").code.text == "let x = 99\n"
     check ide.editorOf("tests/utils.nim").code.text == "let t = 88\n"

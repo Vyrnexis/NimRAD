@@ -165,6 +165,9 @@ proc recoverAct*(ide: IdeForm, m: RecoveryManifest, a: RecoverAction): ActResult
              else: ide.openUnit(m.unit)
     let displayUnit = if m.relPath.len > 0: m.relPath else: m.unit
     if ed == nil: return (false, "Cannot open " & displayUnit)
+    # opening may lead to another file: a form edited as text whose unit came since
+    if not sameFile(ed.watchedFiles[0], m.nimFile):
+      return (false, displayUnit & " opens as part of " & ed.unitName & " now; use Save as Copy")
     if ed.modified:                   # both stay: the editor's changes and the copy
       return (false, displayUnit & " has unsaved changes: save or discard them first, or use Save as Copy")
     if m.hasForm and not (ed.isForm and ed.viewFormAsText()):
