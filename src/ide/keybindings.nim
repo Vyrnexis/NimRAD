@@ -46,7 +46,7 @@ proc validated(text: string): seq[ShortcutBinding] =
   # These keys belong to the editor even when no IDE command uses them.
   let reserved = ["Ctrl+G", "Ctrl+/", "Ctrl+K", "Ctrl+Shift+D", "Ctrl+Shift+K",
                   "Alt+Up", "Alt+Down", "Ctrl+D", "Ctrl+Shift+L", "Ctrl+Shift+[",
-                  "Ctrl+Shift+]", "Ctrl+Y", "Ctrl+Enter", "Ctrl+Backspace",
+                  "Ctrl+Shift+]", "Ctrl+Y", "Ctrl+Shift+Y", "Ctrl+Enter", "Ctrl+Backspace",
                   "Ctrl+Left", "Ctrl+Right", "Ctrl+Up", "Ctrl+Down", "Ctrl+Home",
                   "Ctrl+End", "Ctrl+Shift+Left", "Ctrl+Shift+Right", "Ctrl+Shift+Home",
                   "Ctrl+Shift+End"]

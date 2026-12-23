@@ -1267,7 +1267,8 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
     let sc = shortcut(normalizeKey(key), shift)
     let undo = ide.acts[aUndo].hasShortcut(sc)
     let redo = ide.acts[aRedo].hasShortcut(sc) or
-      (aRedo notin ide.acts.customized and sc == shortcut('y', {ssCtrl}))
+      (aRedo notin ide.acts.customized and
+       (sc == shortcut('y', {ssCtrl}) or sc == shortcut('y', {ssCtrl, ssShift})))
     if ide.changeHistory.len > 0 and (undo or redo):
       if c.inChord: c.cancelChord()
       ide.stepHistory(ed, redo = redo)
@@ -1280,14 +1281,34 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
       let act = ide.acts[id]
       if act.hasShortcut(sc):
         key = Key(0)
+        if id in {aUndo, aRedo}: ide.refreshActions()
         if act.enabled and act.visible: act.execute()
         return
-    # Do not let native editing re-trigger a command the user has moved.
+    # Do not let native editing re-trigger a command (or its Shift/alias
+    # variant in CodeEdit) that the user has moved or unbound.
+    proc isSuppressedDefault(id: ActId, keySc: Shortcut): bool =
+      if keySc in editorDefaults[ord(id)].keys: return true
+      case id
+      of aRedo:
+        keySc == shortcut('y', {ssCtrl}) or keySc == shortcut('y', {ssCtrl, ssShift})
+      of aCut:
+        keySc == shortcut('x', {ssCtrl, ssShift}) or keySc == shortcut(keyDelete, {ssShift})
+      of aCopy:
+        keySc == shortcut('c', {ssCtrl, ssShift}) or keySc == shortcut(keyInsert, {ssCtrl})
+      of aPaste:
+        keySc == shortcut('v', {ssCtrl, ssShift}) or keySc == shortcut(keyInsert, {ssShift})
+      of aSelectAll:
+        keySc == shortcut('a', {ssCtrl, ssShift})
+      of aFind:
+        keySc == shortcut('f', {ssCtrl, ssShift})
+      of aReplace:
+        keySc == shortcut('h', {ssCtrl, ssShift})
+      else: false
     if ide.acts.customized != {}:
       for id in ide.acts.customized:
         if id in {aUndo, aRedo, aCut, aCopy, aPaste, aSelectAll, aFind, aFindNext, aReplace,
                   aFindInFiles, aReplaceInFiles, aFindUnit, aIntroduceVar} and
-           sc in editorDefaults[ord(id)].keys:
+           isSuppressedDefault(id, sc):
           key = Key(0)
           return
   ed.onFormTextEdit = proc() = ide.detachHistory(ed, formText = true)
