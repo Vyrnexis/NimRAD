@@ -121,6 +121,11 @@ type
                                    ## put them), for that group to collapse again once it is complete
     fFolds: FoldKeeper             ## the collapsed folds through undo and redo of a reload
     fGoneNotified: string          ## the vanished files the idle poll last asked about
+    fPreviewBar: Panel             ## Rendered / Source toggle bar for external Markdown files
+    fPreviewBtn: Button
+    fPreview: RichView
+    fPreviewVisible: bool
+    onLinkClick*: proc(href: string)
     fBusy: bool                    ## ignore designer callbacks while rebuilding
 
   DesignTitle = ref object of Panel
@@ -580,9 +585,27 @@ proc hideFormText(e: UnitEditor) =
   e.fFormText.visible = false             # its edits stay, see `textPending`
   e.textViewChanged()
 
+proc previewView*(e: UnitEditor): RichView = e.fPreview
+func hasMarkdownPreview*(e: UnitEditor): bool = e.fPreview != nil
+func markdownPreviewVisible*(e: UnitEditor): bool = e.fPreview != nil and e.fPreviewVisible
+
+proc showMarkdownPreview*(e: UnitEditor, show: bool) =
+  if e.fPreview == nil: return
+  e.fPreviewVisible = show
+  e.fPreview.visible = show
+  e.fCode.visible = not show
+  if e.fPreviewBtn != nil:
+    e.fPreviewBtn.caption = if show: "View Source" else: "View Rendered"
+  if show: e.fPreview.setFocus()
+  else: e.fCode.setFocus()
+
 proc showCode*(e: UnitEditor) =
   e.leaveSplit()
   if e.fScroll != nil: e.fScroll.visible = false
+  if e.fPreview != nil:
+    e.fPreviewVisible = false
+    e.fPreview.visible = false
+    if e.fPreviewBtn != nil: e.fPreviewBtn.caption = "View Rendered"
   e.hideFormText()
   e.fCode.visible = true
   e.fCode.setFocus()
@@ -2864,5 +2887,29 @@ proc newExternalEditor*(parent: Container, filePath: string, title = "",
     raise
   ed.fileName = path
   ed.readOnly = true
+  if languageForFile(path) == "markdown":
+    let bar = newPanel(view)
+    bar.align = alTop
+    bar.height = 30'f32
+    bar.borderStyle = pbNone
+    bar.padding = spacing(8, 4, 8, 4)
+    let lbl = newLabel(bar, "Markdown preview")
+    lbl.align = alLeft
+    let btn = newButton(bar, "View Source")
+    btn.align = alRight
+    btn.width = 112'f32
+    btn.onClick = proc(sender: Control) =
+      e.showMarkdownPreview(not e.fPreviewVisible)
+    let rv = newRichView(view)
+    rv.align = alClient
+    rv.padding = 16'f32
+    rv.document = parseMarkdown(ed.text)
+    rv.onLinkClick = proc(sender: Control, href: string) =
+      if e.onLinkClick != nil: e.onLinkClick(href)
+    e.fPreviewBar = bar
+    e.fPreviewBtn = btn
+    e.fPreview = rv
+    e.fPreviewVisible = true
+    ed.visible = false
   e.fLastCodeModified = false
   e.fLastFormModified = false

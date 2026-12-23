@@ -1419,6 +1419,22 @@ proc openExternalFile*(ide: IdeForm, filePath: string, title = "",
     ide.fail "Cannot open " & path & ": " & e.msg
     return nil
   ide.attachEditor(ed, sheet)
+  if ed.hasMarkdownPreview:
+    ed.onLinkClick = proc(href: string) =
+      let trimmed = href.strip()
+      if trimmed.len == 0: return
+      if trimmed.startsWith("http://") or trimmed.startsWith("https://"):
+        ide.say "External link: " & trimmed
+        return
+      let cleanPath =
+        if '#' in trimmed: trimmed[0 ..< trimmed.find('#')]
+        else: trimmed
+      if cleanPath.len == 0: return
+      let target = normalizedPath(ed.externalPath.parentDir / cleanPath)
+      if fileExists(target):
+        discard ide.openExternalFile(target)
+      else:
+        ide.say "Link target not found: " & cleanPath
   ide.say "Opened " & path & " (read-only)"
   ed
 
