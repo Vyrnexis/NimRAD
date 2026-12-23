@@ -147,9 +147,7 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
   let retrying = phase in {bpRetrying, bpRetryingForRun}
   var mainWarn = ""
   if not retrying and ide.project.isFolder():
-    let (changed, res) = ide.syncFolderMainTarget(reportWarning = false)
-    mainWarn = res.warning
-    if changed: ide.refreshBuildProfiles()
+    mainWarn = ide.refreshMainTarget().warning
   let effectiveMain = if retrying and ide.buildMainPath.len > 0: ide.buildMainPath
                       else: ide.project.mainPath
   if effectiveMain.len == 0:
@@ -304,8 +302,7 @@ proc runCheckOnSave*(ide: IdeForm): bool {.discardable.} =
   if ide.busy or ide.testDiscovering: return false
   ide.checkOnSavePending = false
   if ide.project.isFolder():
-    let (changed, _) = ide.syncFolderMainTarget(reportWarning = false)
-    if changed: ide.refreshBuildProfiles()
+    ide.refreshMainTarget()
     if not ide.project.hasMainFile(): return false
   ide.startBuild(bpChecking, saveFirst = false)
 
@@ -321,9 +318,7 @@ proc runProfile*(ide: IdeForm, profileId = "", notes: seq[string] = @[]): bool =
   if not resolved.ok: return false
   var mainWarn = ""
   if ide.project.isFolder():
-    let (changed, res) = ide.syncFolderMainTarget(reportWarning = false)
-    mainWarn = res.warning
-    if changed: ide.refreshBuildProfiles()
+    mainWarn = ide.refreshMainTarget().warning
   if not ide.project.hasMainFile():
     ide.reportNoMainFile()
     return false

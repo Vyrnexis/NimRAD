@@ -160,6 +160,25 @@ suite "folder workspace file safety":
     check ide.closeProject()
     check errors.len == 0
 
+  test "without a main file the last Nim tab runs, also behind another file":
+    let ws = makeFolder("no_main", [("src/a.nim", "echo 1\n"), ("src/b.nim", "echo 2\n"), ("notes.txt", "x\n")])
+    check ide.openFolder(ws)
+    discard ide.openWorkspaceFile(ws / "src/a.nim")
+    ide.lsp.docs.setLen 1                    # a restart of the server forgets its documents
+    discard ide.openWorkspaceFile(ws / "src/b.nim")
+    check ide.lsp.docs.len == 1
+    ide.lsp.docs.setLen 0
+    check ide.project.mainFile == "src/b.nim"
+    check ide.projectTree.nodeOf("src/b.nim").text == "b.nim [main]"
+    check ide.projectTree.nodeOf("src/a.nim").text == "a.nim"
+    discard ide.openWorkspaceFile(ws / "notes.txt")
+    check ide.project.mainFile == "src/b.nim"
+    check ide.closeEditor(ide.editorOf("src/b.nim"))
+    discard ide.openWorkspaceFile(ws / "src/a.nim")
+    discard ide.openWorkspaceFile(ws / "notes.txt")
+    check ide.project.mainFile == "src/a.nim"
+    check ide.closeProject()
+
   test "the main file opens with its form when the folder is opened":
     let src = root / "main_src"
     discard newApplicationProject(src, "MainSrc")

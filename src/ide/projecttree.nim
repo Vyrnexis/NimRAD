@@ -30,6 +30,7 @@ type
     fileCount: int
     folderMode: bool
     rootDir: string
+    mainRel: string               ## the file labelled `[main]` (folder projects)
 
 proc newWorkspaceTree*(): TreeView =
   ## Project and object trees share pointer and keyboard disclosure.
@@ -175,6 +176,24 @@ proc revealSources(t: ProjectTree, p: Project) =
     node.expand()
     node = node.parent
 
+proc fileLabel(name: string, isMain: bool): string =
+  if isMain: name & " [main]" else: name
+
+proc folderDetail(p: Project): string =
+  if p.hasMainFile(): p.name & " (" & p.mainFile & ")" else: p.name
+
+proc updateMain*(t: ProjectTree, p: Project) =
+  ## Moves the `[main]` label of a folder tree to the main file `p` has now,
+  ## without building the tree again.
+  if not t.folderMode or p == nil: return
+  WorkspaceTree(t.tree).rootDetail = folderDetail(p)
+  let now = normalizeRelPath(p.mainFile)
+  if now == t.mainRel: return
+  for rel in [t.mainRel, now]:
+    let node = t.findNodeByRelPath(rel)
+    if node != nil: node.text = fileLabel(rel.extractFilename, rel == now)
+  t.mainRel = now
+
 proc refresh*(t: ProjectTree, p: Project) =
   ## Rebuilds the tree, preserving expanded directories and selection across
   ## refreshes of the same project.
@@ -193,8 +212,7 @@ proc refresh*(t: ProjectTree, p: Project) =
   t.rootDir = if t.folderMode: p.rootDir else: ""
 
   if p != nil and p.isFolder():
-    let detail = if p.hasMainFile(): p.name & " (" & p.mainFile & ")" else: p.name
-    WorkspaceTree(t.tree).rootDetail = detail
+    WorkspaceTree(t.tree).rootDetail = folderDetail(p)
     let root = t.tree.items.addChild(nil, p.name)
     root.imageIndex = icProject
     root.selectedIndex = icProject
@@ -215,7 +233,9 @@ proc refresh*(t: ProjectTree, p: Project) =
     for list in byParent.mvalues:
       list.sort(cmpFolderEntry)
 
-    let mainRel = if p.hasMainFile(): normalizeRelPath(p.mainFile) else: ""
+    t.mainRel = normalizeRelPath(p.mainFile)
+    var unitAt = initTable[string, int]()       # `findUnit` per file is quadratic
+    for i, u in p.units: unitAt[u.name] = i
     var dirQueue: seq[tuple[rel: string, node: TreeNode]] = @[("", root)]
     var dirNodesToExpand: seq[TreeNode] = @[]
     var qi = 0
@@ -233,9 +253,8 @@ proc refresh*(t: ProjectTree, p: Project) =
           if sameFolder and entry.relativePath in expandedState.dirs:
             dirNodesToExpand.add n
         else:
-          let isMain = mainRel.len > 0 and entry.relativePath == mainRel
-          let label = if isMain: entry.name & " [main]" else: entry.name
-          let uIdx = p.findUnit(entry.relativePath)
+          let label = fileLabel(entry.name, entry.relativePath == t.mainRel)
+          let uIdx = unitAt.getOrDefault(entry.relativePath, -1)
           let isFormUnit = uIdx >= 0 and p.units[uIdx].isForm
           let unitName = if uIdx >= 0: p.units[uIdx].name else: ""
           let n = parentNode.addChild(label)

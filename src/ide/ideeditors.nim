@@ -852,7 +852,11 @@ proc syncFolderMainTarget*(ide: IdeForm, reportWarning = false): tuple[changed: 
   let fs = ide.settings.folderStateOf(p.projectKeyPath())
   let ed = ide.activeEditor
   let activeFile = if ed != nil and not ed.isExternal and ed.isNimFile: ed.unitName else: ""
-  let res = p.resolveFolderMain(overridePath = fs.mainFile, activeFile = activeFile)
+  var res = p.resolveFolderMain(overridePath = fs.mainFile, activeFile = activeFile)
+  if res.source == msNone and p.mainFileSource == msActiveEditor and ide.editorOf(p.mainFile) != nil:
+    # another kind of file is active: the last Nim tab is still what runs
+    res.relativePath = p.mainFile
+    res.source = msActiveEditor
   let changed = p.mainFile != res.relativePath or p.mainFileSource != res.source
   if res.staleOverride:
     ide.settings.setFolderMainFile(p.projectKeyPath(), "")
@@ -872,6 +876,24 @@ proc syncFolderLanguageServices*(ide: IdeForm, prevMainPath: string) =
     ide.startProjectLsp()
   else:
     ide.stopProjectLsp()
+
+proc refreshMainTarget*(ide: IdeForm): MainFileResolution {.discardable.} =
+  ## `syncFolderMainTarget`, with everything that shows or uses the main file
+  ## brought up to date when it changed.
+  result = MainFileResolution()
+  let p = ide.project
+  if p == nil or not p.isFolder(): return
+  let prevMain = p.mainPath
+  let followedTab = p.mainFileSource == msActiveEditor
+  let (changed, res) = ide.syncFolderMainTarget()
+  result = res
+  if not changed: return
+  # From one tab to the next the running server stays: it works from the folder,
+  # and a restart per tab switch would clear its diagnostics each time.
+  if not (followedTab and p.mainFileSource == msActiveEditor):
+    ide.syncFolderLanguageServices(prevMain)
+  ide.refreshBuildProfiles()
+  ide.projectTree.updateMain(p)
 
 proc selectInProjectTree(ide: IdeForm, ed: UnitEditor) =
   ## The Project Manager follows the active tab. In a folder the unit name is the
@@ -900,12 +922,7 @@ proc bindActive*(ide: IdeForm) =
   ide.refreshTree()
   if ide.project != nil and ide.project.isFolder() and not ide.busy and
      ide.project.mainFileSource in {MainFileSource.msNone, MainFileSource.msActiveEditor}:
-    let prevMain = ide.project.mainPath
-    let (changed, _) = ide.syncFolderMainTarget(reportWarning = false)
-    if changed:
-      ide.syncFolderLanguageServices(prevMain)
-      ide.refreshBuildProfiles()
-      ide.projectTree.refresh(ide.project)
+    ide.refreshMainTarget()
   ide.selectInProjectTree(ed)
   if ed != nil:
     ide.recentFiles.touch(ide.editorFilePath(ed))
