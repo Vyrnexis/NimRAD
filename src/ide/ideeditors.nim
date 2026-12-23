@@ -2162,12 +2162,13 @@ proc folderWatchNeedsRescan(ide: IdeForm, all: bool, paths: openArray[string]): 
   for absPath in paths:
     if absPath.len == 0: continue
     let rel = normalizeRelPath(relPosix(absPath, root))
-    if rel.len == 0 or rel.startsWith("..") or isIgnoredRelPath(rel): continue
+    if rel.len == 0 or rel.startsWith("..") or isBelowIgnoredDir(rel): continue
     if rel in kinds:
       let there = if kinds[rel] == fekDir: dirExists(absPath) else: fileExists(absPath)
       if not there: return true
     elif dirExists(absPath):
-      if not symlinkExists(absPath): return true       # links to folders are not listed
+      # links to folders are not listed, nor folders skipped by name
+      if not symlinkExists(absPath) and not isIgnoredDirName(rel.extractFilename): return true
     elif fileExists(absPath) and resolveContainedPath(root, absPath).len > 0:
       return true
   false

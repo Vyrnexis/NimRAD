@@ -81,12 +81,13 @@ proc isIgnoredDirName*(name: string): bool =
     else:
       if cmpIgnoreCase(name, ign) == 0: return true
 
-proc isIgnoredRelPath*(relPath: string): bool =
+proc isBelowIgnoredDir*(relPath: string): bool =
   ## True when folder discovery never gets to `relPath`: a folder it skips by
-  ## name is on the way (or is the path itself).
+  ## name is on the way. The last name may be a file's, so it does not count.
   result = false
-  for part in relPath.split('/'):
-    if isIgnoredDirName(part): return true
+  let parts = relPath.split('/')
+  for i in 0 ..< parts.high:
+    if isIgnoredDirName(parts[i]): return true
 
 proc isExampleDirPath(relPath: string): bool =
   ## True when any directory segment inside the workspace root is an unrelated
