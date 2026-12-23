@@ -236,6 +236,7 @@ proc connectActions*(ide: IdeForm) =
   on aNewApp: discard ide.newApplication()
   on aNewForm: discard ide.newForm()
   on aNewFrame: discard ide.newFrameUnit()
+  on aNewDataModule: discard ide.newDataModuleUnit()
   on aNewInheritedForm: discard ide.newInheritedForm()
   on aOpenProject:
     let f = ide.pickFile("Open Project", @[("nimvcl projects", "nimproj")])
@@ -411,6 +412,7 @@ proc buildMenu*(ide: IdeForm) =
   file.addAct a[aNewApp]
   file.addAct a[aNewForm]
   file.addAct a[aNewFrame]
+  file.addAct a[aNewDataModule]
   file.addAct a[aNewInheritedForm]
   file.addAct a[aOpenProject]
   ide.recentMenu = file.addItem("&Reopen")
@@ -882,7 +884,7 @@ proc buildDocking*(ide: IdeForm) =
     let sel = ide.projectTree.selectedUnit
     if sel.len > 0: discard ide.openUnit(sel) else: discard ide.openMain())
   projPm.addSeparator()
-  for id in [aNewForm, aNewFrame, aAddToProject]: projPm.items.addAct ide.acts[id]
+  for id in [aNewForm, aNewFrame, aNewDataModule, aAddToProject]: projPm.items.addAct ide.acts[id]
   projPm.addSeparator()
   let projCopyPath = projPm.addItem("Copy Path", proc(s: MenuItem) =
     let f = projSelPath()

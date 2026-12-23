@@ -305,6 +305,12 @@ proc newFrameUnit*(ide: IdeForm): UnitEditor =
   let p = ide.project
   ide.createUnitAtomically(proc(): ProjectUnit = p.newFrameUnit(), kind = "frame")
 
+proc newDataModuleUnit*(ide: IdeForm): UnitEditor =
+  ## File > New DataModule: adds a non-visual data module unit and opens it.
+  if ide.project == nil: return nil
+  let p = ide.project
+  ide.createUnitAtomically(proc(): ProjectUnit = p.newDataModuleUnit(), kind = "data module")
+
 proc addToProject*(ide: IdeForm, path: string): bool =
   ## Adds an existing `.nim` unit (a form unit when a `.nif` of the same name
   ## sits next to it). A relative `path` is taken from the project's folder.
@@ -864,7 +870,7 @@ proc chooseUnit(ide: IdeForm, title: string, formsOnly: bool, excludeFrames = fa
     labels.add ide.project.name & " (program)"
   for u in ide.project.units:
     if formsOnly and not u.isForm: continue
-    if excludeFrames and ide.project.isFrame(u): continue
+    if excludeFrames and (ide.project.isFrame(u) or ide.project.isDataModule(u)): continue
     names.add u.name
     labels.add(if u.isForm: u.name & " (" & u.formType & ")" else: u.name)
   if names.len == 0: return ""

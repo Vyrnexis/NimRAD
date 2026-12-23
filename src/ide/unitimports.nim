@@ -45,6 +45,7 @@ const
     # (class, module path); the base classes (Form, Control, ...) are imported
     # by the unit template itself
     ("Frame", "nimvcl/controls/frame"),
+    ("DataModule", "nimvcl/core/datamodule"),
     ("Label", "nimvcl/controls/label"),
     ("Button", "nimvcl/controls/button"),
     ("CheckBox", "nimvcl/controls/checkbox"),
