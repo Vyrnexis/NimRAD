@@ -126,6 +126,18 @@ suite "folder workspace file safety":
     check ide.renameFolderFile("a.nim", "b.nim")
     check ide.closeProject()
 
+  test "Save As gives the active file its new name":
+    let ws = makeFolder("save_as", [("main.nim", "echo 1\n"), ("docs/a.md", "# a\n")])
+    check ide.openFolder(ws)
+    let ed = ide.openWorkspaceFile(ws / "docs/a.md")
+    ed.edit("# b\n")
+    check ide.saveAs("b.md")
+    check ide.activeEditor.unitName == "docs/b.md"
+    check readFile(ws / "docs/b.md") == "# b\n"
+    check not fileExists(ws / "docs/a.md")
+    check ide.closeProject()
+    check errors.len == 0
+
   test "the main file opens with its form when the folder is opened":
     let src = root / "main_src"
     discard newApplicationProject(src, "MainSrc")

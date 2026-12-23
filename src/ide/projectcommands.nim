@@ -1204,18 +1204,6 @@ proc renameProject*(ide: IdeForm, newName: string): bool =
   ide.say "Project saved as " & name
   true
 
-proc saveAs*(ide: IdeForm, newName = ""): bool =
-  ## File > Save As: the active unit gets a new name (asked for when `newName`
-  ## is empty); for the program file it is the same as Save Project As.
-  let ed = ide.activeEditor
-  if ed == nil or ed.isExternal: return false
-  var v = newName
-  let isMain = ide.isMainEditor(ed)
-  if v.len == 0:
-    v = if isMain: ide.project.name else: ed.unitName
-    if not ide.askText("Save As", if isMain: "Project name:" else: "Unit name:", v): return false
-  if isMain: ide.renameProject(v) else: ide.renameUnit(ed.unitName, v)
-
 proc saveProjectAs*(ide: IdeForm, newName = ""): bool =
   if ide.project == nil:
     ide.fail "No project is open"
@@ -1504,6 +1492,20 @@ proc renameFolderFile*(ide: IdeForm, relPath = "", newName = ""): bool =
   ide.say "Renamed " & normOldRel & " to " & normNewRel &
     (if formOwner.len > 0: ". Update the loadForm of " & formOwner & " to keep its form." else: "")
   true
+
+proc saveAs*(ide: IdeForm, newName = ""): bool =
+  ## File > Save As: the active unit gets a new name (asked for when `newName`
+  ## is empty); for the program file it is the same as Save Project As. In a folder
+  ## workspace the file gets the name, as with Rename in the Files panel.
+  let ed = ide.activeEditor
+  if ed == nil or ed.isExternal or ide.project == nil: return false
+  if ide.project.isFolder(): return ide.renameFolderFile(ed.unitName, newName)
+  var v = newName
+  let isMain = ide.isMainEditor(ed)
+  if v.len == 0:
+    v = if isMain: ide.project.name else: ed.unitName
+    if not ide.askText("Save As", if isMain: "Project name:" else: "Unit name:", v): return false
+  if isMain: ide.renameProject(v) else: ide.renameUnit(ed.unitName, v)
 
 proc deleteFolderFile*(ide: IdeForm, relPath = ""): bool =
   ## Confirms and moves a regular file in a folder workspace to the OS Trash.
