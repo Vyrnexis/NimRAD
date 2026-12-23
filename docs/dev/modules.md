@@ -20,7 +20,8 @@ the same code. The few modal dialogs are hooks (`askSave`, `askOverwrite`, `askL
 | `ideform` | The `IdeForm` object and the helpers every part shares |
 | `ideaccessibility` | Optional AT-SPI publishing, workspace names and exclusions for private history and drafts |
 | `ideeditors` | Editor tabs (including read-only external tabs via `openExternalFile`), idle disk-change auto-reload (`checkDiskChanges`), the Object TreeView, the state of the actions, `sync`, the Edit and Search commands that go to the active editor, Revert to Inherited, and revealing files in the OS file manager (`revealActiveFile`, `revealProjectSelection`) |
-| `designcmds` | Edit > Align..., Size... and Tab Order...: the dialog hooks (`askAlign`, `askSize`, `askOrder`) and the work on the designer |
+| `designcmds` | Edit > Align..., Size..., Tab Order... and Anchor Editor...: the dialog hooks (`askAlign`, `askSize`, `askOrder`, `askAnchors`) and the work on the designer |
+| `anchoreditor` | Visual Anchor Editor (Lazarus-style `AnchorSides`): pure logic (`readAnchorSpec`, `defaultAnchorSpec`, `validAnchorTargets`, `applyAnchorSpec` as one undoable group) and the modal dialog (`showAnchorEditorDialog`) |
 | `projectcommands` | Opening, creating and changing projects and units; single-instance project locking (`projlock`); fonts; options; rename |
 | `buildcontroller` | Compile, Run and Stop as one state machine (`BuildPhase`: idle, compiling, compiling for run, retrying after an automatic import, checking, running; Build is a compile with `buildForce`) |
 | `bookmarks` | The numbered bookmarks of a code editor: slot to line, follow nimvcl's markers (they carry no number): moved with the edits, dropped with a deleted line, carried by Alt+Up/Down, back with an undo |
@@ -44,7 +45,8 @@ the same code. The few modal dialogs are hooks (`askSave`, `askOverwrite`, `askL
 | `quickfixes` | Quick Fix and Find Unit applied to the editors or the files |
 | `ideui` | Menus, toolbars, docking and the wiring of the actions |
 | `idedialogs` | The real dialogs behind the hooks |
-| `actions` | The action table: captions, hints, shortcuts, icons |
+| `actions` | The action table: captions, hints, shortcuts, icons, `defaultBindings`, `shortcutLabel` |
+| `keybindings` | Per-user shortcut profile lifecycle (`keybindingsPath`, `applyKeybindings`, `saveKeybindings`, `reloadKeybindings`): parses JSON overrides, validates against `resolveShortcuts` and editor-reserved keys, atomically saves only when unchanged on disk, and keeps the last valid bindings on failure |
 | `uniteditor` | The editor of one unit: form designer and code view, inheritance, rebuild of descendants, read-only external files (`newExternalEditor`, `externalPath`), and disk-change detection/reloading (`diskChanged`, `reloadCleanFromDisk`) |
 | `palette`, `projecttree`, `messagespanel`, `terminalpanel`, `icons` | dockable vertical Tool Palette with camel-hump & keyword search, Project Manager, Messages and Output windows (with All/Errors/Warnings/Live + text filter bar), lightweight dockable Terminal command runner (`proctree`), procedurally drawn icons |
 | `colorschemes` | 14 built-in syntax highlighting color schemes (One Dark, Catppuccin Mocha/Macchiato/Latte, Dracula, Nord, Tokyo Night, Gruvbox Dark, Monokai, Solarized Dark/Light, Delphi Classic, GitHub Light, Default) and per-token overrides (`resolveScheme`) |

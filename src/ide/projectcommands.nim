@@ -425,6 +425,13 @@ proc removeFont*(ide: IdeForm, file = ""): bool =
     except CatchableError: discard
     ide.fail "Cannot remove " & target & ": " & e.msg
 
+proc liveFrameLookup(ide: IdeForm): DescendantLookup =
+  proc(name: string): LiveForm =
+    let ed = ide.editorOf(name)
+    if ed == nil: return (false, "", "")
+    let nfm = if ed.isForm: ed.pendingFormText() else: ""
+    (true, nfm, ed.code.text)
+
 proc validateUnitRemovable(ide: IdeForm, unitName: string, u: var ProjectUnit): bool =
   let i = ide.project.findUnit(unitName)
   if i < 0: return false
@@ -436,6 +443,15 @@ proc validateUnitRemovable(ide: IdeForm, unitName: string, u: var ProjectUnit): 
   if kids.len > 0:                         # checked first: the editor stays open
     ide.fail "Cannot remove " & unitName & ": it is the ancestor of " & kids.join(", ") &
              "; remove those forms first."
+    return false
+  let (hosts, unreadableHosts) = ide.project.frameHostDependencies(unitName, ide.liveFrameLookup())
+  if hosts.len > 0:
+    ide.fail "Cannot remove " & unitName & ": it is used as a linked frame by " &
+             hosts.join(", ") & "; remove those instances and save the hosts first."
+    return false
+  if unreadableHosts.len > 0:
+    ide.fail "Cannot remove " & unitName & ": cannot verify linked frame references in " &
+             unreadableHosts.join(", ") & " (unreadable form file)."
     return false
   true
 
@@ -455,7 +471,7 @@ proc removeUnitFromProject(ide: IdeForm, u: ProjectUnit, ed: UnitEditor): bool =
   let p = ide.project
   let snap = p.takeSnapshot(@[p.mainPath])
   try:
-    p.removeUnit(u.name)
+    p.removeUnit(u.name, live = ide.liveFrameLookup())
     p.save()
     result = true
     ide.historyUnitRemoved(u.name)
@@ -482,9 +498,11 @@ proc collectUnitFiles(p: Project, u: ProjectUnit): seq[string] =
     let nfmPath = p.nfmPathOf(u)
     if nfmPath.len > 0 and fileExists(nfmPath): result.add nfmPath
 
-proc trashBlocker(p: Project, u: ProjectUnit, files: openArray[string]): string =
+proc trashBlocker(p: Project, u: ProjectUnit, files: openArray[string],
+                  live: DescendantLookup = nil): string =
   ## Why a file of the unit must not go to the Trash ("" when none must): it is
-  ## the program file, the project file, or a file another unit still uses.
+  ## the program file, the project file, a file another unit still uses, or a
+  ## form file referenced by another unit's `frameSource`.
   ## Compared by file identity, whatever the unit's own name says.
   for f in files:
     let key = fileKey(f)
@@ -498,6 +516,13 @@ proc trashBlocker(p: Project, u: ProjectUnit, files: openArray[string]): string 
            (o.nfmPath.len > 0 and fileKey(p.nfmPathOf(o)) == key):
           why = "also used by unit " & o.name
           break
+      if why.len == 0 and u.isForm and u.nfmPath.len > 0 and
+          fileKey(p.nfmPathOf(u)) == key and p.rootClassOf(u) notin ["Form", "DataModule"]:
+        let (hosts, unreadable) = p.frameHostDependencies(u.name, f, live)
+        if hosts.len > 0:
+          why = "used as a linked frame by " & hosts.join(", ")
+        elif unreadable.len > 0:
+          why = "cannot verify linked frame references in " & unreadable.join(", ")
     if why.len > 0: return f.extractFilename & " is " & why
 
 proc deleteUnitToTrash*(ide: IdeForm, unitName = ""): bool =
@@ -515,7 +540,8 @@ proc deleteUnitToTrash*(ide: IdeForm, unitName = ""): bool =
   if target.len == 0: return false
   var u: ProjectUnit
   if not ide.validateUnitRemovable(target, u): return false
-  let blocked = ide.project.trashBlocker(u, ide.project.collectUnitFiles(u))
+  let live = ide.liveFrameLookup()
+  let blocked = ide.project.trashBlocker(u, ide.project.collectUnitFiles(u), live)
   if blocked.len > 0:
     ide.fail "Cannot delete " & target & ": " & blocked & "."
     return false
@@ -524,7 +550,7 @@ proc deleteUnitToTrash*(ide: IdeForm, unitName = ""): bool =
   let ed = ide.editorOf(target)
   if not ide.removeUnitFromProject(u, ed): return false
   let files = ide.project.collectUnitFiles(u)  # saving may have created a file
-  let blockedNow = ide.project.trashBlocker(u, files)   # the unit is out of the project now
+  let blockedNow = ide.project.trashBlocker(u, files, live)   # the unit is out of the project now
   if blockedNow.len > 0:
     ide.fail target & " was removed from the project, but its files stay: " & blockedNow & "."
     return false

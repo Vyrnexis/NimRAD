@@ -1,7 +1,7 @@
 ## Tests for Markdown rendering (RichView) and syntax highlighting in NimRAD.
 import std/[unittest, os, exitprocs]
 import nimvcl
-import ide/[mainform, session, ideeditors, uniteditor, findinfiles]
+import ide/[mainform, session, ideeditors, uniteditor, findinfiles, quickopen, actions]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -52,6 +52,24 @@ echo "hello"
     check ed.markdownPreviewVisible
     check ed.previewView.visible
 
+    for bad in ["screenshot.png", "large.md", "binary.md", "absent.md"]:
+      if bad == "large.md": writeFile(docDir / bad, newString(MaxFileSize + 1))
+      elif bad != "absent.md": writeFile(docDir / bad, "a\0b")
+      ed.onLinkClick(bad)
+      check ide.activeEditor == ed
+    ed.onLinkClick(linked)
+    check ide.activeEditor == ed
+    ed.showMarkdownPreview(false)
+    writeFile(mainMd, "# Updated\n\n[Guide](guide.md)")
+    check ed.reloadFromDisk()
+    check not ed.markdownPreviewVisible
+    check ed.previewView.document.blocks[0].runs[0].text == "Updated"
+    check ed.previewView.document.blocks[1].runs[0].href == "guide.md"
+    ed.showMarkdownPreview(true)
+    writeFile(mainMd, "bad\0data")
+    check not ed.reloadFromDisk()
+    check ed.previewView.document.blocks[0].runs[0].text == "Updated"
+
     # Relative Markdown link opens the target file in a rendered tab.
     ed.onLinkClick("guide.md")
     let active = ide.activeEditor
@@ -74,3 +92,26 @@ echo "hello"
       if f.extractFilename == "README.md": fifHasMd = true
     check qoHasMd
     check not fifHasMd
+
+    var query = "README.md"
+    ide.askQuickOpen = proc(initial: string, search: proc(q: string): seq[QuickOpenItem]):
+        tuple[ok: bool, item: QuickOpenItem] =
+      let items = search(query)
+      result = (true, items[0])
+    ide.refreshActions()
+    check ide.acts[aQuickOpen].execute()
+    let opened = ide.activeEditor
+    check opened.markdownPreviewVisible
+    check ide.acts[aNextPanel].execute()
+    check ide.acts[aPreviousPanel].execute()
+    check ide.activeControl == opened.markdownFocusTarget()
+    check ide.activeControl of Button
+    writeFile(projDir / "README.md", "[Guide](guide.md)")
+    check opened.reloadFromDisk()
+    check ide.acts[aNextPanel].execute()
+    check ide.acts[aPreviousPanel].execute()
+    check ide.activeControl == opened.previewView
+    query = "README.md:1"
+    check ide.acts[aQuickOpen].execute()
+    check not opened.markdownPreviewVisible
+    check opened.code.visible

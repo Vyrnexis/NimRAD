@@ -97,6 +97,34 @@ proc effectiveBackdrop(c: Control): Color =
   else:
     c.color
 
+proc hasCustomBackdrop(c: Control): bool =
+  if c of Button: return Button(c).ownColor
+  if c of ToolButton: return c.parent != nil and c.parent.hasCustomBackdrop()
+  if c of Edit or c of Memo or c of ComboBox or c of ListBox or
+      c of ListView or c of TreeView or c of SpinEdit or c of DrawGrid:
+    return c.ownColor
+  var cur = c
+  while cur != nil and not (cur of Form):
+    if cur.ownColor: return true
+    if not cur.parentColor: return false
+    cur = cur.parent
+  cur != nil and cur of Form and cur.ownColor
+
+proc effectiveForeground(c: Control, bg: Color): Color =
+  let t = c.theme
+  if c of Button:
+    let b = Button(c)
+    if b.hasFontColor: b.font.color
+    elif b.ownColor: contrastText(b.color)
+    elif b.isDefault: t.accentText
+    else: t.text
+  elif c of Label:
+    c.ink(t, bg, true, t.resolve(Label(c).textRole))
+  elif c of Panel:
+    c.ink(t, bg, true, t.resolve(Panel(c).textRole))
+  else:
+    c.ink(t, bg, true)
+
 proc snapshot(c: Control): PreviewItem =
   result.name = c.name
   result.bounds = c.boundsRect
@@ -114,10 +142,14 @@ proc snapshot(c: Control): PreviewItem =
   result.focusable = c.acceptsFocus
   result.tabStop = c.focusTarget.tabStop
   result.tabOrder = c.tabOrder
-  if not result.hidden and not result.disabled and c.hasFontColor and c.hasVisibleText:
-    result.hasCustomFg = true
-    result.fg = c.font.color
-    result.bg = c.effectiveBackdrop()
+  if not result.hidden and not result.disabled and c.hasVisibleText:
+    let customFg = c.hasFontColor
+    let customBg = c.hasCustomBackdrop()
+    if customFg or customBg:
+      result.hasCustomFg = customFg
+      result.hasCustomBg = customBg
+      result.bg = c.effectiveBackdrop()
+      result.fg = c.effectiveForeground(result.bg)
   if not c.hasCaption: return
   let parsed = parseMnemonic(c.caption)
   if not (c of Panel): result.mnemonic = parsed.ch

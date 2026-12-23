@@ -353,4 +353,39 @@ proc run() =
     doAssert ed.designNfmText == authoredBefore and readFile(path) == authoredDisk
     doAssert not ed.designModified and not ed.designer.canUndo and not ed.designer.canRedo
 
+    # Background-only customization (no explicit font.color) across both themes.
+    let bgOnlyDisk = """(.nif27)
+(form :Form1 Form (width 480) (height 260)
+  (object :GrayBtn Button (left 20) (top 20) (width 120) (height 36)
+    (caption "Apply") (color (rgb 0x888888)))
+  (object :BgPanel Panel (left 20) (top 80) (width 220) (height 100)
+    (color (rgb 0x909090))
+    (object :DefaultLbl Label (left 12) (top 12) (caption "Inherited"))))
+"""
+    writeFile(path, bgOnlyDisk)
+    doAssert ed.reloadFromDisk(nim = false, nfm = true)
+    ed.showDesigner()
+    let bgOnlyPreview = ed.newPreviewForm()
+    defer: Control(bgOnlyPreview).free()
+    modalLoopProc = proc(f: Form) =
+      var combos: seq[ComboBox]
+      for c in f.children:
+        if c of Container:
+          for child in Container(c).children:
+            if child of ComboBox: combos.add ComboBox(child)
+      let bgCombo = combos[2]
+      let rows = f.issueRows()
+      # Dark theme: GrayBtn uses contrastText(#888888)=white (3.5:1), DefaultLbl
+      # falls back to contrastText(#909090)=white (3.2:1) because dark text is close.
+      bgCombo.itemIndex = 1
+      doAssert rows.find("GrayBtn", "Low contrast") >= 0
+      doAssert rows.find("DefaultLbl", "Low contrast") >= 0
+      # Light theme: GrayBtn is still low contrast; DefaultLbl gets dark theme text (~5.0:1).
+      bgCombo.itemIndex = 0
+      doAssert rows.find("GrayBtn", "Low contrast") >= 0
+      doAssert rows.find("DefaultLbl", "Low contrast") == -1
+      f.modalResult = mrCancel
+    doAssert showDesignerPreview(bgOnlyPreview) == ""
+    doAssert not ed.designModified and not ed.designer.canUndo and not ed.designer.canRedo
+
 run()

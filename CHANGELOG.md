@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.13.0 - 2026-12-23
+
+Requires nimvcl 0.10.0 or later in the 0.10 series.
+
+- The installed IDE includes the tutorial and linked guides. Rendered Markdown
+  refreshes after external edits and participates in keyboard panel navigation.
+- Frame dependency checks cover closed hosts and unsaved edits. Anchor edits
+  preserve untouched spacing and undo restores the previous positions.
+- Reassigned shortcuts override editor aliases. Designer Preview also checks
+  contrast when only the background has been customized.
 
 - Live-linked reusable `Frame`s: **File > New Frame**, insert live `.nif`-backed
   `Frame` instances onto forms, jump to source frame, and edit or revert

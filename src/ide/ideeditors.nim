@@ -5,7 +5,7 @@
 import nimvcl
 import nimvcl/controls/inspector
 import std/[os, strutils, algorithm, times, tables, sets, monotimes, sequtils, math, unicode]
-import nimvcl/dsl/[props, props_std, nfmsyntax, nifform]
+import nimvcl/dsl/[props, props_std, nfmsyntax]
 import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
           projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker,
           lspcmds, osshell, formatter, formatjob, navhistory, colorswatch, occurrences, gitdiff,
@@ -1210,7 +1210,9 @@ proc dropComponent*(ide: IdeForm, className: string): bool {.discardable.} =
   let target = d.targetContainer(c)
   if target == nil:
     c.free()
-    if d.primary of PageControl:
+    if ed.isDataModule:
+      ide.say "DataModules hold non-visual components only."
+    elif d.primary of PageControl:
       ide.say "Double-click the PageControl to add a page before placing controls."
     else:
       ide.say "Place dock panels directly inside a DockSite and other controls inside its panels."
@@ -1267,7 +1269,8 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
     let sc = shortcut(normalizeKey(key), shift)
     let undo = ide.acts[aUndo].hasShortcut(sc)
     let redo = ide.acts[aRedo].hasShortcut(sc) or
-      (aRedo notin ide.acts.customized and sc == shortcut('y', {ssCtrl}))
+      (aRedo notin ide.acts.customized and
+       (sc == shortcut('y', {ssCtrl}) or sc == shortcut('y', {ssCtrl, ssShift})))
     if ide.changeHistory.len > 0 and (undo or redo):
       if c.inChord: c.cancelChord()
       ide.stepHistory(ed, redo = redo)
@@ -1280,14 +1283,34 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
       let act = ide.acts[id]
       if act.hasShortcut(sc):
         key = Key(0)
+        if id in {aUndo, aRedo}: ide.refreshActions()
         if act.enabled and act.visible: act.execute()
         return
-    # Do not let native editing re-trigger a command the user has moved.
+    # Do not let native editing re-trigger a command (or its Shift/alias
+    # variant in CodeEdit) that the user has moved or unbound.
+    proc isSuppressedDefault(id: ActId, keySc: Shortcut): bool =
+      if keySc in editorDefaults[ord(id)].keys: return true
+      case id
+      of aRedo:
+        keySc == shortcut('y', {ssCtrl}) or keySc == shortcut('y', {ssCtrl, ssShift})
+      of aCut:
+        keySc == shortcut('x', {ssCtrl, ssShift}) or keySc == shortcut(keyDelete, {ssShift})
+      of aCopy:
+        keySc == shortcut('c', {ssCtrl, ssShift}) or keySc == shortcut(keyInsert, {ssCtrl})
+      of aPaste:
+        keySc == shortcut('v', {ssCtrl, ssShift}) or keySc == shortcut(keyInsert, {ssShift})
+      of aSelectAll:
+        keySc == shortcut('a', {ssCtrl, ssShift})
+      of aFind:
+        keySc == shortcut('f', {ssCtrl, ssShift})
+      of aReplace:
+        keySc == shortcut('h', {ssCtrl, ssShift})
+      else: false
     if ide.acts.customized != {}:
       for id in ide.acts.customized:
         if id in {aUndo, aRedo, aCut, aCopy, aPaste, aSelectAll, aFind, aFindNext, aReplace,
                   aFindInFiles, aReplaceInFiles, aFindUnit, aIntroduceVar} and
-           sc in editorDefaults[ord(id)].keys:
+           isSuppressedDefault(id, sc):
           key = Key(0)
           return
   ed.onFormTextEdit = proc() = ide.detachHistory(ed, formText = true)
@@ -1430,11 +1453,17 @@ proc openExternalFile*(ide: IdeForm, filePath: string, title = "",
         if '#' in trimmed: trimmed[0 ..< trimmed.find('#')]
         else: trimmed
       if cleanPath.len == 0: return
+      if cleanPath.isAbsolute or ':' in cleanPath or '\0' in cleanPath or
+          cleanPath.startsWith("\\") or languageForFile(cleanPath) != "markdown":
+        ide.say "Only relative Markdown links can be opened: " & cleanPath
+        return
       let target = normalizedPath(ed.externalPath.parentDir / cleanPath)
-      if fileExists(target):
-        discard ide.openExternalFile(target)
-      else:
-        ide.say "Link target not found: " & cleanPath
+      var data = ""
+      if not readSource(target, data) or '\0' in data:
+        ide.say "Cannot open binary, oversized or unreadable file: " & cleanPath
+        return
+      let linked = ide.openExternalFile(target, content = data, preloaded = true)
+      if linked != nil: linked.showMarkdownPreview(true)
   ide.say "Opened " & path & " (read-only)"
   ed
 
@@ -1528,62 +1557,86 @@ proc formatActiveUnit*(ide: IdeForm): bool =
     ide.say "Formatting " & name & "..."
   true
 
-proc editorUsesFrame(ide: IdeForm, ed: UnitEditor, framePathKey: string): bool =
-  ## True when `ed`'s current design (or NIF file) contains a linked Frame
-  ## whose resolved `sourceNif` matches `framePathKey`.
-  if ide.project == nil or ed == nil or not ed.isForm: return false
-  let idx = ide.project.findUnit(ed.unitName)
-  if idx < 0 or ide.project.units[idx].nfmPath.len == 0: return false
-  let u = ide.project.units[idx]
-  let hostDir = ide.project.nfmPathOf(u).parentDir
-  if ed.hasDesigner:
-    for (comp, _) in ed.componentTree:
-      if comp of Frame and Frame(comp).isLinked:
-        let p = canonicalPath(normalizedPath(hostDir / Frame(comp).sourceNif))
-        if p == framePathKey: return true
-  let text = ed.pendingDesign()
-  let src = if text.len > 0: text
-            else:
-              let f = ide.project.nfmPathOf(u)
-              if fileExists(f): (try: readFile(f) except CatchableError: "") else: ""
-  if src.len == 0: return false
-  try:
-    let root = parseFormText(src)
-    for n in walk(root):
-      if n.frameSource.len > 0:
-        let p = canonicalPath(normalizedPath(hostDir / n.frameSource))
-        if p == framePathKey: return true
-  except CatchableError: discard
-  false
+proc unitFormText(ide: IdeForm, u: ProjectUnit): string =
+  ## Use pending edits or the saved file. Serializing a clean inherited
+  ## designer would require its ancestor even while recreating that file.
+  let openEd = ide.editorOf(u.name)
+  if openEd != nil and openEd.isForm:
+    let pending = openEd.pendingFormText()
+    if pending.len > 0: return pending
+  let f = ide.project.nfmPathOf(u)
+  if f.len > 0 and fileExists(f):
+    try: readFile(f) except CatchableError: ""
+  else: ""
 
 proc openDescendants(ide: IdeForm, unitName: string): seq[tuple[ed: UnitEditor, pending: string]] =
+  ## Open form editors that inherit from or embed `unitName` (directly or
+  ## transitively through closed intermediate units), ordered so every frame
+  ## and ancestor precedes its hosts and descendants.
   result = @[]
   if ide.project == nil: return
-  var seen = initHashSet[string]()
-  seen.incl unitName
-  for name in ide.project.descendantsOf(unitName):
-    if name in seen: continue
-    let k = ide.editorOf(name)
-    if k != nil and k.isForm:
-      seen.incl name
-      result.add (k, k.pendingDesign())
-  # Also collect open forms/frames that embed this unit as a live-linked Frame
-  # (transitively, so nested frames refresh in dependency order).
+  var pathToUnit = initTable[string, string]()
+  for u in ide.project.units:
+    if u.isForm and u.nfmPath.len > 0:
+      pathToUnit[canonicalPath(ide.project.nfmPathOf(u))] = u.name
+  var dependents = initTable[string, seq[string]]()
+  template addEdge(src, dst: string) =
+    if src.len > 0 and dst.len > 0 and src != dst:
+      let list = dependents.mgetOrPut(src, @[])
+      if dst notin list:
+        dependents[src].add dst
+  for u in ide.project.units:
+    if u.ancestor.len > 0:
+      addEdge(u.ancestor, u.name)
+    if not u.isForm or u.nfmPath.len == 0: continue
+    let nfmFile = ide.project.nfmPathOf(u)
+    try:
+      let src = ide.unitFormText(u)
+      if src.len == 0: continue
+      for frameKey in nfmFrameSources(src, nfmFile):
+        if frameKey in pathToUnit:
+          addEdge(pathToUnit[frameKey], u.name)
+    except CatchableError: discard
+  # Collect all transitively affected units (open or closed).
+  var affected = initHashSet[string]()
   var queue: seq[string] = @[unitName]
   var qi = 0
   while qi < queue.len:
     let cur = queue[qi]
     inc qi
-    let idx = ide.project.findUnit(cur)
-    if idx < 0 or not ide.project.units[idx].isForm or ide.project.units[idx].nfmPath.len == 0:
-      continue
-    let key = canonicalPath(ide.project.nfmPathOf(ide.project.units[idx]))
-    for k in ide.editors:
-      if k == nil or not k.isForm or k.unitName in seen: continue
-      if ide.editorUsesFrame(k, key):
-        seen.incl k.unitName
-        result.add (k, k.pendingDesign())
-        queue.add k.unitName
+    if cur notin dependents: continue
+    for dep in dependents[cur]:
+      if dep == unitName or dep in affected: continue
+      affected.incl dep
+      queue.add dep
+  if affected.len == 0: return
+  # Topologically order affected units so frames/ancestors refresh before hosts.
+  var indeg = initTable[string, int]()
+  for name in affected: indeg[name] = 0
+  for name in affected:
+    if name notin dependents: continue
+    for dep in dependents[name]:
+      if dep in affected: indeg[dep] = indeg[dep] + 1
+  var ready: seq[string] = @[]
+  for name in affected:
+    if indeg[name] == 0: ready.add name
+  var order: seq[string] = @[]
+  var ri = 0
+  while ri < ready.len:
+    let cur = ready[ri]
+    inc ri
+    order.add cur
+    if cur notin dependents: continue
+    for dep in dependents[cur]:
+      if dep in affected:
+        indeg[dep] = indeg[dep] - 1
+        if indeg[dep] == 0: ready.add dep
+  for name in affected:
+    if name notin order: order.add name
+  for name in order:
+    let k = ide.editorOf(name)
+    if k != nil and k.isForm:
+      result.add (k, k.pendingDesign())
 
 proc saveEditor*(ide: IdeForm, ed: UnitEditor) =
   ## Saves one unit. When its form file is about to change, the open forms that
@@ -2102,8 +2155,11 @@ proc jumpToImpl(ide: IdeForm, file: string, line, col: int): bool =
         return false
       let ed = ide.openExternalFile(file, content = content, preloaded = lang != "nim")
       if ed == nil: return false
-      ed.gotoLine(line, col)
-      ide.activeControl = ed.code
+      if line == 0 and ed.hasMarkdownPreview:
+        ed.showMarkdownPreview(true)
+      else:
+        ed.gotoLine(line, col)
+        ide.activeControl = ed.code
       return true
     ide.say "Not a unit of this project: " & file.extractFilename
     return false

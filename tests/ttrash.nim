@@ -350,6 +350,84 @@ suite "file identity of units":
     p.units.setLen p.units.len - 1
     check ide.closeProject()
 
+suite "R2 linked frame removal guard":
+  test "closed host, unsaved insertion, and final removal after deleting last instance":
+    doAssert ide.newApplication(root / "FrameGuardProj", "FrameGuardProj")
+    let p = ide.project
+    let formEd = ide.activeEditor
+    let frameEd = ide.newFrameUnit()
+    check frameEd != nil and frameEd.unitName == "unit2"
+    ide.saveEditor(frameEd)
+    check ide.closeEditor(frameEd, promptSave = false)
+
+    # 1. Insert frame into unit1, save, and close unit1 (closed host test)
+    check ide.openUnit("unit1") == formEd
+    check ide.insertFrame("unit2")
+    ide.saveEditor(formEd)
+    check ide.closeEditor(formEd, promptSave = false)
+
+    resetHooks()
+    check not ide.deleteUnitToTrash("unit2")
+    check trashAsks.len == 0 and trashed.len == 0
+    check errors.len == 1 and "unit1" in errors[0]
+    check p.findUnit("unit2") >= 0
+    resetHooks()
+    check not ide.removeFromProject("unit2")
+    check errors.len == 1 and "unit1" in errors[0]
+    check p.findUnit("unit2") >= 0
+    expect ProjectError: p.removeUnit("unit2")
+
+    # 2. Unsaved insertion into a second open host unit3
+    let host2Ed = ide.newForm()
+    check host2Ed != nil and host2Ed.unitName == "unit3"
+    check ide.insertFrame("unit2")
+    check host2Ed.designModified
+    # Remove the instance from unit1 and save so ONLY unsaved unit3 holds it
+    let reopened1 = ide.openUnit("unit1")
+    check reopened1 != nil
+    let f1 = block:
+      var found: Control = nil
+      for (comp, _) in reopened1.componentTree:
+        if comp of Frame and Frame(comp).isLinked:
+          found = Control(comp)
+          break
+      found
+    check f1 != nil
+    reopened1.designer.select(f1)
+    check reopened1.deleteSelection()
+    # Discarding the open draft would restore the saved link.
+    resetHooks()
+    check not ide.deleteUnitToTrash("unit2")
+    check errors.len == 1 and "unit1" in errors[0]
+    check trashAsks.len == 0 and trashed.len == 0
+    ide.saveEditor(reopened1)
+
+    resetHooks()
+    check not ide.deleteUnitToTrash("unit2")
+    check trashAsks.len == 0 and trashed.len == 0
+    check errors.len == 1 and "unit3" in errors[0] and "unit1" notin errors[0]
+    check p.findUnit("unit2") >= 0
+
+    # 3. Delete the last instance from unit3 and succeed in removing unit2
+    check ide.openUnit("unit3") == host2Ed
+    let f2 = block:
+      var found: Control = nil
+      for (comp, _) in host2Ed.componentTree:
+        if comp of Frame and Frame(comp).isLinked:
+          found = Control(comp)
+          break
+      found
+    check f2 != nil
+    host2Ed.designer.select(f2)
+    check host2Ed.deleteSelection()
+    ide.saveEditor(host2Ed)
+
+    resetHooks()
+    check ide.deleteUnitToTrash("unit2")
+    check errors.len == 0
+    check p.findUnit("unit2") < 0
+    check ide.closeProject()
+
 when defined(posix):
   import std/posix
 

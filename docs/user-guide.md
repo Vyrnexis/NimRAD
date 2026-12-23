@@ -105,10 +105,21 @@ search or press `Esc` in the filter to return to the editor.
 
 Clearing the text (or `Esc`) restores the full category tree.
 
-- **Additional** includes `ColorPicker` and `ColorSwatchGrid` for colours directly on a form, and `TabControl` for tabs. Search for “colour” or “color”.
+- **Standard** includes `CheckListBox`, `RadioGroup` and `CheckGroup` for
+  multi-check lists and grouped choices (`CheckListBox` and `CheckGroup`
+  persist checked rows via `checkedIndexLines`).
+- **Additional** includes `ColorPicker` and `ColorSwatchGrid` for colours
+  directly on a form, `TabControl` for tabs, `FileNameEdit`, `DirectoryEdit`
+  and `FloatSpinEdit` for browse/decimal input, `CalendarView` and `DateEdit`
+  for ISO dates (`DateEdit`'s `+` button increments the day; it does not open
+  a popup calendar), `BusyIndicator` and `Toast` for feedback (`BusyIndicator`
+  needs periodic `step()` calls while `active = true`), and `Shape` and
+  `SimpleChart` for geometry and bar/line charts (`SimpleChart` persists
+  `labels` and `valueLines`). Search for “colour” or “color”.
 - **Dialogs** adds non-visual tiles. Call `execute` or `executeModal` on `ColorDialog`, `FontDialog`, `OpenDialog`, `SaveDialog` or `SelectFolderDialog` from a handler. For example, `if self.ColorDialog1.executeModal(): self.Panel1.color = self.ColorDialog1.color`.
-- **Containers** includes `FlowPanel`, `GridPanel` and `Frame`. For **Docking**, place a `DockSite`, then place each `DockPanel` directly inside it. Put the content controls inside each panel. Panels become tabs in Preview and at runtime. Use `saveLayout` and `loadLayout` for a custom runtime layout.
-- **Views** includes `DiffView`, `FindBar` and `ObjectInspector`. Link `FindBar.editor` to a `CodeEdit` and `ObjectInspector.target` to a component in the Object Inspector (supply `DiffView` texts in code).
+- **Containers** includes `FlowPanel`, `GridPanel`, `Frame`,
+  `CollapsiblePanel` and `Accordion`. For **Docking**, place a `DockSite`, then place each `DockPanel` directly inside it. Put the content controls inside each panel. Panels become tabs in Preview and at runtime. Use `saveLayout` and `loadLayout` for a custom runtime layout.
+- **Views** includes `DiffView`, `FindBar`, `RichView` and `ObjectInspector`. Link `FindBar.editor` to a `CodeEdit` and `ObjectInspector.target` to a component in the Object Inspector (supply `DiffView` texts in code).
 - **System** includes `TrayIcon`. Link its `popupMenu`, `images` + `imageIndex` or `picture` in the Object Inspector and call `show` in code. Use menu commands for portable actions. Direct icon clicks require the Linux StatusNotifierItem backend.
 
 ![Searching the palette for "grid"](images/ide-palette-search.png)
@@ -270,6 +281,63 @@ of the ancestor and everything you add to it:
 * The ancestor cannot be removed from the project while a form inherits from
   it. Renaming the ancestor's unit (Save As) updates the descendants.
 
+### Live-linked frames
+
+A `Frame` unit lets you reuse a group of controls across multiple forms while
+keeping a live link to the source `.nif`:
+
+1. Choose **File > New Frame** to create a reusable `Frame` unit and design its
+   layout and event handlers.
+2. Open a host form in the designer and choose **Component > Insert Frame...**
+   (also in the designer right-click menu). Pick the frame unit to insert a
+   live-linked instance backed by `(frameSource "...")`.
+3. Edit properties of children directly inside the linked instance to store
+   per-instance `(override ...)` entries in the host form. Nested frame
+   descendants inside a linked frame cannot be overridden through the outer
+   host; edit them in their source frame unit instead.
+4. Select the linked frame (or one of its children) and choose **Open Source
+   Frame** from the designer or Object TreeView context menu to jump to its
+   source unit. Saving the source frame refreshes open host forms.
+5. Use **Edit > Revert to Inherited** (single property) or **Revert Component
+   to Inherited** (all properties) to discard overrides and restore the source
+   frame's values.
+6. To remove a link, select the linked frame instance on the host form and
+   press `Delete`. Remove all instances and save the host forms before removing
+   or trashing the source frame unit.
+
+The context menu also offers **Insert frame copy** when you want an
+independent copy instead of a live link.
+
+### DataModules
+
+Choose **File > New DataModule** to add a non-visual `DataModule` unit for
+shared `ActionList`, `ImageList`, `Timer`, menus, and dialogs.
+
+* DataModule surfaces accept **non-visual components only**. Dropping a visual
+  control reports `"DataModules hold non-visual components only."`
+* Non-visual components appear as movable tiles on the surface; their positions
+  are stored as `designLeft` / `designTop` and ignored at run time.
+* Forms can link controls and toolbars to the module's shared `Action` and
+  `ImageList` objects (see `docs/guide/form-files.md` — **DataModules** — in
+  the `nimvcl` documentation for `loadForm` and `loadDataModule` usage).
+
+### Anchor Editor
+
+Select a single control on a form or frame (not the form itself and not a
+non-visual tile) and choose **Edit > Anchor Editor...** (also in the designer
+right-click menu) to configure side-to-side anchoring:
+
+* Each of the four edges (**Left Anchor**, **Top Anchor**, **Right Anchor**,
+  **Bottom Anchor**) has an **Enabled** check box, **Target** (`(None)`,
+  `(Parent)`, or any non-tile sibling that would not create a cycle), **Side**
+  (`Top / Left`, `Bottom / Right`, or `Center`), and **Space** offset in
+  logical pixels.
+* Click **Reset** to restore `{akLeft, akTop}` with no sibling targets.
+* Circular dependencies and unrelated containers are filtered from **Target**
+  and rejected on apply without changing the control.
+* Accepting applies all four sides and re-lays out the parent as a single
+  undoable operation.
+
 ### Properties with a "..." button
 
 Some properties are edited in a dialog: click the "..." at the right of the
@@ -389,10 +457,19 @@ Pause on a file or symbol in Quick Open to preview the destination without
 opening a tab. The preview uses unsaved editor text when available. Press
 `Esc` to return to your original position or `Enter` to go there.
 
-Quick Open highlights JSON, XML, HTML (`.htm` and `.html`) and CSS in both
-the preview and read-only tabs. Try `site.css:24` to open a stylesheet at
-line 24. Files containing NUL bytes or larger than 2 MB cannot be opened
-this way. These resources stay outside folder-wide Find and Replace.
+Quick Open highlights JSON, XML, HTML (`.htm` and `.html`), CSS and Markdown
+(`.md` and `.markdown`) in both the preview and read-only tabs. Try
+`site.css:24` to open a stylesheet at line 24. Files containing NUL bytes or
+larger than 2 MB cannot be opened this way. These resources stay outside
+folder-wide Find and Replace.
+
+**Markdown preview.** Opening a `.md` or `.markdown` file displays a read-only
+`RichView` preview with a top bar containing the **View Source** / **View
+Rendered** toggle button. In Quick Open, selecting a plain Markdown file
+(`README.md`) opens the rendered view, while adding `:line` (`README.md:12`)
+opens the source editor at that line. Relative links to Markdown files open
+in read-only tabs. Web links show their URL in the status line. Images display
+as plain alternative text. The viewer skips binary files and other file types.
 
 **Find in Files** (`Shift+Ctrl+F`, Search menu) searches every unit of the project or the
 whole project folder (`.nim` and `.nif` files; hidden folders, `nimcache`, the output
@@ -1290,7 +1367,9 @@ Alternate means Alt. Use Ctrl or Alt unless the key is F1 through F12.
 Duplicate IDs, conflicting shortcuts and invalid keys leave the active
 profile unchanged. At startup a bad profile leaves defaults active.
 Editor gestures, chords and control-specific navigation remain local to
-their controls. The table below shows the factory shortcuts.
+their controls. The editor also accepts `Ctrl+Y` and `Ctrl+Shift+Y` for Redo
+with the factory bindings. Moving or unbinding Redo disables both aliases.
+The table below shows the factory shortcuts.
 
 | Keys | Command |
 |---|---|

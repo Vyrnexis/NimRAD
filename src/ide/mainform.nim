@@ -418,25 +418,27 @@ proc commandLineProblems*(args: openArray[string]): seq[string] =
     elif not a.toLowerAscii.endsWith(ProjectExt): result.add "ignored argument " & a & " (not a " & ProjectExt & " file)"
     inc i
 
-proc starterTutorialPath(): string =
-  ## Finds `docs/tutorial.md` beside the working directory or executable.
-  for candidate in [getCurrentDir() / "docs" / "tutorial.md",
-                    getAppDir() / "docs" / "tutorial.md",
-                    getAppDir() / ".." / "docs" / "tutorial.md"]:
-    let p = normalizedPath(candidate)
-    if fileExists(p): return p
-  ""
-
 proc openStarterTutorial(ide: IdeForm): bool {.discardable.} =
-  ## Opens the local tutorial read-only inside the IDE when available.
-  let p = starterTutorialPath()
-  if p.len == 0:
-    ide.say "Tutorial not found locally (docs/tutorial.md)"
-    return false
-  let ed = ide.openExternalFile(p, title = "Tutorial [RO]")
-  if ed == nil: return false
-  ide.say "Opened tutorial: " & p
-  true
+  ## Keep relative links working even when only the Nimble binary is installed.
+  const helpFiles = [
+    ("README.md", staticRead("../../README.md")),
+    ("docs/user-guide.md", staticRead("../../docs/user-guide.md")),
+    ("docs/tutorial.md", staticRead("../../docs/tutorial.md"))]
+  let root = getCacheDir("nimrad") / "help" / AppVersion
+  try:
+    createDir(root / "docs")
+    for (name, content) in helpFiles:
+      let path = root / name
+      if not fileExists(path) or getFileSize(path) != content.len or readFile(path) != content:
+        writeFileAtomic(path, content)
+    let ed = ide.openExternalFile(root / "docs" / "tutorial.md", title = "Tutorial [RO]")
+    if ed == nil: return false
+    ed.showMarkdownPreview(true)
+    ide.say "Opened tutorial"
+    result = true
+  except CatchableError as err:
+    ide.fail "Cannot open tutorial: " & err.msg
+    result = false
 
 proc messagesIdle(ide: IdeForm): bool =
   let m = ide.messages
@@ -488,13 +490,26 @@ proc showFirstRunStrip(ide: IdeForm) =
     b.hint = hint
     b.onClick = onClick
 
+  proc actionHint(act: Action, fallback: string): string =
+    if act == nil: return fallback
+    let label = act.shortcutLabel()
+    if label.len > 0: act.hint & " (" & label & ")" else: act.hint
+
+  proc refreshStarterHints() =
+    if ide.starterStrip == nil: return
+    for child in ide.starterStrip.children:
+      if child.name == "firstRunFocus":
+        child.hint = actionHint(ide.acts[aMaximizeEditor], "Maximize Editor")
+      elif child.name == "firstRunOpen":
+        child.hint = actionHint(ide.acts[aOpenProject], "Open Project")
+
   addBtn("firstRunDismiss", "Dismiss", "Hide this starter bar", 72'f32,
     proc(s: Control) =
       strip.visible = false
       ide.settings.starterDismissed = true
       ide.saveSettings())
   addBtn("firstRunFocus", "Focus Mode",
-    (if ide.acts[aMaximizeEditor] != nil: ide.acts[aMaximizeEditor].hint else: "Maximize Editor") & " (Shift+Ctrl+F12)",
+    actionHint(ide.acts[aMaximizeEditor], "Maximize Editor"),
     92'f32, proc(s: Control) =
       if ide.acts[aMaximizeEditor] != nil:
         discard ide.acts[aMaximizeEditor].execute())
@@ -502,10 +517,14 @@ proc showFirstRunStrip(ide: IdeForm) =
     proc(s: Control) =
       discard ide.openStarterTutorial())
   addBtn("firstRunOpen", "Open...",
-    (if ide.acts[aOpenProject] != nil: ide.acts[aOpenProject].hint else: "Open Project") & " (Ctrl+F11)",
+    actionHint(ide.acts[aOpenProject], "Open Project"),
     72'f32, proc(s: Control) =
       if ide.acts[aOpenProject] != nil:
         discard ide.acts[aOpenProject].execute())
+  let prevActsChanged = ide.acts.onChanged
+  ide.acts.onChanged = proc() =
+    if prevActsChanged != nil: prevActsChanged()
+    refreshStarterHints()
   if ide.ctx != nil:
     ide.fitStarter()
   else:

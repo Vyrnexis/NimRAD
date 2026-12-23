@@ -46,7 +46,7 @@ proc validated(text: string): seq[ShortcutBinding] =
   # These keys belong to the editor even when no IDE command uses them.
   let reserved = ["Ctrl+G", "Ctrl+/", "Ctrl+K", "Ctrl+Shift+D", "Ctrl+Shift+K",
                   "Alt+Up", "Alt+Down", "Ctrl+D", "Ctrl+Shift+L", "Ctrl+Shift+[",
-                  "Ctrl+Shift+]", "Ctrl+Y", "Ctrl+Enter", "Ctrl+Backspace",
+                  "Ctrl+Shift+]", "Ctrl+Y", "Ctrl+Shift+Y", "Ctrl+Enter", "Ctrl+Backspace",
                   "Ctrl+Left", "Ctrl+Right", "Ctrl+Up", "Ctrl+Down", "Ctrl+Home",
                   "Ctrl+End", "Ctrl+Shift+Left", "Ctrl+Shift+Right", "Ctrl+Shift+Home",
                   "Ctrl+Shift+End"]
@@ -68,6 +68,7 @@ proc install(acts: IdeActions, bindings: seq[ShortcutBinding]) =
     if keys != defaults[ord(id)].keys: acts.customized.incl(id)
     acts[id].secondaryShortcuts = if keys.len > 1: keys[1..^1] else: @[]
     acts[id].shortcut = if keys.len > 0: keys[0] else: noShortcut
+  if acts.onChanged != nil: acts.onChanged()
 
 proc applyKeybindings*(acts: IdeActions, text: string) =
   ## Apply a complete JSON profile, or "{}" to restore the original shortcuts.

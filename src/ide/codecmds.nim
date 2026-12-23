@@ -1108,7 +1108,7 @@ proc openQuickOpen*(ide: IdeForm, initialQuery = ""): bool {.discardable.} =
   let item = picked.item
   case item.kind
   of qkFile:
-    result = ide.jumpTo(item.file, max(item.line, 1), 1)
+    result = ide.jumpTo(item.file, item.line, 1)
   of qkSymbol:
     result = ide.jumpTo(item.file, item.line + 1, item.col + 1)
   of qkAction:

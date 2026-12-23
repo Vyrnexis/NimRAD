@@ -208,7 +208,8 @@ proc cyclePanel(ide: IdeForm, step: int) =
     if panel == ide.pnlEditors:
       let ed = ide.activeEditor
       if ed == nil: continue
-      if ed.designerVisible and not ed.splitView: target = ed.designerView
+      if ed.markdownPreviewVisible: target = ed.markdownFocusTarget()
+      elif ed.designerVisible and not ed.splitView: target = ed.designerView
       else: target = ed.activeCode
     elif panel == ide.pnlTree: target = ide.objTree
     elif panel == ide.pnlInspector: target = ide.inspector
@@ -564,8 +565,9 @@ proc buildMenu*(ide: IdeForm) =
     if ed != nil and ed.hasDesigner:
       for src in ide.editors:
         if not src.hasDesigner or src.project != ed.project: continue
-        for (item, _) in src.componentTree:
-          if item of Frame:
+        for (item, depth) in src.componentTree:
+          if item of Frame and not ed.isDataModule:
+            if src == ed and depth == 0: continue
             discard frameMenu.addItem(src.unitName & "." & item.name, frameClick(ed, src, Frame(item)))
           elif src == ed and item of Action and ed.designer.primary of ToolBar:
             discard actionMenu.addItem(item.name, addButton(ed, ToolBar(ed.designer.primary), Action(item)))
@@ -695,6 +697,8 @@ proc reorderTreeSelection*(ide: IdeForm, delta: int): bool {.discardable.} =
     return false
   let target = Control(comp)
   if target == Control(designRoot) or not designRoot.isAncestorOf(target):
+    return false
+  if target.parent != nil and enclosingLinkedFrame(Control(target.parent)) != nil:
     return false
   let planOpt = reorderControlSibling(target, delta)
   if planOpt.isNone:

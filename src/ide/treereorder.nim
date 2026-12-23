@@ -49,12 +49,12 @@ func isInternalChild(parent: Container, c: Control): bool =
 proc reorderControlSibling*(c: Control, delta: int): Option[ReorderPlan] =
   ## Reorders `c` among its parent's movable child controls by `delta` and
   ## returns the applied plan (with `statusText` populated). Cleanly skips
-  ## `nil`, root/form controls, detached controls, non-visual tiles, and
-  ## internal scrollbars.
+  ## `nil`, root/form controls, detached controls, non-visual tiles, children
+  ## inside linked frames, and internal scrollbars.
   if c == nil or c of Form or c of NonVisualTile:
     return none(ReorderPlan)
   let p = c.parent
-  if p == nil or isInternalChild(p, c):
+  if p == nil or isInternalChild(p, c) or enclosingLinkedFrame(Control(p)) != nil:
     return none(ReorderPlan)
   var rawIndices: seq[int]
   var siblingIdx = -1
