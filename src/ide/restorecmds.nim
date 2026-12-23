@@ -127,8 +127,14 @@ proc copyFits(ide: IdeForm, m: RecoveryManifest): string =
     let resolved = resolveContainedPath(ide.project.rootDir, m.nimFile)
     if resolved.len == 0:
       return rel & " is missing or outside the workspace; use Save as Copy"
-    if m.hasForm and resolveContainedPath(ide.project.rootDir, m.formFile).len == 0:
-      return "The form of " & rel & " is missing or outside the workspace; use Save as Copy"
+    if m.hasForm:
+      let form = resolveContainedPath(ide.project.rootDir, m.formFile)
+      if form.len == 0:
+        return "The form of " & rel & " is missing or outside the workspace; use Save as Copy"
+      # what opening it will pair it with (it may not be a unit yet)
+      let paired = findPairedForm(ide.project.rootDir, m.nimFile)
+      if paired.len == 0 or not sameFile(form, ide.project.resolve(paired)):
+        return rel & " loads another form now; use Save as Copy"
     let expected = resolveContainedPath(ide.project.rootDir, rel)
     if expected.len == 0 or not sameFile(resolved, expected):
       return rel & " was moved or renamed; use Save as Copy"

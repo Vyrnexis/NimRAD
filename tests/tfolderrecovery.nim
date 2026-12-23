@@ -222,6 +222,18 @@ suite "end-to-end folder recovery restoration":
       gen: 1, nimFile: outsideFile, time: epochTime() + 4.0,
       code: Payload(present: true))
 
+    # the copy is of the form old.nif, but the unit loads now.nif since
+    let formNim = wsDir / "src" / "dialog.nim"
+    let seed = tmpRoot / "seed"
+    discard newApplicationProject(seed, "Seed")
+    let nif = readFile(seed / "unit1.nif")
+    writeFile(formNim, readFile(seed / "unit1.nim").replace("unit1.nif", "now.nif"))
+    for name in ["old.nif", "now.nif"]: writeFile(wsDir / "src" / name, nif)
+    var mForm = RecoveryManifest(
+      session: deadSession, unit: "src/dialog.nim", relPath: "src/dialog.nim", isFolder: true,
+      gen: 1, nimFile: formNim, formFile: wsDir / "src" / "old.nif", time: epochTime() + 5.0,
+      form: Payload(present: true))
+    writeRecovery(rdir, mForm, "", nif)
     writeRecovery(rdir, mSrc, "let x = 99\n", "")
     writeRecovery(rdir, mTest, "let t = 88\n", "")
     writeRecovery(rdir, mReadme, "# recovered\n", "")
@@ -230,7 +242,7 @@ suite "end-to-end folder recovery restoration":
     forgetSession(deadSession)
 
     var offeredRows: seq[RecoverRow] = @[]
-    var rSrc, rTest, rReadme, rMissing, rOutside: ActResult
+    var rSrc, rTest, rReadme, rMissing, rOutside, rForm: ActResult
     ide.askRecover = proc(rows: seq[RecoverRow],
                           act: proc(i: int, a: RecoverAction): ActResult) =
       offeredRows = rows
@@ -241,10 +253,11 @@ suite "end-to-end folder recovery restoration":
         of "README.md": rReadme = act(i, raRestore)
         of "src/deleted.nim": rMissing = act(i, raRestore)
         of "src/escaped.nim": rOutside = act(i, raRestore)
+        of "src/dialog.nim": rForm = act(i, raRestore)
         else: discard
 
     check ide.openFolder(wsDir)
-    check offeredRows.len == 5
+    check offeredRows.len == 6
     check rSrc.ok
     check rTest.ok
     check rReadme.ok
@@ -252,6 +265,8 @@ suite "end-to-end folder recovery restoration":
     check "Save as Copy" in rMissing.msg
     check not rOutside.ok
     check "Save as Copy" in rOutside.msg
+    check not rForm.ok
+    check "another form" in rForm.msg
 
     check ide.editorOf("src/utils.nim").code.text == "let x = 99\n"
     check ide.editorOf("tests/utils.nim").code.text == "let t = 88\n"
