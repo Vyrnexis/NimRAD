@@ -2157,25 +2157,19 @@ proc folderWatchNeedsRescan(ide: IdeForm, all: bool, paths: openArray[string]): 
   if ide.project == nil or not ide.project.isFolder(): return false
   if all: return true
   let root = ide.project.rootDir
+  var kinds = initTable[string, FolderEntryKind]()
+  for e in ide.project.folderIndex.entries: kinds[e.relativePath] = e.kind
   for absPath in paths:
     if absPath.len == 0: continue
     let rel = normalizeRelPath(relPosix(absPath, root))
-    if rel.len == 0 or rel.startsWith(".."): continue
-    var knownFile = false
-    var knownDir = false
-    for e in ide.project.folderIndex.entries:
-      if e.relativePath == rel:
-        if e.kind == fekDir: knownDir = true
-        else: knownFile = true
-        break
-    let existsFile = fileExists(absPath)
-    let existsDir = dirExists(absPath)
-    if not knownFile and not knownDir:
-      if existsFile or existsDir: return true
-    elif knownFile:
-      if not existsFile: return true
-    elif knownDir:
-      if not existsDir: return true
+    if rel.len == 0 or rel.startsWith("..") or isIgnoredRelPath(rel): continue
+    if rel in kinds:
+      let there = if kinds[rel] == fekDir: dirExists(absPath) else: fileExists(absPath)
+      if not there: return true
+    elif dirExists(absPath):
+      if not symlinkExists(absPath): return true       # links to folders are not listed
+    elif fileExists(absPath) and resolveContainedPath(root, absPath).len > 0:
+      return true
   false
 
 proc flushFileWatch*(ide: IdeForm) =

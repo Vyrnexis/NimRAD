@@ -179,6 +179,28 @@ suite "folder workspace file safety":
     check ide.project.mainFile == "src/a.nim"
     check ide.closeProject()
 
+  test "only changes the Files panel shows make the folder be read again":
+    let ws = makeFolder("watch", [("main.nim", "echo 1\n"), ("bin/tool", "x\n")])
+    let outside = makeFolder("watch_outside", [("o.txt", "x\n")])
+    check ide.openFolder(ws)
+    proc rereads(rel: string): bool =
+      ide.project.folderIndex.truncated = true            # a scan clears it
+      ide.watchPendingPaths = @[ws / rel]
+      ide.flushFileWatch()
+      result = not ide.project.folderIndex.truncated
+    check not rereads("main.nim")
+    writeFile(ws / "bin/tool2", "x\n")
+    check not rereads("bin/tool2")
+    when defined(posix):
+      createSymlink(outside, ws / "dirlink")
+      createSymlink(outside / "o.txt", ws / "o.txt")
+      check not rereads("dirlink") and not rereads("o.txt")
+    writeFile(ws / "new.nim", "echo 2\n")
+    check rereads("new.nim")
+    removeFile(ws / "new.nim")
+    check rereads("new.nim")
+    check ide.closeProject()
+
   test "the main file opens with its form when the folder is opened":
     let src = root / "main_src"
     discard newApplicationProject(src, "MainSrc")

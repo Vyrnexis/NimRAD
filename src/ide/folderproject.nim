@@ -81,6 +81,13 @@ proc isIgnoredDirName*(name: string): bool =
     else:
       if cmpIgnoreCase(name, ign) == 0: return true
 
+proc isIgnoredRelPath*(relPath: string): bool =
+  ## True when folder discovery never gets to `relPath`: a folder it skips by
+  ## name is on the way (or is the path itself).
+  result = false
+  for part in relPath.split('/'):
+    if isIgnoredDirName(part): return true
+
 proc isExampleDirPath(relPath: string): bool =
   ## True when any directory segment inside the workspace root is an unrelated
   ## example, sample, demo, doc, or vendored dependency folder.
