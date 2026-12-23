@@ -186,7 +186,8 @@ Each group is covered in the [user guide](docs/user-guide.md).
 
 - **Docking panels** with a saved layout, project manager, recent projects, light
   and dark themes. One action list drives the menu, the toolbars and the
-  shortcuts; **Help > Keyboard Shortcuts...** lists them all.
+  shortcuts; **Help > Keyboard Shortcuts...** lists them and lets you
+  [edit or reset command bindings](docs/user-guide.md#keyboard-shortcuts).
 
 ## Install
 

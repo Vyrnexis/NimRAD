@@ -20,7 +20,7 @@ import std/[math, os, strutils]
 import nimvcl
 from sdl3 import Rect, getDisplayContentScale, getDisplayForRect,
                  getDisplayUsableBounds, getPrimaryDisplay
-import ./[fileio, project, ideconfig, icons, actions, palette, uniteditor, projlock, osshell]
+import ./[fileio, project, ideconfig, icons, actions, keybindings, palette, uniteditor, projlock, osshell]
 from ./builder import shutdownBuilder
 from ./formatjob import shutdownFormatJob
 from ./findjob import shutdownFindJob
@@ -240,6 +240,9 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   ide.palIndex = pal.index
   ide.acts = newIdeActions(ide, ide.ideIcons)
 
+  let bindingError = if settingsFile.len > 0:
+    ide.acts.reloadKeybindings(keybindingsPath(settingsFile))
+  else: ""
   ide.buildMenu()
 
   # top: the main toolbar, one clean full-width row (the Tool Palette is a dock panel)
@@ -378,6 +381,8 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   Application.addIdleHook("ide-autocomplete", proc() = ide.flushAutoComplete())
   Application.addIdleHook("ide-checkonsave", proc() = discard ide.runCheckOnSave())
   Application.addIdleHook("ide-recovery", proc() = ide.recoveryIdle())
+  if bindingError.len > 0:
+    ide.say("Using default shortcuts. " & bindingError)
   ide
 
 proc projectArg*(args: openArray[string]): string =

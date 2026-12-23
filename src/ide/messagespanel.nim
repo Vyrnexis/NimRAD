@@ -72,6 +72,7 @@ type
     icon: int
 
   MessagesPanel* = ref object
+    fixKey: string
     root*: PageControl
     list*: ListView
     details*: Memo
@@ -176,7 +177,9 @@ proc addMessageItem(p: MessagesPanel, m: Message, text: string, tag: int) =
 proc itemText(p: MessagesPanel, msgIndex: int): string =
   let m = p.msgs[msgIndex]
   result = (if m.isTrace: "  at " else: kindLabel(m)) & firstLine(m.text)
-  if p.fixes[msgIndex].len > 0: result.add "   [Ctrl+.  " & p.fixes[msgIndex][0].title & "]"
+  if p.fixes[msgIndex].len > 0:
+    let prefix = if p.fixKey.len > 0: p.fixKey & "  " else: ""
+    result.add "   [" & prefix & p.fixes[msgIndex][0].title & "]"
 
 proc addItem(p: MessagesPanel, r: Row) =
   if r.msg < 0:
@@ -377,7 +380,8 @@ proc detailTextFor(p: MessagesPanel, m: Message, fixes: seq[QuickFix]): string =
   if body.len > 0:
     lines.add body
   if fixes.len > 0:
-    lines.add "Quick fix (Ctrl+.): " & fixes[0].title
+    let suffix = if p.fixKey.len > 0: " (" & p.fixKey & ")" else: ""
+    lines.add "Quick fix" & suffix & ": " & fixes[0].title
   lines.join("\n")
 
 proc selectedDetailText*(p: MessagesPanel): string =
@@ -825,6 +829,16 @@ proc rowOf*(p: MessagesPanel, msgIndex: int): int =
   for i in 0 ..< p.list.items.count:
     if p.list.items[i].tag == msgIndex: return i
   -1
+
+proc setFixShortcut*(p: MessagesPanel, label: string) =
+  if label == p.fixKey: return
+  p.fixKey = label
+  for i in 0 ..< p.list.items.count:
+    let item = p.list.items[i]
+    let idx = item.tag
+    if idx >= 0 and idx < p.fixes.len and p.fixes[idx].len > 0:
+      item.caption = p.itemText(idx)
+  p.updateDetails()
 
 proc clearFixes*(p: MessagesPanel, msgIndex: int) =
   ## Clears any quick fixes of message `msgIndex` and updates its row caption.

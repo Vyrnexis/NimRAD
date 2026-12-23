@@ -294,7 +294,7 @@ proc openCompletion(ide: IdeForm, ed: UnitEditor, auto: bool): bool =
         cands.map(rowOf),
       accept = proc(row: int, a, b: CodePos) =
         if row in 0 ..< cands.len: c.replaceRange(a, b, cands[row].text),
-      autoMode = auto)
+      autoMode = auto, completion = ide.acts[aCodeComplete])
 
   proc suggestItems(onDone: proc(extra: seq[Candidate])): bool =
     ## Asks nimsuggest for the completions at `pos`.
@@ -1061,7 +1061,7 @@ proc openQuickOpen*(ide: IdeForm, initialQuery = ""): bool {.discardable.} =
       id: ord(id),
       caption: act.caption,
       hint: act.hint,
-      shortcut: if act.shortcut.isSet: $act.shortcut else: "",
+      shortcut: act.shortcutLabel(),
       enabled: act.enabled
     )
   if ide.project != nil:

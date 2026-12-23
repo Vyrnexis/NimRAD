@@ -30,6 +30,7 @@ type
     list*: ActionList
     icons*: ImageList          ## the `ic*` icons (`ActionList.images`)
     acts: array[ActId, Action]
+    customized*: set[ActId]  ## Commands whose current keys differ from defaults.
 
   ActDef = tuple[id: ActId, caption, hint, key: string, icon: int]
 
@@ -180,19 +181,36 @@ const defs: array[ActId, ActDef] = [
 
 proc `[]`*(a: IdeActions, id: ActId): Action = a.acts[id]
 
+proc defaultBindings*(): seq[ShortcutBinding] =
+  ## Indexed by ActId, independent of the order of the menu definitions.
+  result = newSeq[ShortcutBinding](ord(high(ActId)) + 1)
+  for d in defs:
+    var keys: seq[Shortcut] = @[]
+    if d.key.len > 0: keys.add(shortcut(d.key))
+    if d.id == aNextMessage: keys.add(shortcut("Ctrl+Alt+Down"))
+    elif d.id == aFindUsages: keys.add(shortcut("Alt+F7"))
+    result[ord(d.id)] = ($d.id, keys)
+
+proc shortcutLabel*(act: Action): string =
+  result = $act.shortcut
+  for sc in act.secondaryShortcuts:
+    if result.len > 0: result.add(" / ")
+    result.add($sc)
+
 proc newIdeActions*(owner: Form, icons: ImageList): IdeActions =
   ## Creates the list (owned by `owner`, so the shortcuts work anywhere in the
   ## window) and every action.
   result = IdeActions(icons: icons)
   result.list = newActionList(owner)
   result.list.images = icons
+  let defaults = defaultBindings()
   for d in defs:
+    let keys = defaults[ord(d.id)].keys
     let a = newAction(result.list, d.caption, nil,
-                      (if d.key.len > 0: shortcut(d.key) else: noShortcut))
+                      (if keys.len > 0: keys[0] else: noShortcut))
     a.hint = d.hint
     a.imageIndex = d.icon
-    if d.id == aNextMessage: a.secondaryShortcuts = @[shortcut("Ctrl+Alt+Down")]
-    elif d.id == aFindUsages: a.secondaryShortcuts = @[shortcut("Alt+F7")]
+    if keys.len > 1: a.secondaryShortcuts = keys[1..^1]
     result.acts[d.id] = a
 
 iterator pairs*(a: IdeActions): (ActId, Action) =
@@ -218,10 +236,16 @@ proc cleanCaption(s: string): string =
   result = s.replace("&", "")
   if result.endsWith("..."): result.setLen(result.len - 3)
 
-proc shortcutEntries*(): seq[ShortcutEntry] =
+proc shortcutEntries*(acts: IdeActions = nil): seq[ShortcutEntry] =
   ## All keyboard shortcuts of NimRAD: IDE actions derived from `defs` plus
   ## built-in Code Editor, Multi-Cursor, and Form Designer bindings.
+  result = @[]
   for d in defs:
+    if acts != nil:
+      let label = acts[d.id].shortcutLabel()
+      result.add((actCategory(d.id), cleanCaption(d.caption),
+                  (if label.len == 0: "Unbound" else: label), $d.id & " — " & d.hint))
+      continue
     if d.key.len == 0: continue
     if d.id == aToggleBookmark0:
       result.add ("Bookmarks", "Toggle Bookmark 0–9", "Shift+Ctrl+0..9",
