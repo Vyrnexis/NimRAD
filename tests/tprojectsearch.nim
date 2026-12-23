@@ -1,5 +1,5 @@
 import std/[assertions, atomics, os, strutils, tempfiles]
-import ide/[findinfiles, project]
+import ide/[findinfiles, folderproject, project]
 import nimvcl/controls/[codemodel, search]
 
 proc exercise() =
@@ -107,5 +107,25 @@ proc exercise() =
     writeFile(dir / "z.nim", "cat")
     let limited = searchProject(folder)
     doAssert limited.incomplete and limited.fileLimit and limited.scanned == MaxFiles and limited.hits.len == 0
+
+  block folderProjectScope:
+    let fdir = expandFilename(createTempDir("nimrad-folder-search-", ""))
+    defer: removeDir(fdir)
+    createDir(fdir / "src")
+    createDir(fdir / "bin")
+    createDir(fdir / "node_modules")
+    writeFile(fdir / "src" / "app.nim", "let needle = 1\n")
+    writeFile(fdir / "bin" / "gen.nim", "let needle = 2\n")
+    writeFile(fdir / "node_modules" / "dep.nim", "let needle = 3\n")
+    writeFile(fdir / "notes.md", "# needle\n")
+    let fp = openFolderProject(fdir)
+    discard fp.registerFolderFile(fdir / "notes.md")
+    # Folder fsUnits excludes empty mainPath and non-Nim lazily-registered units
+    let unitFiles = fp.projectFiles(fsUnits)
+    doAssert unitFiles.len == 1 and unitFiles[0].endsWith("app.nim")
+    # Folder fsFolder skips bin/ and node_modules/
+    let fr = searchProject(searchInput(fp, FindOptions(text: "needle", scope: fsFolder)))
+    doAssert not fr.incomplete and fr.hits.len == 1
+    doAssert fr.hits[0].file.endsWith("app.nim")
 
 exercise()

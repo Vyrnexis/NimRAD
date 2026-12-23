@@ -1,7 +1,9 @@
 ## Unit tests for folder-backed recovery and local history storage identities.
 
 import std/[json, os, strutils, times, unittest]
-import ide/[recovery, localhistory, project]
+import nimvcl
+import ide/[fileio, ideeditors, ideform, localhistory, mainform, project, projectcommands,
+            recovery, recoverycmds, restorecmds, session, uniteditor]
 
 let tmpRoot = getTempDir() / ("nimrad-tfolderrecovery-" & $getCurrentProcessId())
 removeDir(tmpRoot)
@@ -160,5 +162,103 @@ suite "folder recovery and history identities":
     check retireUnitHistory(hroot, "src_a.nim", t0, isFolder = true)
     check listVersions(hroot, "src_a.nim", ".nim", true).len == 0
     check listVersions(hroot, "src/b.nim", ".nim", true).len == 1
+
+suite "end-to-end folder recovery restoration":
+  test "restores nested duplicate basenames independently and blocks missing/escaped paths":
+    putEnv("SDL_VIDEO_DRIVER", "offscreen")
+    putEnv("SDL_RENDER_DRIVER", "software")
+    Application.init()
+    let cfgDir = tmpRoot / "ide_cfg"
+    createDir(cfgDir)
+    let lockDir = tmpRoot / "ide_locks"
+    createDir(lockDir)
+    let ide = newIdeForm(settingsFile = cfgDir / "settings.json")
+    ide.projectLockDir = lockDir
+    ide.lsp.autoStart = false
+    ide.showWindow(1200, 800)
+    ide.showError = proc(text: string) = discard
+    ide.askOverwrite = proc(text: string): bool = false
+    ide.askSave = proc(unitName: string): SaveChoice = scDiscard
+    ide.askLocked = proc(projectName: string, pid: int): bool = false
+    ide.askConvertForms = proc(forms: seq[string], target: string, atOpen: bool): bool = false
+    ide.askTrash = proc(unitName: string, files: seq[string]): bool = false
+    ide.askMissing = proc(unitName: string, files: seq[string]): MissingChoice = mcCancel
+
+    let wsDir = canonicalPath(tmpRoot / "restore_ws")
+    createDir(wsDir / "src")
+    createDir(wsDir / "tests")
+    let srcUtils = wsDir / "src" / "utils.nim"
+    let testUtils = wsDir / "tests" / "utils.nim"
+    let readme = wsDir / "README.md"
+    writeFile(srcUtils, "let x = 1\n")
+    writeFile(testUtils, "let t = 1\n")
+    writeFile(readme, "# orig\n")
+
+    let rdir = recoveryDir(cfgDir, wsDir)
+    let deadSession = newSessionId()
+    startSession(rdir, deadSession)
+
+    var mSrc = RecoveryManifest(
+      session: deadSession, unit: "src/utils.nim", relPath: "src/utils.nim", isFolder: true,
+      gen: 1, nimFile: srcUtils, time: epochTime(),
+      code: Payload(present: true), nimDisk: diskState(srcUtils))
+    var mTest = RecoveryManifest(
+      session: deadSession, unit: "tests/utils.nim", relPath: "tests/utils.nim", isFolder: true,
+      gen: 1, nimFile: testUtils, time: epochTime() + 1.0,
+      code: Payload(present: true), nimDisk: diskState(testUtils))
+    var mReadme = RecoveryManifest(
+      session: deadSession, unit: "README.md", relPath: "README.md", isFolder: true,
+      gen: 1, nimFile: readme, time: epochTime() + 2.0,
+      code: Payload(present: true), nimDisk: diskState(readme))
+    let missingFile = wsDir / "src" / "deleted.nim"
+    var mMissing = RecoveryManifest(
+      session: deadSession, unit: "src/deleted.nim", relPath: "src/deleted.nim", isFolder: true,
+      gen: 1, nimFile: missingFile, time: epochTime() + 3.0,
+      code: Payload(present: true))
+    let outsideFile = tmpRoot / "outside.nim"
+    writeFile(outsideFile, "let o = 1\n")
+    var mOutside = RecoveryManifest(
+      session: deadSession, unit: "src/escaped.nim", relPath: "src/escaped.nim", isFolder: true,
+      gen: 1, nimFile: outsideFile, time: epochTime() + 4.0,
+      code: Payload(present: true))
+
+    writeRecovery(rdir, mSrc, "let x = 99\n", "")
+    writeRecovery(rdir, mTest, "let t = 88\n", "")
+    writeRecovery(rdir, mReadme, "# recovered\n", "")
+    writeRecovery(rdir, mMissing, "let gone = 1\n", "")
+    writeRecovery(rdir, mOutside, "let bad = 1\n", "")
+    forgetSession(deadSession)
+
+    var offeredRows: seq[RecoverRow] = @[]
+    var rSrc, rTest, rReadme, rMissing, rOutside: ActResult
+    ide.askRecover = proc(rows: seq[RecoverRow],
+                          act: proc(i: int, a: RecoverAction): ActResult) =
+      offeredRows = rows
+      for i, row in rows:
+        case row.unit
+        of "src/utils.nim": rSrc = act(i, raRestore)
+        of "tests/utils.nim": rTest = act(i, raRestore)
+        of "README.md": rReadme = act(i, raRestore)
+        of "src/deleted.nim": rMissing = act(i, raRestore)
+        of "src/escaped.nim": rOutside = act(i, raRestore)
+        else: discard
+
+    check ide.openFolder(wsDir)
+    check offeredRows.len == 5
+    check rSrc.ok
+    check rTest.ok
+    check rReadme.ok
+    check not rMissing.ok
+    check "Save as Copy" in rMissing.msg
+    check not rOutside.ok
+    check "Save as Copy" in rOutside.msg
+
+    check ide.editorOf("src/utils.nim").code.text == "let x = 99\n"
+    check ide.editorOf("tests/utils.nim").code.text == "let t = 88\n"
+    check ide.editorOf("README.md").code.text == "# recovered\n"
+    check ide.editorOf("src/utils.nim").modified
+    check ide.editorOf("tests/utils.nim").modified
+    check ide.editorOf("README.md").modified
+    check ide.closeProject()
 
 removeDir(tmpRoot)

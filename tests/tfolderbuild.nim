@@ -6,7 +6,7 @@ import std/[os, strutils, unittest]
 import nimvcl
 import ide/[buildcheck, buildcontroller, builder, buildprofiles, configscan, fileio,
             folderproject, ideconfig, ideeditors, ideform, mainform, messagespanel,
-            project, projectcommands, session]
+            project, projectcommands, session, testcmds, testmodel, testscan]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -283,6 +283,35 @@ suite "same-basename targets and end-to-end plain console build":
     check code == 0
     check output == @["hello", "hello from cfg"]
     check readFile(dir / "nim.cfg") == cfgText
+    check ide.closeProject()
+
+  test "Test Explorer discovers and runs plain folder tests without mainFile or nimvcl flags":
+    let dir = makeDirFiles(root / "tests_only_folder", [
+      ("src/mathlib.nim", "proc addTwo*(a, b: int): int = a + b\n"),
+      ("tests/tmathlib.nim", """
+import std/unittest
+import ../src/mathlib
+
+test "addTwo works":
+  check addTwo(2, 3) == 5
+""")
+    ])
+    check ide.openFolder(dir)
+    check not ide.project.hasMainFile()
+    check not ide.project.usesNimvcl()
+    let disc = discoverTests(ide.project.dir)
+    check disc.files.len == 1
+    check disc.files[0].rel == "tests/tmathlib.nim"
+
+    ide.testTree = TestTree()
+    ide.testProject = ide.project
+    ide.testTree.applyDiscovery(disc.files)
+    check ide.testTree.files.len == 1
+    let fid = ide.testTree.files[0]
+    check ide.startTests(@[RunSelector(fileId: fid, whole: true)])
+    check ide.waitTests()
+    check ide.testTree.counts.failed == 0
+    check ide.testTree.counts.passed >= 1
     check ide.closeProject()
 
 shutdownBuilder()

@@ -256,7 +256,7 @@ proc lspShowLineDiag*(ide: IdeForm, ed: UnitEditor) =
 
 proc lspOpenEditor*(ide: IdeForm, ed: UnitEditor) =
   ## The editor's unit is open: the server gets its text.
-  if ed == nil or lspState() notin {lsStarting, lsReady}: return
+  if ed == nil or not ed.isNimFile or lspState() notin {lsStarting, lsReady}: return
   let file = lspFileOf(ed)
   if file.len == 0: return
   let v = ed.code.model.version
@@ -357,7 +357,7 @@ proc lspHover*(ide: IdeForm, ed: UnitEditor, pos: CodePos, area: HoverArea) =
   let code = ed.code
   let diagText = diagTipsAt(ed, pos, area)
   if diagText.len > 0: showMultiLineTip(ide, code, pos, diagText)
-  if area != haText or not lspReady() or pos.line >= code.lineCount: return
+  if area != haText or not ed.isNimFile or not lspReady() or pos.line >= code.lineCount: return
   let line = code.lineAt(pos.line)
   if pos.col < 0 or pos.col >= line.len or not isIdentByte(line[pos.col]): return
   let file = lspFileOf(ed)
@@ -403,6 +403,7 @@ proc startProjectLsp*(ide: IdeForm): bool {.discardable.} =
   ## (`IdeForm.lsp.autoStart`).
   ide.stopProjectLsp()
   if ide.project == nil or not ide.settings.lspEnabled or not ide.lsp.autoStart: return false
+  if ide.project.isFolder() and not ide.project.hasMainFile(): return false
   setLspCallbacks(
     proc(file: string, diags: seq[LspDiag]) = ide.lspDiagnostics(file, diags),
     proc(msg: string) = ide.say msg)

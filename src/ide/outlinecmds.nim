@@ -57,7 +57,7 @@ proc refreshExplorer*(ide: IdeForm) =
     return
   ide.outlineVersion = ed.code.model.version
   ide.outlineSeen = ide.outlineVersion
-  ide.explorer.setItems outlineOf(ed.code.text)
+  ide.explorer.setItems(if ed.isNimFile: outlineOf(ed.code.text) else: @[])
 
 proc toggleExplorer*(ide: IdeForm) =
   ## View > Code Explorer: shows the window with the active unit, or hides it.

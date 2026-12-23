@@ -7,7 +7,7 @@ import std/[options, os, strutils, sequtils]
 when defined(posix): import std/posix
 import ./[testmodel, buildcheck, cmdargs, terminalpanel, project, projecttree, folderproject, formfile, icons, ideconfig, messagespanel, uniteditor, mainfile,
           ideform, ideeditors, lspcmds, codecmds, projlock, nimsuggest, osshell, navhistory, recentfiles,
-          recoverycmds, restorecmds, fileio]
+          recoverycmds, restorecmds, fileio, findinfiles]
 
 proc pathDefinitelyMissing*(path: string): bool =
   ## True only when `path` genuinely does not exist; returns false when it
@@ -236,6 +236,7 @@ proc installWorkspace(ide: IdeForm, p: Project): bool =
     ide.acquireLock(keyPath, newLock)
   ide.projectLock = newLock
   ide.project = p
+  ide.findOptions.scope = if p.isFolder(): fsFolder else: fsUnits
 
   var mainRes = MainFileResolution()
   if p.isFolder():
@@ -1396,6 +1397,7 @@ proc renameFolderFile*(ide: IdeForm, relPath = "", newName = ""): bool =
 
   ide.historyUnitRenamed(normOldRel, normNewRel)
 
+  let prevMain = p.mainPath
   let fs = ide.settings.folderStateOf(p.projectKeyPath())
   let wasOverride = normalizeRelPath(fs.mainFile) == normOldRel
   if wasOverride:
@@ -1411,6 +1413,7 @@ proc renameFolderFile*(ide: IdeForm, relPath = "", newName = ""): bool =
   elif normalizeRelPath(p.mainFile) == normOldRel:
     let res = p.resolveFolderMain(overridePath = fs.mainFile)
     p.applyResolvedMain(res)
+  ide.syncFolderLanguageServices(prevMain)
 
   var keepUnits: seq[string] = @[]
   for e in ide.editors:
@@ -1488,6 +1491,7 @@ proc deleteFolderFile*(ide: IdeForm, relPath = ""): bool =
     if not e.isExternal: keepUnits.add e.unitName
   p.refreshFolderFiles(keepUnits)
 
+  let prevMain = p.mainPath
   if wasOverride or normalizeRelPath(p.mainFile) == normRel:
     let nextOverride = if wasOverride: "" else: fs.mainFile
     let activeFile = if ide.activeEditor != nil and not ide.activeEditor.isExternal and ide.activeEditor.isNimFile:
@@ -1497,6 +1501,7 @@ proc deleteFolderFile*(ide: IdeForm, relPath = ""): bool =
     p.applyResolvedMain(res)
     if res.warning.len > 0:
       ide.messages.addNote(res.warning, icWarning)
+  ide.syncFolderLanguageServices(prevMain)
 
   discard ide.messages.requestSearch()
   ide.messages.clearSearchRows()
@@ -1523,9 +1528,11 @@ proc setFolderMainFileCmd*(ide: IdeForm, relPath = ""): bool =
     ide.fail "Only an existing in-root .nim file can be set as the main file."
     return false
   let normRel = normalizeRelPath(relPosix(absPath, p.rootDir))
+  let prevMain = p.mainPath
   ide.settings.setFolderMainFile(p.projectKeyPath(), normRel)
   ide.saveSettings()
   p.applyResolvedMain(MainFileResolution(relativePath: normRel, source: msUser))
+  ide.syncFolderLanguageServices(prevMain)
   ide.refreshProject()
   ide.say "Main file set to " & normRel
   true
@@ -1536,6 +1543,7 @@ proc clearFolderMainFile*(ide: IdeForm): bool =
   if ide.refuseWhileBusy("clear main file"): return false
   if ide.project == nil or not ide.project.isFolder(): return false
   let p = ide.project
+  let prevMain = p.mainPath
   ide.settings.setFolderMainFile(p.projectKeyPath(), "")
   ide.saveSettings()
   let activeFile = if ide.activeEditor != nil and not ide.activeEditor.isExternal and ide.activeEditor.isNimFile:
@@ -1545,6 +1553,7 @@ proc clearFolderMainFile*(ide: IdeForm): bool =
   p.applyResolvedMain(res)
   if res.warning.len > 0:
     ide.messages.addNote(res.warning, icWarning)
+  ide.syncFolderLanguageServices(prevMain)
   ide.refreshProject()
   ide.say(if p.hasMainFile(): "Main file reset to " & p.mainFile
           else: "Main file override cleared")
@@ -1560,6 +1569,7 @@ proc refreshFolderWorkspace*(ide: IdeForm): bool {.discardable.} =
     if not e.isExternal: keepUnits.add e.unitName
   p.refreshFolderFiles(keepUnits)
   if p.hasMainFile() and resolveContainedPath(p.rootDir, p.mainFile).len == 0:
+    let prevMain = p.mainPath
     let fs = ide.settings.folderStateOf(p.projectKeyPath())
     let res = p.resolveFolderMain(overridePath = fs.mainFile)
     p.applyResolvedMain(res)
@@ -1568,5 +1578,6 @@ proc refreshFolderWorkspace*(ide: IdeForm): bool {.discardable.} =
       ide.saveSettings()
     if res.warning.len > 0:
       ide.messages.addNote(res.warning, icWarning)
+    ide.syncFolderLanguageServices(prevMain)
   ide.refreshProject()
   true

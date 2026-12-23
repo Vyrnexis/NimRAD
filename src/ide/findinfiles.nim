@@ -5,7 +5,7 @@
 
 import std/[os, algorithm, strutils, sets, atomics, tables, sequtils]
 import nimvcl/controls/[codemodel, search, highlight]
-import ./[project, gitignore, fileio]
+import ./[project, folderproject, gitignore, fileio]
 
 const
   MaxHits* = 1000
@@ -41,6 +41,7 @@ type
   SearchInput* = object
     options: FindOptions
     dir: string
+    isFolder: bool
     ignoredDirs: seq[string]
     units: seq[string]
     buffers: seq[SearchBuffer]
@@ -99,10 +100,14 @@ proc searchInput*(p: Project, o: FindOptions, keepMatches = false): SearchInput 
   ## Snapshot project paths without touching the filesystem.
   result.options = o
   result.keepMatches = keepMatches
+  result.isFolder = p.isFolder()
   case o.scope
   of fsUnits:
-    result.units.add p.mainPath
-    for u in p.units: result.units.add p.nimPathOf(u)
+    if p.hasMainFile(): result.units.add p.mainPath
+    for u in p.units:
+      let up = p.nimPathOf(u)
+      if not p.isFolder() or isNimFilePath(up):
+        result.units.add up
   of fsFolder:
     result.dir = p.dir
     result.ignoredDirs = p.allProfileIgnoredDirs
@@ -211,7 +216,8 @@ proc enumerate(input: SearchInput, status: var FindResult, cancel: CancelFlag,
           if name == ".gitignore" and kind in {pcFile, pcLinkToFile}: hasGitignore = true
           if name == ".git": isRepo = true
           if kind in {pcDir, pcLinkToDir}:
-            if name.startsWith(".") or name == "nimcache": continue
+            if name.startsWith(".") or name == "nimcache" or
+               (input.isFolder and isIgnoredDirName(name)): continue
             # Replace in Files never goes through a folder link (a symlink or,
             # on Windows, any reparse point such as a junction): a path below
             # one cannot be proven to stay inside the project folder, as
@@ -266,6 +272,13 @@ proc projectFiles*(p: Project, scope: FindScope): seq[string] =
 
 proc quickOpenFiles*(p: Project): seq[string] =
   ## Include highlighted read-only resources without expanding bulk replace.
+  ## For folder-backed workspaces, reuses the discovered folder index.
+  if p.isFolder() and p.folderIndex.rootDir.len > 0:
+    for entry in p.folderIndex.entries:
+      if entry.kind != fekFile: continue
+      if result.len >= MaxFiles: break
+      result.add p.resolve(entry.relativePath)
+    return
   var status = FindResult()
   result = enumerate(searchInput(p, FindOptions(scope: fsFolder)), status, nil, true)
 

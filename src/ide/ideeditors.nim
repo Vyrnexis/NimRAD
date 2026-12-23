@@ -17,6 +17,7 @@ from ./gitchangespanel import resetPanel
 from ./gitchangesworker import resetGitChangesWorker
 from ./quickopen import QuickOpenItem, QuickOpenKind
 from ./lspclient import lspReady
+from ./nimsuggest import stopSuggest
 from ./toolchain import toolchainWarming
 from ./testworker import cancelDiscovery
 
@@ -850,6 +851,17 @@ proc syncFolderMainTarget*(ide: IdeForm, reportWarning = false): tuple[changed: 
     ide.messages.addNote(res.warning, icWarning)
   (changed, res)
 
+proc syncFolderLanguageServices*(ide: IdeForm, prevMainPath: string) =
+  ## Stops stale nimsuggest sessions and (re)starts or defers the LSP server
+  ## when a folder workspace's effective main file changes.
+  if ide.project == nil or not ide.project.isFolder(): return
+  if cmpPaths(prevMainPath, ide.project.mainPath) == 0: return
+  stopSuggest()
+  if ide.project.hasMainFile():
+    ide.startProjectLsp()
+  else:
+    ide.stopProjectLsp()
+
 proc bindActive*(ide: IdeForm) =
   ## Makes the active editor the one the Object Inspector and TreeView show.
   let ed = ide.activeEditor
@@ -870,8 +882,10 @@ proc bindActive*(ide: IdeForm) =
   ide.refreshTree()
   if ide.project != nil and ide.project.isFolder() and not ide.busy and
      ide.project.mainFileSource in {MainFileSource.msNone, MainFileSource.msActiveEditor}:
+    let prevMain = ide.project.mainPath
     let (changed, _) = ide.syncFolderMainTarget(reportWarning = false)
     if changed:
+      ide.syncFolderLanguageServices(prevMain)
       ide.refreshBuildProfiles()
       ide.projectTree.refresh(ide.project)
   if ed != nil and not ed.isExternal: ide.projectTree.selectUnit(ed.unitName)

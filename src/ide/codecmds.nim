@@ -235,10 +235,17 @@ proc projectUnitSyms*(ide: IdeForm, skip = ""): seq[(string, FileSyms)] =
       if f.len > 0 and f notin openByFile:
         openByFile[f] = e
   var files = newSeqOfCap[string](p.units.len + 1)
+  var seen = initHashSet[string]()
   for u in p.units:
     let up = p.nimPathOf(u)
-    if isNimFilePath(up): files.add normAbsPath(up)
-  if p.hasMainFile(): files.add normAbsPath(p.mainPath)
+    if isNimFilePath(up):
+      let f = normAbsPath(up)
+      if not seen.containsOrIncl(fileKey(f)):
+        files.add f
+  if p.hasMainFile():
+    let mf = normAbsPath(p.mainPath)
+    if not seen.containsOrIncl(fileKey(mf)):
+      files.add mf
   result = newSeqOfCap[(string, FileSyms)](files.len)
   for file in files:
     if file == skip: continue
@@ -544,18 +551,16 @@ proc collectProjectFiles(ide: IdeForm): seq[(string, string)] =
   ## `(file, text)` of every `.nim` the project has: the live text of the open
   ## editors, the others from disk (unreadable ones are left out). The active
   ## editor is there even when no project is open.
-  var seen = initTable[string, bool]()
+  var seen = initHashSet[string]()
   for e in ide.editors:
     if e.isExternal or not e.isNimFile: continue
     let f = editorNimFile(e)
-    if f.len > 0 and f notin seen:
-      seen[f] = true
+    if f.len > 0 and not seen.containsOrIncl(fileKey(f)):
       result.add (f, e.code.text)
   let act = ide.activeEditor
   if act != nil and act.isNimFile:
     let af = editorNimFile(act)
-    if af.len > 0 and af notin seen:
-      seen[af] = true
+    if af.len > 0 and not seen.containsOrIncl(fileKey(af)):
       result.add (af, act.code.text)
   let p = ide.project
   if p == nil: return
@@ -565,8 +570,7 @@ proc collectProjectFiles(ide: IdeForm): seq[(string, string)] =
     if isNimFilePath(up): files.add normalizedPath(absolutePath(up))
   if p.hasMainFile(): files.add normalizedPath(absolutePath(p.mainPath))
   for f in files:
-    if f in seen: continue
-    seen[f] = true
+    if seen.containsOrIncl(fileKey(f)): continue
     try: result.add (f, readFile(f))
     except IOError, OSError: discard
 

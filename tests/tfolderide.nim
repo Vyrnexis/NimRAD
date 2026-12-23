@@ -3,8 +3,9 @@
 
 import std/[options, os, strutils, tables, unittest]
 import nimvcl
-import ide/[actions, fileio, filewatch, ideconfig, ideeditors, ideform, localhistory, mainform,
-            osshell, project, projectcommands, projecttree, projlock, recoverycmds, session, uniteditor]
+import ide/[actions, changebatch, codecmds, fileio, filewatch, findcmds, findinfiles, folderproject, ideconfig, ideeditors, ideform,
+            localhistory, lspcmds, mainform, osshell, outlinecmds, project, projectcommands, projecttree,
+            projlock, quickopen, recoverycmds, replaceinfiles, session, uniteditor]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -983,6 +984,168 @@ suite "file watching refresh for folders":
     check ide.projectTree.nodeOf("src/after_overflow.nim") != nil
 
     dirtyEd.code.modified = false
+    check ide.closeProject()
+
+suite "folder subsystem integration":
+  setup:
+    errors.setLen 0
+
+  test "Find in Files defaults to fsFolder, skips ignored dirs, and retains unsaved overlays":
+    let appDir = makePlainApp(root / "search_folder_ws", @[
+      ("main.nim", "let token = \"disk-main\"\n"),
+      ("src/nested/mod_a.nim", "let token = \"disk-nested\"\n"),
+      ("bin/gen.nim", "let token = \"ignored-bin\"\n"),
+      ("node_modules/pkg/dep.nim", "let token = \"ignored-node\"\n"),
+      ("build/out.nim", "let token = \"ignored-build\"\n"),
+      ("nimcache/cache.nim", "let token = \"ignored-cache\"\n"),
+      (".git/hook.nim", "let token = \"ignored-git\"\n"),
+      ("README.md", "# token in readme\n")
+    ])
+    check ide.openFolder(appDir)
+    check ide.findOptions.scope == fsFolder
+
+    # Open and modify nested file without saving (unsaved buffer overlay)
+    let nestedEd = ide.openWorkspaceFile(appDir / "src/nested/mod_a.nim")
+    check nestedEd != nil
+    nestedEd.code.text = "let token = \"unsaved-nested\"\n"
+    nestedEd.code.modified = true
+
+    let res = ide.findInFilesRun(FindOptions(text: "token", scope: fsFolder))
+    var hitFiles: seq[string] = @[]
+    var sawUnsaved = false
+    for h in res.hits:
+      let rel = normalizeRelPath(relPosix(h.file, appDir))
+      hitFiles.add rel
+      if rel == "src/nested/mod_a.nim" and "unsaved-nested" in h.text:
+        sawUnsaved = true
+    check "main.nim" in hitFiles
+    check "src/nested/mod_a.nim" in hitFiles
+    check sawUnsaved
+    check "bin/gen.nim" notin hitFiles
+    check "node_modules/pkg/dep.nim" notin hitFiles
+    check "build/out.nim" notin hitFiles
+    check "nimcache/cache.nim" notin hitFiles
+    check ".git/hook.nim" notin hitFiles
+
+    nestedEd.code.modified = false
+    check ide.closeProject()
+
+  test "Replace in Files updates nested folder files including closed and open buffers":
+    let appDir = makePlainApp(root / "replace_folder_ws", @[
+      ("main.nim", "let oldSym = 1\n"),
+      ("src/deep/helper.nim", "let oldSym = 2\n"),
+      ("src/closed.nim", "let oldSym = 3\n")
+    ])
+    check ide.openFolder(appDir)
+    let openEd = ide.openWorkspaceFile(appDir / "src/deep/helper.nim")
+    check openEd != nil
+    let snap = ReplaceSnapshot()
+    var input = ide.searchInput(FindOptions(text: "oldSym", scope: fsFolder),
+                                keepMatches = true, snapshot = snap)
+    input.replaceWith("newSym")
+    let found = searchProject(input)
+    check found.hits.len == 3
+    let plan = prepareReplacements(ide.project, found, snap, fsFolder)
+    check plan.review.files.len == 3
+    check plan.review.canApply
+    let batch = plan.selectedBatch()
+    check ide.applyBatch(batch)
+    check "newSym" in openEd.code.text
+    check "newSym" in ide.editorOf("main.nim").code.text
+    check "newSym" in readFile(appDir / "src/closed.nim")
+    openEd.code.modified = false
+    ide.editorOf("main.nim").code.modified = false
+    check ide.closeProject()
+
+  test "Quick Open reuses folder index and opens editable non-Nim files":
+    let appDir = makePlainApp(root / "quickopen_folder_ws", @[
+      ("main.nim", "echo \"main\"\n"),
+      ("src/utils.nim", "proc myFolderSym*(): int = 42\n"),
+      ("notes.txt", "plain editable note\n"),
+      ("bin/skip.nim", "proc skipped*(): int = 0\n")
+    ])
+    check ide.openFolder(appDir)
+    let qoFiles = quickOpenFiles(ide.project)
+    var qoRels: seq[string] = @[]
+    for f in qoFiles: qoRels.add normalizeRelPath(relPosix(f, appDir))
+    check "main.nim" in qoRels
+    check "src/utils.nim" in qoRels
+    check "notes.txt" in qoRels
+    check "bin/skip.nim" notin qoRels
+
+    ide.askQuickOpen = proc(initialQuery: string,
+                            search: proc(q: string): seq[QuickOpenItem]): tuple[ok: bool, item: QuickOpenItem] =
+      let items = search("notes.txt")
+      if items.len > 0: (true, items[0]) else: (false, QuickOpenItem())
+    check ide.openQuickOpen()
+    check ide.activeEditor != nil
+    check not ide.activeEditor.isExternal
+    check ide.activeEditor.unitName == "notes.txt"
+    check not ide.activeEditor.code.readOnly
+    check ide.closeProject()
+
+  test "code insight, TODOs, and Code Explorer exclude non-Nim files and deduplicate main":
+    let appDir = makePlainApp(root / "insight_folder_ws", @[
+      ("main.nim", "# TODO: from main\nproc mainProc*(): int = 1\n"),
+      ("src/helper.nim", "# TODO: from helper\nproc helperProc*(): int = 2\n"),
+      ("README.md", "# TODO: ignore in nim todo\nproc fakeMarkdownProc() = discard\n")
+    ])
+    check ide.openFolder(appDir)
+    let mdEd = ide.openWorkspaceFile(appDir / "README.md")
+    check mdEd != nil
+    check not mdEd.isNimFile
+
+    # Code Explorer clears outline for non-Nim file
+    ide.refreshExplorer()
+    check ide.explorer.tree.items.count == 0
+
+    # projectUnitSyms has no duplicate main entry and excludes README.md
+    let syms = ide.projectUnitSyms()
+    var seenKeys: seq[string] = @[]
+    var mainCount = 0
+    for (f, _) in syms:
+      let rel = normalizeRelPath(relPosix(f, appDir))
+      check rel != "README.md"
+      check rel notin seenKeys
+      seenKeys.add rel
+      if rel == "main.nim": inc mainCount
+    check mainCount == 1
+    check "src/helper.nim" in seenKeys
+
+    # TODO scan skips lazily-registered non-Nim README.md
+    let todos = ide.collectTodos()
+    var todoUnits: seq[string] = @[]
+    for t in todos: todoUnits.add t.unitName
+    check "main.nim" in todoUnits
+    check "src/helper.nim" in todoUnits
+    check "README.md" notin todoUnits
+
+    # Code Explorer populates for Nim file
+    let mainEd = ide.openWorkspaceFile(appDir / "main.nim")
+    check mainEd != nil
+    ide.refreshExplorer()
+    check ide.explorer.tree.items.count > 0
+    check ide.closeProject()
+
+  test "LSP defers startup without main file and skips non-Nim files":
+    let appDir = makePlainApp(root / "lsp_defer_ws", @[
+      ("README.md", "# Docs only\n")
+    ])
+    check ide.openFolder(appDir)
+    check not ide.project.hasMainFile()
+    let prevAuto = ide.lsp.autoStart
+    let prevEnabled = ide.settings.lspEnabled
+    ide.lsp.autoStart = true
+    ide.settings.lspEnabled = true
+    try:
+      check not ide.startProjectLsp()
+      let mdEd = ide.openWorkspaceFile(appDir / "README.md")
+      check mdEd != nil
+      ide.lspOpenEditor(mdEd)
+      check ide.lsp.docs.len == 0
+    finally:
+      ide.lsp.autoStart = prevAuto
+      ide.settings.lspEnabled = prevEnabled
     check ide.closeProject()
 
 removeDir(root)

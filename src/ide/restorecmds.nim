@@ -5,7 +5,7 @@
 
 import std/[os, strutils, algorithm]
 import nimvcl
-import ./[ideform, ideeditors, uniteditor, recovery, localhistory, recoverycmds, fileio, project, comparecmds]
+import ./[ideform, ideeditors, uniteditor, recovery, localhistory, recoverycmds, fileio, project, folderproject, comparecmds]
 
 
 proc askPath(ide: IdeForm, title, suggested: string): string =
@@ -116,11 +116,23 @@ proc unitFiles(ide: IdeForm, unit: string): tuple[nim, form: string] =
   let p = ide.project
   let i = p.findUnit(unit)
   if i >= 0: return (p.nimPathOf(p.units[i]), p.nfmPathOf(p.units[i]))
-  if unit == p.mainEditorName: return (p.resolve(p.mainFile), "")
+  if not p.isFolder() and p.hasMainFile() and unit == p.mainEditorName:
+    return (p.mainPath(), "")
 
 proc copyFits(ide: IdeForm, m: RecoveryManifest): string =
   ## "" when the copy was taken of the files the unit `m.unit` has now, else
   ## why it cannot be restored into it.
+  if ide.project.isFolder():
+    let rel = if m.relPath.len > 0: m.relPath else: m.unit
+    let resolved = resolveContainedPath(ide.project.rootDir, m.nimFile)
+    if resolved.len == 0:
+      return rel & " is missing or outside the workspace; use Save as Copy"
+    if m.hasForm and resolveContainedPath(ide.project.rootDir, m.formFile).len == 0:
+      return "The form of " & rel & " is missing or outside the workspace; use Save as Copy"
+    let expected = resolveContainedPath(ide.project.rootDir, rel)
+    if expected.len == 0 or not sameFile(resolved, expected):
+      return rel & " was moved or renamed; use Save as Copy"
+    return ""
   let (nim, form) = ide.unitFiles(m.unit)
   if nim.len == 0:
     return m.unit & " is no longer a unit of the project; use Save as Copy"
@@ -143,30 +155,32 @@ proc recoverAct*(ide: IdeForm, m: RecoveryManifest, a: RecoverAction): ActResult
     var code, form: string
     let err = readCopy(dir, m, code, form)
     if err.len > 0: return (false, err)
-    let ed = ide.openUnit(m.unit)
-    if ed == nil: return (false, "Cannot open " & m.unit)
+    let ed = if ide.project.isFolder(): ide.openWorkspaceFile(m.nimFile)
+             else: ide.openUnit(m.unit)
+    let displayUnit = if m.relPath.len > 0: m.relPath else: m.unit
+    if ed == nil: return (false, "Cannot open " & displayUnit)
     if ed.modified:                   # both stay: the editor's changes and the copy
-      return (false, m.unit & " has unsaved changes: save or discard them first, or use Save as Copy")
+      return (false, displayUnit & " has unsaved changes: save or discard them first, or use Save as Copy")
     if m.hasForm and not (ed.isForm and ed.viewFormAsText()):
-      return (false, "Cannot show the form of " & m.unit & " as text; use Save as Copy")
+      return (false, "Cannot show the form of " & displayUnit & " as text; use Save as Copy")
     var done: seq[string]
     # Check before changing anything, and the result after: the copy is adopted
     # (and its files may go) only when the editor holds exactly its texts.
     if m.hasCode and ed.code.text != code and ed.code.readOnly:
-      return (false, "The code of " & m.unit & " is read-only; use Save as Copy")
+      return (false, "The code of " & displayUnit & " is read-only; use Save as Copy")
     if m.hasForm and ed.formText.text != form and ed.formText.readOnly:
-      return (false, "The form of " & m.unit & " is read-only; use Save as Copy")
+      return (false, "The form of " & displayUnit & " is read-only; use Save as Copy")
     # a copy is the editor's text as it was (not file bytes): put back as is,
     # a U+FEFF it starts with included
     if m.hasCode:
       if ed.code.putText(code): done.add "code"
       if ed.code.text != code:
-        return (false, "Cannot restore the code of " & m.unit &
+        return (false, "Cannot restore the code of " & displayUnit &
                 "; the recovered copy is kept (use Save as Copy)")
     if m.hasForm:
       if ed.formText.putText(form): done.add "form"
       if ed.formText.text != form:
-        return (false, "Cannot restore the form of " & m.unit &
+        return (false, "Cannot restore the form of " & displayUnit &
                 "; the recovered copy is kept (use Save as Copy)")
     ide.recoveryAdopt(ed, m)
     # the window's own copy of the restored text first; only then does the
@@ -181,7 +195,7 @@ proc recoverAct*(ide: IdeForm, m: RecoveryManifest, a: RecoverAction): ActResult
     ide.updateStatus()
     ide.actionsDirty = true
     let what = if done.len > 0: done.join(" and ") else: "nothing (the text is the same)"
-    var msg = "Restored the " & what & " of " & m.unit & " (unsaved; Undo goes back to the file)"
+    var msg = "Restored the " & what & " of " & displayUnit & " (unsaved; Undo goes back to the file)"
     if not published:
       msg.add "; the recovered copy is kept until it can be copied again"
       if not marked: msg.add " (another window may still offer it)"
