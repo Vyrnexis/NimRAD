@@ -590,6 +590,10 @@ proc previewView*(e: UnitEditor): RichView = e.fPreview
 func hasMarkdownPreview*(e: UnitEditor): bool = e.fPreview != nil
 func markdownPreviewVisible*(e: UnitEditor): bool = e.fPreview != nil and e.fPreviewVisible
 
+proc markdownFocusTarget*(e: UnitEditor): Control =
+  ## RichView accepts keyboard focus only when its document contains links.
+  result = if e.fPreview.canTakeFocus(): Control(e.fPreview) else: Control(e.fPreviewBtn)
+
 proc showMarkdownPreview*(e: UnitEditor, show: bool) =
   if e.fPreview == nil: return
   e.fPreviewVisible = show
@@ -597,7 +601,7 @@ proc showMarkdownPreview*(e: UnitEditor, show: bool) =
   e.fCode.visible = not show
   if e.fPreviewBtn != nil:
     e.fPreviewBtn.caption = if show: "View Source" else: "View Rendered"
-  if show: e.fPreview.setFocus()
+  if show: e.markdownFocusTarget().setFocus()
   else: e.fCode.setFocus()
 
 proc showCode*(e: UnitEditor) =

@@ -102,6 +102,15 @@ echo "hello"
     check ide.acts[aQuickOpen].execute()
     let opened = ide.activeEditor
     check opened.markdownPreviewVisible
+    check ide.acts[aNextPanel].execute()
+    check ide.acts[aPreviousPanel].execute()
+    check ide.activeControl == opened.markdownFocusTarget()
+    check ide.activeControl of Button
+    writeFile(projDir / "README.md", "[Guide](guide.md)")
+    check opened.reloadFromDisk()
+    check ide.acts[aNextPanel].execute()
+    check ide.acts[aPreviousPanel].execute()
+    check ide.activeControl == opened.previewView
     query = "README.md:1"
     check ide.acts[aQuickOpen].execute()
     check not opened.markdownPreviewVisible

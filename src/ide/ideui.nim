@@ -208,7 +208,8 @@ proc cyclePanel(ide: IdeForm, step: int) =
     if panel == ide.pnlEditors:
       let ed = ide.activeEditor
       if ed == nil: continue
-      if ed.designerVisible and not ed.splitView: target = ed.designerView
+      if ed.markdownPreviewVisible: target = ed.markdownFocusTarget()
+      elif ed.designerVisible and not ed.splitView: target = ed.designerView
       else: target = ed.activeCode
     elif panel == ide.pnlTree: target = ide.objTree
     elif panel == ide.pnlInspector: target = ide.inspector
