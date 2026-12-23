@@ -1,7 +1,7 @@
 ## Tests for Markdown rendering (RichView) and syntax highlighting in NimRAD.
 import std/[unittest, os, exitprocs]
 import nimvcl
-import ide/[mainform, session, ideeditors, uniteditor, findinfiles]
+import ide/[mainform, session, ideeditors, uniteditor, findinfiles, quickopen, actions]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -92,3 +92,17 @@ echo "hello"
       if f.extractFilename == "README.md": fifHasMd = true
     check qoHasMd
     check not fifHasMd
+
+    var query = "README.md"
+    ide.askQuickOpen = proc(initial: string, search: proc(q: string): seq[QuickOpenItem]):
+        tuple[ok: bool, item: QuickOpenItem] =
+      let items = search(query)
+      result = (true, items[0])
+    ide.refreshActions()
+    check ide.acts[aQuickOpen].execute()
+    let opened = ide.activeEditor
+    check opened.markdownPreviewVisible
+    query = "README.md:1"
+    check ide.acts[aQuickOpen].execute()
+    check not opened.markdownPreviewVisible
+    check opened.code.visible

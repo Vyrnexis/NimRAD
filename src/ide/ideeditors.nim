@@ -2108,8 +2108,11 @@ proc jumpToImpl(ide: IdeForm, file: string, line, col: int): bool =
         return false
       let ed = ide.openExternalFile(file, content = content, preloaded = lang != "nim")
       if ed == nil: return false
-      ed.gotoLine(line, col)
-      ide.activeControl = ed.code
+      if line == 0 and ed.hasMarkdownPreview:
+        ed.showMarkdownPreview(true)
+      else:
+        ed.gotoLine(line, col)
+        ide.activeControl = ed.code
       return true
     ide.say "Not a unit of this project: " & file.extractFilename
     return false
