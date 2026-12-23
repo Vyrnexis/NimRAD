@@ -59,6 +59,16 @@ echo "hello"
       check ide.activeEditor == ed
     ed.onLinkClick(linked)
     check ide.activeEditor == ed
+    ed.showMarkdownPreview(false)
+    writeFile(mainMd, "# Updated\n\n[Guide](guide.md)")
+    check ed.reloadFromDisk()
+    check not ed.markdownPreviewVisible
+    check ed.previewView.document.blocks[0].runs[0].text == "Updated"
+    check ed.previewView.document.blocks[1].runs[0].href == "guide.md"
+    ed.showMarkdownPreview(true)
+    writeFile(mainMd, "bad\0data")
+    check not ed.reloadFromDisk()
+    check ed.previewView.document.blocks[0].runs[0].text == "Updated"
 
     # Relative Markdown link opens the target file in a rendered tab.
     ed.onLinkClick("guide.md")

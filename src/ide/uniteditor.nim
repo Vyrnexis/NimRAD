@@ -24,6 +24,7 @@ import ./[project, codegen, fileio, formfile, nimsource, unitimports, bookmarks,
 export undobranches
 export reloaddiff.ReloadKind, reloaddiff.FallbackReason
 from ./ideconfig import DefaultTabWidth
+from ./findinfiles import readSource
 from ./fastsyms import FileSyms, extractNimSyms
 from ./wordindex import FileWordIndex, buildFileWordIndex
 
@@ -2385,8 +2386,12 @@ proc reloadCode(e: UnitEditor, path: string, preserveUndo = false): bool =
   let stamp = fileStamp(path)             # before reading: a change meanwhile is noticed
   var keep: seq[int]                      # collapsed folds that a fallback keeps
   var data: string
-  try: data = readFile(path)              # once: the digest is of the bytes the editor holds
-  except IOError, OSError: return false
+  if e.hasMarkdownPreview:
+    if not readSource(path, data) or '\0' in data: return false
+    data = decodeFileText(data)
+  else:
+    try: data = readFile(path)
+    except IOError, OSError: return false
   if preserveUndo and not e.isExternal and not e.fCode.readOnly and not e.fCode.modified:
     let m = e.fCode.model
     let plan = planReload(m.codeLines, data,
@@ -2444,6 +2449,7 @@ proc reloadFromDisk*(e: UnitEditor, nim = true, nfm = true, safe = false,
   ## writable code of a project unit keeps it, never an external file).
   if e.isExternal:
     if nim and fileExists(e.externalPath) and e.reloadCode(e.externalPath):
+      if e.hasMarkdownPreview: e.fPreview.document = parseMarkdown(e.fCode.text)
       e.fDiskNotified = ""
       result = true
     return
