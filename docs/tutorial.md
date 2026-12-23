@@ -10,6 +10,13 @@ handlers, **Code Insight**, syntax color schemes, and background builds.
 You need NimRAD installed (see the [README](../README.md); on Windows and macOS
 see its platform notes). Start it with `nimrad`.
 
+> **Reading inside NimRAD.** When viewing this tutorial in NimRAD's built-in
+> Markdown preview, use **View Source** / **View Rendered** in the top bar to
+> switch between rendered text and Markdown source. Relative links such as the
+> [User Guide](user-guide.md) open as read-only tabs. Inline screenshots are not
+> rendered inside the built-in preview, and `http://` / `https://` links report
+> their URL in the status line instead of opening a browser.
+
 ---
 
 ## Part 1: Build the core app
