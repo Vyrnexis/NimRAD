@@ -5,7 +5,7 @@
 import nimvcl
 import nimvcl/controls/inspector
 import std/[os, strutils, algorithm, times, tables, sets, monotimes, sequtils, math, unicode]
-import nimvcl/dsl/[props, props_std, nfmsyntax, nifform]
+import nimvcl/dsl/[props, props_std, nfmsyntax]
 import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
           projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker,
           lspcmds, osshell, formatter, formatjob, navhistory, colorswatch, occurrences, gitdiff,
@@ -1555,62 +1555,87 @@ proc formatActiveUnit*(ide: IdeForm): bool =
     ide.say "Formatting " & name & "..."
   true
 
-proc editorUsesFrame(ide: IdeForm, ed: UnitEditor, framePathKey: string): bool =
-  ## True when `ed`'s current design (or NIF file) contains a linked Frame
-  ## whose resolved `sourceNif` matches `framePathKey`.
-  if ide.project == nil or ed == nil or not ed.isForm: return false
-  let idx = ide.project.findUnit(ed.unitName)
-  if idx < 0 or ide.project.units[idx].nfmPath.len == 0: return false
-  let u = ide.project.units[idx]
-  let hostDir = ide.project.nfmPathOf(u).parentDir
-  if ed.hasDesigner:
-    for (comp, _) in ed.componentTree:
-      if comp of Frame and Frame(comp).isLinked:
-        let p = canonicalPath(normalizedPath(hostDir / Frame(comp).sourceNif))
-        if p == framePathKey: return true
-  let text = ed.pendingDesign()
-  let src = if text.len > 0: text
-            else:
-              let f = ide.project.nfmPathOf(u)
-              if fileExists(f): (try: readFile(f) except CatchableError: "") else: ""
-  if src.len == 0: return false
-  try:
-    let root = parseFormText(src)
-    for n in walk(root):
-      if n.frameSource.len > 0:
-        let p = canonicalPath(normalizedPath(hostDir / n.frameSource))
-        if p == framePathKey: return true
-  except CatchableError: discard
-  false
+proc unitFormText(ide: IdeForm, u: ProjectUnit): string =
+  ## Effective NIF text for dependency graph building: pending text or live
+  ## designer output for open editors, otherwise the file on disk.
+  let openEd = ide.editorOf(u.name)
+  if openEd != nil and openEd.isForm:
+    let pending = openEd.pendingFormText()
+    if pending.len > 0: return pending
+    if openEd.hasDesigner: return openEd.designNfmText()
+  let f = ide.project.nfmPathOf(u)
+  if f.len > 0 and fileExists(f):
+    try: readFile(f) except CatchableError: ""
+  else: ""
 
 proc openDescendants(ide: IdeForm, unitName: string): seq[tuple[ed: UnitEditor, pending: string]] =
+  ## Open form editors that inherit from or embed `unitName` (directly or
+  ## transitively through closed intermediate units), ordered so every frame
+  ## and ancestor precedes its hosts and descendants.
   result = @[]
   if ide.project == nil: return
-  var seen = initHashSet[string]()
-  seen.incl unitName
-  for name in ide.project.descendantsOf(unitName):
-    if name in seen: continue
-    let k = ide.editorOf(name)
-    if k != nil and k.isForm:
-      seen.incl name
-      result.add (k, k.pendingDesign())
-  # Also collect open forms/frames that embed this unit as a live-linked Frame
-  # (transitively, so nested frames refresh in dependency order).
+  var pathToUnit = initTable[string, string]()
+  for u in ide.project.units:
+    if u.isForm and u.nfmPath.len > 0:
+      pathToUnit[canonicalPath(ide.project.nfmPathOf(u))] = u.name
+  var dependents = initTable[string, seq[string]]()
+  template addEdge(src, dst: string) =
+    if src.len > 0 and dst.len > 0 and src != dst:
+      let list = dependents.mgetOrPut(src, @[])
+      if dst notin list:
+        dependents[src].add dst
+  for u in ide.project.units:
+    if u.ancestor.len > 0:
+      addEdge(u.ancestor, u.name)
+    if not u.isForm or u.nfmPath.len == 0: continue
+    let nfmFile = ide.project.nfmPathOf(u)
+    let src = ide.unitFormText(u)
+    if src.len == 0: continue
+    try:
+      for frameKey in nfmFrameSources(src, nfmFile):
+        if frameKey in pathToUnit:
+          addEdge(pathToUnit[frameKey], u.name)
+    except CatchableError: discard
+  # Collect all transitively affected units (open or closed).
+  var affected = initHashSet[string]()
   var queue: seq[string] = @[unitName]
   var qi = 0
   while qi < queue.len:
     let cur = queue[qi]
     inc qi
-    let idx = ide.project.findUnit(cur)
-    if idx < 0 or not ide.project.units[idx].isForm or ide.project.units[idx].nfmPath.len == 0:
-      continue
-    let key = canonicalPath(ide.project.nfmPathOf(ide.project.units[idx]))
-    for k in ide.editors:
-      if k == nil or not k.isForm or k.unitName in seen: continue
-      if ide.editorUsesFrame(k, key):
-        seen.incl k.unitName
-        result.add (k, k.pendingDesign())
-        queue.add k.unitName
+    if cur notin dependents: continue
+    for dep in dependents[cur]:
+      if dep == unitName or dep in affected: continue
+      affected.incl dep
+      queue.add dep
+  if affected.len == 0: return
+  # Topologically order affected units so frames/ancestors refresh before hosts.
+  var indeg = initTable[string, int]()
+  for name in affected: indeg[name] = 0
+  for name in affected:
+    if name notin dependents: continue
+    for dep in dependents[name]:
+      if dep in affected: indeg[dep] = indeg[dep] + 1
+  var ready: seq[string] = @[]
+  for name in affected:
+    if indeg[name] == 0: ready.add name
+  var order: seq[string] = @[]
+  var ri = 0
+  while ri < ready.len:
+    let cur = ready[ri]
+    inc ri
+    order.add cur
+    if cur notin dependents: continue
+    for dep in dependents[cur]:
+      if dep in affected:
+        indeg[dep] = indeg[dep] - 1
+        if indeg[dep] == 0: ready.add dep
+  for name in affected:
+    if name notin order: order.add name
+  for name in order:
+    let k = ide.editorOf(name)
+    if k != nil and k.isForm:
+      result.add (k, k.pendingDesign())
 
 proc saveEditor*(ide: IdeForm, ed: UnitEditor) =
   ## Saves one unit. When its form file is about to change, the open forms that
