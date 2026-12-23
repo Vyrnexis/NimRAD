@@ -5,7 +5,7 @@
 
 import std/[os, strutils, algorithm]
 import nimvcl
-import ./[ideform, ideeditors, uniteditor, recovery, localhistory, recoverycmds, fileio, project, comparecmds]
+import ./[ideform, ideeditors, uniteditor, recovery, localhistory, recoverycmds, fileio, project, folderproject, comparecmds]
 
 
 proc askPath(ide: IdeForm, title, suggested: string): string =
@@ -55,7 +55,8 @@ proc recoverRows*(ide: IdeForm, ms: seq[RecoveryManifest]): seq[RecoverRow] =
     if m.hasCode or m.formFile.len == 0: files.add ide.projectRel(m.nimFile)
     if m.hasForm and m.formFile.len > 0: files.add ide.projectRel(m.formFile)
     let st = statusOf(m)
-    result.add RecoverRow(unit: m.unit, file: files.join(", "), time: formatLocalTime(m.time),
+    let displayUnit = if m.relPath.len > 0: m.relPath else: m.unit
+    result.add RecoverRow(unit: displayUnit, file: files.join(", "), time: formatLocalTime(m.time),
                           status: statusText(st), changed: st != dsUnchanged)
 
 proc readCopy(dir: string, m: RecoveryManifest, code, form: var string): string =
@@ -115,11 +116,29 @@ proc unitFiles(ide: IdeForm, unit: string): tuple[nim, form: string] =
   let p = ide.project
   let i = p.findUnit(unit)
   if i >= 0: return (p.nimPathOf(p.units[i]), p.nfmPathOf(p.units[i]))
-  if unit == p.mainEditorName: return (p.resolve(p.mainFile), "")
+  if not p.isFolder() and p.hasMainFile() and unit == p.mainEditorName:
+    return (p.mainPath(), "")
 
 proc copyFits(ide: IdeForm, m: RecoveryManifest): string =
   ## "" when the copy was taken of the files the unit `m.unit` has now, else
   ## why it cannot be restored into it.
+  if ide.project.isFolder():
+    let rel = if m.relPath.len > 0: m.relPath else: m.unit
+    let resolved = resolveContainedPath(ide.project.rootDir, m.nimFile)
+    if resolved.len == 0:
+      return rel & " is missing or outside the workspace; use Save as Copy"
+    if m.hasForm:
+      let form = resolveContainedPath(ide.project.rootDir, m.formFile)
+      if form.len == 0:
+        return "The form of " & rel & " is missing or outside the workspace; use Save as Copy"
+      # what opening it will pair it with (it may not be a unit yet)
+      let paired = findPairedForm(ide.project.rootDir, m.nimFile)
+      if paired.len == 0 or not sameFile(form, ide.project.resolve(paired)):
+        return rel & " loads another form now; use Save as Copy"
+    let expected = resolveContainedPath(ide.project.rootDir, rel)
+    if expected.len == 0 or not sameFile(resolved, expected):
+      return rel & " was moved or renamed; use Save as Copy"
+    return ""
   let (nim, form) = ide.unitFiles(m.unit)
   if nim.len == 0:
     return m.unit & " is no longer a unit of the project; use Save as Copy"
@@ -132,7 +151,7 @@ proc recoverAct*(ide: IdeForm, m: RecoveryManifest, a: RecoverAction): ActResult
   ## One button of the Recover dialog for the copy `m`. The texts of the copy
   ## are read and checked before anything else is done with them.
   let dir = ide.copyDir(m)
-  let holder = adoptedBy(dir, m.session, m.unit)
+  let holder = adoptedBy(dir, m.session, m.storageUnit, m.isFolder)
   if holder.len > 0 and holder != ide.recovery.adopter and a != raSaveCopy:
     return (false, "The copy of " & m.unit & " was restored in another window, which keeps it")
   case a
@@ -142,30 +161,35 @@ proc recoverAct*(ide: IdeForm, m: RecoveryManifest, a: RecoverAction): ActResult
     var code, form: string
     let err = readCopy(dir, m, code, form)
     if err.len > 0: return (false, err)
-    let ed = ide.openUnit(m.unit)
-    if ed == nil: return (false, "Cannot open " & m.unit)
+    let ed = if ide.project.isFolder(): ide.openWorkspaceFile(m.nimFile)
+             else: ide.openUnit(m.unit)
+    let displayUnit = if m.relPath.len > 0: m.relPath else: m.unit
+    if ed == nil: return (false, "Cannot open " & displayUnit)
+    # opening may lead to another file: a form edited as text whose unit came since
+    if not sameFile(ed.watchedFiles[0], m.nimFile):
+      return (false, displayUnit & " opens as part of " & ed.unitName & " now; use Save as Copy")
     if ed.modified:                   # both stay: the editor's changes and the copy
-      return (false, m.unit & " has unsaved changes: save or discard them first, or use Save as Copy")
+      return (false, displayUnit & " has unsaved changes: save or discard them first, or use Save as Copy")
     if m.hasForm and not (ed.isForm and ed.viewFormAsText()):
-      return (false, "Cannot show the form of " & m.unit & " as text; use Save as Copy")
+      return (false, "Cannot show the form of " & displayUnit & " as text; use Save as Copy")
     var done: seq[string]
     # Check before changing anything, and the result after: the copy is adopted
     # (and its files may go) only when the editor holds exactly its texts.
     if m.hasCode and ed.code.text != code and ed.code.readOnly:
-      return (false, "The code of " & m.unit & " is read-only; use Save as Copy")
+      return (false, "The code of " & displayUnit & " is read-only; use Save as Copy")
     if m.hasForm and ed.formText.text != form and ed.formText.readOnly:
-      return (false, "The form of " & m.unit & " is read-only; use Save as Copy")
+      return (false, "The form of " & displayUnit & " is read-only; use Save as Copy")
     # a copy is the editor's text as it was (not file bytes): put back as is,
     # a U+FEFF it starts with included
     if m.hasCode:
       if ed.code.putText(code): done.add "code"
       if ed.code.text != code:
-        return (false, "Cannot restore the code of " & m.unit &
+        return (false, "Cannot restore the code of " & displayUnit &
                 "; the recovered copy is kept (use Save as Copy)")
     if m.hasForm:
       if ed.formText.putText(form): done.add "form"
       if ed.formText.text != form:
-        return (false, "Cannot restore the form of " & m.unit &
+        return (false, "Cannot restore the form of " & displayUnit &
                 "; the recovered copy is kept (use Save as Copy)")
     ide.recoveryAdopt(ed, m)
     # the window's own copy of the restored text first; only then does the
@@ -174,13 +198,13 @@ proc recoverAct*(ide: IdeForm, m: RecoveryManifest, a: RecoverAction): ActResult
     let published = ide.recoveryPublish(ed) and not ide.holdsAdopted(ed, m)
     var marked = true
     if not published:                 # another window must not discard it meanwhile
-      try: markAdopted(dir, m.session, m.unit, ide.adopterId)
+      try: markAdopted(dir, m.session, m.storageUnit, ide.adopterId, m.isFolder)
       except CatchableError: marked = false
     ide.updateTabs()
     ide.updateStatus()
     ide.actionsDirty = true
     let what = if done.len > 0: done.join(" and ") else: "nothing (the text is the same)"
-    var msg = "Restored the " & what & " of " & m.unit & " (unsaved; Undo goes back to the file)"
+    var msg = "Restored the " & what & " of " & displayUnit & " (unsaved; Undo goes back to the file)"
     if not published:
       msg.add "; the recovered copy is kept until it can be copied again"
       if not marked: msg.add " (another window may still offer it)"
@@ -249,15 +273,16 @@ proc sizeText*(n: int64): string =
 proc historyOf*(ide: IdeForm, ed: UnitEditor): seq[HistoryVersion] =
   ## The kept versions of the unit of `ed`, newest first.
   if ide.project == nil or ed == nil or ed.isExternal: return
+  let folder = ide.project.isFolder()
   for (root, unit) in ide.historySources(ed.unitName):   # also from before a Save Project As
-    result.add listVersions(root, unit)
+    result.add listVersions(root, unit, isFolder = folder)
   result.sort(proc(a, b: HistoryVersion): int =
     result = cmp(b.time, a.time)
     if result == 0: result = cmp(b.path, a.path))
 
 proc historyRows*(ide: IdeForm, ed: UnitEditor, vs: seq[HistoryVersion]): seq[HistoryRow] =
   for v in vs:
-    let file = if v.ext == ".nim": ed.watchedFiles[0] else:
+    let file = if not v.isForm: ed.watchedFiles[0] else:
                (if ed.watchedFiles.len > 1: ed.watchedFiles[1] else: ed.unitName & v.ext)
     result.add HistoryRow(time: formatLocalTime(v.time), file: file.extractFilename,
                           size: sizeText(v.size))
@@ -265,7 +290,7 @@ proc historyRows*(ide: IdeForm, ed: UnitEditor, vs: seq[HistoryVersion]): seq[Hi
 proc historyAct*(ide: IdeForm, ed: UnitEditor, v: HistoryVersion, a: HistoryAction): ActResult =
   ## One button of the Local History window for the version `v` of `ed`'s unit.
   let files = ed.watchedFiles
-  let original = if v.ext == ".nim" or files.len < 2: files[0] else: files[1]
+  let original = if not v.isForm or files.len < 2: files[0] else: files[1]
   let name = original.extractFilename
   case a
   of haOpen:
@@ -275,6 +300,7 @@ proc historyAct*(ide: IdeForm, ed: UnitEditor, v: HistoryVersion, a: HistoryActi
     let tab = ide.openExternalFile(v.path, name & " @ " & formatLocalTime(v.time) & " [RO]",
                                    text, preloaded = true)   # the bytes just checked
     if tab == nil: return (false, "Cannot open the version")
+    tab.code.language = languageForFile(original)     # not that of the kept `.txt`
     (true, "Opened " & name & " of " & formatLocalTime(v.time))
   of haCompare:
     var text: string
@@ -282,7 +308,7 @@ proc historyAct*(ide: IdeForm, ed: UnitEditor, v: HistoryVersion, a: HistoryActi
     if err.len > 0: return (false, err)
     if ed notin ide.editors: return (false, "The editor is closed")
     try:
-      ide.compareVersion(ed, v.ext != ".nim", text, "History " & formatLocalTime(v.time))
+      ide.compareVersion(ed, v.isForm, text, "History " & formatLocalTime(v.time))
     except CatchableError as e:
       (false, "Cannot compare this version: " & e.msg)
   of haRestore:
@@ -296,7 +322,7 @@ proc historyAct*(ide: IdeForm, ed: UnitEditor, v: HistoryVersion, a: HistoryActi
       if cur == nil: return (false, "Cannot open " & ed.unitName)
     else: discard ide.openUnit(cur.unitName)
     var changed: bool
-    if v.ext == ".nim":
+    if not v.isForm:
       if cur.isForm and not cur.codeShown: cur.showCode()
       changed = cur.code.putText(text)
     else:

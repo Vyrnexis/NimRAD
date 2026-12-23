@@ -51,9 +51,10 @@ A short walk-through is in the [tutorial](tutorial.md).
 
 `nimrad --project path/to/app.nimproj` opens that project instead of
 the last one (when it cannot be opened, the IDE says so and carries on as
-usual).
+usual). A path alone works too: `nimrad app.nimproj`, a folder (`nimrad .`) or a
+source file (`nimrad src/app.nim`).
 
-On start it reopens the project you had open last. The very first time (or
+On start it reopens the project or folder you had open last. The very first time (or
 when that project is gone) it creates `Project1` in
 `~/nimvcl-projects/Project1`, or reopens it when it is already there. The
 title bar always reads `NimRAD - <project name>`.
@@ -460,10 +461,12 @@ opening a tab. The preview uses unsaved editor text when available. Press
 Quick Open highlights JSON, XML, HTML (`.htm` and `.html`), CSS and Markdown
 (`.md` and `.markdown`) in both the preview and read-only tabs. Try
 `site.css:24` to open a stylesheet at line 24. Files containing NUL bytes or
-larger than 2 MB cannot be opened this way. These resources stay outside
+larger than 2 MB cannot be opened this way. In a folder workspace (see
+[Opening existing Nim folders](#opening-existing-nim-folders)) these files open
+as editable text instead. They stay outside
 folder-wide Find and Replace.
 
-**Markdown preview.** Opening a `.md` or `.markdown` file displays a read-only
+**Markdown preview.** Opening a `.md` or `.markdown` file read-only displays a
 `RichView` preview with a top bar containing the **View Source** / **View
 Rendered** toggle button. In Quick Open, selecting a plain Markdown file
 (`README.md`) opens the rendered view, while adding `:line` (`README.md:12`)
@@ -593,6 +596,8 @@ when idle, past 500 MB RSS, or when the project closes), alongside the built-in 
 * **View > Code Layout** shows Code Explorer and hides the form tools.
   Choose it again to restore your previous docks, even after restarting.
   Switching tabs leaves the layout alone. Exit Focus Mode to change layouts.
+  Folder workspaces switch by themselves between a code and a form arrangement,
+  see [Opening existing Nim folders](#opening-existing-nim-folders).
 * **Maximize Editor / Focus Mode** (`Shift+Ctrl+F12`, View menu): hides all docked side and
   bottom panels to maximize the editor/designer, and restores the exact prior panel visibility
   on the second press.
@@ -600,7 +605,7 @@ when idle, past 500 MB RSS, or when the project closes), alongside the built-in 
   auto-detect), and `"lspTimeoutMs"` (default `15000`, clamped to `1000..120000`).
 
 **External disk changes.** NimRAD watches the open project folder recursively using the OS file
-watcher on Linux and macOS (Windows, and any system where watching cannot start, uses 2-second
+watcher on Linux, macOS and Windows (any system where watching cannot start uses 2-second
 polling). Files outside the project, such as external `[RO]` tabs, are still polled every 2
 seconds, and a slow 30-second safety poll catches missed events. Outside edits and branch switches are
 picked up immediately: an unmodified `.nim`, form file (`.nif`), or `[RO]` tab reloads
@@ -831,10 +836,11 @@ formatter, the language server and the IDE version.
 | Command | What it does |
 |---|---|
 | File > New Application | A new project with one form |
-| File > Open Project... (`Ctrl+F11`) | Opens a `.nimproj` file |
-| File > Reopen | The last ten projects. An entry whose project file is gone is removed when you click it. A project opens with the units that were open when it was closed (or the IDE was left) and the same one active; the list is kept in `settings.json` for the last 20 projects, not in the `.nimproj` |
+| File > Open... (`Ctrl+F11`) | Opens a `.nimproj` project, a `.nimble` package or a single `.nim`/`.nims` file. A source file opens together with what it belongs to: the open project, the NimRAD project beside it, or the nearest Nimble package or git checkout above it, else its own folder (also `nimrad file.nim`) |
+| File > Open Folder... | Opens any existing Nim folder or `.nimble` repository without creating a `.nimproj` or touching `nim.cfg` (also `nimrad /path/to/dir` or `nimrad .`) |
+| File > Reopen | The last ten projects and folders. An entry that is gone from disk is removed when you click it. A project opens with the units that were open when it was closed (or the IDE was left) and the same one active; the list is kept in `settings.json` for the last 20 projects, not in the `.nimproj` |
 | File > Save (`Ctrl+S`) / Save All (`Shift+Ctrl+S`) | Saves the unit / everything and the project |
-| File > Save As... | Renames the current unit: its `.nim` and form file (`.nif`), the `import` lines in the program and in the other units, and the `loadForm` file name all follow. The form type (`Form2`) keeps its name. On the program file it renames the project |
+| File > Save As... | Renames the current unit: its `.nim` and form file (`.nif`), the `import` lines in the program and in the other units, and the `loadForm` file name all follow. The form type (`Form2`) keeps its name. On the program file it renames the project. In a folder workspace it renames the file and changes no other |
 | File > Save Project As... | Renames the project: `<name>.nimproj` and `<name>.nim` |
 | File > Close (`Ctrl+W`) | Closes the current unit (asks when it has changes) |
 | File > Reveal in File Manager | Shows the active file (or project folder) in the OS file manager (also on right click in Project Manager) |
@@ -868,6 +874,39 @@ A project is a folder with `<name>.nimproj` (JSON), `<name>.nim` (the program),
 `nim.cfg` (the path to nimvcl's source), and for each form `unitN.nim` and `unitN.nif` (NIF, see "Form files" below).
 Everything is plain text and builds with a plain `nim c <name>.nim` too (the
 options of the project then have to be given on the command line).
+
+### Opening existing Nim folders
+
+Use **File > Open Folder...** (or pass a directory on the command line, e.g.
+`nimrad .` or `nimrad /path/to/app`) to browse, edit, build, and run an existing
+Nim repository or console application without converting it into a `.nimproj`.
+
+- **No repository changes:** opening a folder never creates a `.nimproj` and
+  never edits `nim.cfg` or `config.nims`. Your chosen main file, build profiles,
+  run arguments, and open tabs are stored in NimRAD's user settings. Compiling
+  writes the program and its cache to `build/<profile>/` in the folder.
+- **Every text file is editable.** Text that is not UTF-8 (Latin-1, say) opens
+  read-only, as saving it would lose characters; binary files and files over 2 MB
+  are refused.
+- **Files panel:** the Project Manager becomes **Files**, a directory tree on the
+  left with the Code Explorer below it. The folder with your source starts
+  unfolded; double-click (or `Enter`) opens a file, and the selection follows the
+  active tab. Move or resize the panels as you like: folders keep their own
+  arrangement, separate from the designer's (**View > Reset Layout** forgets both).
+- **File actions:** the tree (skipping `.git`, `nimcache`, `build`, `bin`, and `node_modules`) has right-click
+  actions for **New File...**, **Rename...**, **Delete...**,
+  **Set as Main File**, **Clear Main File**, **Refresh**, and **Reveal**. Rename
+  does not touch `import` lines. Symbolic links cannot be renamed or deleted here.
+- **Main-file resolution:** Compile and Run (`F9`) pick the target in order:
+  your **Set as Main File** override, static `.nimble` `bin` + `srcDir`, the
+  package's own module (`<srcDir>/<package>.nim`), `src/<folder>.nim`,
+  `<folder>.nim`, `src/main.nim` / `main.nim`, or the `.nim` tab used last. Plain Nim folders compile with ordinary `nim c` without injecting
+  `nimvcl` or SDL flags.
+- **Automatic Code Layout:** Tool Palette and Object Inspector hide automatically
+  while editing source files in a folder workspace and reappear if you open a
+  recognized paired `.nim`/`.nif` form, without overwriting your saved layout.
+- **Only in `.nimproj` projects:** New Form, Frame and Data Module, Add to Project,
+  Save Project As, Project Options, and the managed imports and fonts.
 
 ### Form files
 
@@ -1215,7 +1254,7 @@ file, readable by you only):
   (or right-click a tab) lists the versions of the current unit, newest first:
   **Open** shows a version in a read-only tab, **Restore** puts it into the
   editor as one undo step (unsaved), **Save as Copy...** writes it beside the
-  original as `<unit>.<date-time>.nim`. Renaming a unit (File > Save As) or the
+  original as `<unit>.<date-time>.nim` (with the file's own extension). Renaming a unit (File > Save As) or the
   project (Save Project As) takes its history along (after Save Project As the
   versions from before are still listed), and recovery copies kept under the
   old name are still offered; a new unit with an old name starts with an empty
@@ -1373,7 +1412,7 @@ The table below shows the factory shortcuts.
 
 | Keys | Command |
 |---|---|
-| `Ctrl+F11` | Open Project |
+| `Ctrl+F11` | Open project or file |
 | `Ctrl+S` / `Shift+Ctrl+S` | Save / Save All |
 | `Ctrl+W` | Close the current unit |
 | `Ctrl+Z` / `Shift+Ctrl+Z` | Undo / Redo |
@@ -1437,7 +1476,8 @@ The table below shows the factory shortcuts.
 
 `~/.config/nimrad/settings.json` (`$XDG_CONFIG_HOME` is honoured) holds the
 recent projects, the theme, the editor options (font, size, tab width, spaces, line numbers), the compiler to run, whether
-hints are shown and the docking layout. Single-instance project lock files live
+hints are shown and the docking layouts (folder workspaces have one of their own). For each folder
+opened without a `.nimproj` it also keeps the main file, build profiles, run arguments and open tabs. Single-instance project lock files live
 under `~/.config/nimrad/locks/` (hashed by project path, so project folders stay
 clean). (Before the rename to NimRAD, version
 0.2.0, the program was called nimvcl-ide and its folder was `nimvcl-ide`; the

@@ -91,7 +91,7 @@ jobs:
     runs-on: windows-latest
     if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')
     continue-on-error: true
-    timeout-minutes: 60
+    timeout-minutes: 90   # the suite alone takes about an hour
     defaults:
       run:
         shell: bash

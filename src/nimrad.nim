@@ -2,9 +2,11 @@
 ##
 ## Usage:
 ##
-##     nimrad                 start the IDE (opens the last project)
-##     nimrad --project FILE  start the IDE with the project FILE (.nimproj)
+##     nimrad                 start the IDE (opens the last project or folder)
+##     nimrad --project PATH  start the IDE with project file or folder PATH
 ##     nimrad FILE.nimproj    the same (what a file association passes)
+##     nimrad FILE.nim        open a source file with the folder it belongs to
+##     nimrad DIR             open an existing directory as a folder project (e.g. `.`)
 ##     nimrad --nimvcl-path   print the nimvcl source folder projects are built with
 ##
 ## The scripted session that makes the screenshots of the documentation is not
@@ -16,9 +18,11 @@ when defined(linux): import ide/ideaccessibility
 import ide/[mainform, nimvclpath, ideconfig, toolchain]
 
 const usage = """NimRAD
-  nimrad              start the IDE
-  nimrad --project F  start the IDE and open the project F (.nimproj)
-  nimrad F.nimproj    the same
+  nimrad                start the IDE
+  nimrad --project PATH start the IDE and open project file or folder PATH
+  nimrad FILE.nimproj   the same (.nimproj file)
+  nimrad FILE.nim       open a source file with the folder it belongs to
+  nimrad DIR            open an existing directory as a folder project (e.g. .)
   nimrad --nimvcl-path  print where nimvcl's source is found"""
 
 proc main() =

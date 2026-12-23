@@ -55,13 +55,14 @@
 import std/[json, os, strutils, sequtils, tables]
 import nimvcl/graphics/color
 from nimvcl/controls/highlight import TokenKind
-import ./[fileio, colorschemes]
-export TokenOverride
+import ./[fileio, colorschemes, buildprofiles]
+export TokenOverride, BuildProfile
 
 const
   MaxRecent* = 10
   MaxSessions* = 20
   MaxProfileStates* = 50
+  MaxFolderStates* = 32
   MaxApprovedFolders* = 16       ## unused approved folders kept per project
   MaxLoadedApprovedFolders* = 512  ## sanity limit when reading; the IDE prunes unused ones itself
   MaxSessionUnits = 200
@@ -105,6 +106,7 @@ type
     nimPath*: string               ## the compiler to run ("nim" = look in PATH)
     designLayout*: string          ## previous dock arrangement while Code Layout is active
     layout*: string                ## docking layout string (opaque to this module)
+    folderLayout*: string          ## the dock arrangement used while editing code in a folder workspace
     showHints*: bool               ## compiler hints are requested and listed
     terminalHistory*: bool         ## the Terminal shows its history list
     recordTerminalHistory*: bool   ## commands are remembered (and saved), shown or not
@@ -120,6 +122,7 @@ type
     codeTemplates*: seq[UserTemplate]  ## the user's own code templates (Ctrl+J)
     sessions*: seq[Session]        ## the open units of closed projects, most recent first
     profileStates*: seq[ProfileState]  ## personal build-profile state per project, most recent first
+    folderStates*: seq[FolderState]    ## per-folder preferences (main file, build profiles, run args), most recent first
     editorShowIndentGuides*: bool  ## vertical lines at each indentation level
     editorShowWhitespace*: bool    ## dots for spaces, arrows for tabs
     editorHighlightCurrentLine*: bool
@@ -151,6 +154,13 @@ type
     ## A user's build-profile state in one project: the active profile ID ("" = Debug),
     ## the last-run profile ID and its name and configuration fingerprint at that run,
     ## and the resolved folders outside the project this user approved for builds.
+
+  FolderState* = object
+    ## User-persisted preferences for a folder-backed workspace (no `.nimproj`).
+    root*: string
+    mainFile*: string
+    buildProfiles*: seq[BuildProfile]
+    runArgs*: seq[string]
 
   UserTemplate* = tuple[name, description, code: string]
 
@@ -256,6 +266,61 @@ proc rememberProfileState*(s: var Settings, st: ProfileState) =
     if e.project != st.project and l.len < MaxProfileStates: l.add e
   s.profileStates = l
 
+proc isEmptyFolderState(st: FolderState): bool =
+  st.mainFile.len == 0 and st.buildProfiles.len == 0 and st.runArgs.len == 0
+
+proc folderStateOf*(s: Settings, root: string): FolderState =
+  ## The remembered preferences of folder `root`; empty fields when there are none.
+  for e in s.folderStates:
+    if e.root == root: return e
+  FolderState(root: root)
+
+proc rememberFolderState*(s: var Settings, st: FolderState) =
+  ## Keeps `st` for its folder root (moving it to the front, capped at
+  ## `MaxFolderStates`); an empty state forgets the folder.
+  if st.root.len == 0: return
+  var entry = st
+  entry.mainFile = toPosixPath(entry.mainFile.strip)
+  var l: seq[FolderState] = @[]
+  if not entry.isEmptyFolderState: l.add entry
+  for e in s.folderStates:
+    if e.root != entry.root and l.len < MaxFolderStates: l.add e
+  s.folderStates = l
+
+proc clearFolderState*(s: var Settings, root: string) =
+  ## Removes any stored preferences for folder `root`.
+  var l: seq[FolderState] = @[]
+  for e in s.folderStates:
+    if e.root != root: l.add e
+  s.folderStates = l
+
+proc setFolderMainFile*(s: var Settings, root, mainFile: string) =
+  ## Updates the explicit main-file override for folder `root` (empty clears it).
+  var st = s.folderStateOf(root)
+  st.mainFile = toPosixPath(mainFile.strip)
+  s.rememberFolderState(st)
+
+proc setFolderBuildProfiles*(s: var Settings, root: string, profiles: seq[BuildProfile]) =
+  ## Updates the build profiles stored for folder `root` (empty clears them).
+  var st = s.folderStateOf(root)
+  st.buildProfiles = if profiles.len > 0: normalizeBuildProfiles(profiles) else: @[]
+  s.rememberFolderState(st)
+
+proc setFolderRunArgs*(s: var Settings, root: string, runArgs: seq[string]) =
+  ## Updates the program run arguments stored for folder `root` (empty clears them).
+  var st = s.folderStateOf(root)
+  st.runArgs = runArgs
+  s.rememberFolderState(st)
+
+proc folderStateJson(e: FolderState): JsonNode =
+  result = %*{"root": e.root}
+  if e.mainFile.len > 0: result["mainFile"] = %e.mainFile
+  if e.buildProfiles.len > 0:
+    var arr = newJArray()
+    for p in e.buildProfiles: arr.add profileToJson(p)
+    result["buildProfiles"] = arr
+  if e.runArgs.len > 0: result["runArgs"] = %e.runArgs
+
 proc profileStateJson(e: ProfileState): JsonNode =
   result = %*{"project": e.project, "active": e.active, "lastRun": e.lastRun,
               "lastRunName": e.lastRunName, "lastRunFingerprint": e.lastRunFingerprint}
@@ -322,6 +387,8 @@ proc loadSettings*(path = settingsPath()): Settings =
     result.layout = j["layout"].getStr
     if result.layout.len > 0 and j.hasKey("designLayout") and j["designLayout"].kind == JString:
       result.designLayout = j["designLayout"].getStr
+  if j.hasKey("folderLayout") and j["folderLayout"].kind == JString:
+    result.folderLayout = j["folderLayout"].getStr
   if j.hasKey("lspPath") and j["lspPath"].kind == JString:
     result.lspPath = j["lspPath"].getStr.strip
   if j.hasKey("lspTimeoutMs") and j["lspTimeoutMs"].kind == JInt:
@@ -424,6 +491,31 @@ proc loadSettings*(path = settingsPath()): Settings =
                               str("lastRunName"), str("lastRunFingerprint"), approved)
       if st.project.len > 0 and result.profileStates.allIt(it.project != st.project):
         result.profileStates.add st
+  if j.hasKey("folderStates") and j["folderStates"].kind == JArray:
+    for e in j["folderStates"]:
+      if e.kind != JObject or result.folderStates.len >= MaxFolderStates: continue
+      let root = if e.hasKey("root") and e["root"].kind == JString: e["root"].getStr else: ""
+      if root.len == 0 or not result.folderStates.allIt(it.root != root): continue
+      let mainFile = if e.hasKey("mainFile") and e["mainFile"].kind == JString:
+        toPosixPath(e["mainFile"].getStr.strip)
+      else: ""
+      var profiles: seq[BuildProfile] = @[]
+      if e.hasKey("buildProfiles") and e["buildProfiles"].kind == JArray:
+        var seenIds: seq[string] = @[]
+        for item in e["buildProfiles"]:
+          let parsed = profileFromJson(item)
+          if parsed.ok and parsed.prof.id notin seenIds:
+            seenIds.add parsed.prof.id
+            profiles.add parsed.prof
+      if profiles.len > 0:
+        profiles = normalizeBuildProfiles(profiles)
+      var runArgs: seq[string] = @[]
+      if e.hasKey("runArgs") and e["runArgs"].kind == JArray:
+        for a in e["runArgs"]:
+          if a.kind == JString: runArgs.add a.getStr
+      let st = FolderState(root: root, mainFile: mainFile, buildProfiles: profiles, runArgs: runArgs)
+      if not st.isEmptyFolderState:
+        result.folderStates.add st
   if j.hasKey("window") and j["window"].kind == JObject:
     let w = j["window"]
     proc num(k: string, lo, hi: int): int =
@@ -444,7 +536,7 @@ proc saveSettings*(s: Settings, path = settingsPath()): bool =
                "editorFontSize": s.editorFontSize, "editorFontFamily": s.editorFontFamily,
                "editorTabWidth": s.editorTabWidth, "editorInsertSpaces": s.editorInsertSpaces,
                "editorLineNumbers": s.editorLineNumbers, "nimPath": s.nimPath,
-               "layout": s.layout, "designLayout": s.designLayout, "showHints": s.showHints, "terminalHistory": s.terminalHistory,
+               "layout": s.layout, "designLayout": s.designLayout, "folderLayout": s.folderLayout, "showHints": s.showHints, "terminalHistory": s.terminalHistory,
                "recordTerminalHistory": s.recordTerminalHistory,
                "recordClipboardHistory": s.recordClipboardHistory,
                "clipboardMaxBytes": s.clipboardMaxBytes,
@@ -469,6 +561,7 @@ proc saveSettings*(s: Settings, path = settingsPath()): bool =
                "codeTemplates": s.codeTemplates.mapIt(%*{"name": it.name, "description": it.description, "code": it.code}),
                "sessions": s.sessions.mapIt(sessionJson(it)),
                "profileStates": s.profileStates.mapIt(profileStateJson(it)),
+               "folderStates": s.folderStates.mapIt(folderStateJson(it)),
                "window": {"x": s.window.x, "y": s.window.y, "w": s.window.w, "h": s.window.h,
                           "maximized": s.window.maximized}}
     writeFileAtomic(path, j.pretty & "\n")

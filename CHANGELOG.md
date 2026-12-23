@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **Open Folder & plain Nim projects**: **File > Open Folder...** (and `nimrad /path/to/folder` or `nimrad .`) opens any existing Nim repository or legacy console application without creating a `.nimproj` or modifying `nim.cfg`.
+  - **Files** panel: in a folder the Project Manager moves to the left as a file tree, with the Code Explorer below it. The source folder starts unfolded, the selection follows the active tab, and the panel sizes are remembered apart from the designer layout.
+  - **File > Open...** (was Open Project) also takes a single `.nim`, `.nims` or `.nimble` file, as does `nimrad file.nim`: the file opens together with the NimRAD project, Nimble package, git checkout or folder it belongs to.
+  - Hierarchical tree with file-watch refresh and folder context actions (**New File...**, **Rename...**, **Delete...**, **Set as Main File**, **Clear Main File**, **Refresh**, **Reveal**).
+  - Automatic main-file target resolution (user override → static `.nimble` `srcDir`/`bin` → `<srcDir>/<package>.nim` → `src/<folder>.nim` → `<folder>.nim` → `src/main.nim` / `main.nim` → active `.nim` tab) and plain `nim c` builds without injecting `nimvcl` or SDL flags unless the project explicitly uses `nimvcl`.
+  - Automatic Code Layout in folder workspaces (Tool Palette and Object Inspector hide while editing code and appear when viewing a recognized paired `.nim`/`.nif` form) without overwriting the user's saved layout.
+  - Per-folder preferences (chosen main file, build profiles, run arguments, open tabs) stored in user settings, with collision-resistant recovery and local history for nested duplicate filenames.
+  - Renames never replace another file, symbolic links are left alone, and files that vanish can be made again with **Recreate**.
+- **Text that is not UTF-8 opens read-only.** Saving such a file used to replace the characters the editor could not read.
+- **Git commands ignore `core.fsmonitor` and textconv programs** named in a repository's configuration, so opening an unpacked archive does not start them.
+- **Windows:** closing a project while its files were changing could corrupt memory and crash the IDE, mostly at exit.
+
 ## 0.13.0 - 2026-12-23
 
 Requires nimvcl 0.10.0 or later in the 0.10 series.

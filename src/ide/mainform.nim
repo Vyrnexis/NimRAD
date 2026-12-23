@@ -20,7 +20,7 @@ import std/[math, os, strutils]
 import nimvcl
 from sdl3 import Rect, getDisplayContentScale, getDisplayForRect,
                  getDisplayUsableBounds, getPrimaryDisplay
-import ./[fileio, project, ideconfig, icons, actions, keybindings, palette, uniteditor, projlock, osshell]
+import ./[fileio, project, folderproject, ideconfig, icons, actions, keybindings, palette, uniteditor, projlock, osshell]
 from ./builder import shutdownBuilder
 from ./formatjob import shutdownFormatJob
 from ./findjob import shutdownFindJob
@@ -239,6 +239,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   ide.askBuildProfiles = askBuildProfilesDefault
   ide.askOutsideFolders = askOutsideFoldersDefault
   ide.pickFile = pickFileDefault(ide)
+  ide.pickFolder = pickFolderDefault(ide)
   Application.theme = if ide.isDark: themeDark() else: themeLight()
 
   ide.ideIcons = makeIdeIcons(16, ide.isDark)
@@ -392,10 +393,14 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
     ide.say("Using default shortcuts. " & bindingError)
   ide
 
+proc isProjectOrDirArg(a: string): bool =
+  a.len > 0 and not a.startsWith("-") and
+    (a.toLowerAscii.endsWith(ProjectExt) or dirExists(a) or (isNimSourcePath(a) and fileExists(a)))
+
 proc projectArg*(args: openArray[string]): string =
   ## The project on the command line: the path after `--project` (or of
-  ## `--project=path`), else the first plain argument ending in `.nimproj` (what
-  ## a file association passes). "" when there is none.
+  ## `--project=path`), else the first plain argument that is a `.nimproj`
+  ## file, an existing Nim source file or a directory. "" when there is none.
   var positional = ""
   var i = 0
   while i < args.len:
@@ -404,14 +409,15 @@ proc projectArg*(args: openArray[string]): string =
       if i + 1 < args.len: return args[i + 1]
     elif a.startsWith("--project="):
       return a["--project=".len .. ^1]
-    elif positional.len == 0 and not a.startsWith("-") and a.toLowerAscii.endsWith(ProjectExt):
+    elif positional.len == 0 and isProjectOrDirArg(a):
       positional = a
     inc i
   positional
 
 proc commandLineProblems*(args: openArray[string]): seq[string] =
   ## What is wrong with the command line: unknown options, a `--project` without
-  ## a file, arguments that are not a `.nimproj`. One line each, for stderr.
+  ## a path, arguments that are not something `projectArg` opens.
+  ## One line each, for stderr.
   var i = 0
   while i < args.len:
     let a = args[i]
@@ -422,7 +428,8 @@ proc commandLineProblems*(args: openArray[string]): seq[string] =
       if a.len == "--project=".len: result.add "--project needs a project file"
     elif a in ["-h", "--help", "--nimvcl-path"]: discard
     elif a.startsWith("-"): result.add "unknown option " & a
-    elif not a.toLowerAscii.endsWith(ProjectExt): result.add "ignored argument " & a & " (not a " & ProjectExt & " file)"
+    elif not isProjectOrDirArg(a):
+      result.add "ignored argument " & a & " (not a " & ProjectExt & ", Nim source file or directory)"
     inc i
 
 proc openStarterTutorial(ide: IdeForm): bool {.discardable.} =
@@ -471,7 +478,7 @@ proc fitStarter(ide: IdeForm) =
 
 proc showFirstRunStrip(ide: IdeForm) =
   ## Shows the compact dismissible strip for an auto-created starter project on
-  ## first launch, reusing existing Open Project and Focus Mode actions.
+  ## first launch, reusing existing Open and Focus Mode actions.
   if ide == nil or ide.project == nil: return
   let starterDir = ide.project.dir
   let strip = newPanel(ide)
@@ -508,7 +515,7 @@ proc showFirstRunStrip(ide: IdeForm) =
       if child.name == "firstRunFocus":
         child.hint = actionHint(ide.acts[aMaximizeEditor], "Maximize Editor")
       elif child.name == "firstRunOpen":
-        child.hint = actionHint(ide.acts[aOpenProject], "Open Project")
+        child.hint = actionHint(ide.acts[aOpenProject], "Open")
 
   addBtn("firstRunDismiss", "Dismiss", "Hide this starter bar", 72'f32,
     proc(s: Control) =
@@ -524,7 +531,7 @@ proc showFirstRunStrip(ide: IdeForm) =
     proc(s: Control) =
       discard ide.openStarterTutorial())
   addBtn("firstRunOpen", "Open...",
-    actionHint(ide.acts[aOpenProject], "Open Project"),
+    actionHint(ide.acts[aOpenProject], "Open"),
     72'f32, proc(s: Control) =
       if ide.acts[aOpenProject] != nil:
         discard ide.acts[aOpenProject].execute())
@@ -542,18 +549,27 @@ proc showFirstRunStrip(ide: IdeForm) =
       ide.fitStarter()
 
 proc startup*(ide: IdeForm, defaultDir = "", project = "") =
-  ## Opens `project` when given (`--project path`), else the last project,
-  ## else a fresh `Project1` in `defaultDir` (`~/nimvcl-projects/Project1`; an
-  ## existing one is reopened). A `project` that cannot be opened is reported
-  ## and the usual choice follows.
-  if project.len > 0 and ide.openProject(absolutePath(project)): return
-  for path in ide.settings.recentProjects:
-    if fileExists(path) and ide.openProject(path): return
+  ## Opens `project` when given (`--project path` or positional path), else the
+  ## last project or folder, else a fresh `Project1` in `defaultDir`
+  ## (`~/nimvcl-projects/Project1`; an existing one is reopened). A `project`
+  ## that cannot be opened is reported and the usual choice follows.
+  if project.len > 0 and ide.openWorkspace(absolutePath(project)): return
+  let recents = ide.settings.recentProjects
+  var pruned = false
+  for path in recents:
+    if fileExists(path) or dirExists(path):
+      if ide.openWorkspace(path): return
+    elif pathDefinitelyMissing(path):
+      ide.settings.removeRecent(path)
+      pruned = true
+  if pruned:
+    ide.saveSettings()
+    ide.rebuildRecentMenu()
   let dir = if defaultDir.len > 0: defaultDir else: defaultProjectsDir() / "Project1"
   let existing = dir / "Project1" & ProjectExt
   if fileExists(existing) and ide.openProject(existing): return
   let isFirstLaunch = not ide.settings.starterDismissed and
-                      ide.settings.recentProjects.len == 0 and
+                      recents.len == 0 and
                       ide.settings.layout.len == 0
   if ide.newApplication(dir, "Project1") and isFirstLaunch:
     ide.showFirstRunStrip()

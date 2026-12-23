@@ -11,7 +11,7 @@
 ## copy is due and is off otherwise. With recovery and history both off,
 ## nothing is written and no thread is started.
 
-import std/[os, strutils, tables, times, monotimes]
+import std/[os, tables, times, monotimes]
 from nimvcl/dsl/props import hash   # of an editor (a `ref RootObj`), for the tables
 import nimvcl
 import ./[ideform, ideconfig, uniteditor, recovery, localhistory, project, fileio]
@@ -31,10 +31,10 @@ proc storageBase*(ide: IdeForm): string =
   if ide.settingsFile.len > 0: ide.settingsFile.parentDir else: settingsDir()
 
 proc projectRecoveryDir*(ide: IdeForm): string =
-  if ide.project == nil: "" else: recoveryDir(ide.storageBase, ide.project.filePath)
+  if ide.project == nil: "" else: recoveryDir(ide.storageBase, ide.project.projectKeyPath())
 
 proc projectHistoryRoot*(ide: IdeForm): string =
-  if ide.project == nil: "" else: historyRoot(ide.storageBase, ide.project.filePath)
+  if ide.project == nil: "" else: historyRoot(ide.storageBase, ide.project.projectKeyPath())
 
 proc storeUsable*(ide: IdeForm): bool =
   ## The project's recovery and history folders have no link on the way from
@@ -85,9 +85,9 @@ proc dropCopies(ide: IdeForm, d: RecoveryDoc) =
   let dir = ide.projectRecoveryDir
   if dir.len == 0: return
   if d.hasCopy and ide.recovery.session.len > 0:
-    removeSessionCopy(dir, ide.recovery.session, d.unit)
+    removeSessionCopy(dir, ide.recovery.session, d.unit, d.isFolder)
   if ide.recovery.session.len > 0:
-    for u in d.retired: removeSessionCopy(dir, ide.recovery.session, u)
+    for u in d.retired: removeSessionCopy(dir, ide.recovery.session, u, d.isFolder)
   for m in d.adopted: removeRecovery(ide.copyDir(m), m)
 
 proc recoveryForget*(ide: IdeForm, ed: UnitEditor) =
@@ -157,7 +157,10 @@ proc writeCopy(ide: IdeForm, ed: UnitEditor, d: var RecoveryDoc): bool =
       if u != ed.unitName: keep.add u
     d.retired = keep
     inc ide.recovery.nextGen
+    let folder = ide.project.isFolder()
     var m = RecoveryManifest(session: ide.recovery.session, unit: ed.unitName,
+                             relPath: (if folder: toPosixPath(ed.unitName) else: ""),
+                             isFolder: folder,
                              gen: ide.recovery.nextGen, nimFile: ed.nimFileOf,
                              formFile: ed.formFileOf, time: epochTime(),
                              code: Payload(present: hasCode), form: Payload(present: hasForm),
@@ -165,10 +168,11 @@ proc writeCopy(ide: IdeForm, ed: UnitEditor, d: var RecoveryDoc): bool =
     let durable = writeRecovery(dir, m, if hasCode: ed.code.text else: "",
                   if hasForm: ed.pendingFormText else: "")
     d.unit = ed.unitName
+    d.isFolder = folder
     # the restored copies (and the ones under an earlier name) are in this one
     # now; they go once it is on disk
     if durable:
-      for u in d.retired: removeSessionCopy(dir, ide.recovery.session, u)
+      for u in d.retired: removeSessionCopy(dir, ide.recovery.session, u, folder)
       d.retired.setLen 0
       ide.dropAdopted(d)
     ide.recovery.lastError = ""
@@ -385,11 +389,13 @@ proc recordHistory*(ide: IdeForm, ed: UnitEditor) =
   if not ide.settings.historyEnabled or ide.project == nil or ed == nil or ed.isExternal: return
   if ed.savedFiles.len == 0: return
   let root = ide.projectHistoryRoot
+  let folder = ide.project.isFolder()
+  let files = ed.watchedFiles
   for (f, content) in ed.savedFiles:
-    let ext = if f.toLowerAscii.endsWith(".nim"): ".nim" else: ".nif"
+    let ext = versionExt(f, isForm = files.len > 1 and f == files[1])
     try:
-      if addVersion(root, ed.unitName, ext, content).len > 0:
-        discard pruneUnit(root, ed.unitName, ext, ide.settings.historyMaxVersions)
+      if addVersion(root, ed.unitName, ext, content, isFolder = folder).len > 0:
+        discard pruneUnit(root, ed.unitName, ext, ide.settings.historyMaxVersions, isFolder = folder)
     except CatchableError as e:
       ide.say "Saved, but not kept in the local history: " & e.msg
 
@@ -400,13 +406,14 @@ proc historyUnitRenamed*(ide: IdeForm, oldName, newName: string) =
   ## earlier unit called `newName` left is moved aside first.
   if ide.project == nil: return
   let cur = ide.projectHistoryRoot
+  let folder = ide.project.isFolder()
   try:
     let sources = ide.historySources(oldName)
     for (root, _) in ide.historySources(newName):   # an earlier unit of that name
-      if root != cur: discard retireUnitHistory(root, newName)
-    discard renameUnitHistory(cur, oldName, newName)
+      if root != cur: discard retireUnitHistory(root, newName, isFolder = folder)
+    discard renameUnitHistory(cur, oldName, newName, isFolder = folder)
     for (root, unit) in sources:
-      if root != cur: discard mergeUnitHistory(root, unit, cur, newName)
+      if root != cur: discard mergeUnitHistory(root, unit, cur, newName, isFolder = folder)
   except CatchableError as e:
     ide.say "Renamed, but the local history of " & oldName & " stays under that name: " & e.msg
 
@@ -444,8 +451,9 @@ proc storeProjectRenamed*(ide: IdeForm, oldFile, oldName: string) =
 proc historyUnitRemoved*(ide: IdeForm, name: string) =
   ## A unit left the project: a unit made later with its name starts afresh.
   if ide.project == nil: return
+  let folder = ide.project.isFolder()
   try:
-    for (root, unit) in ide.historySources(name): discard retireUnitHistory(root, unit)
+    for (root, unit) in ide.historySources(name): discard retireUnitHistory(root, unit, isFolder = folder)
   except CatchableError: discard
 
 proc startHistoryCleanup*(ide: IdeForm): bool {.discardable.} =

@@ -936,11 +936,12 @@ when defined(posix) or defined(windows):
     else:
       sleep max(1, us div 1000)
 
+type ChildCapture* = tuple[ok: bool, exitCode: int, timedOut: bool, output: string,
+                           cancelled: bool]
+
 proc runChildCapture*(exe: string, args: openArray[string], workDir: string,
                       timeoutMs = 10_000, maxBytes = 1024 * 1024,
-                      cancel: ptr Atomic[bool] = nil, stdoutOnly = false):
-                      tuple[ok: bool, exitCode: int, timedOut: bool, output: string,
-                            cancelled: bool] =
+                      cancel: ptr Atomic[bool] = nil, stdoutOnly = false): ChildCapture =
   ## Runs `exe` with stdout and stderr merged (or discards stderr with
   ## `stdoutOnly` on POSIX and Windows) and collects its output (at most
   ## `maxBytes`; the rest is read and dropped so the child never blocks on a

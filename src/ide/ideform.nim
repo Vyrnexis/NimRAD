@@ -191,6 +191,7 @@ type
     written*: EditKey           ## the key of the copy on disk
     hasCopy*: bool              ## a copy of this editor is on disk
     unit*: string               ## the unit name its copy was written under
+    isFolder*: bool             ## true when the copy belongs to a folder-backed workspace
     retired*: seq[string]       ## earlier names of the unit whose copies go once the copy under
                                 ## the current name is durable (a rename keeps the old one till then)
     adopted*: seq[RecoveryManifest]  ## copies of ended sessions restored into it
@@ -362,6 +363,9 @@ type
     buildProfileFingerprint*: string  ## profile config fingerprint captured at build start
     buildProfileRunArgs*: seq[string] ## structured run arguments captured at build start
     buildProfileWorkDir*: string      ## working directory captured at build start
+    buildMainFile*: string            ## effective main file relative path captured at build start
+    buildMainPath*: string            ## effective main file absolute path captured at build start
+    buildExePath*: string             ## effective executable path captured at build start
     lastRunProfileSnapshot*: BuildProfileSnapshot  ## last profile run in this session
     lastExitCode*: int          ## exit code of the program that ran last
     lastBuildOk*: bool
@@ -395,6 +399,8 @@ type
     focusMode*: bool            ## Maximize Editor / Focus Mode (`Shift+Ctrl+F12`)
     focusSavedPanels*: seq[DockPanel]  ## panels hidden by Focus Mode, fallback if layout restore fails
     focusSavedLayout*: string   ## exact DockSite layout snapshot before entering Focus Mode
+    autoCodeLayoutActive*: bool ## true while designer chrome is automatically hidden in a folder workspace
+    autoSavedDesignLayout*: string ## base DockSite layout before automatic hiding (not persisted as designLayout)
     gitBranch*: string          ## current git branch of the open project ("" outside git)
     gitDiffs*: Table[UnitEditor, Table[int, GitLineKind]]
     colorSwatches*: Table[UnitEditor, Table[int, Color]]
@@ -426,6 +432,7 @@ type
     showError*: proc(text: string)
     askText*: proc(caption, prompt: string, value: var string): bool
     pickFile*: proc(title: string, filters: seq[(string, string)]): string
+    pickFolder*: proc(title: string): string
     pickItem*: proc(title: string, items: seq[string], selected: int): int
       ## A list to choose from; the index, or -1 when cancelled.
     askAlign*: proc(o: var AlignOptions): bool
@@ -529,7 +536,7 @@ proc fail*(ide: IdeForm, text: string) =
 
 proc trySaveProject*(ide: IdeForm, closing = false): bool =
   ## Saves the project file; a failure is reported and gives false.
-  if ide.project == nil: return true
+  if ide.project == nil or ide.project.isFolder(): return true
   try:
     let p = ide.project
     let name = p.filePath.extractFilename
@@ -593,7 +600,7 @@ proc persistProfileState*(ide: IdeForm, modal = true): bool =
   # rejected choice cannot leak into a later, unrelated save
   var staged = ide.settings
   staged.rememberProfileState(
-    (p.filePath, p.activeProfile, p.lastRunProfile,
+    (p.projectKeyPath(), p.activeProfile, p.lastRunProfile,
      if mine: snap.name else: "", if mine: snap.fingerprint else: "", p.approvedDestinations))
   if ideconfig.saveSettings(staged, ide.settingsFile):
     ide.settings = staged
@@ -704,12 +711,12 @@ proc updateCaption*(ide: IdeForm) =
 
 proc isMainEditor*(ide: IdeForm, ed: UnitEditor): bool =
   ## The editor of the program file (it is not a unit of the project).
-  ide.project != nil and ed != nil and ed.project != nil and ed.project != ide.project and
-    ed.project.mainPath == ide.project.mainPath
+  ide.project != nil and not ide.project.isFolder() and ed != nil and ed.project != nil and
+    ed.project != ide.project and ed.project.mainPath == ide.project.mainPath
 
 proc tabCaption*(ide: IdeForm, ed: UnitEditor): string =
   (if ide.isMainEditor(ed): ide.project.mainFile.extractFilename else: ed.unitName) &
-    (if ed.modified: "*" else: "")
+    (if ed.notUtf8: " [RO]" else: "") & (if ed.modified: "*" else: "")
 
 proc updateTabs*(ide: IdeForm) =
   for i, e in ide.editors:

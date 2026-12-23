@@ -19,13 +19,14 @@ import std/[os, strutils, tables, sets, times, algorithm, math]
 import nimvcl
 import nimvcl/dsl/[props, props_std, nfm, nifform]
 import nimvcl/controls/[inspector, propeditors]
-import ./[project, codegen, fileio, formfile, nimsource, unitimports, bookmarks, sha1hex, reloaddiff,
+import ./[project, folderproject, codegen, fileio, formfile, nimsource, unitimports, bookmarks, sha1hex, reloaddiff,
           foldkeeper, undobranches]
 export undobranches
 export reloaddiff.ReloadKind, reloaddiff.FallbackReason
 from ./ideconfig import DefaultTabWidth
 from ./anchoreditor import validAnchorTargets
 from ./findinfiles import readSource
+from std/unicode import validateUtf8
 from ./fastsyms import FileSyms, extractNimSyms
 from ./wordindex import FileWordIndex, buildFileWordIndex
 
@@ -99,6 +100,7 @@ type
     fDesignDirty: bool
     fPendingNfm: string            ## unsaved form changes kept when a rebase could not build the form
     fUnsavedNfm: string            ## the form text of a save that did not reach the disk whole
+    fNotUtf8: bool                 ## the code file holds bytes that are not UTF-8 (see `notUtf8`)
     fHasUnsavedNfm: bool           ## `fUnsavedNfm` counts (it may be empty: an emptied form text)
     fDesignGen: int                ## bumped whenever the design surface is torn down or built
     fDesignEdits: int              ## bumped by every change of the designed form (`touchDesign`)
@@ -256,6 +258,14 @@ proc isExternal*(e: UnitEditor): bool = e.externalPath.len > 0
   ## standard library...). Not a unit of the project: it is not saved, not
   ## remembered in the session and `project` is nil.
 
+proc isNimFile*(e: UnitEditor): bool =
+  ## True when this editor is backed by a `.nim` source file (false for
+  ## `.nimble`, `.nims`, `.cfg`, Markdown, JSON, unpaired `.nif`, etc.).
+  if e == nil: return false
+  if e.isExternal: return isNimFilePath(e.externalPath)
+  if e.project == nil: return false
+  isNimFilePath(e.project.nimPathOf(e.fUnit))
+
 proc watchedFiles*(e: UnitEditor): seq[string] =
   ## Absolute paths of the files backing this editor (`.nim` and, for forms,
   ## the form file; for an external editor, `externalPath`).
@@ -266,6 +276,16 @@ proc watchedFiles*(e: UnitEditor): seq[string] =
   result.add e.project.nimPathOf(e.fUnit)
   if e.fUnit.isForm and e.fUnit.nfmPath.len > 0:
     result.add e.project.nfmPathOf(e.fUnit)
+
+proc notUtf8*(e: UnitEditor): bool = e.fNotUtf8
+  ## The code file is in another encoding (Latin-1, say). The editor can only
+  ## show it with replacement characters, and saving those would destroy the
+  ## file's text: the code is read-only and is never written.
+
+proc takeEncoding(e: UnitEditor, data: string) =
+  ## After the code was loaded from the bytes `data`.
+  e.fNotUtf8 = validateUtf8(data) != -1
+  e.fCode.readOnly = e.fNotUtf8 or e.isExternal
 
 func normEol(s: string): string = s.replace("\r\n", "\n")
 
@@ -517,7 +537,7 @@ proc setCodeText(e: UnitEditor, newText: string) =
   ## markers and bookmarks of the lines between them stay where they are; the
   ## caret follows its line. A change that cannot be told in hunks replaces the
   ## one span that differs.
-  if e.isExternal: return
+  if e.isExternal or e.fNotUtf8: return
   let old = e.fCode.text
   if old == newText: return
   let m = e.fCode.model
@@ -787,7 +807,7 @@ proc createHandler(e: UnitEditor, target: Component, event, handler: string,
 proc openHandler(e: UnitEditor, target: Component, event: string) =
   ## Names a handler for `event` of `target` when it has none, creates its stub
   ## and shows the code at it.
-  if event.len == 0: return
+  if event.len == 0 or not e.isNimFile: return
   if isNestedLinkedDescendant(target):
     e.say NestedLinkedReadOnlyMsg
     return
@@ -1452,7 +1472,7 @@ proc propHost*(e: UnitEditor): PropEditorHost =
         e.fDesigner.refresh()
     e.fHost = h
   e.fHost.baseDir = e.nfmDir
-  e.fHost.imagesDir = e.project.filePath.parentDir / "images"
+  e.fHost.imagesDir = e.project.dir() / "images"
   e.fHost
 
 proc remapImages(e: UnitEditor, images: ImageList, before, after: seq[Image]) =
@@ -2215,7 +2235,7 @@ proc removeEmptyHandlers*(e: UnitEditor) =
   ## content of the user, one still used by an inherited component, by other
   ## code or by a descendant form (open ones as they are in memory) is kept.
   ## Called after the IDE has confirmed any disk conflicts and applied form text.
-  if e.generatedStubs.len == 0 or e.fDesigner == nil or not e.fUnit.isForm: return
+  if e.generatedStubs.len == 0 or e.fDesigner == nil or not e.fUnit.isForm or not e.isNimFile: return
   var removed = false
   for handler in emptyHandlers(e.codeOf, e.fUnit.formType):
     let h = handler
@@ -2290,6 +2310,22 @@ proc keepUnsaved*(e: UnitEditor, path, content: string) =
     e.fCode.modified = true
   e.checkModified()
 
+proc folderWriteTarget(p: Project, path: string): string =
+  ## Resolves the physical write destination for `path`, enforcing workspace
+  ## containment for folder-backed projects (rejecting escaping symlinks).
+  result = path
+  if symlinkExists(path):
+    try: result = expandFilename(path)
+    except OSError: discard
+  if p != nil and p.isFolder():
+    if symlinkExists(path) or fileExists(path):
+      let contained = resolveContainedPath(p.rootDir, path)
+      if contained.len == 0:
+        raise newException(IOError, path.extractFilename & " resolves outside the workspace")
+      result = contained
+    elif not isInsideWorkspace(p.rootDir, path):
+      raise newException(IOError, path.extractFilename & " is outside the workspace")
+
 proc save*(e: UnitEditor) =
   ## Writes the form file (when the form changed) and the `.nim` (when the code
   ## changed); both are clean afterwards. The control imports between the
@@ -2299,6 +2335,8 @@ proc save*(e: UnitEditor) =
   ## A no-op for an external (read-only) editor.
   if e.isExternal: return
   e.savedFiles.setLen 0
+  if e.fNotUtf8 and (e.fCode.modified or not fileExists(e.project.nimPathOf(e.fUnit))):
+    raise newException(IOError, "the file is not UTF-8 text")
   e.applyTextForSave()
   e.removeEmptyHandlers()
   # the unsaved form, or the changes kept when it could not be rebuilt
@@ -2311,14 +2349,15 @@ proc save*(e: UnitEditor) =
     haveNfm = e.fHasUnsavedNfm
   if nfm.len > 0 or haveNfm:
     let nfmPath = e.project.nfmPathOf(e.fUnit)
-    writeChecked(nfmPath, nfmPath, nfm, e.fNfmStamp, e.fNfmDigest)
+    let nfmTarget = folderWriteTarget(e.project, nfmPath)
+    writeChecked(nfmPath, nfmTarget, nfm, e.fNfmStamp, e.fNfmDigest)
     e.fNfmStamp = fileStamp(e.project.nfmPathOf(e.fUnit))
     e.fNfmDigest = boundedDigest(nfm)
     e.savedFiles.add (e.project.nfmPathOf(e.fUnit), nfm)
     e.fDesignDirty = false
     e.fPendingNfm = ""
     e.fUnsavedNfm = ""; e.fHasUnsavedNfm = false
-    if e.fUnit.isForm:
+    if e.fUnit.isForm and e.isNimFile:
       e.setCodeText(syncFromNfm(e.codeOf, nfm, e.nfmDir, e.project.importAll,
                                 e.project.userClassImports(e.unitName)))
   if e.fCode.modified or not fileExists(e.project.nimPathOf(e.fUnit)):
@@ -2326,10 +2365,7 @@ proc save*(e: UnitEditor) =
     # is marked saved only once the file is in place. A symbolic link is
     # written through (the link stays, its target is replaced).
     let path = e.project.nimPathOf(e.fUnit)
-    var target = path
-    if symlinkExists(path):
-      try: target = expandFilename(path)
-      except OSError: discard
+    let target = folderWriteTarget(e.project, path)
     let content = e.fileText
     writeChecked(path, target, content, e.fNimStamp, e.fNimDigest)
     e.fNimStamp = fileStamp(path)
@@ -2340,15 +2376,20 @@ proc save*(e: UnitEditor) =
   e.fDiskNotified = ""
   e.checkModified()
 
-proc loadCode(e: UnitEditor) =
+proc loadCode(e: UnitEditor, content = "", preloaded = false) =
   let path = e.project.nimPathOf(e.fUnit)
   e.fNimStamp = fileStamp(path)
   e.fNimDigest = ""
-  if fileExists(path):
+  if preloaded:
+    e.fCode.text = content
+    e.fNimDigest = boundedDigest(content)
+    e.takeEncoding(content)
+  elif fileExists(path):
     let data = readFile(path)             # once: the digest is of the bytes the editor holds
     e.fCode.text = data
     e.fNimDigest = boundedDigest(data)
-  e.fCode.highlighter = newNimHighlighter()
+    e.takeEncoding(data)
+  e.fCode.language = languageForFile(path)
   e.fCode.fileName = path
 
 # Give the design surface a keyboard target without focusing a preview control.
@@ -2375,6 +2416,7 @@ proc dropScroll(e: UnitEditor) =
   e.fScroll = nil
 
 proc syncImportsFrom(e: UnitEditor, nfm: string) =
+  if not e.isNimFile: return
   e.setCodeText(syncFromNfm(e.codeOf, nfm, e.nfmDir,
                             e.project.importAll, e.project.userClassImports(e.unitName)))
 
@@ -2384,6 +2426,7 @@ proc syncLoadedImports(e: UnitEditor) =
   ## A form the designer cannot show (a class of the user's that the IDE does
   ## not know) gets its imports too.
   ## A form file that cannot be read or parsed leaves the imports alone.
+  if not e.isNimFile: return
   if e.fUnit.isForm and e.fUnit.nfmPath.len > 0 and fileExists(e.project.nfmPathOf(e.fUnit)):
     var nfm: string
     try: nfm = readFile(e.project.nfmPathOf(e.fUnit))
@@ -2394,6 +2437,20 @@ proc refreshUnit(e: UnitEditor) =
   ## `fUnit` is a copy: take what the project says now (a renamed ancestor).
   let i = e.project.findUnit(e.unitName)
   if i >= 0: e.fUnit = e.project.units[i]
+
+proc rebindUnit*(e: UnitEditor, newUnit: ProjectUnit) =
+  ## Updates an open editor's unit identity, file path and highlighter after a
+  ## folder file rename (without rewriting imports). The disk baseline stays that
+  ## of the text the editor holds: a rename keeps size and time, so a file that
+  ## another program changed just before still counts as changed.
+  if e.isExternal or e.project == nil: return
+  e.unitName = newUnit.name
+  e.fUnit = newUnit
+  let path = e.project.nimPathOf(newUnit)
+  e.fCode.language = languageForFile(path)
+  e.fCode.fileName = path
+  e.fDiskNotified = ""
+  e.fGoneNotified = ""
 
 proc rebuildDesign(e: UnitEditor, text: string, fromFile, tolerant: bool,
                    dropped: var bool): bool =
@@ -2577,9 +2634,16 @@ proc reloadCode(e: UnitEditor, path: string, preserveUndo = false): bool =
   let stamp = fileStamp(path)             # before reading: a change meanwhile is noticed
   var keep: seq[int]                      # collapsed folds that a fallback keeps
   var data: string
+  let lang = languageForFile(path)
+  if e.fCode.language != lang:
+    e.fCode.language = lang
+  if e.fCode.fileName != path:
+    e.fCode.fileName = path
   if e.hasMarkdownPreview:
     if not readSource(path, data) or '\0' in data: return false
     data = decodeFileText(data)
+  elif e.project != nil and e.project.isFolder():
+    if not readSource(path, data) or '\0' in data: return false
   else:
     try: data = readFile(path)
     except IOError, OSError: return false
@@ -2604,6 +2668,7 @@ proc reloadCode(e: UnitEditor, path: string, preserveUndo = false): bool =
         e.fCode.scrollTo(sx, sy)
       return true
   e.fCode.text = data
+  if not e.isExternal: e.takeEncoding(data)
   e.generatedStubs.clear()
   e.fNimStamp = stamp
   e.fNimDigest = boundedDigest(data)
@@ -2986,8 +3051,9 @@ proc applyTextForSave(e: UnitEditor) =
   # edit); the unit is then like a form that failed to load, with the text view.
   let text = e.formTextNow
   let path = e.project.nfmPathOf(e.fUnit)
+  let target = folderWriteTarget(e.project, path)
   let content = if e.fNfmEol == "\r\n": text.replace("\n", "\r\n") else: text
-  writeChecked(path, path, content, e.fNfmStamp, e.fNfmDigest)
+  writeChecked(path, target, content, e.fNfmStamp, e.fNfmDigest)
   e.fUnsavedNfm = ""; e.fHasUnsavedNfm = false                   # this text is newer than a save that failed
   e.fNfmStamp = fileStamp(path)
   e.fNfmDigest = boundedDigest(content)
@@ -3010,7 +3076,8 @@ proc applyTextForSave(e: UnitEditor) =
 
 # ------------------------------------------------------------------ creation
 
-proc newUnitEditor*(project: Project, unitName: string, parent: Container): UnitEditor =
+proc newUnitEditor*(project: Project, unitName: string, parent: Container,
+                    content = "", preloaded = false): UnitEditor =
   ## Builds a Panel (alClient in `parent`) holding the form designer (form
   ## units only) and the code editor of unit `unitName`.
   let idx = project.findUnit(unitName)
@@ -3033,7 +3100,7 @@ proc newUnitEditor*(project: Project, unitName: string, parent: Container): Unit
   e.bookmarks = newBookmarks(ed)
   e.fFolds = newFoldKeeper(ed)
   e.branches = newBranchKeeper(ed)
-  e.loadCode()
+  e.loadCode(content, preloaded)
   ed.onModifiedChanged = proc(s: Control) =
     e.branches.noteModified(ed.modified)
     e.checkModified()

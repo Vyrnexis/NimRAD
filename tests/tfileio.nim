@@ -38,6 +38,22 @@ suite "writeFileAtomic":
       for k, p in walkDir(dir):
         check not p.endsWith(".tmp")
 
+  test "the folder above keeps a drive root a root":
+    check folderAbove("D:\\a", windowsStyle = true) == "D:\\"
+    check folderAbove("D:/a/", windowsStyle = true) == "D:\\"
+    check folderAbove("D:\\", windowsStyle = true) == ""
+    check folderAbove("D:", windowsStyle = true) == ""
+    check folderAbove(dir / "x") == dir
+    when defined(windows):
+      # `D:` is the current directory of the drive, never the parent of its folders
+      let drive = getCurrentDir()[0 .. 1]
+      check canonicalPath(drive & "\\nimrad-no-such\\x") == drive & "\\nimrad-no-such\\x"
+      check canonicalPath(drive & "\\") == drive & "\\"
+      check not isInside(drive & "\\nimrad-no-such", getCurrentDir())
+
+  test "a trailing separator does not change the canonical path":
+    check canonicalPath(dir & $DirSep) == canonicalPath(dir)
+
   test "writes and replaces the content, leaving no temporary file":
     let f = dir / "a.txt"
     writeFileAtomic(f, "one")

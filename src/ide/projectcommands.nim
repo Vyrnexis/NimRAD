@@ -3,10 +3,27 @@
 ## model and tell the window to refresh; the dialogs come from the hooks.
 
 import nimvcl
-import std/[os, strutils, sequtils]
-import ./[testmodel, buildcheck, cmdargs, terminalpanel, project, formfile, icons, ideconfig, messagespanel, uniteditor, mainfile,
+import std/[options, os, strutils, sequtils]
+when defined(posix): import std/posix
+import ./[testmodel, buildcheck, cmdargs, terminalpanel, project, projecttree, folderproject, formfile, icons, ideconfig, messagespanel, uniteditor, mainfile,
           ideform, ideeditors, lspcmds, codecmds, projlock, nimsuggest, osshell, navhistory, recentfiles,
-          recoverycmds, restorecmds, fileio]
+          recoverycmds, restorecmds, fileio, findinfiles]
+
+proc pathDefinitelyMissing*(path: string): bool =
+  ## True only when `path` genuinely does not exist; returns false when it
+  ## exists or cannot be inspected due to permissions, so recent history is kept.
+  if path.len == 0: return true
+  if fileExists(path) or dirExists(path): return false
+  try:
+    discard getFileInfo(path, followSymlink = true)
+    false
+  except OSError as e:
+    when defined(posix):
+      e.errorCode == ENOENT.cint or e.errorCode == ENOTDIR.cint
+    elif defined(windows):
+      e.errorCode == 2'i32 or e.errorCode == 3'i32
+    else:
+      true
 
 proc lockDir(ide: IdeForm): string =
   if ide.projectLockDir.len > 0: ide.projectLockDir else: defaultLockDir()
@@ -29,7 +46,7 @@ proc rememberOpenUnits*(ide: IdeForm) =
   ## Keeps the open units of the project and the active one in the settings
   ## (not in the `.nimproj`), for the next time it is opened.
   if ide.project == nil: return
-  var units: seq[string]
+  var units: seq[string] = @[]
   var views: seq[ViewMode]
   for e in ide.editors:
     if e.isExternal: continue     # read-only files outside the project are not remembered
@@ -40,7 +57,7 @@ proc rememberOpenUnits*(ide: IdeForm) =
                  else: "design"
       views.add (e.unitName, mode)
   let a = ide.activeEditor
-  ide.settings.rememberSession(ide.project.filePath, units,
+  ide.settings.rememberSession(ide.project.projectKeyPath(), units,
                                if a != nil and not a.isExternal: a.unitName else: "", views)
   ide.saveSettings()
 
@@ -48,14 +65,18 @@ proc restoreOpenUnits*(ide: IdeForm): bool {.discardable.} =
   ## Opens the units that were open when the project was closed (the ones that
   ## are gone are skipped) and activates the remembered one. False when nothing
   ## was remembered or nothing could be opened.
-  let s = ide.settings.sessionOf(ide.project.filePath)
+  let s = ide.settings.sessionOf(ide.project.projectKeyPath())
+  let isFolder = ide.project.isFolder()
   for name in s.units:
+    if isFolder and resolveContainedPath(ide.project.rootDir, name).len == 0: continue
     let i = ide.project.findUnit(name)
     let path = if i >= 0: ide.project.nimPathOf(ide.project.units[i])
-               elif name == ide.project.mainEditorName: ide.project.mainPath
+               elif isFolder: ide.project.resolve(name)       # a text file: a unit only once opened
+               elif ide.project.hasMainFile() and name == ide.project.mainEditorName:
+                 ide.project.mainPath
                else: ""
     if path.len > 0 and fileExists(path):
-      let ed = ide.openUnit(name)
+      let ed = if isFolder: ide.openWorkspaceFile(path) else: ide.openUnit(name)
       if ed == nil: continue
       result = true
       for (u, mode) in s.views:            # how the form was shown last time
@@ -102,23 +123,43 @@ proc closeProject*(ide: IdeForm): bool =
   ide.buildProfileFingerprint = ""
   ide.buildProfileRunArgs.setLen 0
   ide.buildProfileWorkDir = ""
+  ide.buildMainFile = ""
+  ide.buildMainPath = ""
+  ide.buildExePath = ""
   ide.checkOnSavePending = false
   if ide.terminal != nil: ide.terminal.setHistoryProject("")
   ide.messages.clear()
   ide.refreshProject()
+  ide.syncDesignerChrome()
   true
 
 proc rememberProject*(ide: IdeForm) =
-  ide.settings.addRecent(ide.project.filePath)
+  ide.settings.addRecent(ide.project.projectKeyPath())
   ide.saveSettings()
 proc openProject*(ide: IdeForm, path: string): bool
+proc openFolder*(ide: IdeForm, dir: string): bool
+proc openWorkspace*(ide: IdeForm, path: string): bool
 proc convertFormsToNif*(ide: IdeForm, atOpen = false): bool
 
+proc isManifestEntry(path: string): bool =
+  ## True when a recent entry refers to a `.nimproj` manifest rather than a folder.
+  not dirExists(path) and path.toLowerAscii.endsWith(ProjectExt)
+
+proc recentEntryLabel(path: string): string =
+  let clean = path.strip(chars = {'/', '\\'}, leading = false)
+  let base = if clean.len > 0: clean else: path
+  if isManifestEntry(path):
+    base.extractFilename.changeFileExt("") & "   " & base.parentDir
+  else:
+    let tail = base.extractFilename
+    let name = if tail.len > 0: tail else: path
+    name & "/   " & base.parentDir
+
 proc openHandler(ide: IdeForm, path: string): MenuItemEvent =
-  result = proc(s: MenuItem) = discard ide.openProject(path)
+  result = proc(s: MenuItem) = discard ide.openWorkspace(path)
 
 proc rebuildRecentMenu*(ide: IdeForm) =
-  ## File > Reopen: the recent projects (at most `MaxRecent`), newest first.
+  ## File > Reopen: the recent projects and folders (at most `MaxRecent`), newest first.
   ide.recentMenu.clear()
   if ide.settings.recentProjects.len == 0:
     let none = ide.recentMenu.addItem("(none)")
@@ -126,7 +167,7 @@ proc rebuildRecentMenu*(ide: IdeForm) =
     return
   for i, path in ide.settings.recentProjects:
     let num = if i < 9: "&" & $(i + 1) else: "1&0"
-    let label = path.extractFilename.changeFileExt("") & "   " & path.parentDir
+    let label = recentEntryLabel(path)
     ide.recentMenu.addItem(num & "  " & label.replace("&", "&&"),   # `&&` is a literal `&`, not a mnemonic
                            openHandler(ide, path))
 
@@ -137,8 +178,14 @@ proc activateProject(ide: IdeForm) =
   ide.refreshProject()
   ide.rememberProject()
   ide.rebuildRecentMenu()
-  if not ide.restoreOpenUnits() and ide.project.units.len > 0:
-    discard ide.openUnit(ide.project.units[0].name)
+  if not ide.restoreOpenUnits():
+    if ide.project.isFolder():
+      if ide.project.hasMainFile(): discard ide.openWorkspaceFile(ide.project.mainPath)
+    elif ide.project.units.len > 0:
+      discard ide.openUnit(ide.project.units[0].name)
+  ide.syncDesignerChrome()
+  if ide.project.isFolder() and ide.pnlProject.state == dpHidden and not ide.focusMode:
+    ide.pnlProject.show()        # the file tree is the way into a folder
   ide.refreshGitBranch()
   ide.gitChangesDirty = true
   discard ide.startFileWatch()
@@ -149,7 +196,7 @@ proc restoreProfileState(ide: IdeForm) =
   ## Applies the user's own build-profile state (active profile, last-run
   ## profile and its fingerprint) from the settings to the project just opened.
   let p = ide.project
-  let st = ide.settings.profileStateOf(p.filePath)
+  let st = ide.settings.profileStateOf(p.projectKeyPath())
   ide.lastRunProfileSnapshot = BuildProfileSnapshot()
   p.lastRunProfile = st.lastRun
   p.approvedDestinations = st.approvedOutside
@@ -168,6 +215,100 @@ proc restoreProfileState(ide: IdeForm) =
       p.activeProfile = DefaultProfileId
       discard ide.persistProfileState(modal = false)
 
+proc installWorkspace(ide: IdeForm, p: Project): bool =
+  ## Shared lock, close, install, preference restore, target resolution and
+  ## activation sequence for both `.nimproj` and folder-backed workspaces.
+  let ldir = ide.lockDir
+  let keyPath = p.projectKeyPath()
+  let sameHeld = ide.project != nil and ide.projectLock.isHeld and
+    lockFilePath(ide.project.projectKeyPath(), ldir) == lockFilePath(keyPath, ldir)
+  var newLock: ProjectLock
+  if not sameHeld:
+    var lockedByOther = false
+    try:
+      lockedByOther = not tryAcquire(keyPath, newLock, ldir)
+    except CatchableError as e:
+      ide.say "Cannot lock project: " & e.msg
+    if lockedByOther:
+      let pid = lockOwnerPid(keyPath, ldir)
+      if ide.askLocked == nil or not ide.askLocked(p.name, pid):
+        return false
+  if not ide.closeProject():
+    newLock.release()
+    return false
+  if sameHeld:
+    ide.acquireLock(keyPath, newLock)
+  ide.projectLock = newLock
+  ide.project = p
+  ide.findOptions.scope = if p.isFolder(): fsFolder else: fsUnits
+
+  var mainRes = MainFileResolution()
+  if p.isFolder():
+    let fs = ide.settings.folderStateOf(keyPath)
+    if fs.buildProfiles.len > 0:
+      p.buildProfiles = fs.buildProfiles
+    if fs.runArgs.len > 0:
+      p.runArgs = fs.runArgs
+    ide.restoreProfileState()
+    mainRes = p.resolveFolderMain(overridePath = fs.mainFile)
+    p.applyResolvedMain(mainRes)
+    if mainRes.staleOverride:
+      ide.settings.setFolderMainFile(keyPath, "")
+      ide.saveSettings()
+  else:
+    ide.restoreProfileState()
+    try:
+      if p.syncNimCfg(): ide.say "Updated nim.cfg nimvcl path"
+    except CatchableError as e:
+      ide.say "Cannot update nim.cfg: " & e.msg
+    p.registerFonts()
+
+  ide.activateProject()
+
+  if p.isFolder() and mainRes.warning.len > 0:
+    ide.messages.addNote(mainRes.warning, icWarning)
+  if p.profileWarning.len > 0:
+    for line in p.profileWarning.splitLines:
+      if line.len > 0: ide.messages.addNote(line, icWarning)
+    ide.say p.profileWarning.replace("\n", " ")
+    # folders outside the project are this user's call: ask now (Compile and Run ask too)
+    if ide.offerOutsideFolders(p.profiles):
+      ide.messages.addNote("Builds into the approved folders outside the project are allowed.", icInfo)
+  elif p.isFolder() and mainRes.warning.len > 0:
+    ide.say mainRes.warning
+  else:
+    ide.say (if not p.isFolder(): "Opened project " & p.name
+             elif ide.editors.len == 0: "Opened folder " & p.name & ": double-click a file in Files to open it"
+             else: "Opened folder " & p.name)
+  if not p.isFolder():
+    if p.unitNameWarning.len > 0:
+      ide.messages.addNote(p.unitNameWarning, icWarning)
+      ide.say p.unitNameWarning
+    if p.nfmFormUnits.len > 0:
+      # the retired .nfm forms cannot load: offer to convert them now. Declined, the
+      # project stays open, the forms show the load error and Project > Convert Forms remains
+      discard ide.convertFormsToNif(atOpen = true)
+  true
+
+proc openFolder*(ide: IdeForm, dir: string): bool =
+  ## Opens an existing directory as a folder-backed workspace (always as a
+  ## folder, even when it contains a `.nimproj`). Refused while a build or
+  ## program is running.
+  if ide.refuseWhileBusy("open a folder"): return false
+  var p: Project
+  try:
+    p = openFolderProject(dir)
+  except CatchableError as e:
+    let gone = pathDefinitelyMissing(dir)
+    if gone:
+      ide.settings.removeRecent(dir)
+      ide.saveSettings()
+      ide.rebuildRecentMenu()
+    ide.fail(if gone: "The folder " & dir & " no longer exists; it was removed from the Reopen list."
+             else: "Cannot open folder " & dir & ": " & e.msg)
+    return false
+  ide.installWorkspace(p)
+
 proc openProject*(ide: IdeForm, path: string): bool =
   ## Opens a `.nimproj` (the current project is closed first). Refused while a
   ## build or program is running.
@@ -176,7 +317,7 @@ proc openProject*(ide: IdeForm, path: string): bool =
   try:
     p = loadProject(path)
   except CatchableError as e:
-    let gone = not fileExists(path)
+    let gone = pathDefinitelyMissing(path)
     if gone:                           # a project that is only unreadable or too new stays in the list
       ide.settings.removeRecent(path)
       ide.saveSettings()
@@ -184,51 +325,47 @@ proc openProject*(ide: IdeForm, path: string): bool =
     ide.fail(if gone: "The project " & path & " no longer exists; it was removed from the Reopen list."
              else: "Cannot open " & path & ": " & e.msg)
     return false
-  let ldir = ide.lockDir
-  let sameHeld = ide.project != nil and ide.projectLock.isHeld and
-    lockFilePath(ide.project.filePath, ldir) == lockFilePath(p.filePath, ldir)
-  var newLock: ProjectLock
-  if not sameHeld:
-    var lockedByOther = false
+  ide.installWorkspace(p)
+
+proc manifestOwning(file: string): string =
+  ## The `.nimproj` beside `file` that has it as a unit or program ("" when none).
+  result = ""
+  for manifest in walkFiles(file.parentDir / "*" & ProjectExt):
     try:
-      lockedByOther = not tryAcquire(p.filePath, newLock, ldir)
-    except CatchableError as e:
-      ide.say "Cannot lock project: " & e.msg
-    if lockedByOther:
-      let pid = lockOwnerPid(p.filePath, ldir)
-      if ide.askLocked == nil or not ide.askLocked(p.name, pid):
+      if loadProject(manifest).unitOfFile(file).len > 0: return manifest
+    except CatchableError: discard        # a broken neighbour does not stop the file from opening
+
+proc openSourceFile*(ide: IdeForm, path: string): bool =
+  ## Opens one source file for editing, together with the project it belongs to:
+  ## the current one when the file is part of it, else the NimRAD project beside
+  ## it, else the folder `workspaceRootOf` finds.
+  let file = canonicalPath(path)
+  let p = ide.project
+  let inCurrent = p != nil and
+    (if p.isFolder(): resolveContainedPath(p.rootDir, file).len > 0
+     else: p.unitOfFile(file).len > 0)
+  if not inCurrent:
+    let manifest = manifestOwning(file)
+    if manifest.len > 0:
+      if not ide.openProject(manifest): return false
+    else:
+      let root = workspaceRootOf(file)
+      if isHomeOrAbove(root):
+        ide.fail "Cannot open " & file.extractFilename & " from " & root &
+          ": its whole folder would be indexed. Move the file into a folder of its own first."
         return false
-  if not ide.closeProject():
-    newLock.release()
-    return false
-  if sameHeld:
-    ide.acquireLock(p.filePath, newLock)
-  ide.projectLock = newLock
-  ide.project = p
-  ide.restoreProfileState()
-  try:
-    if p.syncNimCfg(): ide.say "Updated nim.cfg nimvcl path"
-  except CatchableError as e:
-    ide.say "Cannot update nim.cfg: " & e.msg
-  p.registerFonts()
-  ide.activateProject()
-  if p.profileWarning.len > 0:
-    for line in p.profileWarning.splitLines:
-      if line.len > 0: ide.messages.addNote(line, icWarning)
-    ide.say p.profileWarning.replace("\n", " ")
-    # folders outside the project are this user's call: ask now (Compile and Run ask too)
-    if ide.offerOutsideFolders(p.profiles):
-      ide.messages.addNote("Builds into the approved folders outside the project are allowed.", icInfo)
+      if not ide.openFolder(root): return false
+  ide.openWorkspaceFile(file) != nil
+
+proc openWorkspace*(ide: IdeForm, path: string): bool =
+  ## Dispatches directories to `openFolder()`, source files to
+  ## `openSourceFile()` and `.nimproj` files to `openProject()`.
+  if path.len == 0: return false
+  if fileExists(path) and isNimSourcePath(path): return ide.openSourceFile(path)
+  if dirExists(path) or (not fileExists(path) and not path.toLowerAscii.endsWith(ProjectExt)):
+    ide.openFolder(path)
   else:
-    ide.say "Opened project " & p.name
-  if p.unitNameWarning.len > 0:
-    ide.messages.addNote(p.unitNameWarning, icWarning)
-    ide.say p.unitNameWarning
-  if p.nfmFormUnits.len > 0:
-    # the retired .nfm forms cannot load: offer to convert them now. Declined, the
-    # project stays open, the forms show the load error and Project > Convert Forms remains
-    discard ide.convertFormsToNif(atOpen = true)
-  true
+    ide.openProject(path)
 
 proc nextProjectName(dir: string): string =
   var n = 1
@@ -239,7 +376,7 @@ proc newApplication*(ide: IdeForm, dir = "", name = ""): bool =
   ## File > New Application: a project with one form. Without `dir` it goes to
   ## `~/nimvcl-projects/ProjectN`. Refused while a build or program is running.
   if ide.refuseWhileBusy("create a project"): return false
-  let previous = if ide.project != nil: ide.project.filePath else: ""
+  let previous = if ide.project != nil: ide.project.projectKeyPath() else: ""
   if not ide.closeProject(): return false
   var d = dir
   var n = name
@@ -252,10 +389,10 @@ proc newApplication*(ide: IdeForm, dir = "", name = ""): bool =
   try:
     ide.project = newApplicationProject(d, n)   # removes what it made when it fails
   except CatchableError as e:
-    if previous.len > 0: discard ide.openProject(previous)   # the old project stays open
+    if previous.len > 0: discard ide.openWorkspace(previous)   # the old workspace stays open
     ide.fail "Cannot create the project: " & e.msg
     return false
-  ide.acquireLock(ide.project.filePath, ide.projectLock)
+  ide.acquireLock(ide.project.projectKeyPath(), ide.projectLock)
   ide.activateProject()
   ide.say "Created project " & ide.project.name & " in " & ide.project.dir
   true
@@ -296,18 +433,27 @@ proc createUnitAtomically(ide: IdeForm, make: proc(): ProjectUnit, kind = "form"
 proc newForm*(ide: IdeForm): UnitEditor =
   ## File > New Form: adds a form unit to the project and opens it.
   if ide.project == nil: return nil
+  if ide.project.isFolder():
+    ide.fail "New Form is not available for folder workspaces."
+    return nil
   let p = ide.project
   ide.createUnitAtomically(proc(): ProjectUnit = p.newFormUnit())
 
 proc newFrameUnit*(ide: IdeForm): UnitEditor =
   ## File > New Frame: adds a frame unit to the project and opens it.
   if ide.project == nil: return nil
+  if ide.project.isFolder():
+    ide.fail "New Frame is not available for folder workspaces."
+    return nil
   let p = ide.project
   ide.createUnitAtomically(proc(): ProjectUnit = p.newFrameUnit(), kind = "frame")
 
 proc newDataModuleUnit*(ide: IdeForm): UnitEditor =
   ## File > New DataModule: adds a non-visual data module unit and opens it.
   if ide.project == nil: return nil
+  if ide.project.isFolder():
+    ide.fail "New DataModule is not available for folder workspaces."
+    return nil
   let p = ide.project
   ide.createUnitAtomically(proc(): ProjectUnit = p.newDataModuleUnit(), kind = "data module")
 
@@ -315,6 +461,9 @@ proc addToProject*(ide: IdeForm, path: string): bool =
   ## Adds an existing `.nim` unit (a form unit when a `.nif` of the same name
   ## sits next to it). A relative `path` is taken from the project's folder.
   if ide.project == nil: return false
+  if ide.project.isFolder():
+    ide.fail "Add to Project is not available for folder workspaces."
+    return false
   let file = if path.isAbsolute: path else: ide.project.dir / path
   let name = file.splitFile.name
   let nfm = file.changeFileExt(NifExt)
@@ -354,6 +503,9 @@ proc addFontFile*(ide: IdeForm, path: string): bool =
   ## Project > Add Font File: copies the font into `<project>/fonts/`, records it
   ## in the project and makes the main file register it at startup.
   if ide.project == nil: return false
+  if ide.project.isFolder():
+    ide.fail "Add Font File is not available for folder workspaces."
+    return false
   let (ok, mainEd) = ide.beforeMainEdit()
   if not ok: return false
   # one step: the copied file, the project file and the main file all change, or
@@ -393,6 +545,9 @@ proc removeFont*(ide: IdeForm, file = ""): bool =
   ## this IDE session (faces still in the project are registered again), so it
   ## leaves the Object Inspector's list; it is gone from the next build too.
   if ide.project == nil: return false
+  if ide.project.isFolder():
+    ide.fail "Remove Font is not available for folder workspaces."
+    return false
   if ide.project.fonts.len == 0:
     ide.say "The project has no fonts"
     return false
@@ -485,6 +640,9 @@ proc removeFromProject*(ide: IdeForm, unitName: string): bool =
   ## Takes a unit out of the project (its files stay on disk). The unit that
   ## makes the main form cannot be removed.
   if ide.project == nil: return false
+  if ide.project.isFolder():
+    ide.fail "Remove from Project is not available for folder workspaces."
+    return false
   var u: ProjectUnit
   if not ide.validateUnitRemovable(unitName, u): return false
   let ed = ide.editorOf(unitName)
@@ -536,6 +694,9 @@ proc deleteUnitToTrash*(ide: IdeForm, unitName = ""): bool =
   ## has descendants.
   if ide.refuseWhileBusy("delete a unit"): return false
   if ide.project == nil: return false
+  if ide.project.isFolder():
+    ide.fail "Move Unit to Trash is not available for folder workspaces; use Delete in Project Manager."
+    return false
   let target = ide.trashTargetUnit(unitName)
   if target.len == 0: return false
   var u: ProjectUnit
@@ -593,6 +754,9 @@ proc convertFormsToNif*(ide: IdeForm, atOpen = false): bool =
   ## question is the one asked when a project with `.nfm` forms is opened.
   if ide.refuseWhileBusy("convert the forms"): return false
   if ide.project == nil: return false
+  if ide.project.isFolder():
+    ide.fail "Convert Forms to NIF is not available for folder workspaces."
+    return false
   let forms = ide.project.nfmFormUnits
   if forms.len == 0:
     ide.say "The project has no .nfm forms"
@@ -671,6 +835,9 @@ proc currentOptions*(ide: IdeForm): ProjectOptions =
 proc applyOptions*(ide: IdeForm, o: ProjectOptions) =
   ## Project > Options, after OK: stores the options and saves the project.
   if ide.project == nil: return
+  if ide.project.isFolder():
+    ide.fail "Project Options is not available for folder workspaces."
+    return
   let p = ide.project
   let flags = splitArgs(o.flags)
   var conflict = compilerFlagError(flags)
@@ -746,8 +913,21 @@ proc runParameters*(ide: IdeForm): string =
 
 proc setRunParameters*(ide: IdeForm, text: string) =
   if ide.project == nil: return
-  ide.project.runArgs = splitArgs(text)
+  let args = splitArgs(text)
+  if ide.project.isFolder():
+    var staged = ide.settings
+    staged.setFolderRunArgs(ide.project.projectKeyPath(), args)
+    if ideconfig.saveSettings(staged, ide.settingsFile):
+      ide.settings = staged
+      ide.project.runArgs = args
+      ide.say "Run parameters saved"
+    else:
+      ide.fail "Cannot save run parameters to " & ide.settingsFile
+    return
+  let prev = ide.project.runArgs
+  ide.project.runArgs = args
   if ide.trySaveProject(): ide.say "Run parameters saved"
+  else: ide.project.runArgs = prev
 
 proc showRunParameters*(ide: IdeForm) =
   ## Run > Parameters: the command line arguments of the program.
@@ -776,8 +956,21 @@ proc switchBuildProfile*(ide: IdeForm): bool {.discardable.} =
   if idx < 0 or idx >= ordered.len: return false
   ide.selectBuildProfile(ordered[idx].id)
 
+proc persistProjectBuildProfiles(ide: IdeForm): bool =
+  let p = ide.project
+  if p == nil: return false
+  if p.isFolder():
+    var staged = ide.settings
+    staged.setFolderBuildProfiles(p.projectKeyPath(), p.buildProfiles)
+    if ideconfig.saveSettings(staged, ide.settingsFile):
+      ide.settings = staged
+      return true
+    ide.fail "Cannot save build profiles to " & ide.settingsFile
+    return false
+  ide.trySaveProject()
+
 proc toggleBuildProfileFavourite*(ide: IdeForm, id: string): bool {.discardable.} =
-  ## Pins or unpins profile `id` as a favourite and saves the project.
+  ## Pins or unpins profile `id` as a favourite and saves the project (or folder settings).
   if ide.project == nil: return false
   let p = ide.project
   let prevProfiles = p.buildProfiles
@@ -785,7 +978,7 @@ proc toggleBuildProfileFavourite*(ide: IdeForm, id: string): bool {.discardable.
   if not res.ok:
     ide.fail "Build profile '" & id & "' no longer exists."
     return false
-  if not ide.trySaveProject():
+  if not ide.persistProjectBuildProfiles():
     p.buildProfiles = prevProfiles
     ide.refreshBuildProfiles()
     return false
@@ -840,7 +1033,7 @@ proc applyBuildProfiles*(ide: IdeForm, newProfiles: seq[BuildProfile],
   p.retireProfileIds(removedProfileIds(prevProfiles, normalized))
   p.buildProfiles = normalized
   p.activeProfile = targetActive
-  if not ide.trySaveProject():
+  if not ide.persistProjectBuildProfiles():
     p.buildProfiles = prevProfiles
     p.activeProfile = prevActive
     p.retiredProfileIds = prevRetired
@@ -918,6 +1111,9 @@ proc newInheritedForm*(ide: IdeForm, ancestor = ""): UnitEditor =
   ## from (`ancestor`, a unit name, skips the question), adds the descendant
   ## unit and opens it.
   if ide.project == nil: return nil
+  if ide.project.isFolder():
+    ide.fail "New Inherited Form is not available for folder workspaces."
+    return nil
   var anc = ancestor
   if anc.len == 0:
     if ide.project.formUnits.len == 0:
@@ -939,6 +1135,9 @@ proc renameUnit*(ide: IdeForm, oldName, newName: string): bool =
   ## `Project.renameUnit` (its files, the imports and the `loadForm` path);
   ## the unit stays open under its new name. The form type keeps its name.
   if ide.project == nil: return false
+  if ide.project.isFolder():
+    ide.fail "Rename Unit is not available for folder workspaces; use Rename in Project Manager."
+    return false
   let name = newName.strip
   if ide.project.findUnit(oldName) < 0:
     ide.fail oldName & " is not a unit of the project"
@@ -970,6 +1169,9 @@ proc renameProject*(ide: IdeForm, newName: string): bool =
   ## File > Save Project As: renames the project (the `.nimproj` and the main
   ## file), the units stay.
   if ide.project == nil: return false
+  if ide.project.isFolder():
+    ide.fail "Save Project As is not available for folder workspaces."
+    return false
   let name = newName.strip
   if name == ide.project.name: return true
   if not ide.saveAll(): return false      # a file that cannot be saved is reported; nothing is renamed
@@ -990,7 +1192,7 @@ proc renameProject*(ide: IdeForm, newName: string): bool =
     return false
   ide.storeProjectRenamed(oldPath, oldName)
   ide.projectLock.release()
-  ide.acquireLock(ide.project.filePath, ide.projectLock)
+  ide.acquireLock(ide.project.projectKeyPath(), ide.projectLock)
   if lspState() != lsOff: ide.startProjectLsp()   # the main file has a new name
   ide.settings.removeRecent(oldPath)
   ide.rememberProject()
@@ -1002,11 +1204,309 @@ proc renameProject*(ide: IdeForm, newName: string): bool =
   ide.say "Project saved as " & name
   true
 
+proc saveProjectAs*(ide: IdeForm, newName = ""): bool =
+  if ide.project == nil:
+    ide.fail "No project is open"
+    return false
+  if ide.project.isFolder():
+    ide.fail "Save Project As is not available for folder workspaces."
+    return false
+  var v = newName
+  if v.len == 0:
+    v = ide.project.name
+    if not ide.askText("Save Project As", "Project name:", v): return false
+  ide.renameProject(v)
+
+# folder workspace file operations --------------------------------------
+
+proc validateRelativeSegments(raw: string): tuple[ok: bool, rel, err: string] =
+  let trimmed = raw.strip()
+  if trimmed.len == 0:
+    return (false, "", "File name cannot be empty.")
+  if '\0' in trimmed:
+    return (false, "", "File name contains invalid characters.")
+  if trimmed.isAbsolute or trimmed.startsWith('/') or trimmed.startsWith('\\'):
+    return (false, "", "Path must be relative to the selected folder.")
+  if trimmed.len >= 2 and trimmed[1] == ':' and trimmed[0] in {'A'..'Z', 'a'..'z'}:
+    return (false, "", "Path must be relative to the selected folder.")
+  let posix = trimmed.replace('\\', '/')
+  if posix.endsWith('/'):
+    return (false, "", "File name cannot end with a path separator.")
+  let parts = posix.split('/')
+  for part in parts:
+    if part.len == 0 or part == "." or part == "..":
+      return (false, "", "Invalid path segment '" & part & "'.")
+  (true, posix, "")
+
+proc validateSingleFileName(raw: string): tuple[ok: bool, name, err: string] =
+  let trimmed = raw.strip()
+  if trimmed.len == 0:
+    return (false, "", "File name cannot be empty.")
+  if '\0' in trimmed or '/' in trimmed or '\\' in trimmed:
+    return (false, "", "File name cannot contain path separators.")
+  if trimmed == "." or trimmed == "..":
+    return (false, "", "Invalid file name '" & trimmed & "'.")
+  if trimmed.len >= 2 and trimmed[1] == ':' and trimmed[0] in {'A'..'Z', 'a'..'z'}:
+    return (false, "", "Invalid file name.")
+  (true, trimmed, "")
+
+proc regularFolderFile(p: Project, rel, verb, verbing: string): tuple[path, err: string] =
+  ## The absolute path of the file `rel` that a rename or delete is about, or why
+  ## it is not for them. A link is refused: once resolved, the command would act
+  ## on the file it leads to and leave the link dangling.
+  var step = p.rootDir
+  for part in rel.split('/'):
+    step = step / part
+    if symlinkExists(step):
+      return ("", "Cannot " & verb & " " & rel & ": it is (or goes through) a symbolic link.")
+  let path = resolveContainedPath(p.rootDir, rel)
+  if path.len == 0:
+    return ("", "Cannot " & verb & ": file is outside the workspace or does not exist.")
+  if dirExists(path):
+    return ("", "Cannot " & verb & ": " & verbing & " folders is not supported yet.")
+  var regular = false
+  try: regular = getFileInfo(path, followSymlink = false).kind == pcFile and
+                 not getFileInfo(path).isSpecial
+  except OSError: discard
+  if not regular:
+    return ("", "Cannot " & verb & ": only regular workspace files can be " & verb & "d.")
+  (path, "")
+
+proc settleEdits(ide: IdeForm, ed: UnitEditor): tuple[go, discarded: bool] =
+  ## Asks about the unsaved edits of `ed` (nil: none) before its file is renamed
+  ## or deleted; `go` is false on Cancel or a failed save.
+  if ed == nil or not ed.modified: return (true, false)
+  if ide.askSave == nil: return (false, false)
+  case ide.askSave(ed.unitName)
+  of scCancel: (false, false)
+  of scSave: (ide.trySave(ed), false)
+  of scDiscard: (true, true)
+
+proc editorOnFile(ide: IdeForm, rel: string): tuple[ed: UnitEditor, formOwner: string] =
+  ## The editor that holds the file `rel`. A form file belongs to the tab of the
+  ## unit that loads it, named in `formOwner` ("" for any other file).
+  let owner = if isFormFile(rel): ide.project.unitOfFormFile(ide.project.resolve(rel)) else: ""
+  (ide.editorOf(if owner.len > 0: owner else: rel), owner)
+
+proc reopenEditor(ide: IdeForm, ed: UnitEditor, name: string) =
+  ## A unit gained or lost its form: the tab is made again with the right views.
+  let active = ide.activeEditor
+  if not ide.closeEditor(ed, promptSave = false): return
+  discard ide.openWorkspaceFile(ide.project.resolve(name))
+  if active != ed and active != nil: discard ide.openUnit(active.unitName)
+
+proc refreshPairing(p: Project, name: string) =
+  ## Looks up again which form file the unit `name` loads, if any.
+  let i = p.findUnit(name)
+  if i < 0: return
+  let form = if isNimFilePath(name): findPairedForm(p.rootDir, name) else: ""
+  p.units[i].isForm = form.len > 0
+  p.units[i].nfmPath = form
+  p.units[i].formType = if form.len > 0: formTypeOfNfm(p.resolve(form)) else: ""
+
+proc folderNewFileBaseDir(ide: IdeForm, targetDir: string): tuple[ok: bool, absDir, relDir, err: string] =
+  let p = ide.project
+  var rel = normalizeRelPath(targetDir)
+  if rel.len == 0 and targetDir.len == 0:
+    let nodeOpt = ide.projectTree.selectedNode()
+    if nodeOpt.isSome:
+      let node = nodeOpt.get()
+      case node.kind
+      of pnDirectory:
+        rel = normalizeRelPath(node.relativePath)
+      of pnFile:
+        let par = node.relativePath.parentDir
+        rel = if par == "." or par.len == 0: "" else: normalizeRelPath(par)
+      of pnRoot:
+        rel = ""
+  if rel.len == 0:
+    return (true, p.rootDir, "", "")
+  let absDir = resolveContainedPath(p.rootDir, rel)
+  if absDir.len == 0 or not dirExists(absDir):
+    return (false, "", "", "Target folder is outside the workspace or does not exist.")
+  (true, absDir, normalizeRelPath(relPosix(absDir, p.rootDir)), "")
+
+proc folderFileTarget(ide: IdeForm, relPath: string): string =
+  ## The file a folder command is about: `relPath`, else the one selected in the
+  ## tree ("" when that is not a file).
+  result = normalizeRelPath(relPath)
+  if result.len == 0:
+    let node = ide.projectTree.selectedNode()
+    if node.isSome and node.get().kind == pnFile:
+      result = normalizeRelPath(node.get().relativePath)
+
+proc newFolderFile*(ide: IdeForm, targetDir = "", name = ""): UnitEditor =
+  ## Creates an empty file in a folder workspace (in `targetDir`, or the
+  ## selected directory / selected file's parent / root), refreshes the tree,
+  ## and opens it in the editor. Rejects traversal, escapes, and overwrites.
+  if ide.refuseWhileBusy("create a file"): return nil
+  if ide.project == nil or not ide.project.isFolder(): return nil
+  let p = ide.project
+  let baseInfo = ide.folderNewFileBaseDir(targetDir)
+  if not baseInfo.ok:
+    ide.fail baseInfo.err
+    return nil
+  var rawName = name
+  if rawName.len == 0:
+    if ide.askText == nil or not ide.askText("New File", "File name:", rawName):
+      return nil
+  let valid = validateRelativeSegments(rawName)
+  if not valid.ok:
+    ide.fail "Cannot create file: " & valid.err
+    return nil
+  let candidate = baseInfo.absDir / valid.rel
+  let dest = resolveDestination(candidate)
+  let root = canonicalPath(p.rootDir)
+  if dest.len == 0 or not insideDestination(dest, root) or sameDestination(dest, root):
+    ide.fail "Cannot create file outside the workspace root."
+    return nil
+  if fileExists(dest) or dirExists(dest) or symlinkExists(dest):
+    ide.fail "Cannot create file: '" & valid.rel & "' already exists."
+    return nil
+  try:
+    let parent = dest.parentDir
+    if not dirExists(parent):
+      createDir(parent)
+    if not writeFileAtomicNew(dest, ""):
+      ide.fail "Cannot create file: '" & valid.rel & "' already exists."
+      return nil
+  except CatchableError as e:
+    ide.fail "Cannot create file: " & e.msg
+    return nil
+  ide.rescanFolder()
+  ide.refreshProject()
+  result = ide.openWorkspaceFile(dest)
+  if result != nil:
+    let rel = normalizeRelPath(relPosix(dest, p.rootDir))
+    ide.projectTree.selectPath(rel)
+    ide.say "Created " & rel
+
+proc renameFolderFile*(ide: IdeForm, relPath = "", newName = ""): bool =
+  ## Renames a regular file inside a folder workspace (directories are rejected
+  ## in Phase 1). Updates open-editor identity, session state, local history,
+  ## and explicit `mainFile` override when affected. Does not rewrite imports.
+  if ide.refuseWhileBusy("rename a file"): return false
+  if ide.project == nil or not ide.project.isFolder(): return false
+  let p = ide.project
+  let targetRel = ide.folderFileTarget(relPath)
+  if targetRel.len == 0:
+    ide.fail "Select a file to rename (renaming folders is not supported yet)."
+    return false
+  let source = p.regularFolderFile(targetRel, "rename", "renaming")
+  if source.err.len > 0:
+    ide.fail source.err
+    return false
+  let oldAbs = source.path
+  let normOldRel = normalizeRelPath(relPosix(oldAbs, p.rootDir))
+  var requested = newName
+  if requested.len == 0:
+    requested = normOldRel.extractFilename
+    if ide.askText == nil or not ide.askText("Rename File", "New name:", requested):
+      return false
+  let valid = validateSingleFileName(requested)
+  if not valid.ok:
+    ide.fail "Cannot rename: " & valid.err
+    return false
+  let newCandidate = oldAbs.parentDir / valid.name
+  let newDest = resolveDestination(newCandidate)
+  let root = canonicalPath(p.rootDir)
+  if newDest.len == 0 or not insideDestination(newDest, root) or sameDestination(newDest, root):
+    ide.fail "Cannot rename outside the workspace root."
+    return false
+  let normNewRel = normalizeRelPath(relPosix(newDest, root))
+  if normNewRel == normOldRel:
+    return true
+  if fileExists(newDest) or dirExists(newDest) or symlinkExists(newDest):
+    ide.fail "Cannot rename: '" & valid.name & "' already exists."
+    return false
+
+  if ide.editorOf(normNewRel) != nil:      # its file is gone, the tab is not
+    ide.fail "Cannot rename: close the open tab of '" & valid.name & "' first."
+    return false
+
+  let (ed, formOwner) = ide.editorOnFile(normOldRel)
+  let edits = ide.settleEdits(ed)
+  if not edits.go: return false
+  # The prompts may have been open for long: the file is looked at again, and the
+  # name is claimed now or not at all.
+  let still = p.regularFolderFile(normOldRel, "rename", "renaming")
+  if still.err.len > 0:
+    ide.fail still.err
+    return false
+  if ed != nil: ide.lspCloseEditor(ed)
+  var why = ""
+  try:
+    if not renameFileNew(oldAbs, newDest): why = "'" & valid.name & "' already exists."
+  except CatchableError as e: why = e.msg
+  if why.len > 0:
+    if ed != nil: ide.lspOpenEditor(ed)
+    ide.fail "Cannot rename " & normOldRel & ": " & why
+    return false
+  ide.recentFiles.remove(oldAbs)
+
+  # Update unit metadata before refreshing folder files so lazy non-.nim units stay registered.
+  var reopen = formOwner.len > 0
+  if formOwner.len > 0:
+    p.refreshPairing(formOwner)
+  else:
+    let uIdx = p.findUnit(normOldRel)
+    if uIdx >= 0:
+      let before = p.units[uIdx]
+      p.units[uIdx] = ProjectUnit(name: normNewRel, nimPath: normNewRel)
+      p.refreshPairing(normNewRel)
+      reopen = before.isForm != p.units[uIdx].isForm or before.nfmPath != p.units[uIdx].nfmPath
+      if ed != nil: ed.rebindUnit(p.units[uIdx])
+  if ed != nil:
+    if reopen:
+      ide.reopenEditor(ed, if formOwner.len > 0: formOwner else: normNewRel)
+    else:
+      if edits.discarded: ed.reloadFromDisk(preserveUndo = false)
+      else: discard ed.reloadCleanFromDisk()
+      ide.recentFiles.touch(newDest)
+      ide.lspOpenEditor(ed)
+      ide.refreshColorSwatches(ed)
+      ide.refreshGitDiff(ed)
+      ide.updateTabs()
+
+  if formOwner.len == 0: ide.historyUnitRenamed(normOldRel, normNewRel)
+
+  let prevMain = p.mainPath
+  let fs = ide.settings.folderStateOf(p.projectKeyPath())
+  let wasOverride = normalizeRelPath(fs.mainFile) == normOldRel
+  if wasOverride:
+    if isNimFilePath(normNewRel):
+      ide.settings.setFolderMainFile(p.projectKeyPath(), normNewRel)
+      ide.saveSettings()
+      p.applyResolvedMain(MainFileResolution(relativePath: normNewRel, source: msUser))
+    else:
+      ide.settings.setFolderMainFile(p.projectKeyPath(), "")
+      ide.saveSettings()
+      let res = p.resolveFolderMain(overridePath = "")
+      p.applyResolvedMain(res)
+  elif normalizeRelPath(p.mainFile) == normOldRel:
+    # a main file that was only the open tab stays that under its new name
+    let tab = if p.mainFileSource == msActiveEditor: normNewRel else: ""
+    let res = p.resolveFolderMain(overridePath = fs.mainFile, activeFile = tab)
+    p.applyResolvedMain(res)
+  ide.syncFolderLanguageServices(prevMain)
+
+  ide.rescanFolder()
+  discard ide.messages.requestSearch()
+  ide.messages.clearSearchRows()
+  ide.rememberOpenUnits()
+  ide.refreshProject()
+  ide.projectTree.selectPath(normNewRel)
+  ide.say "Renamed " & normOldRel & " to " & normNewRel &
+    (if formOwner.len > 0: ". Update the loadForm of " & formOwner & " to keep its form." else: "")
+  true
+
 proc saveAs*(ide: IdeForm, newName = ""): bool =
   ## File > Save As: the active unit gets a new name (asked for when `newName`
-  ## is empty); for the program file it is the same as Save Project As.
+  ## is empty); for the program file it is the same as Save Project As. In a folder
+  ## workspace the file gets the name, as with Rename in the Files panel.
   let ed = ide.activeEditor
-  if ed == nil or ed.isExternal: return false
+  if ed == nil or ed.isExternal or ide.project == nil: return false
+  if ide.project.isFolder(): return ide.renameFolderFile(ed.unitName, newName)
   var v = newName
   let isMain = ide.isMainEditor(ed)
   if v.len == 0:
@@ -1014,12 +1514,140 @@ proc saveAs*(ide: IdeForm, newName = ""): bool =
     if not ide.askText("Save As", if isMain: "Project name:" else: "Unit name:", v): return false
   if isMain: ide.renameProject(v) else: ide.renameUnit(ed.unitName, v)
 
-proc saveProjectAs*(ide: IdeForm, newName = ""): bool =
-  if ide.project == nil:
-    ide.fail "No project is open"
+proc deleteFolderFile*(ide: IdeForm, relPath = ""): bool =
+  ## Confirms and moves a regular file in a folder workspace to the OS Trash.
+  ## Closes any open editor cleanly and re-resolves the main target if needed.
+  if ide.refuseWhileBusy("delete a file"): return false
+  if ide.project == nil or not ide.project.isFolder(): return false
+  let p = ide.project
+  let targetRel = ide.folderFileTarget(relPath)
+  if targetRel.len == 0:
+    ide.fail "Select a file to delete (deleting folders is not supported yet)."
     return false
-  var v = newName
-  if v.len == 0:
-    v = ide.project.name
-    if not ide.askText("Save Project As", "Project name:", v): return false
-  ide.renameProject(v)
+  let source = p.regularFolderFile(targetRel, "delete", "deleting")
+  if source.err.len > 0:
+    ide.fail source.err
+    return false
+  let absPath = source.path
+  let normRel = normalizeRelPath(relPosix(absPath, p.rootDir))
+  if ide.askTrash == nil or not ide.askTrash(normRel, @[absPath]):
+    return false
+
+  let (ed, formOwner) = ide.editorOnFile(normRel)
+  if not ide.settleEdits(ed).go: return false
+  let still = p.regularFolderFile(normRel, "delete", "deleting")   # after the prompts
+  if still.err.len > 0:
+    ide.fail still.err
+    return false
+
+  try:
+    if ide.trashPath != nil: ide.trashPath(absPath)
+    else: moveToTrash(absPath)
+  except CatchableError as e:
+    let targetTrash = when defined(windows): "Recycle Bin" else: "Trash"
+    ide.fail "Cannot move " & normRel & " to " & targetTrash & ": " & e.msg
+    return false
+
+  ide.recentFiles.remove(absPath)
+  if formOwner.len > 0:                  # the unit stays, as plain code
+    p.refreshPairing(formOwner)
+    if ed != nil: ide.reopenEditor(ed, formOwner)
+  else:
+    if ed != nil: discard ide.closeEditor(ed, promptSave = false)
+    ide.historyUnitRemoved(normRel)
+    let uIdx = p.findUnit(normRel)
+    if uIdx >= 0:
+      p.units.delete(uIdx)
+
+  let fs = ide.settings.folderStateOf(p.projectKeyPath())
+  let wasOverride = normalizeRelPath(fs.mainFile) == normRel
+  if wasOverride:
+    ide.settings.setFolderMainFile(p.projectKeyPath(), "")
+    ide.saveSettings()
+
+  ide.rescanFolder()
+
+  let prevMain = p.mainPath
+  if wasOverride or normalizeRelPath(p.mainFile) == normRel:
+    let nextOverride = if wasOverride: "" else: fs.mainFile
+    let activeFile = if ide.activeEditor != nil and not ide.activeEditor.isExternal and ide.activeEditor.isNimFile:
+                       ide.activeEditor.unitName
+                     else: ""
+    let res = p.resolveFolderMain(overridePath = nextOverride, activeFile = activeFile)
+    p.applyResolvedMain(res)
+    if res.warning.len > 0:
+      ide.messages.addNote(res.warning, icWarning)
+  ide.syncFolderLanguageServices(prevMain)
+
+  discard ide.messages.requestSearch()
+  ide.messages.clearSearchRows()
+  ide.rememberOpenUnits()
+  ide.refreshProject()
+  ide.say "Moved " & normRel & " to Trash"
+  true
+
+proc setFolderMainFileCmd*(ide: IdeForm, relPath = ""): bool =
+  ## Persists `relPath` (or the selected `.nim` file) as the folder's explicit
+  ## main file in `FolderState` and refreshes the tree and target indicator.
+  if ide.refuseWhileBusy("set main file"): return false
+  if ide.project == nil or not ide.project.isFolder(): return false
+  let p = ide.project
+  let targetRel = ide.folderFileTarget(relPath)
+  if targetRel.len == 0:
+    ide.fail "Select an in-root .nim file to set as the main file."
+    return false
+  let absPath = resolveContainedPath(p.rootDir, targetRel)
+  if absPath.len == 0 or not fileExists(absPath) or not isNimFilePath(absPath):
+    ide.fail "Only an existing in-root .nim file can be set as the main file."
+    return false
+  let normRel = normalizeRelPath(relPosix(absPath, p.rootDir))
+  let prevMain = p.mainPath
+  ide.settings.setFolderMainFile(p.projectKeyPath(), normRel)
+  ide.saveSettings()
+  p.applyResolvedMain(MainFileResolution(relativePath: normRel, source: msUser))
+  ide.syncFolderLanguageServices(prevMain)
+  ide.refreshProject()
+  ide.say "Main file set to " & normRel
+  true
+
+proc clearFolderMainFile*(ide: IdeForm): bool =
+  ## Clears any explicit `mainFile` override for the active folder workspace and
+  ## re-runs automatic target resolution.
+  if ide.refuseWhileBusy("clear main file"): return false
+  if ide.project == nil or not ide.project.isFolder(): return false
+  let p = ide.project
+  let prevMain = p.mainPath
+  ide.settings.setFolderMainFile(p.projectKeyPath(), "")
+  ide.saveSettings()
+  let activeFile = if ide.activeEditor != nil and not ide.activeEditor.isExternal and ide.activeEditor.isNimFile:
+                     ide.activeEditor.unitName
+                   else: ""
+  let res = p.resolveFolderMain(overridePath = "", activeFile = activeFile)
+  p.applyResolvedMain(res)
+  if res.warning.len > 0:
+    ide.messages.addNote(res.warning, icWarning)
+  ide.syncFolderLanguageServices(prevMain)
+  ide.refreshProject()
+  ide.say(if p.hasMainFile(): "Main file reset to " & p.mainFile
+          else: "Main file override cleared")
+  true
+
+proc refreshFolderWorkspace*(ide: IdeForm): bool {.discardable.} =
+  ## Rescans the open folder workspace and reconciles the Project Manager tree
+  ## while preserving expanded directories and selection.
+  if ide.project == nil or not ide.project.isFolder(): return false
+  let p = ide.project
+  ide.rescanFolder()
+  if p.hasMainFile() and resolveContainedPath(p.rootDir, p.mainFile).len == 0:
+    let prevMain = p.mainPath
+    let fs = ide.settings.folderStateOf(p.projectKeyPath())
+    let res = p.resolveFolderMain(overridePath = fs.mainFile)
+    p.applyResolvedMain(res)
+    if res.staleOverride:
+      ide.settings.setFolderMainFile(p.projectKeyPath(), "")
+      ide.saveSettings()
+    if res.warning.len > 0:
+      ide.messages.addNote(res.warning, icWarning)
+    ide.syncFolderLanguageServices(prevMain)
+  ide.refreshProject()
+  true

@@ -131,7 +131,8 @@ Each group is covered in the [user guide](docs/user-guide.md).
 - **Quick Open** (`Ctrl+P`), **File Symbols** (`Shift+Ctrl+O`) and **Command
   Palette** (`Shift+Ctrl+P`): fuzzy-jump to a file, `file:line`, `@symbol` across
   units, `#symbol` in the file, or `>command`. Pausing on a result **previews** it,
-  including unsaved text. JSON, XML, HTML and CSS open in highlighted read-only tabs.
+  including unsaved text. JSON, XML, HTML and CSS open in highlighted read-only tabs
+  (editable in a folder workspace).
 - **Find in Files** (`Shift+Ctrl+F`) runs in the background with NimRAD's own
   matcher (no external search tool) and can be cancelled from Messages.
   **Replace in Files** is below.
@@ -157,6 +158,12 @@ Each group is covered in the [user guide](docs/user-guide.md).
 - **Fast builds**: a form unit imports only the nimvcl modules of the controls it
   uses, in a block the IDE keeps up to date. Your own component classes (or those
   in `classImports` of the `.nimproj`) are imported too.
+- **Plain Nim folders**: **File > Open Folder...** (or `nimrad /path/to/repo`)
+  opens existing Nim repositories, `.nimble` packages, and console applications
+  without creating a `.nimproj` or editing `nim.cfg`. Designer panels hide
+  automatically while editing code, main targets resolve from your override,
+  `.nimble` `bin`, conventional entry points, or the active `.nim` file, and
+  plain Nim builds run without injecting `nimvcl` or SDL flags.
 - **Compile** (`Ctrl+F9`) and **Run** (`F9`) run in the background. Errors,
   warnings and hints are listed in Messages, the first error opens and `F8` goes
   to the next. Output is shown live with the exit code; Run skips the compiler
@@ -253,6 +260,7 @@ cd NimRAD
 nimble build -d:release        # the program is ./nimrad
 ./nimrad                       # opens the last project
 ./nimrad --project app.nimproj
+./nimrad path/to/folder        # any Nim folder; a .nim file works too
 ./nimrad --nimvcl-path       # print the nimvcl source folder projects are built with
 ```
 
@@ -285,7 +293,7 @@ instead of the nimble package (see `config.nims`).
 
 | Keys | Command | Keys | Command |
 |---|---|---|---|
-| `Ctrl+F11` | Open Project | `Ctrl+F9` | Compile |
+| `Ctrl+F11` | Open project or file | `Ctrl+F9` | Compile |
 | `Ctrl+S` | Save | `F9` | Run |
 | `Shift+Ctrl+S` | Save All | `Ctrl+F2` | Program Reset |
 | `Ctrl+W` | Close unit | `F12` | Toggle Form / Unit (from the text view: the unit) |

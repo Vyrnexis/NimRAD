@@ -2,6 +2,7 @@ build/
 nimcache/
 *.exe
 /nimrad
+/src/nimrad
 /PLAN.md
 # projects created by tests and scripts
 /Project*/

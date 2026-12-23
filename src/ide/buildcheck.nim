@@ -110,7 +110,7 @@ proc buildPaths*(p: Project, prof: BuildProfile): BuildPaths =
     outputPath: p.profileOutputPath(prof),
     nimcachePath: p.profileNimcachePath(prof),
     exePath: p.profileExePath(prof),
-    filePath: p.filePath,
+    filePath: if p.isFolder() or p.filePath.len == 0: "" else: p.filePath,
     ignoredDirs: p.allProfileIgnoredDirs()
   )
 
@@ -139,7 +139,7 @@ proc stampPath*(p: Project, args: seq[string]): string =
 
 proc compilerJson(p: BuildPaths, args: seq[string]): string =
   let d = nimcacheDir(p, args)
-  if d.len > 0: d / p.exePath.splitFile.name & ".json" else: ""
+  if d.len > 0 and p.exePath.len > 0: d / p.exePath.splitFile.name & ".json" else: ""
 
 proc compilerFile(nimExe: string): string =
   ## The compiler executable as found now ("" when there is none).
@@ -176,8 +176,8 @@ proc projectFiles(p: BuildPaths, args: seq[string], tooMany: var bool): seq[stri
     if samePath(pDir, d) or pathKey(pDir).startsWith(pathKey(prefix)):
       tooMany = true
       return
-  let exe = p.exePath.normalizedPath
-  let projFile = p.filePath.normalizedPath
+  let exe = if p.exePath.len > 0: p.exePath.normalizedPath else: ""
+  let projFile = if p.filePath.len > 0: p.filePath.normalizedPath else: ""
   # the walk does not enter hidden folders (.git), nimcache or the output folder;
   # it follows links to folders, each real folder once (a link may loop back).
   # A folder that cannot be read raises OSError: nothing can be told then.
@@ -197,7 +197,9 @@ proc projectFiles(p: BuildPaths, args: seq[string], tooMany: var bool): seq[stri
         # the `.nimproj` is not an input: what in it matters is in the arguments
         # (and the files it makes the IDE write), and Run > Parameters change it
         let nf = f.normalizedPath
-        if samePath(nf, exe) or samePath(nf, projFile) or f.extractFilename.endsWith(".tmp"): continue
+        if (exe.len > 0 and samePath(nf, exe)) or
+           (projFile.len > 0 and samePath(nf, projFile)) or
+           f.extractFilename.endsWith(".tmp"): continue
         acc.add f
       if tooMany or acc.len > MaxProjectFiles:
         tooMany = true

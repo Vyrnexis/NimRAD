@@ -11,7 +11,7 @@ import ./icons
 
 type
   ActId* = enum
-    aNewApp, aNewForm, aNewFrame, aNewDataModule, aNewInheritedForm, aOpenProject, aSave, aSaveAs, aSaveProjectAs, aSaveAll,
+    aNewApp, aNewForm, aNewFrame, aNewDataModule, aNewInheritedForm, aOpenProject, aOpenFolder, aSave, aSaveAs, aSaveProjectAs, aSaveAll,
     aCompareSaved, aCompareHead, aLocalHistory, aRevealFile, aClose, aExit,
     aUndo, aRedo, aUndoBranches, aCut, aCopy, aPaste, aDelete, aSelectAll, aCodeComplete, aCodeTemplate, aParamHints, aFormatUnit, aRevertProp, aRevertComponent, aAlignDlg, aSizeDlg, aTabOrder, aAnchorEditor,
     aFind, aReplace, aFindNext, aFindInFiles, aReplaceInFiles, aQuickOpen, aFileSymbols, aRecentFiles, aGotoLine, aGotoDef, aFindUsages, aRenameSymbol, aIntroduceVar, aExtractProc, aNavBack, aNavForward, aFindUnit, aQuickFix,
@@ -41,7 +41,8 @@ const defs: array[ActId, ActDef] = [
   (aNewFrame, "New F&rame", "Add a new reusable frame unit to the project", "", icFormUnit),
   (aNewDataModule, "New &DataModule", "Add a new non-visual data module unit to the project", "", icFormUnit),
   (aNewInheritedForm, "New &Inherited Form...", "Add a form that inherits from another form of the project", "", icFormUnit),
-  (aOpenProject, "&Open Project...", "Open a project", "Ctrl+F11", icOpen),
+  (aOpenProject, "&Open...", "Open a NimRAD project, a Nimble package or a single Nim file", "Ctrl+F11", icOpen),
+  (aOpenFolder, "Open &Folder...", "Open a folder and browse its files", "", icOpen),
   (aSave, "&Save", "Save the current unit", "Ctrl+S", icSave),
   (aSaveAs, "Save &As...", "Save the current unit under another name", "", icSave),
   (aSaveProjectAs, "Save Project As&...", "Rename the project", "", -1),

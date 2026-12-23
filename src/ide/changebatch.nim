@@ -3,7 +3,7 @@
 import std/[os, strutils, tables, times]
 from std/unicode import validateUtf8
 import nimvcl
-import ./[fileio, ideform, lspcmds, lspproto, occurrences, project, uniteditor]
+import ./[fileio, folderproject, ideform, lspcmds, lspproto, occurrences, project, uniteditor]
 
 type
   RenameSource* = ref object
@@ -153,8 +153,11 @@ proc renameSources*(ide: IdeForm): RenameSources =
   for ed in ide.editors:
     let file = lspFileOf(ed)
     if file.len > 0: editors[fileKey(file)] = ed
-  var paths = @[p.mainPath]
-  for unit in p.units: paths.add p.nimPathOf(unit)
+  var paths: seq[string] = @[]
+  if p.hasMainFile(): paths.add p.mainPath
+  for unit in p.units:
+    let up = p.nimPathOf(unit)
+    if isNimFilePath(up): paths.add up
   for file in paths:
     let path = canonicalPath(file)
     if not path.isInside(p.dir): continue

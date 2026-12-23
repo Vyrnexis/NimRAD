@@ -402,6 +402,7 @@ typedef struct dmon__win32_event {
 typedef struct dmon__watch_state {
     dmon_watch_id id;
     OVERLAPPED overlapped;
+    bool io_pending; // NIMRAD patch: a directory read was issued and not collected yet
     HANDLE dir_handle;
     uint8_t buffer[64512]; // http://msdn.microsoft.com/en-us/library/windows/desktop/aa365465(v=vs.85).aspx
     DWORD notify_filter;
@@ -427,9 +428,10 @@ static dmon__state _dmon;
 
 _DMON_PRIVATE bool _dmon_refresh_watch(dmon__watch_state* watch)
 {
-    return ReadDirectoryChangesW(watch->dir_handle, watch->buffer, sizeof(watch->buffer),
+    watch->io_pending = ReadDirectoryChangesW(watch->dir_handle, watch->buffer, sizeof(watch->buffer),
                                  (watch->watch_flags & DMON_WATCHFLAGS_RECURSIVE) ? TRUE : FALSE,
                                  watch->notify_filter, NULL, &watch->overlapped, NULL) != 0;
+    return watch->io_pending;
 }
 
 _DMON_PRIVATE void _dmon_unwatch(dmon__watch_state* watch)
@@ -439,10 +441,14 @@ _DMON_PRIVATE void _dmon_unwatch(dmon__watch_state* watch)
     // kernel keeps writing into watch->buffer and watch->overlapped until the
     // request completes, so wait for it before the caller frees the watch.
     // NIMRAD patch: freeing early corrupted the heap and crashed the process.
-    if (CancelIoEx(watch->dir_handle, &watch->overlapped) ||
-        GetLastError() != ERROR_NOT_FOUND) {
+    // CancelIoEx() saying ERROR_NOT_FOUND is no proof that it is over: a read
+    // that is just completing can no longer be cancelled but is still written.
+    // Without an issued read there is nothing to wait for (it would hang).
+    if (watch->io_pending) {
         DWORD bytes;
+        CancelIoEx(watch->dir_handle, &watch->overlapped);
         GetOverlappedResult(watch->dir_handle, &watch->overlapped, &bytes, TRUE);
+        watch->io_pending = false;
     }
     CloseHandle(watch->overlapped.hEvent);
     CloseHandle(watch->dir_handle);
@@ -551,7 +557,9 @@ _DMON_PRIVATE DWORD WINAPI _dmon_thread(LPVOID arg)
             DMON_ASSERT(HasOverlappedIoCompleted(&watch->overlapped));
 
             DWORD bytes;
-            if (GetOverlappedResult(watch->dir_handle, &watch->overlapped, &bytes, FALSE)) {
+            BOOL got = GetOverlappedResult(watch->dir_handle, &watch->overlapped, &bytes, FALSE);
+            if (got || GetLastError() != ERROR_IO_INCOMPLETE) watch->io_pending = false;
+            if (got) {
                 char filepath[DMON_MAX_PATH];
                 PFILE_NOTIFY_INFORMATION notify;
                 size_t offset = 0;

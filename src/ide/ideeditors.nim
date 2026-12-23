@@ -4,18 +4,20 @@
 
 import nimvcl
 import nimvcl/controls/inspector
-import std/[os, strutils, algorithm, times, tables, sets, monotimes, sequtils, math, unicode]
+import std/[os, strutils, algorithm, times, tables, sets, monotimes, sequtils, math, unicode, options]
 import nimvcl/dsl/[props, props_std, nfmsyntax]
-import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
+import ./[bookmarks, project, folderproject, builder, ideconfig, icons, actions, palette,
           projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker,
           lspcmds, osshell, formatter, formatjob, navhistory, colorswatch, occurrences, gitdiff,
           recentfiles, breadcrumbs, fuzzy, formfile, filewatch, recoverycmds, changebatch]
-from ./fileio import writeFileAtomicNew, canonicalPath
+from ./fileio import writeFileAtomicNew, canonicalPath, relPosix
+from ./fastsyms import FileSyms
 from ./findinfiles import readSource
 from ./gitchangespanel import resetPanel
 from ./gitchangesworker import resetGitChangesWorker
 from ./quickopen import QuickOpenItem, QuickOpenKind
 from ./lspclient import lspReady
+from ./nimsuggest import stopSuggest
 from ./toolchain import toolchainWarming
 from ./testworker import cancelDiscovery
 
@@ -229,16 +231,20 @@ proc updateBreadcrumbs*(ide: IdeForm) =
   ide.bcVersion = ver
   let fp = ide.editorFilePath(ed)
   let fileName = if fp.len > 0: extractFilename(fp) else: ed.unitName & ".nim"
-  let items = breadcrumbsAt(fileName, ed.codeSymbols, p.line)
+  let items = if ed.isNimFile: breadcrumbsAt(fileName, ed.codeSymbols, p.line)
+              else: breadcrumbsAt(fileName, FileSyms(), p.line)
   let text = formatBreadcrumbs(items)
   if ide.breadcrumbsLabel.caption != text: ide.breadcrumbsLabel.caption = text
   ide.breadcrumbsBar.visible = true
+
+proc syncDesignerChrome*(ide: IdeForm)   # forward, see "panels"
 
 proc toggleView*(ide: IdeForm) =
   let ed = ide.activeEditor
   if ed != nil and ed.isForm:
     dismissPopups()
     ed.toggleView()
+    ide.syncDesignerChrome()
     ide.actionsDirty = true     # the toolbar's Design | Code switch follows
     ide.updateBreadcrumbs()
 
@@ -251,6 +257,7 @@ proc toggleFormText*(ide: IdeForm) =
     dismissPopups()
     ed.toggleFormText()
     ide.applyEditorOptions ed             # the text view is made on first use
+    ide.syncDesignerChrome()
     ide.actionsDirty = true
     ide.updateBreadcrumbs()
 
@@ -260,6 +267,7 @@ proc toggleSplitView*(ide: IdeForm): bool {.discardable.} =
   if ed == nil or not ed.isForm or not ed.hasDesigner: return false
   dismissPopups()
   result = ed.toggleSplitView()
+  ide.syncDesignerChrome()
   ide.actionsDirty = true
   ide.updateBreadcrumbs()
 
@@ -287,7 +295,7 @@ proc singleSelected(ide: IdeForm): Component =
   if sel.len == 1: sel[0] else: nil
 
 proc refreshActions*(ide: IdeForm)
-proc openUnit*(ide: IdeForm, unitName: string): UnitEditor
+proc openUnit*(ide: IdeForm, unitName: string, content = "", preloaded = false): UnitEditor
 
 proc selectedLinkedFrame*(ide: IdeForm): Frame =
   ## The enclosing linked `Frame` of the single selected design control, or nil.
@@ -298,7 +306,7 @@ proc insertFrame*(ide: IdeForm, frameUnitName = ""): bool {.discardable.} =
   ## Component > Insert Frame...: inserts a live-linked instance of a project
   ## Frame unit onto the active form's designer.
   let ed = ide.activeEditor
-  if ide.project == nil or ed == nil or not ed.hasDesigner: return false
+  if ide.project == nil or ide.project.isFolder() or ed == nil or not ed.hasDesigner: return false
   var frames: seq[ProjectUnit] = @[]
   for u in ide.project.frameUnits:
     if u.name != ed.unitName: frames.add u
@@ -558,11 +566,81 @@ proc restoreSplitPanels(ide: IdeForm) =
       (ide.activeEditor != ide.focusedSplit or not ide.focusedSplit.splitView):
     ide.toggleMaximizeEditor()
 
+proc editorShowsDesigner(ed: UnitEditor): bool =
+  ed != nil and ed.isForm and ed.hasDesigner and not ed.textViewVisible and
+    (ed.splitView or ed.designerVisible)
+
+proc clearAutoCodeLayout(ide: IdeForm) =
+  ide.autoCodeLayoutActive = false
+  ide.autoSavedDesignLayout = ""
+
+proc arrangeFolderLayout(ide: IdeForm) =
+  ## The first arrangement of a folder workspace: Files down the left with the
+  ## Code Explorer under it, no designer panels. Other panels that shared a
+  ## group with a designer panel (Git Changes, say) become tabs beside Files, so
+  ## hiding the designer does not leave them alone in a column of their own.
+  let designers = [ide.pnlTree, ide.pnlInspector, ide.pnlPalette]
+  var companions: seq[DockPanel] = @[]
+  for d in designers:
+    if d.state != dpDocked: continue
+    for p in d.group.panels:
+      if p notin designers and p notin [ide.pnlEditors, ide.pnlProject, ide.pnlExplorer]:
+        companions.add p
+  for d in designers:
+    if d.state != dpHidden: d.hide()
+  ide.site.dock(ide.pnlProject, nil, dsLeft, 0.18)
+  ide.site.dock(ide.pnlExplorer, ide.pnlProject, dsBottom, 0.35)
+  for p in companions: ide.site.dock(p, ide.pnlProject)
+  ide.pnlProject.activate()
+
+proc restoreAutoDesignerChrome(ide: IdeForm) =
+  if not ide.autoCodeLayoutActive: return
+  ide.settings.folderLayout = ide.site.saveLayout()   # the user's own sizes come back next time
+  if not ide.site.loadLayoutEx(ide.autoSavedDesignLayout).ok:
+    discard ide.site.loadLayoutEx(ide.defaultLayout)
+  ide.clearAutoCodeLayout()
+  ide.actionsDirty = true
+
+proc syncDesignerChrome*(ide: IdeForm) =
+  ## Switches a folder workspace to its own arrangement (`folderLayout`) while
+  ## code is edited and back to the designer's for a recognized form in design
+  ## or split view, without touching `settings.designLayout`. Manifest
+  ## `.nimproj` projects keep their established default layout.
+  if ide.focusMode: return
+  let isFolder = ide.project != nil and ide.project.isFolder()
+  if not isFolder:
+    if ide.autoCodeLayoutActive:
+      ide.restoreAutoDesignerChrome()
+    return
+  if ide.settings.designLayout.len > 0:
+    # Manual Code Layout owns the dock arrangement.
+    if ide.autoCodeLayoutActive:
+      ide.clearAutoCodeLayout()
+    return
+  let wantAutoHide = not editorShowsDesigner(ide.activeEditor)
+  if wantAutoHide == ide.autoCodeLayoutActive: return
+  if wantAutoHide:
+    ide.autoSavedDesignLayout = ide.site.saveLayout()
+    if ide.settings.folderLayout.len == 0 or
+       not ide.site.loadLayoutEx(ide.settings.folderLayout).ok:
+      ide.arrangeFolderLayout()
+    ide.autoCodeLayoutActive = true
+    ide.actionsDirty = true
+  else:
+    ide.restoreAutoDesignerChrome()
+
 proc toggleCodeLayout*(ide: IdeForm) =
   ## Preserve the user's dock arrangement independently of the active tab.
   if ide.focusMode: return
   if ide.settings.designLayout.len == 0:
-    ide.settings.designLayout = ide.site.saveLayout()
+    if ide.autoCodeLayoutActive:
+      ide.settings.designLayout =
+        if ide.autoSavedDesignLayout.len > 0: ide.autoSavedDesignLayout
+        else: ide.site.saveLayout()
+      ide.settings.folderLayout = ide.site.saveLayout()    # comes back when this mode is left
+      ide.clearAutoCodeLayout()
+    else:
+      ide.settings.designLayout = ide.site.saveLayout()
     ide.showPanel(ide.pnlExplorer)
     for panel in [ide.pnlInspector, ide.pnlTree, ide.pnlPalette]:
       if panel.state != dpHidden: panel.hide()
@@ -572,11 +650,14 @@ proc toggleCodeLayout*(ide: IdeForm) =
       ide.say "Cannot restore the previous layout (" & restored.reason & "). Use Reset Layout."
       return
     ide.settings.designLayout = ""
+    ide.clearAutoCodeLayout()
   ide.settings.layout = ide.site.saveLayout()
   ide.actionsDirty = true
 
 proc resetLayout*(ide: IdeForm) =
   ide.settings.designLayout = ""
+  ide.settings.folderLayout = ""
+  ide.clearAutoCodeLayout()
   ide.focusedSplit = nil
   ide.actionsDirty = true
   ide.focusMode = false
@@ -585,10 +666,20 @@ proc resetLayout*(ide: IdeForm) =
   discard ide.site.loadLayoutEx(ide.defaultLayout)
   for p in ide.site.panels:
     if p.state == dpHidden and p notin [ide.pnlTodo, ide.pnlGitChanges, ide.pnlTerminal, ide.pnlClipboard, ide.pnlExplorer]: p.show()   # these stay closed until asked for
+  ide.syncDesignerChrome()
 
 proc saveLayout*(ide: IdeForm) =
   ## Stores the docking layout in the settings (and writes them).
-  ide.settings.layout = if ide.focusMode: ide.focusSavedLayout else: ide.site.saveLayout()
+  if ide.autoCodeLayoutActive:
+    ide.settings.folderLayout =
+      if ide.focusMode: ide.focusSavedLayout else: ide.site.saveLayout()
+  ide.settings.layout =
+    if ide.autoCodeLayoutActive and ide.autoSavedDesignLayout.len > 0:
+      ide.autoSavedDesignLayout
+    elif ide.focusMode:
+      ide.focusSavedLayout
+    else:
+      ide.site.saveLayout()
   ide.saveSettings()
 
 # editor decorations ----------------------------------------------------
@@ -751,6 +842,67 @@ proc selectionChanged*(ide: IdeForm) =
     elif sel.len > 1: ide.say $sel.len & " components selected"
   ide.updateBreadcrumbs()        # the Design trail shows the selected control
 
+proc refreshBuildProfiles*(ide: IdeForm)
+
+proc syncFolderMainTarget*(ide: IdeForm, reportWarning = false): tuple[changed: bool, res: MainFileResolution] =
+  ## Re-resolves a folder project's effective main file from the stored
+  ## override and active editable in-root `.nim` file. Deferred while `ide.busy`.
+  let p = ide.project
+  if p == nil or not p.isFolder() or ide.busy:
+    return (false, MainFileResolution())
+  let fs = ide.settings.folderStateOf(p.projectKeyPath())
+  let ed = ide.activeEditor
+  let activeFile =
+    if ed != nil and not ed.isExternal and ed.isNimFile: ed.unitName
+    elif p.mainFileSource == msActiveEditor and ide.editorOf(p.mainFile) != nil:
+      p.mainFile             # another kind of file is active: the last Nim tab still runs
+    else: ""
+  let res = p.resolveFolderMain(overridePath = fs.mainFile, activeFile = activeFile)
+  let changed = p.mainFile != res.relativePath or p.mainFileSource != res.source
+  if res.staleOverride:
+    ide.settings.setFolderMainFile(p.projectKeyPath(), "")
+    ide.saveSettings()
+  p.applyResolvedMain(res)
+  if reportWarning and res.warning.len > 0:
+    ide.messages.addNote(res.warning, icWarning)
+  (changed, res)
+
+proc syncFolderLanguageServices*(ide: IdeForm, prevMainPath: string) =
+  ## Stops stale nimsuggest sessions and (re)starts or defers the LSP server
+  ## when a folder workspace's effective main file changes.
+  if ide.project == nil or not ide.project.isFolder(): return
+  if cmpPaths(prevMainPath, ide.project.mainPath) == 0: return
+  stopSuggest()
+  if ide.project.hasMainFile():
+    ide.startProjectLsp()
+  else:
+    ide.stopProjectLsp()
+
+proc refreshMainTarget*(ide: IdeForm): MainFileResolution {.discardable.} =
+  ## `syncFolderMainTarget`, with everything that shows or uses the main file
+  ## brought up to date when it changed.
+  result = MainFileResolution()
+  let p = ide.project
+  if p == nil or not p.isFolder(): return
+  let prevMain = p.mainPath
+  let followedTab = p.mainFileSource == msActiveEditor
+  let (changed, res) = ide.syncFolderMainTarget()
+  result = res
+  if not changed: return
+  # From one tab to the next the running server stays: it works from the folder,
+  # and a restart per tab switch would clear its diagnostics each time.
+  if not (followedTab and p.mainFileSource == msActiveEditor):
+    ide.syncFolderLanguageServices(prevMain)
+  ide.refreshBuildProfiles()
+  ide.projectTree.updateMain(p)
+
+proc selectInProjectTree(ide: IdeForm, ed: UnitEditor) =
+  ## The Project Manager follows the active tab. In a folder the unit name is the
+  ## path; text files are found by it even before they are units.
+  if ed == nil or ed.isExternal: return
+  if ide.project != nil and ide.project.isFolder(): ide.projectTree.selectPath(ed.unitName)
+  else: ide.projectTree.selectUnit(ed.unitName)
+
 proc bindActive*(ide: IdeForm) =
   ## Makes the active editor the one the Object Inspector and TreeView show.
   let ed = ide.activeEditor
@@ -769,10 +921,14 @@ proc bindActive*(ide: IdeForm) =
   ide.treeSig = "\0"
   ide.actionsDirty = true
   ide.refreshTree()
-  if ed != nil and not ed.isExternal: ide.projectTree.selectUnit(ed.unitName)
+  if ide.project != nil and ide.project.isFolder() and not ide.busy and
+     ide.project.mainFileSource in {MainFileSource.msNone, MainFileSource.msActiveEditor}:
+    ide.refreshMainTarget()
+  ide.selectInProjectTree(ed)
   if ed != nil:
     ide.recentFiles.touch(ide.editorFilePath(ed))
     ide.refreshOccurrences(ed)
+  ide.syncDesignerChrome()
   ide.updateBreadcrumbs()
 
 # actions state ---------------------------------------------------------
@@ -782,6 +938,7 @@ proc syncViewSwitch*(ide: IdeForm) =
   ## enabled for a form unit only, 0 = Form Designer, 1 = Split, 2 = code. Setting it here
   ## does not run its `onChange` (`viewSwitchSyncing`).
   ide.restoreSplitPanels()
+  ide.syncDesignerChrome()
   let sw = ide.viewSwitch
   if sw == nil: return
   let ed = ide.activeEditor
@@ -823,11 +980,10 @@ proc trashTargetUnit*(ide: IdeForm, unitName = ""): string =
   ""
 
 proc canFormat*(ed: UnitEditor): bool =
-  ## A unit whose code can be formatted: open in the code view, not read-only.
-  ed != nil and not ed.isExternal and not ed.code.readOnly and
+  ## A unit whose code can be formatted: open in the code view, Nim source, not read-only.
+  ed != nil and not ed.isExternal and ed.isNimFile and not ed.code.readOnly and
     not (ed.isForm and (ed.designerVisible or ed.textViewVisible))
 
-proc refreshBuildProfiles*(ide: IdeForm)
 proc selectBuildProfile*(ide: IdeForm, id: string): bool {.discardable.}
 
 proc profileClickHandler(ide: IdeForm, id: string): MenuItemEvent =
@@ -877,16 +1033,22 @@ proc refreshBuildProfiles*(ide: IdeForm) =
       let prof = p.activeBuildProfile
       let relExe = p.profileDisplayExe(prof)
       # a long path keeps its end (the file name decides), and `&` is text, not a mnemonic
-      let shown = if relExe.runeLen > MaxTargetChars:
+      let shown = if relExe.len == 0: "(no main file)"
+                  elif relExe.runeLen > MaxTargetChars:
                     "\u2026" & relExe.runeSubStr(relExe.runeLen - MaxTargetChars + 1)
                   else: relExe
       ide.profileTargetLabel.caption = shown.replace("&", "&&")
       ide.profileTargetLabel.width = clamp(float32(shown.runeLen * 7 + 14), 96'f32, 240'f32)
       if ide.profileTargetLabel.parent != nil:
         ide.profileTargetLabel.parent.requestLayout()
+      let targetHint = if p.hasMainFile():
+                         (if p.isFolder(): "Main file: " & p.mainFile & "\n" else: "") &
+                         "Target executable: " & p.profileExePath(prof) & "\n"
+                       else:
+                         "Main file: (none — open a .nim file or choose Set as Main File)\n"
       ide.profileTargetLabel.hint =
         "Active profile: " & prof.name & " (" & prof.id & ")\n" &
-        "Target executable: " & p.profileExePath(prof) & "\n" &
+        targetHint &
         "Nimcache: " & p.profileNimcachePath(prof) & "\n" &
         "Working dir: " & p.profileWorkingDir(prof) & "\n" &
         "Click to manage build profiles"
@@ -976,12 +1138,16 @@ proc syncTestButtons*(ide: IdeForm) =
 
 proc refreshActions*(ide: IdeForm) =
   ide.restoreSplitPanels()
+  ide.syncDesignerChrome()
   let a = ide.acts
   let ed = ide.activeEditor
   let busy = ide.busy
   let hasProject = ide.project != nil
+  let isFolder = hasProject and ide.project.isFolder()
+  let isManifest = hasProject and not isFolder
   let designer = ide.routeToDesigner
-  let nimView = not designer and not (ed != nil and ed.textViewVisible)  # Nim code is what is shown
+  let codeView = not designer and not (ed != nil and ed.textViewVisible)
+  let nimView = ed != nil and ed.isNimFile and codeView  # Nim code is what is shown
   let ro = ed != nil and ed.isExternal       # a read-only file outside the project
   let writable = ed != nil and not ro
   let hasSel = designer and ed.designer.selection.len > 0
@@ -991,14 +1157,14 @@ proc refreshActions*(ide: IdeForm) =
       if c != Control(ed.designedForm):
         hasCompSel = true
         break
-  for id in [aNewApp, aOpenProject]: a[id].enabled = not busy     # the build belongs to this project
-  a[aNewForm].enabled = hasProject
-  a[aNewFrame].enabled = hasProject
-  a[aNewDataModule].enabled = hasProject
-  a[aNewInheritedForm].enabled = hasProject and ide.project.formUnits.len > 0
+  for id in [aNewApp, aOpenProject, aOpenFolder]: a[id].enabled = not busy     # the build belongs to this project
+  a[aNewForm].enabled = isManifest
+  a[aNewFrame].enabled = isManifest
+  a[aNewDataModule].enabled = isManifest
+  a[aNewInheritedForm].enabled = isManifest and ide.project.formUnits.len > 0
   a[aSave].enabled = writable
   a[aSaveAs].enabled = writable
-  a[aSaveProjectAs].enabled = hasProject
+  a[aSaveProjectAs].enabled = isManifest
   a[aSaveAll].enabled = hasProject
   a[aRevealFile].enabled = ed != nil or hasProject
   a[aCompareSaved].enabled = ed != nil
@@ -1007,7 +1173,7 @@ proc refreshActions*(ide: IdeForm) =
   a[aClose].enabled = ed != nil
   a[aUndo].enabled = ide.diskStepReady(false) or (writable and (not designer or ed.designer.canUndo))
   a[aRedo].enabled = ide.diskStepReady(true) or (writable and (not designer or ed.designer.canRedo))
-  a[aUndoBranches].enabled = writable and nimView
+  a[aUndoBranches].enabled = writable and codeView
   a[aCut].enabled = writable and (not designer or hasCompSel)
   a[aCopy].enabled = ed != nil and (not designer or hasCompSel)
   a[aPaste].enabled = writable
@@ -1059,19 +1225,19 @@ proc refreshActions*(ide: IdeForm) =
   a[aViewFormAsText].enabled = ed != nil and ed.isForm and not ed.isExternal
   a[aViewFormAsText].checked = ed != nil and ed.textViewVisible
   a[aSplitView].checked = ed != nil and ed.splitView
-  a[aAddToProject].enabled = hasProject
-  a[aAddFont].enabled = hasProject
-  a[aRemoveFont].enabled = hasProject and ide.project.fonts.len > 0
-  a[aRemoveFromProject].enabled = writable and not ide.isMainEditor(ed)
-  a[aDeleteUnit].enabled = hasProject and not busy and ide.canRemoveUnit(ide.trashTargetUnit())
+  a[aAddToProject].enabled = isManifest
+  a[aAddFont].enabled = isManifest
+  a[aRemoveFont].enabled = isManifest and ide.project.fonts.len > 0
+  a[aRemoveFromProject].enabled = isManifest and writable and not ide.isMainEditor(ed)
+  a[aDeleteUnit].enabled = isManifest and not busy and ide.canRemoveUnit(ide.trashTargetUnit())
   a[aViewSource].enabled = hasProject
-  a[aConvertForms].enabled = hasProject and not busy and ide.project.nfmFormUnits.len > 0
+  a[aConvertForms].enabled = isManifest and not busy and ide.project.nfmFormUnits.len > 0
   a[aViewUnits].enabled = hasProject
   a[aViewForms].enabled = hasProject
   a[aRunParameters].enabled = hasProject
   a[aShowHints].checked = ide.settings.showHints
   a[aNextMessage].enabled = ide.messages.hasJumpTarget()
-  a[aProjectOptions].enabled = hasProject
+  a[aProjectOptions].enabled = isManifest
   a[aBuildProfiles].enabled = hasProject and not busy
   a[aSwitchProfile].enabled = hasProject and not busy
   a[aToggleProfileFav].enabled = hasProject and not busy
@@ -1096,7 +1262,7 @@ proc refreshActions*(ide: IdeForm) =
       if item.action == nil and item.caption != "(no project)" and item.caption != "-":
         item.enabled = hasProject and not busy
   a[aPointer].enabled = designer
-  a[aInsertFrame].enabled = designer and hasProject and not ed.isDataModule and ide.project.frameUnits.len > 0
+  a[aInsertFrame].enabled = designer and isManifest and not ed.isDataModule and ide.project.frameUnits.len > 0
   a[aOpenSourceFrame].enabled = designer and ide.selectedLinkedFrame != nil
   a[aDesignerPreview].enabled = designer and not ed.isDataModule
   for id in [aBringToFront, aSendToBack, aAlignLefts, aAlignTops, aCenterH, aCenterV]:
@@ -1373,10 +1539,11 @@ proc mainEditor*(ide: IdeForm): UnitEditor =
   for ed in ide.editors:
     if ide.isMainEditor(ed): return ed
 
-proc openUnit*(ide: IdeForm, unitName: string): UnitEditor =
+proc openUnit*(ide: IdeForm, unitName: string, content = "", preloaded = false): UnitEditor =
   ## Opens (or activates) the editor tab of a unit; nil when there is no such unit.
-  if ide.project == nil: return nil
-  let isMain = unitName == ide.project.mainEditorName and ide.project.findUnit(unitName) < 0
+  if ide.project == nil or unitName.len == 0: return nil
+  let isMain = not ide.project.isFolder() and unitName == ide.project.mainEditorName and
+               ide.project.findUnit(unitName) < 0
   let i = if isMain: ide.editors.find(ide.mainEditor) else: ide.editorIndex(unitName)
   if i >= 0:
     ide.recordNav()
@@ -1393,15 +1560,16 @@ proc openUnit*(ide: IdeForm, unitName: string): UnitEditor =
       let p = ide.project
       let shadow = Project(filePath: p.filePath, name: p.name, mainFile: p.mainFile,
                            units: @[ProjectUnit(name: unitName, nimPath: p.mainFile)])
-      ed = newUnitEditor(shadow, unitName, sheet)
+      ed = newUnitEditor(shadow, unitName, sheet, content, preloaded)
     else:
-      ed = newUnitEditor(ide.project, unitName, sheet)
+      ed = newUnitEditor(ide.project, unitName, sheet, content, preloaded)
   except CatchableError as e:
     sheet.free()
     ide.fail "Cannot open " & unitName & ": " & e.msg
     return nil
   ide.attachEditor(ed, sheet)
-  ide.say "Opened " & unitName
+  ide.say(if ed.notUtf8: "Opened " & unitName & " read-only: it is not UTF-8 text"
+          else: "Opened " & unitName)
   ed
 
 proc externalKey(path: string): string =
@@ -1419,8 +1587,10 @@ proc openExternalFile*(ide: IdeForm, filePath: string, title = "",
   ## bytes the caller already read and checked, instead of reading the file again.
   if filePath.len == 0 or not fileExists(filePath): return nil
   let path = normalizedPath(absolutePath(filePath))
-  let unit = ide.unitOfFile(path)
-  if unit.len > 0: return ide.openUnit(unit)
+  if ide.project == nil or not ide.project.isFolder() or
+     resolveContainedPath(ide.project.rootDir, path).len > 0:
+    let unit = ide.unitOfFile(path)
+    if unit.len > 0: return ide.openUnit(unit)
   let key = externalKey(path)
   for i, e in ide.editors:
     if e.isExternal and externalKey(e.externalPath) == key:
@@ -1467,9 +1637,130 @@ proc openExternalFile*(ide: IdeForm, filePath: string, title = "",
   ide.say "Opened " & path & " (read-only)"
   ed
 
+proc ensureFolderFormUnit(ide: IdeForm, nimPath, nifPath: string): string =
+  ## Registers `nimPath` in the active folder project if needed and attaches
+  ## its recognized paired `.nif` form metadata so the designer/form-text
+  ## views can open it. Returns the unit name.
+  let p = ide.project
+  let u = p.registerFolderFile(nimPath)
+  let relNif = normalizeRelPath(relPosix(nifPath, p.rootDir))
+  let idx = p.findUnit(u.name)
+  if idx >= 0 and (not p.units[idx].isForm or p.units[idx].nfmPath != relNif):
+    p.units[idx].isForm = true
+    p.units[idx].nfmPath = relNif
+    p.units[idx].formType = formTypeOfNfm(nifPath)
+  u.name
+
+proc openWorkspaceFile*(ide: IdeForm, path: string): UnitEditor =
+  ## Shared entry point for opening a file within the active workspace.
+  ## - In folder projects, in-root text files open editable (non-`.nim`
+  ##   files are lazily registered in `project.units`), recognized paired
+  ##   `.nif` files route to their paired form unit's form-text view,
+  ##   binary/NUL/oversized/unreadable files are refused, and files outside
+  ##   the workspace (including escaping symlinks) open read-only external.
+  ## - In `.nimproj` projects, existing units open editable, form files open
+  ##   their unit's form-text view, and external files open read-only.
+  if path.len == 0: return nil
+  if ide.project == nil:
+    if not fileExists(path): return nil
+    let lang = languageForFile(path)
+    if lang == "nim":
+      return ide.openExternalFile(path)
+    var data = ""
+    if not readSource(path, data) or '\0' in data:
+      ide.say "Cannot open binary, oversized or unreadable file: " & path.extractFilename
+      return nil
+    return ide.openExternalFile(path, content = data, preloaded = true)
+  if not ide.project.isFolder():
+    let unit = ide.unitOfFile(path)
+    if unit.len > 0:
+      return ide.openUnit(unit)
+    if isFormFile(path):
+      let formUnit = ide.project.unitOfFormFile(path)
+      if formUnit.len > 0:
+        let ed = ide.openUnit(formUnit)
+        if ed == nil: return nil
+        discard ed.viewFormAsText(preferFile = true)
+        ide.applyEditorOptions ed
+        return ed
+    if fileExists(path):
+      let lang = languageForFile(path)
+      var data = ""
+      if lang != "nim" and (not readSource(path, data) or '\0' in data):
+        ide.say "Cannot open binary, oversized or unreadable file: " & path.extractFilename
+        return nil
+      return ide.openExternalFile(path, content = data, preloaded = lang != "nim")
+    return nil
+
+  # Folder project
+  let p = ide.project
+  let absPath = if path.isAbsolute: normalizedPath(path) else: normalizedPath(p.rootDir / path)
+  let resolved = resolveContainedPath(p.rootDir, absPath)
+  if resolved.len == 0:
+    if fileExists(absPath):
+      let lang = languageForFile(absPath)
+      if lang != "nim":
+        var extData = ""
+        if not readSource(absPath, extData) or '\0' in extData:
+          ide.say "Cannot open binary, oversized or unreadable file: " & absPath.extractFilename
+          return nil
+        return ide.openExternalFile(absPath, content = extData, preloaded = true)
+      return ide.openExternalFile(absPath)
+    return nil
+
+  var data = ""
+  if not readSource(resolved, data) or '\0' in data:
+    ide.say "Cannot open binary, oversized or unreadable file: " & path.extractFilename
+    return nil
+
+  if isFormFile(resolved):
+    var formUnit = p.unitOfFormFile(resolved)
+    if formUnit.len > 0:
+      let ed = ide.openUnit(formUnit)
+      if ed == nil: return nil
+      discard ed.viewFormAsText(preferFile = true)
+      ide.applyEditorOptions ed
+      return ed
+    var pairedNim = ""
+    let siblingNim = resolved.changeFileExt(".nim")
+    if fileExists(siblingNim) and isRecognizedFormPair(p.rootDir, siblingNim, resolved):
+      pairedNim = resolveContainedPath(p.rootDir, siblingNim)
+    else:
+      for u in p.units:
+        if not isNimFilePath(u.nimPath): continue
+        let cand = p.nimPathOf(u)
+        if isRecognizedFormPair(p.rootDir, cand, resolved):
+          pairedNim = resolveContainedPath(p.rootDir, cand)
+          break
+    if pairedNim.len > 0:
+      formUnit = ide.ensureFolderFormUnit(pairedNim, resolved)
+      let ed = ide.openUnit(formUnit)
+      if ed == nil: return nil
+      discard ed.viewFormAsText(preferFile = true)
+      ide.applyEditorOptions ed
+      return ed
+    # Unpaired .nif: fall through to open as editable text.
+
+  let u = p.registerFolderFile(resolved)
+  if isNimFilePath(resolved):
+    let pairedNif = findPairedForm(p.rootDir, resolved)
+    if pairedNif.len > 0:
+      let idx = p.findUnit(u.name)
+      let fullNif = p.resolve(pairedNif)
+      if idx >= 0 and (not p.units[idx].isForm or p.units[idx].nfmPath != pairedNif):
+        p.units[idx].isForm = true
+        p.units[idx].nfmPath = pairedNif
+        p.units[idx].formType = formTypeOfNfm(fullNif)
+  ide.openUnit(u.name, content = data, preloaded = true)
+
 proc openMain*(ide: IdeForm): UnitEditor =
   ## Project > View Source: the program file in the editor.
   if ide.project == nil: return nil
+  if ide.project.isFolder():
+    if not ide.project.hasMainFile():
+      ide.say "No Nim main file found. Open a .nim file or choose Set as Main File in Project Manager."
+      return nil
+    return ide.openWorkspaceFile(ide.project.mainPath())
   ide.openUnit(ide.project.mainEditorName)
 
 proc afterMainEdit*(ide: IdeForm, ed: UnitEditor) =
@@ -1500,6 +1791,8 @@ proc formatEditor*(ide: IdeForm, ed: UnitEditor): tuple[ok: bool, changed: bool,
   ## toolchain discovery. Edit > Format Unit uses `formatActiveUnit` instead.
   if ed == nil or ed.isExternal or ed.code.readOnly:
     return (false, false, "The unit is read-only")
+  if not ed.isNimFile:
+    return (false, false, ed.unitName & " is not a Nim source file")
   let kind = parseFormatterKind(ide.settings.formatter)
   if kind == fkNone:
     return (false, false, "No formatter is selected (Tools > Options > Toolchain & Lint)")
@@ -1521,6 +1814,9 @@ proc formatActiveUnit*(ide: IdeForm): bool =
   if ed == nil: return false
   if ed.isExternal or ed.code.readOnly:
     ide.say ed.unitName & " is read-only"
+    return false
+  if not ed.isNimFile:
+    ide.say ed.unitName & " is not a Nim source file"
     return false
   let kind = parseFormatterKind(ide.settings.formatter)
   if kind == fkNone:
@@ -1697,17 +1993,30 @@ proc resolveMissing*(ide: IdeForm, ed: UnitEditor): bool =
   let gone = ed.vanishedFiles
   if gone.len == 0: return true
   let choice = if ide.askMissing == nil: mcCancel else: ide.askMissing(ed.unitName, gone)
+  # The parent folders may have changed too (one replaced by a link that leads
+  # out of the workspace, say): checked again before anything is made there.
+  proc prepare(f: string): bool =
+    if ide.project != nil and ide.project.isFolder() and
+       not isInsideWorkspace(ide.project.rootDir, f):
+      ide.fail "Cannot restore " & f.extractFilename & ": it resolves outside workspace root"
+      return false
+    try:
+      createDir f.parentDir
+      result = true
+    except CatchableError as e:
+      ide.fail "Cannot restore " & f.extractFilename & ": " & e.msg
   case choice
   of mcRecreate:
+    for f in gone:
+      if not prepare(f): return false
     ed.recreateVanished()
     result = true
   of mcLocate:
     if ide.pickFile == nil: return false
     for f in gone:
       let src = ide.pickFile("Locate " & f.extractFilename, @[("All files", "*")])
-      if src.len == 0: return false
+      if src.len == 0 or not prepare(f): return false
       try:
-        createDir f.parentDir
         # Staged beside the destination and published only while nothing is
         # there: the file may have come back (a branch switch) while the picker was open.
         if not writeFileAtomicNew(f, readFile(src)):
@@ -1832,9 +2141,43 @@ proc syncDiskPollTimer*(ide: IdeForm) =
     try: ide.diskPollTimer.enabled = true
     except CatchableError: discard
 
+proc refreshProject*(ide: IdeForm)
+
+proc rescanFolder*(ide: IdeForm) =
+  ## Reads the folder workspace's files again; the units of open editors stay,
+  ## also when their file is gone.
+  var open: seq[string] = @[]
+  for ed in ide.editors:
+    if not ed.isExternal: open.add ed.unitName
+  ide.project.refreshFolderFiles(open)
+
+proc folderWatchNeedsRescan(ide: IdeForm, all: bool, paths: openArray[string]): bool =
+  ## True when a watcher batch for a folder project could change filesystem
+  ## membership (overflow, or any added/removed/changed directory or file entry).
+  if ide.project == nil or not ide.project.isFolder(): return false
+  if all: return true
+  let root = ide.project.rootDir
+  var kinds = initTable[string, FolderEntryKind]()
+  for e in ide.project.folderIndex.entries: kinds[e.relativePath] = e.kind
+  for absPath in paths:
+    if absPath.len == 0: continue
+    let rel = normalizeRelPath(relPosix(absPath, root))
+    if rel.len == 0 or rel.startsWith("..") or isBelowIgnoredDir(rel): continue
+    if rel in kinds:
+      let there = if kinds[rel] == fekDir: dirExists(absPath) else: fileExists(absPath)
+      if not there: return true
+    elif dirExists(absPath):
+      # links to folders are not listed, nor folders skipped by name
+      if not symlinkExists(absPath) and not isIgnoredDirName(rel.extractFilename): return true
+    elif fileExists(absPath) and resolveContainedPath(root, absPath).len > 0:
+      return true
+  false
+
 proc flushFileWatch*(ide: IdeForm) =
   ## Runs the coalesced watcher batch through `checkDiskChanges` (and refreshes
-  ## git branch state when `.git/` changed). Deferred while compiling or while
+  ## git branch state when `.git/` changed). For folder projects, also rescans
+  ## directory membership on additions, removals, renames, or overflow. Deferred
+  ## while compiling, while a build/run is busy (for folder projects), or while
   ## another disk check (e.g. a modal missing-file prompt) is already running.
   if ide.watchDebounceTimer != nil:
     ide.watchDebounceTimer.enabled = false
@@ -1842,10 +2185,12 @@ proc flushFileWatch*(ide: IdeForm) =
     ide.watchDeferred = false
     ide.watchFirstEventAt = 0.0
     return
-  if ide.isCompiling or ide.checkingDiskChanges:
+  let folderBusy = ide.project != nil and ide.project.isFolder() and ide.busy
+  if ide.isCompiling or ide.checkingDiskChanges or folderBusy:
     ide.watchDeferred = true
     return
   let all = ide.watchPendingAll or ide.watchPendingGit
+  let overflow = ide.watchPendingAll
   let gitChanged = ide.watchPendingGit
   let paths = move ide.watchPendingPaths
   ide.watchPendingPaths.setLen 0
@@ -1857,6 +2202,9 @@ proc flushFileWatch*(ide: IdeForm) =
     discard ide.checkDiskChanges(force = true)
   elif paths.len > 0:
     discard ide.checkDiskChanges(force = true, onlyPaths = paths)
+  if ide.project != nil and ide.project.isFolder() and ide.folderWatchNeedsRescan(overflow, paths):
+    ide.rescanFolder()
+    ide.refreshProject()
   if gitChanged:
     ide.refreshGitBranch()
   ide.gitChangesDirty = true
@@ -1955,7 +2303,8 @@ proc startFileWatch*(ide: IdeForm): bool {.discardable.} =
 proc pollDiskIdle*(ide: IdeForm) =
   ## Idle hook: flushes watch events deferred during a build or modal check,
   ## and runs the fallback / slow safety poll when due.
-  if ide.watchDeferred and not ide.isCompiling and not ide.checkingDiskChanges:
+  let folderBusy = ide.project != nil and ide.project.isFolder() and ide.busy
+  if ide.watchDeferred and not ide.isCompiling and not ide.checkingDiskChanges and not folderBusy:
     ide.flushFileWatch()
   discard ide.checkDiskChanges()
 
@@ -1964,7 +2313,13 @@ proc trySave*(ide: IdeForm, ed: UnitEditor): bool =
   ## gives false instead of raising. A file that someone else changed since it was
   ## read is only overwritten when `askOverwrite` agrees; if not, nothing is
   ## written and the answer is false (a failed save).
-  if ed.isExternal: return true         # read-only: there is nothing to save
+  if ed.isExternal: return true         # read-only: nothing to save
+  if ide.project != nil and ide.project.isFolder():
+    let targetPath = ide.editorFilePath(ed)
+    # a file that is gone still belongs here (`resolveMissing` below)
+    if targetPath.len > 0 and not isInsideWorkspace(ide.project.rootDir, targetPath):
+      ide.fail "Cannot save " & ed.unitName & ": file resolves outside workspace root"
+      return false
   if ed.vanishedFiles.len > 0:
     # Recreate saves below; Locate, Close and Cancel write nothing
     if not ide.resolveMissing(ed): return false
@@ -2120,25 +2475,51 @@ proc refreshProject*(ide: IdeForm) =
   ide.todoDirty = true
   ide.gitChangesDirty = true
   ide.projectTree.refresh(ide.project)
+  let isFolder = ide.project != nil and ide.project.isFolder()
+  ide.pnlProject.caption = if isFolder: "Files" else: "Project Manager"
+  ide.acts[aViewProjectMgr].caption = if isFolder: "&Files" else: "&Project Manager"
   ide.refreshBuildProfiles()
   ide.updateCaption()
   ide.updateTabs()
   ide.actionsDirty = true
-  let ed = ide.activeEditor
-  if ed != nil: ide.projectTree.selectUnit(ed.unitName)
+  if not isFolder or ide.projectTree.selectedNode().isNone:
+    ide.selectInProjectTree(ide.activeEditor)
 
 # jumping ---------------------------------------------------------------
 
 proc jumpToImpl(ide: IdeForm, file: string, line, col: int): bool =
-  ## Opens the unit of `file` in its code view with the caret at `line`,
-  ## `col` (1-based, as the compiler prints them). A supported file outside the
-  ## project opens as a read-only tab (`openExternalFile`).
+  ## Opens `file` in the editor with the caret at `line`, `col` (1-based, as
+  ## the compiler prints them) via `openWorkspaceFile`. In folder projects,
+  ## in-root text files open editable and external files open read-only.
+  if file.len == 0: return false
+  if ide.project != nil and ide.project.isFolder():
+    let resolved = resolveContainedPath(ide.project.rootDir, file)
+    if resolved.len == 0:
+      let lang = languageForFile(file)
+      if lang == "text" or not fileExists(file):
+        ide.say "Not a unit of this project: " & file.extractFilename
+        return false
+    let ed = ide.openWorkspaceFile(file)
+    if ed == nil: return false
+    if ed.isForm and isFormFile(file) and not ed.isExternal and
+       ide.project.unitOfFormFile(file).len > 0:
+      ed.gotoFormText(line, col)
+      ide.applyEditorOptions ed
+      ide.activeControl = ed.activeCode
+      ide.say file.extractFilename & " line " & $line & ": the form of " & ed.unitName
+      return true
+    if line == 0 and ed.hasMarkdownPreview:
+      ed.showMarkdownPreview(true)
+    else:
+      ed.gotoLine(line, col)
+      ide.activeControl = ed.code
+    return true
   let name = ide.unitOfFile(file)
   if name.len == 0 and isFormFile(file) and ide.project != nil:
     # a line of a form file: the text view of that unit's form, at the line
     let formUnit = ide.project.unitOfFormFile(file)
     if formUnit.len > 0:
-      let ed = ide.openUnit(formUnit)
+      let ed = ide.openWorkspaceFile(file)
       if ed == nil: return false
       ed.gotoFormText(line, col)
       ide.applyEditorOptions ed
@@ -2149,11 +2530,7 @@ proc jumpToImpl(ide: IdeForm, file: string, line, col: int): bool =
     # outside the project (nimvcl, the standard library...): a read-only tab
     let lang = languageForFile(file)
     if lang != "text" and fileExists(file):
-      var content = ""
-      if lang != "nim" and (not readSource(file, content) or '\0' in content):
-        ide.say "Cannot open binary, oversized or unreadable file: " & file.extractFilename
-        return false
-      let ed = ide.openExternalFile(file, content = content, preloaded = lang != "nim")
+      let ed = ide.openWorkspaceFile(file)
       if ed == nil: return false
       if line == 0 and ed.hasMarkdownPreview:
         ed.showMarkdownPreview(true)
@@ -2163,7 +2540,7 @@ proc jumpToImpl(ide: IdeForm, file: string, line, col: int): bool =
       return true
     ide.say "Not a unit of this project: " & file.extractFilename
     return false
-  let ed = ide.openUnit(name)
+  let ed = ide.openWorkspaceFile(file)
   if ed == nil: return false
   ed.gotoLine(line, col)
   ide.activeControl = ed.code
@@ -2280,11 +2657,18 @@ proc revealActiveFile*(ide: IdeForm): bool {.discardable.} =
   false
 
 proc revealProjectSelection*(ide: IdeForm): bool {.discardable.} =
-  ## Reveals the selected unit's `.nim` in the Project Manager, or the project
+  ## Reveals the selected file/folder in the Project Manager, or the project
   ## folder when the project root (or nothing) is selected.
   if ide.project == nil:
     ide.say "No project is open"
     return false
+  if ide.project.isFolder():
+    let rel = ide.projectTree.selectedPath()
+    if rel.len > 0:
+      let target = resolveContainedPath(ide.project.rootDir, rel)
+      if target.len > 0:
+        return ide.revealFile(target)
+    return ide.revealFile(ide.project.rootDir)
   let unit = ide.projectTree.selectedUnit
   if unit.len > 0:
     let i = ide.project.findUnit(unit)

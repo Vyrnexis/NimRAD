@@ -37,7 +37,7 @@ import std/[os, strutils, sequtils, monotimes, times, tables, algorithm, sets]
 import nimvcl
 import nimvcl/dsl/props
 import ./[ideconfig, nimsource, uniteditor, ideform, ideeditors, codeinsight, codepicker,
-          lspproto, lspcmds, project, nimsuggest, fastsyms, findinfiles, actions, quickopen,
+          lspproto, lspcmds, project, folderproject, nimsuggest, fastsyms, findinfiles, actions, quickopen,
           occurrences, refactor, fileio, changebatch, messagespanel, icons, wordindex]
 from ./navhistory import NavLocation, record
 from ./buildcontroller import runProfile
@@ -51,6 +51,11 @@ proc activeCode(ide: IdeForm): UnitEditor =
   ## The active editor when its code view is showing.
   let ed = ide.activeEditor
   if ed != nil and ed.codeShown: ed else: nil
+
+proc activeNimCode(ide: IdeForm): UnitEditor =
+  ## The active editor when its code view is showing a `.nim` source file.
+  let ed = ide.activeCode
+  if ed != nil and ed.isNimFile: ed else: nil
 
 proc componentInfos(ed: UnitEditor, qualifier: string): seq[ComponentInfo] =
   ## The components of the form; the properties and events of the one that
@@ -146,13 +151,14 @@ proc suggestOptions(ide: IdeForm): SuggestOptions =
         result.args.add f
         break
   for d in p.defines: result.args.add "-d:" & d
-  let src = p.nimvclSrc
-  if src.len > 0: result.args.add "--path:" & src
+  if p.usesNimvcl():
+    let src = p.nimvclSrc
+    if src.len > 0: result.args.add "--path:" & src
 
 proc suggestFallback(ide: IdeForm): bool =
   ## nimsuggest stands in for the language server: it is not ready, a project
-  ## is open and nimsuggest is available.
-  not lspReady() and ide.project != nil and suggestAvailable()
+  ## is open with a resolved main file, and nimsuggest is available.
+  not lspReady() and ide.project != nil and ide.project.hasMainFile() and suggestAvailable()
 
 proc dirtyTextOf(ed: UnitEditor): string =
   ## The unsaved text of the code view ("" when the file on disk is current).
@@ -224,13 +230,22 @@ proc projectUnitSyms*(ide: IdeForm, skip = ""): seq[(string, FileSyms)] =
   if p == nil: return
   var openByFile = initTable[string, UnitEditor]()
   for e in ide.editors:
-    if not e.isExternal:
+    if not e.isExternal and e.isNimFile:
       let f = editorNimFile(e)
       if f.len > 0 and f notin openByFile:
         openByFile[f] = e
   var files = newSeqOfCap[string](p.units.len + 1)
-  for u in p.units: files.add normAbsPath(p.nimPathOf(u))
-  files.add normAbsPath(p.mainPath)
+  var seen = initHashSet[string]()
+  for u in p.units:
+    let up = p.nimPathOf(u)
+    if isNimFilePath(up):
+      let f = normAbsPath(up)
+      if not seen.containsOrIncl(fileKey(f)):
+        files.add f
+  if p.hasMainFile():
+    let mf = normAbsPath(p.mainPath)
+    if not seen.containsOrIncl(fileKey(mf)):
+      files.add mf
   result = newSeqOfCap[(string, FileSyms)](files.len)
   for file in files:
     if file == skip: continue
@@ -299,7 +314,7 @@ proc openCompletion(ide: IdeForm, ed: UnitEditor, auto: bool): bool =
   proc suggestItems(onDone: proc(extra: seq[Candidate])): bool =
     ## Asks nimsuggest for the completions at `pos`.
     let file = lspFileOf(ed)
-    if file.len == 0: return false
+    if file.len == 0 or not ide.project.hasMainFile(): return false
     suggestCompletion(ide.project.mainPath, file, pos.line + 1, pos.col, dirtyTextOf(ed),
       proc(items: seq[SuggestItem]) =
         var extra: seq[Candidate]
@@ -409,7 +424,7 @@ proc completeCode*(ide: IdeForm): bool {.discardable.} =
   ## other than the word itself is inserted at once, otherwise they are listed (narrowed while typing; Enter or Tab
   ## picks). False when there is nothing to offer.
   cancelAutoComplete()
-  let ed = ide.activeCode
+  let ed = ide.activeNimCode
   if ed == nil: return false
   ide.openCompletion(ed, auto = false)
 
@@ -432,10 +447,8 @@ proc jumpToFile(ide: IdeForm, file: string, line0: int, colOf: proc(text: string
   ## status bar. The place jumped from and the one landed on are recorded for
   ## Navigate Back / Forward.
   let file = normalizedPath(file)
-  let name = ide.unitOfFile(file)
   let origin = navLocOf(ide.activeCode)
-  var ed = if name.len > 0: ide.openUnit(name) else: nil
-  if ed == nil and name.len == 0 and fileExists(file): ed = ide.openExternalFile(file)
+  let ed = ide.openWorkspaceFile(file)
   if ed == nil:
     ide.say "Declared in " & file & " line " & $(line0 + 1)
     return
@@ -461,7 +474,7 @@ proc gotoDefinition*(ide: IdeForm): bool {.discardable.} =
   ## ready, nimsuggest) where the identifier at the caret is declared and jumps
   ## there when it answers. False (and said) when there is no code view or
   ## neither can be asked.
-  let ed = ide.activeCode
+  let ed = ide.activeNimCode
   if ed == nil: return false
   let c = ed.code
   let pos = c.caretPos
@@ -474,7 +487,7 @@ proc gotoDefinition*(ide: IdeForm): bool {.discardable.} =
         else: ide.jumpToLocation(locs[0]))
   elif ide.suggestFallback():
     let file = lspFileOf(ed)
-    if file.len > 0:
+    if file.len > 0 and ide.project.hasMainFile():
       result = suggestDefinition(ide.project.mainPath, file, pos.line + 1, pos.col,
         dirtyTextOf(ed),
         proc(locs: seq[SuggestItem]) =
@@ -538,26 +551,26 @@ proc collectProjectFiles(ide: IdeForm): seq[(string, string)] =
   ## `(file, text)` of every `.nim` the project has: the live text of the open
   ## editors, the others from disk (unreadable ones are left out). The active
   ## editor is there even when no project is open.
-  var seen = initTable[string, bool]()
+  var seen = initHashSet[string]()
   for e in ide.editors:
-    if e.isExternal: continue
+    if e.isExternal or not e.isNimFile: continue
     let f = editorNimFile(e)
-    if f.len > 0 and f notin seen:
-      seen[f] = true
+    if f.len > 0 and not seen.containsOrIncl(fileKey(f)):
       result.add (f, e.code.text)
   let act = ide.activeEditor
-  let af = editorNimFile(act)
-  if af.len > 0 and af notin seen:
-    seen[af] = true
-    result.add (af, act.code.text)
+  if act != nil and act.isNimFile:
+    let af = editorNimFile(act)
+    if af.len > 0 and not seen.containsOrIncl(fileKey(af)):
+      result.add (af, act.code.text)
   let p = ide.project
   if p == nil: return
-  var files: seq[string]
-  for u in p.units: files.add normalizedPath(absolutePath(p.nimPathOf(u)))
-  files.add normalizedPath(absolutePath(p.mainPath))
+  var files: seq[string] = @[]
+  for u in p.units:
+    let up = p.nimPathOf(u)
+    if isNimFilePath(up): files.add normalizedPath(absolutePath(up))
+  if p.hasMainFile(): files.add normalizedPath(absolutePath(p.mainPath))
   for f in files:
-    if f in seen: continue
-    seen[f] = true
+    if seen.containsOrIncl(fileKey(f)): continue
     try: result.add (f, readFile(f))
     except IOError, OSError: discard
 
@@ -602,7 +615,7 @@ proc findUsages*(ide: IdeForm): bool {.discardable.} =
   ## caret in the Search page of Messages. The language server answers (nimsuggest while it is not
   ## ready); when neither can or has nothing, the identifier's occurrences in
   ## the project's files are listed (a lexer-aware search, at once).
-  let ed = ide.activeCode
+  let ed = ide.activeNimCode
   if ed == nil: return false
   let c = ed.code
   let pos = c.caretPos
@@ -625,7 +638,7 @@ proc findUsages*(ide: IdeForm): bool {.discardable.} =
         else: local("local"))
     ide.say "Finding usages of '" & name & "'..."
     return true
-  if ide.suggestFallback() and file.len > 0:
+  if ide.suggestFallback() and file.len > 0 and ide.project.hasMainFile():
     let asked = suggestUsages(ide.project.mainPath, file, pos.line + 1, pos.col, dirtyTextOf(ed),
       proc(items: seq[SuggestItem]) =
         if items.len > 0: ide.showUsagesInMessages(gen, name, ide.hitsOfSuggestions(items, name), "nimsuggest")
@@ -695,7 +708,7 @@ proc renameSymbol*(ide: IdeForm, request: RenameRequest = nil): bool {.discardab
   ## The optional transport lets headless sessions deliver a delayed reply.
   inc ide.renameGeneration
   let generation = ide.renameGeneration
-  let ed = ide.activeCode
+  let ed = ide.activeNimCode
   if ed == nil or ed.isExternal or ed.code.readOnly: return false
   let project = ide.project
   let c = ed.code
@@ -810,7 +823,7 @@ proc applyRefactorPlan(ide: IdeForm, ed: UnitEditor, plan: RefactorPlan): bool =
 proc introduceVariable*(ide: IdeForm): bool {.discardable.} =
   ## Edit > Introduce Variable (Shift+Ctrl+V): extracts the selected expression
   ## into a local `let` variable in one undo step.
-  let ed = ide.activeCode
+  let ed = ide.activeNimCode
   if ed == nil or ed.isExternal or ed.code.readOnly: return false
   let c = ed.code
   if not c.hasSelection:
@@ -836,7 +849,7 @@ proc introduceVariable*(ide: IdeForm): bool {.discardable.} =
 proc extractProc*(ide: IdeForm): bool {.discardable.} =
   ## Edit > Extract Proc (Shift+Ctrl+M): extracts the selected statements into a
   ## new procedure with inferred parameters in one undo step.
-  let ed = ide.activeCode
+  let ed = ide.activeNimCode
   if ed == nil or ed.isExternal or ed.code.readOnly: return false
   let c = ed.code
   if not c.hasSelection:
@@ -874,7 +887,7 @@ proc expandTemplate*(c: CodeEdit, t: CodeTemplate, a, b: CodePos) =
 proc insertTemplate*(ide: IdeForm): bool {.discardable.} =
   ## Ctrl+J: the word before the caret is a template's name: expand it. Else the
   ## templates that start with the word are listed (all of them when none does).
-  let ed = ide.activeCode
+  let ed = ide.activeNimCode
   if ed == nil: return false
   let c = ed.code
   let pos = c.caretPos
@@ -955,7 +968,7 @@ proc hintsAt(ide: IdeForm, ed: UnitEditor, quiet: bool): bool =
     ide.lspSyncEditorNow(ed)
     lspRequestSignatureHelp(file, pos.line, utf8ColToUtf16(c.lineAt(pos.line), pos.col),
                             onLabels)
-  elif not suggestContext(ide.project.mainPath, file, pos.line + 1, pos.col, dirtyTextOf(ed),
+  elif not ide.project.hasMainFile() or not suggestContext(ide.project.mainPath, file, pos.line + 1, pos.col, dirtyTextOf(ed),
       proc(items: seq[SuggestItem]) = onLabels(items.mapIt(it.heading)),
       ide.suggestOptions):
     return sigs.len > 0
@@ -967,7 +980,7 @@ proc parameterHints*(ide: IdeForm): bool {.discardable.} =
   ## declared in the unit, then (with the language server ready) the server's,
   ## which also knows the procedures of nimvcl, the standard library and the
   ## other units. It goes away when the caret leaves the call.
-  let ed = ide.activeCode
+  let ed = ide.activeNimCode
   if ed == nil: return false
   ide.hintsAt(ed, quiet = false)
 
@@ -984,7 +997,9 @@ proc inCommentOrString(c: CodeEdit, pos: CodePos): bool =
 proc onCodeEdited*(ide: IdeForm, ed: UnitEditor) =
   ## The text of the code view of `ed` changed (typing). Arms, opens or
   ## cancels the auto-popup and shows the parameter hints after `(` or `,`.
-  if ed == nil: return
+  if ed == nil or not ed.isNimFile:
+    cancelAutoComplete()
+    return
   let c = ed.code
   let pos = c.caretPos
   if pos.line < 0 or pos.line >= c.lineCount:
@@ -1028,7 +1043,7 @@ proc flushAutoComplete*(ide: IdeForm) =
   if pending.ed == nil or getMonoTime() < pending.due: return
   let p = pending
   cancelAutoComplete()
-  let ed = ide.activeCode
+  let ed = ide.activeNimCode
   if ed == nil or ed != p.ed or not ide.settings.autoComplete or codepicker.isOpen(): return
   let c = ed.code
   if c.model.version != p.version or c.caretPos != p.pos or not Control(c).focused: return
@@ -1050,7 +1065,7 @@ proc openQuickOpen*(ide: IdeForm, initialQuery = ""): bool {.discardable.} =
   var loadedSyms = false
   var acts: seq[QuickActionInfo]
   let activeEd = ide.activeEditor
-  let activeFile = editorNimFile(activeEd)
+  let activeFile = if activeEd != nil and activeEd.isNimFile: editorNimFile(activeEd) else: ""
   var activeSyms: FileSyms      # the `#` query's declarations, taken when first needed
   var activeSymsLoaded = false
   let profileCmdBase = ord(high(ActId)) + 1000

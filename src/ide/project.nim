@@ -61,11 +61,11 @@
 ## Files of a new project come from `templates/` (read at compile time) with
 ## `${placeholder}` substitution.
 
-import std/[algorithm, json, os, strutils, sequtils, tables, times]
+import std/[algorithm, json, os, sets, strutils, sequtils, tables, times]
 import nimvcl/graphics/[font, context]
 import nimvcl/dsl/[nfmsyntax, nifform, props]
-import ./[buildprofiles, codegen, fileio, formfile, mainfile, nimsource, nimvclpath, sdllink, unitimports]
-export buildprofiles
+import ./[buildprofiles, codegen, fileio, folderproject, formfile, mainfile, nimsource, nimvclpath, sdllink, unitimports]
+export buildprofiles, folderproject.MainFileSource, folderproject.MainFileResolution
 
 const
   ProjectExt* = ".nimproj"
@@ -114,13 +114,20 @@ type
     style*: string       ## "regular", "bold", "italic" or "bolditalic"
     extra: JsonNode      ## the keys of the record this version does not know, kept for `save`
 
+  ProjectKind* = enum
+    pkNimproj, pkFolder
+
   Project* = ref object
-    filePath*: string    ## absolute path of the .nimproj
+    kind*: ProjectKind   ## pkNimproj (default) or pkFolder
+    rootDir*: string     ## canonical absolute directory for folder projects
+    filePath*: string    ## absolute path of the .nimproj ("" for folder projects)
+    folderIndex*: FolderIndex  ## discovered directory tree for folder projects
     savedBytes: string   ## exact last read/write, including unknown fields and formatting
     savedModel: string   ## normalized model at that point, for close without saving
     outputs: Table[string, string]  ## path -> the bytes the project edits wrote since the last `takeSnapshot`
     name*: string
     mainFile*: string
+    mainFileSource*: MainFileSource
     mainAlias: string    ## separate editor and recovery key for a legacy name collision
     unitNameWarning*: string
     units*: seq[ProjectUnit]
@@ -175,17 +182,45 @@ proc validName*(s: string): bool =
   ## Project and unit names: valid Nim identifiers (see `isValidIdent`).
   isValidIdent(s)
 
-proc dir*(p: Project): string = parentDir(p.filePath)
+proc isFolder*(p: Project): bool =
+  ## True when `p` is a folder-backed workspace without a `.nimproj` manifest.
+  p.kind == pkFolder
+
+proc projectKeyPath*(p: Project): string =
+  ## Stable canonical identity path for settings, sessions, locks, and history.
+  if p.isFolder(): p.rootDir else: p.filePath
+
+proc hasMainFile*(p: Project): bool =
+  ## True when `p` has a configured or resolved main file.
+  p.mainFile.len > 0
+
+proc dir*(p: Project): string =
+  if p.isFolder(): p.rootDir else: parentDir(p.filePath)
 
 proc resolve*(p: Project, rel: string): string =
   ## Absolute path of a stored path.
-  if rel.isAbsolute: normalizedPath(rel) else: normalizedPath(p.dir / rel)
+  if rel.isAbsolute: normalizedPath(rel) else: normalizedPath(p.dir() / rel)
 
 proc relativeTo(p: Project, path: string): string =
   ## `path` as stored in the project: relative to its folder, both sides
   ## canonical (a file named through a symlink still gets the right path).
-  let abs = canonicalPath(if path.isAbsolute: path else: p.dir / path)
-  relPosix(abs, canonicalPath(p.dir))
+  let abs = canonicalPath(if path.isAbsolute: path else: p.dir() / path)
+  relPosix(abs, canonicalPath(p.dir()))
+
+proc usesNimvcl*(p: Project): bool =
+  ## True for `.nimproj` projects (preserving existing behavior). For folder
+  ## projects, true only when explicit evidence of nimvcl usage exists (a
+  ## recognized paired `.nif` form or explicit `import nimvcl` / `from nimvcl`
+  ## in Nim source outside comments, string literals, and example directories).
+  if not p.isFolder(): return true
+  var nimFiles: seq[string] = @[]
+  if p.folderIndex.nimFiles.len > 0:
+    nimFiles = p.folderIndex.nimFiles
+  else:
+    for u in p.units:
+      if u.nimPath.len > 0 and isNimFilePath(u.nimPath):
+        nimFiles.add u.nimPath
+  folderUsesNimvcl(p.rootDir, nimFiles, p.mainFile)
 
 proc detectNimvclPath*(): string =
   ## The nimvcl `src` folder, or "" when none is found (see `nimvclpath`).
@@ -193,9 +228,12 @@ proc detectNimvclPath*(): string =
 
 proc nimvclSrc*(p: Project): string =
   ## The folder passed to `--path` (resolved from the project, else detected).
+  ## Returns "" for plain folder projects that do not use nimvcl.
+  if p.isFolder() and not p.usesNimvcl(): return ""
   if p.nimvclPath.len > 0: p.resolve(p.nimvclPath) else: detectNimvclPath()
 
-proc mainPath*(p: Project): string = p.resolve(p.mainFile)
+proc mainPath*(p: Project): string =
+  if not p.hasMainFile(): "" else: p.resolve(p.mainFile)
 
 # ------------------------------------------------------------------ profiles
 
@@ -267,7 +305,8 @@ proc profileNimcachePath*(p: Project, prof: BuildProfile): string =
   p.destinationNimcache(prof)
 
 proc profileExePath*(p: Project, prof: BuildProfile): string =
-  ## Exact target executable path for `prof`.
+  ## Exact target executable path for `prof`, or "" when no main file is resolved.
+  if not p.hasMainFile(): return ""
   p.profileOutputPath(prof) / (p.mainFile.splitFile.name.addFileExt(ExeExt))
 
 proc profileWorkingDir*(p: Project, prof: BuildProfile): string =
@@ -284,8 +323,9 @@ proc profileDisplayExe*(p: Project, prof: BuildProfile): string =
   ## Target executable path formatted for UI display: relative to the project
   ## folder (with `/` separators) when inside it, else the full normalized path.
   let exe = p.profileExePath(prof)
-  let root = canonicalPath(p.dir)       # same spelling as the target (Windows long names)
-  if p.dir.len > 0:
+  if exe.len == 0: return ""
+  let root = canonicalPath(p.dir())       # same spelling as the target (Windows long names)
+  if p.dir().len > 0:
     try:
       let rel = relPosix(canonicalPath(exe), root)
       if rel.len > 0 and not rel.startsWith(".."):
@@ -372,8 +412,10 @@ proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile],
   var seenNames: seq[string] = @[]
   type Dest = tuple[path, profile, what: string]
   var dests: seq[Dest] = @[]
-  let projDir = resolveDestination(p.dir)
-  var sources = @[resolveDestination(p.mainPath)]      # a destination may not hold these
+  let projDir = resolveDestination(p.dir())
+  var sources: seq[string] = @[]
+  if p.hasMainFile():
+    sources.add resolveDestination(p.mainPath())      # a destination may not hold these
   for u in p.units:
     if u.nimPath.len > 0: sources.add resolveDestination(p.resolve(u.nimPath))
   for raw in list:
@@ -635,7 +677,7 @@ proc fileClash*(p: Project, nimPath: string): string =
   ## identity (symlinks, spelling and case-insensitive systems included, not by
   ## name): "the program file", the name of the unit that uses it, or "".
   let key = fileKey(p.resolve(nimPath))
-  if fileKey(p.mainPath) == key: return "the program file"
+  if p.hasMainFile() and fileKey(p.mainPath()) == key: return "the program file"
   for u in p.units:
     if fileKey(p.nimPathOf(u)) == key: return "the file of unit " & u.name
   ""
@@ -650,6 +692,8 @@ proc styleClash(p: Project, name: string, ignore = -1): int =
 proc mainEditorName*(p: Project): string =
   ## Normally the project name. The alias also keys sessions, history and recovery,
   ## so it survives removal or rename of the conflicting unit and reopening.
+  ## For folder projects, the main file is an ordinary unit keyed by its relative path.
+  if p.isFolder(): return p.mainFile
   if p.mainAlias.len > 0: p.mainAlias else: p.name
 
 proc reserveProgramName(p: Project, name: string) =
@@ -671,7 +715,7 @@ proc unitOfFile*(p: Project, file: string): string =
   proc find(f: string): string =
     for u in p.units:
       if p.nimPathOf(u) == f: return u.name
-    if p.mainPath == f: return p.mainEditorName
+    if p.hasMainFile() and p.mainPath() == f: return p.mainEditorName()
     ""
   if file.len == 0: return ""
   result = find(normalizedPath(absolutePath(file)))
@@ -679,7 +723,7 @@ proc unitOfFile*(p: Project, file: string): string =
     let key = fileKey(file)
     for u in p.units:
       if fileKey(p.nimPathOf(u)) == key: return u.name
-    if fileKey(p.mainPath) == key: return p.mainEditorName
+    if p.hasMainFile() and fileKey(p.mainPath()) == key: return p.mainEditorName()
 
 proc unitOfFormFile*(p: Project, file: string): string =
   ## The form unit whose form file is `file` ("" when none is). Compared like
@@ -772,17 +816,22 @@ proc toJson*(p: Project): JsonNode =
   result.addExtra p.extra
 
 proc projectModified*(p: Project): bool =
+  if p.isFolder(): return false
   p.toJson.pretty & "\n" != p.savedModel
 
 proc diskProject(p: Project): tuple[exists: bool, text: string] =
+  if p.isFolder() or p.filePath.len == 0: return (false, "")
   if fileExists(p.filePath): (true, readFile(p.filePath))
   else: (false, "")
 
 proc projectChangedOnDisk*(p: Project): bool =
+  if p.isFolder(): return false
   p.diskProject != (p.savedBytes.len > 0, p.savedBytes)
 
 proc save*(p: Project, confirmOverwrite: proc(): bool = nil) =
   ## Direct callers cannot silently replace metadata from another editor.
+  if p.isFolder():
+    raise newException(ProjectError, "Folder workspaces cannot be saved as .nimproj files.")
   let text = p.toJson.pretty & "\n"
   let disk = p.diskProject
   if disk.text != text:
@@ -1247,9 +1296,104 @@ proc removeFont*(p: Project, file: string, deleteFile = true): ProjectFont =
 
 # ------------------------------------------------------------------ main file
 
+proc refreshFolderFiles*(p: Project, keepUnits: openArray[string] = []) =
+  ## Rescans a folder-backed workspace and refreshes `p.folderIndex` and
+  ## `p.units`, keeping lazily registered non-`.nim` files that remain inside
+  ## the workspace root, preserving form metadata on existing units, and
+  ## keeping any unit records named in `keepUnits` (e.g. open dirty editors
+  ## whose files disappeared on disk).
+  if not p.isFolder(): return
+  let idx = scanFolder(p.rootDir, p.allProfileIgnoredDirs())
+  p.folderIndex = idx
+  var prevUnits = initTable[string, ProjectUnit]()
+  for u in p.units:
+    prevUnits[u.name] = u
+  var nextUnits: seq[ProjectUnit] = @[]
+  var seen = initHashSet[string]()
+  for rel in idx.nimFiles:
+    let prev = prevUnits.getOrDefault(rel)
+    # an open editor still answers for a form file that is gone
+    if prev.isForm and (rel in keepUnits or fileExists(p.nfmPathOf(prev))):
+      nextUnits.add prev
+    else:
+      nextUnits.add ProjectUnit(name: rel, nimPath: rel)
+    seen.incl rel
+  for u in p.units:
+    if u.name in seen or u.nimPath in seen: continue
+    if u.name in keepUnits:
+      nextUnits.add u
+      seen.incl u.name
+      continue
+    if isNimFilePath(u.nimPath): continue
+    if resolveContainedPath(p.rootDir, u.nimPath).len > 0:
+      nextUnits.add u
+      seen.incl u.nimPath
+  p.units = nextUnits
+
+proc openFolderProject*(dir: string): Project =
+  ## Opens an existing directory as a folder-backed `Project` without writing
+  ## any files into the workspace. Raises `ProjectError` when `dir` does not
+  ## exist or is not a directory.
+  if dir.len == 0 or not dirExists(dir):
+    raise newException(ProjectError, "Folder does not exist: " & dir)
+  let root = canonicalPath(dir)
+  if not dirExists(root):
+    raise newException(ProjectError, "Folder does not exist: " & dir)
+  let tail = root.splitPath.tail
+  let projectName = if tail.len > 0: tail else: root
+  result = Project(
+    kind: pkFolder,
+    rootDir: root,
+    filePath: "",
+    name: projectName,
+    mainFile: "",
+    outputDir: "build",
+    autoImports: false,
+    importAll: false
+  )
+  result.refreshFolderFiles()
+
+proc registerFolderFile*(p: Project, path: string): ProjectUnit =
+  ## Lazily registers an in-root file (such as a non-`.nim` text file) as a
+  ## `ProjectUnit` in a folder project. Returns the existing unit if already
+  ## registered. Raises `ProjectError` if `path` is outside the workspace or missing.
+  if not p.isFolder():
+    raise newException(ProjectError, "registerFolderFile requires a folder project")
+  let resolved = resolveContainedPath(p.rootDir, path)
+  if resolved.len == 0:
+    raise newException(ProjectError, "File is outside the workspace or does not exist: " & path)
+  let rel = normalizeRelPath(relPosix(resolved, p.rootDir))
+  let existing = p.findUnit(rel)
+  if existing >= 0:
+    return p.units[existing]
+  for u in p.units:
+    if normalizeRelPath(u.nimPath) == rel:
+      return u
+  result = ProjectUnit(name: rel, nimPath: rel)
+  p.units.add result
+
+proc resolveFolderMain*(p: Project, overridePath = "",
+                        activeFile = ""): MainFileResolution =
+  ## Resolves the main `.nim` target for a folder-backed project without
+  ## mutating project state. For manifest projects, returns the configured
+  ## main file with `msUser` (or `msNone` when empty).
+  if not p.isFolder():
+    return MainFileResolution(
+      relativePath: p.mainFile,
+      source: if p.hasMainFile(): msUser else: msNone
+    )
+  folderproject.resolveFolderMain(p.rootDir, overridePath, activeFile)
+
+proc applyResolvedMain*(p: Project, res: MainFileResolution) =
+  ## Applies a `MainFileResolution` to a folder-backed project.
+  if not p.isFolder(): return
+  p.mainFile = res.relativePath
+  p.mainFileSource = res.source
+
 proc editMain(p: Project, change: proc(src: string): string): bool =
   ## Applies `change` to the main file; true when the file changed.
-  let f = p.mainPath
+  if p.isFolder() or not p.hasMainFile(): return false
+  let f = p.mainPath()
   if not fileExists(f): return false
   let src = readFile(f)
   let res = change(src)
@@ -1368,7 +1512,22 @@ proc removeUnit*(p: Project, name: string, deleteFiles = false,
 
 proc sourceFiles*(p: Project): seq[string] =
   ## The program file and every unit's `.nim`.
-  result = @[p.mainPath]
+  if p.isFolder():
+    result = @[]
+    var seen = initHashSet[string]()
+    if p.hasMainFile():
+      let mp = p.mainPath()
+      if mp.len > 0 and isNimFilePath(mp):
+        seen.incl fileKey(mp)
+        result.add mp
+    for u in p.units:
+      if u.nimPath.len == 0 or not isNimFilePath(u.nimPath): continue
+      let np = p.nimPathOf(u)
+      let key = fileKey(np)
+      if not seen.containsOrIncl(key):
+        result.add np
+    return
+  result = @[p.mainPath()]
   for u in p.units: result.add p.nimPathOf(u)
 
 type Undo* = seq[proc() {.closure.}]
@@ -1451,16 +1610,17 @@ proc restore*(s: ProjectSnapshot, p: Project, created: openArray[string] = []): 
       else: removeFile f
     except CatchableError as e: result.add f.extractFilename & ": " & e.msg
   p.outputs.clear()
-  try:
-    let now = p.diskProject
-    if now != s.project and now.text == p.savedBytes:     # only what this change wrote
-      if s.project.exists:
-        let path = p.filePath
-        writeFileAtomicGuarded(path, s.project.text, proc(): string =
-          if fileHolds(path, now.text): ""
-          else: "changed since the project was updated; the newer file was kept")
-      elif fileExists(p.filePath): removeFile p.filePath
-  except CatchableError as e: result.add p.filePath.extractFilename & ": " & e.msg
+  if not p.isFolder() and p.filePath.len > 0:
+    try:
+      let now = p.diskProject
+      if now != s.project and now.text == p.savedBytes:     # only what this change wrote
+        if s.project.exists:
+          let path = p.filePath
+          writeFileAtomicGuarded(path, s.project.text, proc(): string =
+            if fileHolds(path, now.text): ""
+            else: "changed since the project was updated; the newer file was kept")
+        elif fileExists(p.filePath): removeFile p.filePath
+    except CatchableError as e: result.add p.filePath.extractFilename & ": " & e.msg
   p.units = s.units
   p.fonts = s.fonts
   p.savedBytes = s.savedBytes
@@ -2085,6 +2245,7 @@ proc syncNimCfg*(p: Project): bool =
   ## Only entries that are positively the IDE's nimvcl entry are changed (see
   ## `looksLikeNimvclSrc`); other `--path:` entries, comments (a trailing one
   ## included), `@if` blocks, and line endings are preserved.
+  if p.isFolder(): return false
   let desired = p.nimvclSrc
   if desired.len == 0 or not isNimvclSrc(desired): return false
   let cfgFile = p.dir / "nim.cfg"

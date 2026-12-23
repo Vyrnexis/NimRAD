@@ -55,4 +55,39 @@ suite "project lock":
     release(a)
     check not isHeld(a)
 
+  test "canonical directory locking shares lock across trailing slash and symlink":
+    let dirProj = tmpRoot / "folderProj"
+    createDir(dirProj)
+    let withSlash = dirProj & $DirSep
+    check lockFilePath(dirProj, lockDir) == lockFilePath(withSlash, lockDir)
+    var a, b: ProjectLock
+    check tryAcquire(dirProj, a, lockDir)
+    check not tryAcquire(withSlash, b, lockDir)
+    check lockOwnerPid(withSlash, lockDir) == getCurrentProcessId()
+    # Directory itself must never be polluted with .lock files.
+    for kind, path in walkDir(dirProj):
+      check not path.endsWith(".lock")
+    when defined(posix):
+      let linkPath = tmpRoot / "folderProjLink"
+      createSymlink(dirProj, linkPath)
+      check lockFilePath(dirProj, lockDir) == lockFilePath(linkPath, lockDir)
+      check not tryAcquire(linkPath, b, lockDir)
+    release(a)
+    check tryAcquire(withSlash, b, lockDir)
+    release(b)
+
+  test "folder and .nimproj inside it have distinct locks":
+    let dirProj = tmpRoot / "mixedProj"
+    let manifestProj = dirProj / "app.nimproj"
+    createDir(dirProj)
+    writeFile(manifestProj, "{}")
+    var dirLock, fileLock: ProjectLock
+    check lockFilePath(dirProj, lockDir) != lockFilePath(manifestProj, lockDir)
+    check tryAcquire(dirProj, dirLock, lockDir)
+    check tryAcquire(manifestProj, fileLock, lockDir)
+    check isHeld(dirLock)
+    check isHeld(fileLock)
+    release(dirLock)
+    release(fileLock)
+
 removeDir(tmpRoot)
