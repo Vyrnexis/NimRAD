@@ -235,6 +235,7 @@ proc connectActions*(ide: IdeForm) =
       body
   on aNewApp: discard ide.newApplication()
   on aNewForm: discard ide.newForm()
+  on aNewFrame: discard ide.newFrameUnit()
   on aNewInheritedForm: discard ide.newInheritedForm()
   on aOpenProject:
     let f = ide.pickFile("Open Project", @[("nimvcl projects", "nimproj")])
@@ -352,6 +353,8 @@ proc connectActions*(ide: IdeForm) =
     ide.showPanel(ide.pnlMessages)
     ide.messages.showTests()
     ide.refreshTests()
+  on aInsertFrame: discard ide.insertFrame()
+  on aOpenSourceFrame: discard ide.openSourceFrame()
   on aDesignerPreview: ide.designerPreviewDialog()
   on aPointer:
     ide.palette.pick("")
@@ -407,6 +410,7 @@ proc buildMenu*(ide: IdeForm) =
   let file = m.addItem("&File")
   file.addAct a[aNewApp]
   file.addAct a[aNewForm]
+  file.addAct a[aNewFrame]
   file.addAct a[aNewInheritedForm]
   file.addAct a[aOpenProject]
   ide.recentMenu = file.addItem("&Reopen")
@@ -500,6 +504,7 @@ proc buildMenu*(ide: IdeForm) =
   for id in [aNextMessage, aShowHints]: run.addAct a[id]
   let comp = m.addItem("&Component")
   comp.addAct a[aPointer]
+  comp.addAct a[aInsertFrame]
   comp.addAct a[aDesignerPreview]
   comp.addSeparator()
   for id in [aBringToFront, aSendToBack]: comp.addAct a[id]
@@ -528,6 +533,8 @@ proc buildMenu*(ide: IdeForm) =
   for id in [aAlignDlg, aSizeDlg, aTabOrder, aDesignerPreview]: dm.items.addAct a[id]
   dm.addSeparator()
   dm.items.addAct a[aRevertComponent]
+  dm.items.addAct a[aInsertFrame]
+  dm.items.addAct a[aOpenSourceFrame]
   dm.addSeparator()
   dm.items.addAct a[aToggleView]
   dm.items.addAct a[aViewFormAsText]
@@ -841,6 +848,7 @@ proc buildDocking*(ide: IdeForm) =
   for id in [aBringToFront, aSendToBack]: treePm.items.addAct ide.acts[id]
   treePm.addSeparator()
   treePm.items.addAct ide.acts[aRevertComponent]
+  treePm.items.addAct ide.acts[aOpenSourceFrame]
   treePm.onPopup = proc(m: PopupMenu) =
     ide.refreshActions()
     treeDefEvent.enabled = treeDefaultTarget() != nil
@@ -874,7 +882,7 @@ proc buildDocking*(ide: IdeForm) =
     let sel = ide.projectTree.selectedUnit
     if sel.len > 0: discard ide.openUnit(sel) else: discard ide.openMain())
   projPm.addSeparator()
-  for id in [aNewForm, aAddToProject]: projPm.items.addAct ide.acts[id]
+  for id in [aNewForm, aNewFrame, aAddToProject]: projPm.items.addAct ide.acts[id]
   projPm.addSeparator()
   let projCopyPath = projPm.addItem("Copy Path", proc(s: MenuItem) =
     let f = projSelPath()
