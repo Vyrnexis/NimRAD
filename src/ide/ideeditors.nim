@@ -1550,7 +1550,8 @@ proc openUnit*(ide: IdeForm, unitName: string, content = "", preloaded = false):
     ide.fail "Cannot open " & unitName & ": " & e.msg
     return nil
   ide.attachEditor(ed, sheet)
-  ide.say "Opened " & unitName
+  ide.say(if ed.notUtf8: "Opened " & unitName & " read-only: it is not UTF-8 text"
+          else: "Opened " & unitName)
   ed
 
 proc externalKey(path: string): string =

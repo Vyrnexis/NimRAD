@@ -66,6 +66,33 @@ suite "folder workspace file safety":
     check errors.len == 0
     check ide.closeProject()
 
+  test "text that is not UTF-8 opens read-only and is never rewritten":
+    let latin = "echo 1 # caf\xE9\n"
+    let ws = makeFolder("latin", [("main.nim", latin), ("notes.txt", "caf\xE9\n"), ("ok.txt", "café\n")])
+    check ide.openFolder(ws)
+    for rel in ["main.nim", "notes.txt"]:
+      let ed = ide.openWorkspaceFile(ws / rel)
+      check ed.notUtf8 and ed.code.readOnly
+      check ide.tabCaption(ed) == rel & " [RO]"
+      ed.edit("lost\n")                       # whatever got past the read-only view
+      check not ide.trySave(ed)
+      check errors.len == 1
+      errors.setLen 0
+      ed.reloadFromDisk()
+    check readFile(ws / "main.nim") == latin
+    check readFile(ws / "notes.txt") == "caf\xE9\n"
+    let ok = ide.openWorkspaceFile(ws / "ok.txt")
+    check not ok.notUtf8 and not ok.code.readOnly
+
+    let notes = ide.openWorkspaceFile(ws / "notes.txt")
+    writeFile(ws / "notes.txt", "converted café\n")   # by another program
+    discard ide.checkDiskChanges(force = true)
+    check not notes.notUtf8 and not notes.code.readOnly
+    notes.edit("saved é\n")
+    check ide.trySave(notes)
+    check readFile(ws / "notes.txt") == "saved é\n"
+    check ide.closeProject()
+
   when defined(posix):
     test "Recreate refuses a folder replaced by a link out of the workspace":
       let ws = makeFolder("gone_link", [("main.nim", "echo 1\n"), ("lib/util.nim", "discard\n")])

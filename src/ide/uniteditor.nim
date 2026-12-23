@@ -26,6 +26,7 @@ export reloaddiff.ReloadKind, reloaddiff.FallbackReason
 from ./ideconfig import DefaultTabWidth
 from ./anchoreditor import validAnchorTargets
 from ./findinfiles import readSource
+from std/unicode import validateUtf8
 from ./fastsyms import FileSyms, extractNimSyms
 from ./wordindex import FileWordIndex, buildFileWordIndex
 
@@ -99,6 +100,7 @@ type
     fDesignDirty: bool
     fPendingNfm: string            ## unsaved form changes kept when a rebase could not build the form
     fUnsavedNfm: string            ## the form text of a save that did not reach the disk whole
+    fNotUtf8: bool                 ## the code file holds bytes that are not UTF-8 (see `notUtf8`)
     fHasUnsavedNfm: bool           ## `fUnsavedNfm` counts (it may be empty: an emptied form text)
     fDesignGen: int                ## bumped whenever the design surface is torn down or built
     fDesignEdits: int              ## bumped by every change of the designed form (`touchDesign`)
@@ -274,6 +276,16 @@ proc watchedFiles*(e: UnitEditor): seq[string] =
   result.add e.project.nimPathOf(e.fUnit)
   if e.fUnit.isForm and e.fUnit.nfmPath.len > 0:
     result.add e.project.nfmPathOf(e.fUnit)
+
+proc notUtf8*(e: UnitEditor): bool = e.fNotUtf8
+  ## The code file is in another encoding (Latin-1, say). The editor can only
+  ## show it with replacement characters, and saving those would destroy the
+  ## file's text: the code is read-only and is never written.
+
+proc takeEncoding(e: UnitEditor, data: string) =
+  ## After the code was loaded from the bytes `data`.
+  e.fNotUtf8 = validateUtf8(data) != -1
+  e.fCode.readOnly = e.fNotUtf8 or e.isExternal
 
 func normEol(s: string): string = s.replace("\r\n", "\n")
 
@@ -525,7 +537,7 @@ proc setCodeText(e: UnitEditor, newText: string) =
   ## markers and bookmarks of the lines between them stay where they are; the
   ## caret follows its line. A change that cannot be told in hunks replaces the
   ## one span that differs.
-  if e.isExternal: return
+  if e.isExternal or e.fNotUtf8: return
   let old = e.fCode.text
   if old == newText: return
   let m = e.fCode.model
@@ -2323,6 +2335,8 @@ proc save*(e: UnitEditor) =
   ## A no-op for an external (read-only) editor.
   if e.isExternal: return
   e.savedFiles.setLen 0
+  if e.fNotUtf8 and (e.fCode.modified or not fileExists(e.project.nimPathOf(e.fUnit))):
+    raise newException(IOError, "the file is not UTF-8 text")
   e.applyTextForSave()
   e.removeEmptyHandlers()
   # the unsaved form, or the changes kept when it could not be rebuilt
@@ -2369,10 +2383,12 @@ proc loadCode(e: UnitEditor, content = "", preloaded = false) =
   if preloaded:
     e.fCode.text = content
     e.fNimDigest = boundedDigest(content)
+    e.takeEncoding(content)
   elif fileExists(path):
     let data = readFile(path)             # once: the digest is of the bytes the editor holds
     e.fCode.text = data
     e.fNimDigest = boundedDigest(data)
+    e.takeEncoding(data)
   e.fCode.language = languageForFile(path)
   e.fCode.fileName = path
 
@@ -2646,7 +2662,8 @@ proc reloadCode(e: UnitEditor, path: string, preserveUndo = false): bool =
   else:
     try: data = readFile(path)
     except IOError, OSError: return false
-  if preserveUndo and not e.isExternal and not e.fCode.readOnly and not e.fCode.modified:
+  if preserveUndo and not e.isExternal and not e.fCode.readOnly and not e.fCode.modified and
+     validateUtf8(data) == -1:
     let m = e.fCode.model
     let plan = planReload(m.codeLines, data,
                           TextFormat(bom: m.hasBom, crlf: m.lineEnding == leCRLF,
@@ -2667,6 +2684,7 @@ proc reloadCode(e: UnitEditor, path: string, preserveUndo = false): bool =
         e.fCode.scrollTo(sx, sy)
       return true
   e.fCode.text = data
+  if not e.isExternal: e.takeEncoding(data)
   e.generatedStubs.clear()
   e.fNimStamp = stamp
   e.fNimDigest = boundedDigest(data)

@@ -716,7 +716,7 @@ proc isMainEditor*(ide: IdeForm, ed: UnitEditor): bool =
 
 proc tabCaption*(ide: IdeForm, ed: UnitEditor): string =
   (if ide.isMainEditor(ed): ide.project.mainFile.extractFilename else: ed.unitName) &
-    (if ed.modified: "*" else: "")
+    (if ed.notUtf8: " [RO]" else: "") & (if ed.modified: "*" else: "")
 
 proc updateTabs*(ide: IdeForm) =
   for i, e in ide.editors:
