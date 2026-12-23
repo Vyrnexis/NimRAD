@@ -139,7 +139,17 @@ proc tryImportsFor*(nfmText: string, baseDir = "", user: UserClasses = []): Opti
   except NfmError: return none(seq[string])
   var modules: seq[string]
   var classes = initHashSet[string]()
-  walkWithAncestors(root, baseDir, proc(n: NfmNode) = classes.incl n.className)
+  walkWithAncestors(root, baseDir, proc(n: NfmNode) =
+    classes.incl n.className
+    if n.frameSource.len > 0 and baseDir.len > 0:
+      let fpath = normalizedPath(baseDir / n.frameSource)
+      if fileExists(fpath):
+        try:
+          let def = parseFormText(readFile(fpath), fpath)
+          if def.name.len > 0: classes.incl def.name
+        except CatchableError: discard
+    for item in n.overrides:
+      classes.incl item.className)
   var seen = initHashSet[string]()
   for c in classes:
     let m = moduleOf(c, user)

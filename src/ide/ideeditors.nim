@@ -4,13 +4,13 @@
 
 import nimvcl
 import nimvcl/controls/inspector
-import std/[os, strutils, algorithm, times, tables, monotimes, sequtils, math, unicode]
-import nimvcl/dsl/[props, props_std]
+import std/[os, strutils, algorithm, times, tables, sets, monotimes, sequtils, math, unicode]
+import nimvcl/dsl/[props, props_std, nfmsyntax, nifform]
 import ./[bookmarks, project, builder, ideconfig, icons, actions, palette,
           projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker,
           lspcmds, osshell, formatter, formatjob, navhistory, colorswatch, occurrences, gitdiff,
           recentfiles, breadcrumbs, fuzzy, formfile, filewatch, recoverycmds, changebatch]
-from ./fileio import writeFileAtomicNew
+from ./fileio import writeFileAtomicNew, canonicalPath
 from ./findinfiles import readSource
 from ./gitchangespanel import resetPanel
 from ./gitchangesworker import resetGitChangesWorker
@@ -282,9 +282,66 @@ proc swapSplitPanes*(ide: IdeForm): bool {.discardable.} =
 
 proc singleSelected(ide: IdeForm): Component =
   let ed = ide.activeEditor
-  if ed == nil or not ed.isForm or not ed.isInherited: return nil
+  if ed == nil or not ed.isForm: return nil
   let sel = ed.selection
   if sel.len == 1: sel[0] else: nil
+
+proc refreshActions*(ide: IdeForm)
+proc openUnit*(ide: IdeForm, unitName: string): UnitEditor
+
+proc selectedLinkedFrame*(ide: IdeForm): Frame =
+  ## The enclosing linked `Frame` of the single selected design control, or nil.
+  let c = ide.singleSelected
+  if c != nil and c of Control: enclosingLinkedFrame(Control(c)) else: nil
+
+proc insertFrame*(ide: IdeForm, frameUnitName = ""): bool {.discardable.} =
+  ## Component > Insert Frame...: inserts a live-linked instance of a project
+  ## Frame unit onto the active form's designer.
+  let ed = ide.activeEditor
+  if ide.project == nil or ed == nil or not ed.hasDesigner: return false
+  var frames: seq[ProjectUnit] = @[]
+  for u in ide.project.frameUnits:
+    if u.name != ed.unitName: frames.add u
+  if frames.len == 0:
+    ide.say "The project has no other frame unit to insert."
+    return false
+  var chosen = default(ProjectUnit)
+  var found = false
+  if frameUnitName.len > 0:
+    for u in frames:
+      if u.name == frameUnitName:
+        chosen = u
+        found = true
+        break
+    if not found:
+      ide.say "Frame unit `" & frameUnitName & "` not found."
+      return false
+  else:
+    var labels: seq[string] = @[]
+    for u in frames: labels.add u.name & " (" & u.formType & ")"
+    let idx = if ide.pickItem != nil: ide.pickItem("Insert Frame", labels, 0) else: -1
+    if idx < 0 or idx >= frames.len: return false
+    chosen = frames[idx]
+  result = ed.insertLinkedFrame(chosen)
+  if result:
+    ide.refreshTree()
+    ide.refreshActions()
+
+proc openSourceFrame*(ide: IdeForm): UnitEditor {.discardable.} =
+  ## Opens the source Frame unit tab for the selected linked Frame instance.
+  let ed = ide.activeEditor
+  let lf = ide.selectedLinkedFrame
+  if ide.project == nil or ed == nil or lf == nil: return nil
+  let idx = ide.project.findUnit(ed.unitName)
+  if idx < 0: return nil
+  let hostDir = ide.project.nfmPathOf(ide.project.units[idx]).parentDir
+  let targetKey = canonicalPath(normalizedPath(hostDir / lf.sourceNif))
+  for u in ide.project.units:
+    if u.isForm and u.nfmPath.len > 0 and
+       canonicalPath(ide.project.nfmPathOf(u)) == targetKey:
+      return ide.openUnit(u.name)
+  ide.say "Source frame `" & lf.sourceNif & "` is not a unit of this project."
+  nil
 
 proc canRevertProperty*(ide: IdeForm, prop = ""): bool =
   ## The property (default: the Object Inspector's selected one) differs from
@@ -936,6 +993,7 @@ proc refreshActions*(ide: IdeForm) =
         break
   for id in [aNewApp, aOpenProject]: a[id].enabled = not busy     # the build belongs to this project
   a[aNewForm].enabled = hasProject
+  a[aNewFrame].enabled = hasProject
   a[aNewInheritedForm].enabled = hasProject and ide.project.formUnits.len > 0
   a[aSave].enabled = writable
   a[aSaveAs].enabled = writable
@@ -1032,6 +1090,8 @@ proc refreshActions*(ide: IdeForm) =
       if item.action == nil and item.caption != "(no project)" and item.caption != "-":
         item.enabled = hasProject and not busy
   a[aPointer].enabled = designer
+  a[aInsertFrame].enabled = designer and hasProject and ide.project.frameUnits.len > 0
+  a[aOpenSourceFrame].enabled = designer and ide.selectedLinkedFrame != nil
   a[aDesignerPreview].enabled = designer
   for id in [aBringToFront, aSendToBack, aAlignLefts, aAlignTops, aCenterH, aCenterV]:
     a[id].enabled = hasCompSel
@@ -1446,12 +1506,62 @@ proc formatActiveUnit*(ide: IdeForm): bool =
     ide.say "Formatting " & name & "..."
   true
 
+proc editorUsesFrame(ide: IdeForm, ed: UnitEditor, framePathKey: string): bool =
+  ## True when `ed`'s current design (or NIF file) contains a linked Frame
+  ## whose resolved `sourceNif` matches `framePathKey`.
+  if ide.project == nil or ed == nil or not ed.isForm: return false
+  let idx = ide.project.findUnit(ed.unitName)
+  if idx < 0 or ide.project.units[idx].nfmPath.len == 0: return false
+  let u = ide.project.units[idx]
+  let hostDir = ide.project.nfmPathOf(u).parentDir
+  if ed.hasDesigner:
+    for (comp, _) in ed.componentTree:
+      if comp of Frame and Frame(comp).isLinked:
+        let p = canonicalPath(normalizedPath(hostDir / Frame(comp).sourceNif))
+        if p == framePathKey: return true
+  let text = ed.pendingDesign()
+  let src = if text.len > 0: text
+            else:
+              let f = ide.project.nfmPathOf(u)
+              if fileExists(f): (try: readFile(f) except CatchableError: "") else: ""
+  if src.len == 0: return false
+  try:
+    let root = parseFormText(src)
+    for n in walk(root):
+      if n.frameSource.len > 0:
+        let p = canonicalPath(normalizedPath(hostDir / n.frameSource))
+        if p == framePathKey: return true
+  except CatchableError: discard
+  false
+
 proc openDescendants(ide: IdeForm, unitName: string): seq[tuple[ed: UnitEditor, pending: string]] =
+  result = @[]
   if ide.project == nil: return
+  var seen = initHashSet[string]()
+  seen.incl unitName
   for name in ide.project.descendantsOf(unitName):
+    if name in seen: continue
     let k = ide.editorOf(name)
-    if k != nil and k.isForm and k.unitName != unitName:
+    if k != nil and k.isForm:
+      seen.incl name
       result.add (k, k.pendingDesign())
+  # Also collect open forms/frames that embed this unit as a live-linked Frame
+  # (transitively, so nested frames refresh in dependency order).
+  var queue: seq[string] = @[unitName]
+  var qi = 0
+  while qi < queue.len:
+    let cur = queue[qi]
+    inc qi
+    let idx = ide.project.findUnit(cur)
+    if idx < 0 or not ide.project.units[idx].isForm or ide.project.units[idx].nfmPath.len == 0:
+      continue
+    let key = canonicalPath(ide.project.nfmPathOf(ide.project.units[idx]))
+    for k in ide.editors:
+      if k == nil or not k.isForm or k.unitName in seen: continue
+      if ide.editorUsesFrame(k, key):
+        seen.incl k.unitName
+        result.add (k, k.pendingDesign())
+        queue.add k.unitName
 
 proc saveEditor*(ide: IdeForm, ed: UnitEditor) =
   ## Saves one unit. When its form file is about to change, the open forms that

@@ -71,7 +71,7 @@ type
     fScroll: ScrollBox
     fFrame, fBody: Panel
     fTitle: Panel
-    fForm: Form                    ## the model of the designed form
+    fForm: Container               ## the model of the designed form or frame
     fDesigner: FormDesigner
     previewPages: seq[tuple[pages: PageControl, original, shown: TabSheet]]
     fDesignerMenu: PopupMenu
@@ -704,7 +704,13 @@ proc isEvent(className, prop: string): bool =
 proc handlerNameFor(e: UnitEditor, c: Component, event: string): string =
   let tail = if event.startsWith("on") and event.len > 2: event[2 .. ^1] else: event
   ## Delphi style: component name plus the event, e.g. `Button1Click`, `FormShow`.
-  (if c == Component(e.fForm): "Form" else: c.name) & tail
+  if c == Component(e.fForm):
+    return (if e.fForm of Frame: "Frame" else: "Form") & tail
+  if c of Control:
+    let lf = enclosingLinkedFrame(Control(c))
+    if lf != nil and Component(lf) != c:
+      return lf.name & c.name & tail
+  c.name & tail
 
 proc createHandler(e: UnitEditor, target: Component, event, handler: string,
                    inheritedBinding = false): StubResult =
@@ -742,7 +748,7 @@ proc syncGeometry(e: UnitEditor) =
   ## The frame, title and design root follow the form's size, caption, colour.
   let w = max(e.fForm.width, 16)
   let h = max(e.fForm.height, 16)
-  e.fTitle.caption = e.fForm.caption
+  e.fTitle.caption = if e.fForm of Frame: e.fForm.name & " (Frame)" else: e.fForm.caption
   e.fBody.setBounds(FramePad, FramePad + TitleH, w, h)
   e.fTitle.setBounds(FramePad, FramePad, w, TitleH)
   e.fFrame.setBounds(e.fFrame.left, e.fFrame.top, w + 2 * FramePad, h + TitleH + 2 * FramePad)
@@ -868,7 +874,8 @@ proc installDesigner(e: UnitEditor) =
     e.syncNames()
     e.refreshInspector()
   d.onCreated = proc(f: FormDesigner, c: Control) =
-    e.defaultCaption(c)
+    if not (c of Frame and Frame(c).isLinked):
+      e.defaultCaption(c)
     e.touchDesign()
     e.syncNames()
   d.onDeleted = proc(f: FormDesigner, cs: seq[Control]) =
@@ -900,7 +907,7 @@ proc buildDesign(e: UnitEditor, text: string, strict = true) =
   ## is skipped and reported through `onMessage`.
   let opt = newNfmOptions(strict = strict)
   opt.designMode = true
-  let form = loadNfm(text, nil, opt, e.project.nfmPathOf(e.fUnit))
+  let form = loadNfmRoot(text, nil, opt, e.project.nfmPathOf(e.fUnit))
   for w in opt.warnings: e.say w          # e.g. a picture that is not there
   inc e.fDesignGen
   e.fBusy = true
@@ -1006,7 +1013,7 @@ proc descendantProblem(e: UnitEditor, name: string): string =
 proc nameProblem(e: UnitEditor, c: Component, nw: string): string =
   ## Why `c` cannot be called `nw` ("" when it can).
   if c == Component(e.fForm): "rename the form from the project, not here"
-  elif c.inherited: "`" & c.name & "` comes from the ancestor form and cannot be renamed here"
+  elif c.inherited: "`" & c.name & "` comes from the ancestor form or source frame and cannot be renamed here"
   elif not isValidIdent(nw): "`" & nw & "` is not a valid identifier"
   elif isReservedFieldName(nw): "`" & nw & "` is reserved (a field or property of Component, Control or Form)"
   elif e.nameTaken(nw, c): "the name `" & nw & "` is already used"
@@ -1120,13 +1127,33 @@ proc ancestorCopy(e: UnitEditor, recheckAfter = 0.0): Obj =
   except CatchableError: discard
   e.fAnc
 
-proc counterpart(e: UnitEditor, anc: Obj, c: Component): Obj =
-  ## The object of the ancestor copy that `c` comes from (nil for a component of
-  ## this form's own).
+proc linkedCounterpart(c: Component): Obj =
+  ## The source-frame counterpart of a linked `Frame` instance or one of its
+  ## children (nil for ordinary components).
+  if c == nil: return nil
+  if c of Frame and Frame(c).sourceDefaults != nil:
+    return Obj(Frame(c).sourceDefaults)
+  if c of Control:
+    let lf = enclosingLinkedFrame(Control(c))
+    if lf != nil and lf.sourceDefaults != nil:
+      for (cur, orig) in lf.sourceChildren:
+        if cur == c: return Obj(orig)
+  nil
+
+proc counterpart(e: UnitEditor, c: Component, recheckAfter = 0.0): Obj =
+  ## The reference object that `c` inherits from (its source frame snapshot for
+  ## a linked Frame instance or child, else the ancestor form's counterpart).
+  let lo = linkedCounterpart(c)
+  if lo != nil: return lo
+  let anc = e.ancestorCopy(recheckAfter)
   if anc == nil: nil
   elif c == Component(e.fForm): anc
   elif c.inherited: findNamed(anc, c.name)
   else: nil
+
+proc isRevertibleTarget(e: UnitEditor, c: Component): bool =
+  c != nil and (c == Component(e.fForm) or c.inherited or
+                (c of Frame and Frame(c).sourceDefaults != nil))
 
 proc sameValue(info: PropInfo, a, b: Obj): bool =
   try:
@@ -1146,22 +1173,21 @@ proc revertible(info: PropInfo): bool =
   info != nil and info.name != "name" and info.kind != pkCollection and info.stored
 
 proc canRevert*(e: UnitEditor, c: Component, prop: string, recheckAfter = 0.0): bool =
-  ## Whether the property differs from what the ancestor form says (and can be
-  ## put back). False for a component of this form's own and for an unknown property.
-  if c == nil or c != Component(e.fForm) and not c.inherited: return false
+  ## Whether the property differs from what the ancestor form or source frame
+  ## says (and can be put back). False for a component of this form's own and
+  ## for an unknown property.
+  if not e.isRevertibleTarget(c): return false
   let ci = classOf(Obj(c))
   let info = if ci == nil: nil else: ci.findProp(prop)
   if not info.revertible: return false
-  let anc = e.ancestorCopy(recheckAfter)
-  if anc == nil: return false
-  let o = e.counterpart(anc, c)
+  let o = e.counterpart(c, recheckAfter)
   o != nil and not sameValue(info, Obj(c), o)
 
 proc overridden*(e: UnitEditor, prop: string): bool =
-  ## The single selected inherited component's property differs from the
-  ## ancestor form's (what the Object Inspector draws bold).
+  ## The single selected inherited or linked-frame component's property differs
+  ## from its ancestor or source frame (what the Object Inspector draws bold).
   let sel = e.selection
-  sel.len == 1 and e.isInherited and e.canRevert(sel[0], prop, 0.25)  # one stat per refresh, not per row
+  sel.len == 1 and e.canRevert(sel[0], prop, 0.25)  # one stat per refresh, not per row
 
 proc refreshAfterRevert(e: UnitEditor, c: Component) =
   if c == Component(e.fForm): e.syncGeometry()
@@ -1183,12 +1209,17 @@ proc putBack(e: UnitEditor, info: PropInfo, c: Component, o: Obj): bool =
       let v = info.get(o)
       if v.obj == nil: info.set(Obj(c), pvObject(nil))
       else:
-        # a reference to another component: the same one of this form
+        # a reference to another component: the same one of this frame or form
         let name = objectName(v.obj)
-        var t: Obj
+        var t: Obj = nil
         if name.len > 0:
-          var seen: HashSet[Obj]
-          t = findNamed(Obj(e.fBody), name, seen)
+          var seen = initHashSet[Obj]()
+          if c of Control:
+            let lf = enclosingLinkedFrame(Control(c))
+            if lf != nil: t = findNamed(Obj(lf), name, seen)
+          if t == nil:
+            seen.clear()
+            t = findNamed(Obj(e.fBody), name, seen)
           if t == nil:
             for tile in e.tiles:
               t = findNamed(Obj(tile.component), name)
@@ -1210,13 +1241,11 @@ proc putBack(e: UnitEditor, info: PropInfo, c: Component, o: Obj): bool =
     false
 
 proc revertProperty*(e: UnitEditor, c: Component, prop: string): bool {.discardable.} =
-  ## Revert to Inherited for one property: sets it to what the ancestor form
-  ## says, so it leaves this form's form file. False when it already is that, or
-  ## cannot be put back.
+  ## Revert to Inherited for one property: sets it to what the ancestor form or
+  ## source frame says, so it leaves this form's form file. False when it
+  ## already is that, or cannot be put back.
   if not e.canRevert(c, prop): return false
-  let anc = e.ancestorCopy
-  if anc == nil: return false
-  let o = e.counterpart(anc, c)
+  let o = e.counterpart(c)
   if o == nil: return false
   let info = classOf(Obj(c)).findProp(prop)
   if not e.putBack(info, c, o): return false
@@ -1225,12 +1254,10 @@ proc revertProperty*(e: UnitEditor, c: Component, prop: string): bool {.discarda
 
 proc revertComponent*(e: UnitEditor, c: Component): int =
   ## Revert to Inherited for a whole component: every property that differs from
-  ## the ancestor's is put back (its position among the tiles too). Returns how
-  ## many were.
-  if c == nil or c != Component(e.fForm) and not c.inherited: return 0
-  let anc = e.ancestorCopy
-  if anc == nil: return 0
-  let o = e.counterpart(anc, c)
+  ## the ancestor's or source frame's is put back (its position among the tiles
+  ## too). Returns how many were.
+  if not e.isRevertibleTarget(c): return 0
+  let o = e.counterpart(c)
   if o == nil: return 0
   let ci = classOf(Obj(c))
   if ci == nil: return 0
@@ -1250,11 +1277,10 @@ proc revertComponent*(e: UnitEditor, c: Component): int =
   if result > 0: e.refreshAfterRevert(c)
 
 proc canRevertComponent*(e: UnitEditor, c: Component, recheckAfter = 0.25): bool =
-  ## Whether `c` is from the ancestor form and has something to put back.
-  if c == nil or c != Component(e.fForm) and not c.inherited: return false
-  let anc = e.ancestorCopy(recheckAfter)
-  if anc == nil: return false
-  let o = e.counterpart(anc, c)
+  ## Whether `c` is from the ancestor form or a source frame and has something
+  ## to put back.
+  if not e.isRevertibleTarget(c): return false
+  let o = e.counterpart(c, recheckAfter)
   let ci = classOf(Obj(c))
   if o == nil or ci == nil: return false
   for info in ci.propsOf:
@@ -1443,8 +1469,8 @@ proc beginCreate*(e: UnitEditor, className: string) =
     c.name = e.freshName(className)
     if c of Timer: Timer(c).prepareForDesign()
     if c of TrayIcon: TrayIcon(c).prepareForDesign()
-    if c of MainMenu and e.fForm.menu == nil:
-      e.fForm.menu = MainMenu(c)
+    if c of MainMenu and e.fForm of Form and Form(e.fForm).menu == nil:
+      Form(e.fForm).menu = MainMenu(c)
       e.fForm.removeControl(Control(c))
     e.addTile(c, className)
     e.fDesigner.select(Control(e.tileOf(c)))
@@ -1497,12 +1523,13 @@ proc canDelete(e: UnitEditor, selection: seq[Control]): bool =
     let t = target(c)
     if t == nil: continue
     if c.inherited or t.inherited:
-      e.say "`" & t.name & "` comes from the ancestor form and cannot be deleted"
+      e.say "`" & t.name & "` comes from the ancestor form or source frame and cannot be deleted"
       return false
-    for k in subtree(t):
-      if k != t and k.inherited:
-        e.say "`" & k.name & "` comes from the ancestor form and cannot be deleted"
-        return false
+    if not (t of Frame and Frame(t).isLinked):
+      for k in subtree(t):
+        if k != t and k.inherited:
+          e.say "`" & k.name & "` comes from the ancestor form or source frame and cannot be deleted"
+          return false
   for c in selection:
     let t = target(c)
     if t == nil: continue
@@ -1595,6 +1622,42 @@ proc pasteText*(e: UnitEditor, clip: string): bool {.discardable.} =
   e.touchDesign()
   true
 
+proc designNfm(e: UnitEditor): string
+proc syncImportsFrom(e: UnitEditor, nfm: string)
+
+proc insertLinkedFrame*(e: UnitEditor, frameUnit: ProjectUnit): bool =
+  ## Inserts a live-linked instance of `frameUnit` onto the designed form.
+  if not e.hasDesigner or e.project == nil or not e.project.isFrame(frameUnit):
+    return false
+  if frameUnit.name == e.unitName:
+    e.say "A frame cannot contain an instance of itself."
+    return false
+  let target = e.fDesigner.targetContainerFor("Frame")
+  let host = if target != nil: target else: Container(e.fBody)
+  if not e.fDesigner.canAcceptClass(host, "Frame"):
+    e.say "Select a container that can hold a frame."
+    return false
+  let rel = relPosix(e.project.nfmPathOf(frameUnit), e.nfmDir)
+  let baseName = if frameUnit.formType.len > 0: frameUnit.formType else: "Frame"
+  let name = e.freshName(baseName)
+  let opt = newNfmOptions(strict = true)
+  opt.designMode = true
+  var inst: Frame = nil
+  try:
+    inst = loadLinkedFrame(rel, e.project.nfmPathOf(e.fUnit), name, nil, nil, opt)
+  except CatchableError as ex:
+    e.say "Cannot insert frame " & frameUnit.name & ": " & ex.msg
+    return false
+  if not e.fDesigner.insertNew(host, inst, "Frame"):
+    inst.free()
+    e.say "Select a container that can hold a frame."
+    return false
+  e.syncNames()
+  e.touchDesign()
+  let nfm = e.designNfm
+  if nfm.len > 0: e.syncImportsFrom(nfm)
+  true
+
 proc insertFrameCopy*(e, source: UnitEditor, frame: Frame): bool =
   ## Copy a frame's layout and internal links. Event handlers and references
   ## outside the frame belong to its source form.
@@ -1673,9 +1736,19 @@ proc newPreviewForm*(e: UnitEditor): Form =
   let owner = newComponent()
   let copy = buildNfm(e.designNode(), owner, newNfmOptions(),
                       e.project.nfmPathOf(e.fUnit))
-  # Component is ORC-managed. Detach the form so the temporary owner dies here.
-  result = Form(copy)
-  owner.removeComponent(result)
+  # Component is ORC-managed. Detach the root so the temporary owner dies here.
+  if copy of Form:
+    result = Form(copy)
+    owner.removeComponent(result)
+  elif copy of Frame:
+    let fr = Frame(copy)
+    owner.removeComponent(fr)
+    result = newForm(nil, max(fr.width, 120'f32), max(fr.height, 80'f32))
+    result.caption = fr.name & " (Frame)"
+    result.insertControl(fr)
+    fr.setBounds(0, 0, result.width, result.height)
+  else:
+    raise newException(NfmError, "cannot preview root object")
   stopCopyServices(copy)
 
 proc designNfm(e: UnitEditor): string =
@@ -2314,7 +2387,7 @@ proc reloadFromDisk*(e: UnitEditor, nim = true, nfm = true, safe = false,
       try:
         stamp = fileStamp(path)      # before reading: a change meanwhile is noticed
         text = readFile(path)
-        releaseCopy(Obj(loadNfm(text, nil, newNfmOptions(strict = true), path)))
+        releaseCopy(Obj(loadNfmRoot(text, nil, newNfmOptions(strict = true), path)))
       except CatchableError as ex:
         ok = false
         # Not tried again until it changes. The baseline `fNfmStamp` stays that of the
@@ -2558,7 +2631,7 @@ proc formTextProblem(e: UnitEditor, text: string): ref CatchableError =
   ## copy, so nothing of the designed form is touched.
   let path = e.project.nfmPathOf(e.fUnit)
   try:
-    releaseCopy(Obj(loadNfm(text, nil, newNfmOptions(strict = true), path)))
+    releaseCopy(Obj(loadNfmRoot(text, nil, newNfmOptions(strict = true), path)))
   except CatchableError as ex:
     result = ex
 

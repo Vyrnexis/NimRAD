@@ -263,7 +263,7 @@ proc newApplication*(ide: IdeForm, dir = "", name = ""): bool =
 proc undoneNote(failed: seq[string]): string =
   if failed.len > 0: "\nCould not put back: " & failed.join("; ") else: ""
 
-proc createUnitAtomically(ide: IdeForm, make: proc(): ProjectUnit): UnitEditor =
+proc createUnitAtomically(ide: IdeForm, make: proc(): ProjectUnit, kind = "form"): UnitEditor =
   ## Creates a unit (`make` adds its files, registers it and edits the main
   ## file), saves the project, refreshes the editors and opens the new tab, as one
   ## step: when any of them fails the files, the main file, the `.nimproj`, the
@@ -291,13 +291,19 @@ proc createUnitAtomically(ide: IdeForm, make: proc(): ProjectUnit): UnitEditor =
     let failed = snap.restore(p, if made: @[p.nimPathOf(u), p.nfmPathOf(u)] else: @[])
     ide.afterMainEdit(mainEd)
     ide.refreshProject()
-    ide.fail "Cannot create the form: " & e.msg & undoneNote(failed)
+    ide.fail "Cannot create the " & kind & ": " & e.msg & undoneNote(failed)
 
 proc newForm*(ide: IdeForm): UnitEditor =
   ## File > New Form: adds a form unit to the project and opens it.
   if ide.project == nil: return nil
   let p = ide.project
   ide.createUnitAtomically(proc(): ProjectUnit = p.newFormUnit())
+
+proc newFrameUnit*(ide: IdeForm): UnitEditor =
+  ## File > New Frame: adds a frame unit to the project and opens it.
+  if ide.project == nil: return nil
+  let p = ide.project
+  ide.createUnitAtomically(proc(): ProjectUnit = p.newFrameUnit(), kind = "frame")
 
 proc addToProject*(ide: IdeForm, path: string): bool =
   ## Adds an existing `.nim` unit (a form unit when a `.nif` of the same name
@@ -849,7 +855,7 @@ proc manageBuildProfiles*(ide: IdeForm): bool {.discardable.} =
 
 # units and forms -------------------------------------------------------
 
-proc chooseUnit(ide: IdeForm, title: string, formsOnly: bool): string =
+proc chooseUnit(ide: IdeForm, title: string, formsOnly: bool, excludeFrames = false): string =
   ## Asks which unit to open from the list; "" when cancelled. The program
   ## file comes first in the Units list and is returned by its editor name.
   var names, labels: seq[string]
@@ -858,6 +864,7 @@ proc chooseUnit(ide: IdeForm, title: string, formsOnly: bool): string =
     labels.add ide.project.name & " (program)"
   for u in ide.project.units:
     if formsOnly and not u.isForm: continue
+    if excludeFrames and ide.project.isFrame(u): continue
     names.add u.name
     labels.add(if u.isForm: u.name & " (" & u.formType & ")" else: u.name)
   if names.len == 0: return ""
@@ -884,7 +891,7 @@ proc newInheritedForm*(ide: IdeForm, ancestor = ""): UnitEditor =
     if ide.project.formUnits.len == 0:
       ide.fail "The project has no form to inherit from."
       return nil
-    anc = ide.chooseUnit("New Inherited Form", formsOnly = true)
+    anc = ide.chooseUnit("New Inherited Form", formsOnly = true, excludeFrames = true)
     if anc.len == 0: return nil
   let p = ide.project
   ide.createUnitAtomically(proc(): ProjectUnit = p.newInheritedFormUnit(anc))

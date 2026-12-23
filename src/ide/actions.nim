@@ -11,7 +11,7 @@ import ./icons
 
 type
   ActId* = enum
-    aNewApp, aNewForm, aNewInheritedForm, aOpenProject, aSave, aSaveAs, aSaveProjectAs, aSaveAll,
+    aNewApp, aNewForm, aNewFrame, aNewInheritedForm, aOpenProject, aSave, aSaveAs, aSaveProjectAs, aSaveAll,
     aCompareSaved, aCompareHead, aLocalHistory, aRevealFile, aClose, aExit,
     aUndo, aRedo, aUndoBranches, aCut, aCopy, aPaste, aDelete, aSelectAll, aCodeComplete, aCodeTemplate, aParamHints, aFormatUnit, aRevertProp, aRevertComponent, aAlignDlg, aSizeDlg, aTabOrder,
     aFind, aReplace, aFindNext, aFindInFiles, aReplaceInFiles, aQuickOpen, aFileSymbols, aRecentFiles, aGotoLine, aGotoDef, aFindUsages, aRenameSymbol, aIntroduceVar, aExtractProc, aNavBack, aNavForward, aFindUnit, aQuickFix,
@@ -20,7 +20,7 @@ type
     aAddToProject, aAddFont, aRemoveFont, aRemoveFromProject, aDeleteUnit, aViewSource, aConvertForms, aProjectOptions, aBuildProfiles,
     aCompile, aBuild, aSyntaxCheck, aRun, aRerunLast, aReset, aSwitchProfile, aToggleProfileFav, aRunParameters, aShowHints, aNextMessage,
     aRunTestFile, aRunAllTests, aRerunFailedTests, aViewTests,
-    aPointer, aDesignerPreview, aFindComponent, aBringToFront, aSendToBack, aAlignLefts, aAlignTops, aCenterH, aCenterV,
+    aPointer, aInsertFrame, aOpenSourceFrame, aDesignerPreview, aFindComponent, aBringToFront, aSendToBack, aAlignLefts, aAlignTops, aCenterH, aCenterV,
     aToggleBookmark0, aToggleBookmark1, aToggleBookmark2, aToggleBookmark3, aToggleBookmark4, aToggleBookmark5, aToggleBookmark6, aToggleBookmark7, aToggleBookmark8, aToggleBookmark9,
     aGotoBookmark0, aGotoBookmark1, aGotoBookmark2, aGotoBookmark3, aGotoBookmark4, aGotoBookmark5, aGotoBookmark6, aGotoBookmark7, aGotoBookmark8, aGotoBookmark9,
     aPasteClip1, aPasteClip2, aPasteClip3, aPasteClip4, aPasteClip5, aPasteClip6, aPasteClip7, aPasteClip8, aPasteClip9,
@@ -37,6 +37,7 @@ type
 const defs: array[ActId, ActDef] = [
   (aNewApp, "New &Application", "Create a new application", "", icNewApp),
   (aNewForm, "New &Form", "Add a new form to the project", "", icNewForm),
+  (aNewFrame, "New F&rame", "Add a new reusable frame unit to the project", "", icFormUnit),
   (aNewInheritedForm, "New &Inherited Form...", "Add a form that inherits from another form of the project", "", icFormUnit),
   (aOpenProject, "&Open Project...", "Open a project", "Ctrl+F11", icOpen),
   (aSave, "&Save", "Save the current unit", "Ctrl+S", icSave),
@@ -133,6 +134,8 @@ const defs: array[ActId, ActDef] = [
   (aRerunFailedTests, "Rerun Fai&led Tests", "Run the tests that failed again", "", icRerun),
   (aViewTests, "Test E&xplorer", "Show the Tests page of the Messages window", "", icCheck),
   (aPointer, "&Pointer", "Stop placing components", "", icPointer),
+  (aInsertFrame, "Insert &Frame...", "Insert a live-linked instance of a project frame onto the active form", "", icFormUnit),
+  (aOpenSourceFrame, "Open Source Frame", "Open the source frame unit of the selected linked frame", "", -1),
   (aDesignerPreview, "Designer Preview and Accessibility...", "Preview UI scales and longer captions, and check layout and keyboard access", "", -1),
   (aFindComponent, "Find &Component", "Search the component palette", "Ctrl+Alt+C", -1),
   (aBringToFront, "Bring to &Front", "Bring the selection to the front", "", -1),
