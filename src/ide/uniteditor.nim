@@ -2422,6 +2422,35 @@ proc refreshUnit(e: UnitEditor) =
   let i = e.project.findUnit(e.unitName)
   if i >= 0: e.fUnit = e.project.units[i]
 
+proc rebindUnit*(e: UnitEditor, newUnit: ProjectUnit) =
+  ## Updates an open editor's unit identity, file path, highlighter, and disk
+  ## baseline after a folder file rename (without rewriting imports).
+  if e.isExternal or e.project == nil: return
+  e.unitName = newUnit.name
+  e.fUnit = newUnit
+  let path = e.project.nimPathOf(newUnit)
+  e.fCode.language = languageForFile(path)
+  e.fCode.fileName = path
+  e.fNimStamp = fileStamp(path)
+  if fileExists(path):
+    try: e.fNimDigest = boundedDigest(readFile(path))
+    except CatchableError: e.fNimDigest = ""
+  else:
+    e.fNimDigest = ""
+  if e.fUnit.isForm and e.fUnit.nfmPath.len > 0:
+    let nfm = e.project.nfmPathOf(e.fUnit)
+    e.fNfmStamp = fileStamp(nfm)
+    if fileExists(nfm):
+      try: e.fNfmDigest = boundedDigest(readFile(nfm))
+      except CatchableError: e.fNfmDigest = ""
+    else:
+      e.fNfmDigest = ""
+  else:
+    e.fNfmStamp = ""
+    e.fNfmDigest = ""
+  e.fDiskNotified = ""
+  e.fGoneNotified = ""
+
 proc rebuildDesign(e: UnitEditor, text: string, fromFile, tolerant: bool,
                    dropped: var bool): bool =
   ## Tears the designed form down and builds it again from `text` (or from the

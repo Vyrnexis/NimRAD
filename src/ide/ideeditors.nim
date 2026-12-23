@@ -4,7 +4,7 @@
 
 import nimvcl
 import nimvcl/controls/inspector
-import std/[os, strutils, algorithm, times, tables, sets, monotimes, sequtils, math, unicode]
+import std/[os, strutils, algorithm, times, tables, sets, monotimes, sequtils, math, unicode, options]
 import nimvcl/dsl/[props, props_std, nfmsyntax]
 import ./[bookmarks, project, folderproject, builder, ideconfig, icons, actions, palette,
           projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker,
@@ -1964,9 +1964,40 @@ proc syncDiskPollTimer*(ide: IdeForm) =
     try: ide.diskPollTimer.enabled = true
     except CatchableError: discard
 
+proc refreshProject*(ide: IdeForm)
+
+proc folderWatchNeedsRescan(ide: IdeForm, all: bool, paths: openArray[string]): bool =
+  ## True when a watcher batch for a folder project could change filesystem
+  ## membership (overflow, or any added/removed/changed directory or file entry).
+  if ide.project == nil or not ide.project.isFolder(): return false
+  if all: return true
+  let root = ide.project.rootDir
+  for absPath in paths:
+    if absPath.len == 0: continue
+    let rel = normalizeRelPath(relPosix(absPath, root))
+    if rel.len == 0 or rel.startsWith(".."): continue
+    var knownFile = false
+    var knownDir = false
+    for e in ide.project.folderIndex.entries:
+      if e.relativePath == rel:
+        if e.kind == fekDir: knownDir = true
+        else: knownFile = true
+        break
+    let existsFile = fileExists(absPath)
+    let existsDir = dirExists(absPath)
+    if not knownFile and not knownDir:
+      if existsFile or existsDir: return true
+    elif knownFile:
+      if not existsFile: return true
+    elif knownDir:
+      if not existsDir: return true
+  false
+
 proc flushFileWatch*(ide: IdeForm) =
   ## Runs the coalesced watcher batch through `checkDiskChanges` (and refreshes
-  ## git branch state when `.git/` changed). Deferred while compiling or while
+  ## git branch state when `.git/` changed). For folder projects, also rescans
+  ## directory membership on additions, removals, renames, or overflow. Deferred
+  ## while compiling, while a build/run is busy (for folder projects), or while
   ## another disk check (e.g. a modal missing-file prompt) is already running.
   if ide.watchDebounceTimer != nil:
     ide.watchDebounceTimer.enabled = false
@@ -1974,10 +2005,12 @@ proc flushFileWatch*(ide: IdeForm) =
     ide.watchDeferred = false
     ide.watchFirstEventAt = 0.0
     return
-  if ide.isCompiling or ide.checkingDiskChanges:
+  let folderBusy = ide.project != nil and ide.project.isFolder() and ide.busy
+  if ide.isCompiling or ide.checkingDiskChanges or folderBusy:
     ide.watchDeferred = true
     return
   let all = ide.watchPendingAll or ide.watchPendingGit
+  let overflow = ide.watchPendingAll
   let gitChanged = ide.watchPendingGit
   let paths = move ide.watchPendingPaths
   ide.watchPendingPaths.setLen 0
@@ -1989,6 +2022,12 @@ proc flushFileWatch*(ide: IdeForm) =
     discard ide.checkDiskChanges(force = true)
   elif paths.len > 0:
     discard ide.checkDiskChanges(force = true, onlyPaths = paths)
+  if ide.project != nil and ide.project.isFolder() and ide.folderWatchNeedsRescan(overflow, paths):
+    var keepUnits: seq[string] = @[]
+    for ed in ide.editors:
+      if not ed.isExternal: keepUnits.add ed.unitName
+    ide.project.refreshFolderFiles(keepUnits)
+    ide.refreshProject()
   if gitChanged:
     ide.refreshGitBranch()
   ide.gitChangesDirty = true
@@ -2087,7 +2126,8 @@ proc startFileWatch*(ide: IdeForm): bool {.discardable.} =
 proc pollDiskIdle*(ide: IdeForm) =
   ## Idle hook: flushes watch events deferred during a build or modal check,
   ## and runs the fallback / slow safety poll when due.
-  if ide.watchDeferred and not ide.isCompiling and not ide.checkingDiskChanges:
+  let folderBusy = ide.project != nil and ide.project.isFolder() and ide.busy
+  if ide.watchDeferred and not ide.isCompiling and not ide.checkingDiskChanges and not folderBusy:
     ide.flushFileWatch()
   discard ide.checkDiskChanges()
 
@@ -2262,7 +2302,9 @@ proc refreshProject*(ide: IdeForm) =
   ide.updateTabs()
   ide.actionsDirty = true
   let ed = ide.activeEditor
-  if ed != nil: ide.projectTree.selectUnit(ed.unitName)
+  if ed != nil and not ed.isExternal:
+    if ide.project == nil or not ide.project.isFolder() or ide.projectTree.selectedNode().isNone:
+      ide.projectTree.selectUnit(ed.unitName)
 
 # jumping ---------------------------------------------------------------
 
@@ -2436,11 +2478,18 @@ proc revealActiveFile*(ide: IdeForm): bool {.discardable.} =
   false
 
 proc revealProjectSelection*(ide: IdeForm): bool {.discardable.} =
-  ## Reveals the selected unit's `.nim` in the Project Manager, or the project
+  ## Reveals the selected file/folder in the Project Manager, or the project
   ## folder when the project root (or nothing) is selected.
   if ide.project == nil:
     ide.say "No project is open"
     return false
+  if ide.project.isFolder():
+    let rel = ide.projectTree.selectedPath()
+    if rel.len > 0:
+      let target = resolveContainedPath(ide.project.rootDir, rel)
+      if target.len > 0:
+        return ide.revealFile(target)
+    return ide.revealFile(ide.project.rootDir)
   let unit = ide.projectTree.selectedUnit
   if unit.len > 0:
     let i = ide.project.findUnit(unit)

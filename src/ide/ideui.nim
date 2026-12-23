@@ -4,7 +4,7 @@ import nimvcl
 import nimvcl/controls/inspector
 import std/[options, os, strutils, tables]
 import nimvcl/dsl/[props, props_std]
-import ./[bookmarks, project, messages, ideconfig, icons, actions, palette,
+import ./[bookmarks, project, folderproject, messages, ideconfig, icons, actions, palette,
           projecttree, messagespanel, todopanel, terminalpanel, clippanel, codeexplorer, uniteditor, quickfix,
           ideform, idedialogs, ideeditors, designcmds, treereorder, projectcommands, buildcontroller,
           quickfixes, findcmds, codecmds, outlinecmds, lspcmds, navhistory, healthcheck, restorecmds, comparecmds, branchcmds,
@@ -879,23 +879,47 @@ proc buildDocking*(ide: IdeForm) =
     ide.sync()
   ide.projectTree = newProjectTree(nil, ide.ideIcons)
   ide.projectTree.onOpenUnit = proc(name: string) = discard ide.openUnit(name)
+  ide.projectTree.onOpenFile = proc(relPath: string) =
+    if ide.project != nil and ide.project.isFolder():
+      discard ide.openWorkspaceFile(ide.project.resolve(relPath))
   ide.projectTree.onOpenMain = proc() = discard ide.openMain()
   ide.projectTree.tree.onChange = proc(sender: Control, node: TreeNode) =
     ide.actionsDirty = true
   let projPm = newPopupMenu(ide)
   projPm.images = ide.ideIcons
   proc projSelPath(): string =
-    ## The selected unit's `.nim`, else the project's main file.
+    ## The selected file/directory (folder project) or unit `.nim`/main file.
     if ide.project == nil: return ""
+    if ide.project.isFolder():
+      let rel = ide.projectTree.selectedPath()
+      if rel.len > 0:
+        let full = resolveContainedPath(ide.project.rootDir, rel)
+        if full.len > 0: return full
+      return ide.project.rootDir
     let sel = ide.projectTree.selectedUnit
     let i = if sel.len > 0: ide.project.findUnit(sel) else: -1
     if i >= 0: ide.project.nimPathOf(ide.project.units[i]) else: ide.project.mainPath
   let projOpen = projPm.addItem("Open", proc(s: MenuItem) =
-    let sel = ide.projectTree.selectedUnit
-    if sel.len > 0: discard ide.openUnit(sel) else: discard ide.openMain())
-  projPm.addSeparator()
-  for id in [aNewForm, aNewFrame, aNewDataModule, aAddToProject]: projPm.items.addAct ide.acts[id]
-  projPm.addSeparator()
+    if ide.project != nil and ide.project.isFolder():
+      let nodeOpt = ide.projectTree.selectedNode()
+      if nodeOpt.isSome and nodeOpt.get().kind == pnFile:
+        discard ide.openWorkspaceFile(ide.project.resolve(nodeOpt.get().relativePath))
+    else:
+      let sel = ide.projectTree.selectedUnit
+      if sel.len > 0: discard ide.openUnit(sel) else: discard ide.openMain())
+  let projSepManifest1 = projPm.addSeparator()
+  let projNewForm = projPm.items.addAct ide.acts[aNewForm]
+  let projNewFrame = projPm.items.addAct ide.acts[aNewFrame]
+  let projNewDm = projPm.items.addAct ide.acts[aNewDataModule]
+  let projAddUnit = projPm.items.addAct ide.acts[aAddToProject]
+  let projNewFile = projPm.addItem("New File...", proc(s: MenuItem) = discard ide.newFolderFile())
+  let projRename = projPm.addItem("Rename...", proc(s: MenuItem) = discard ide.renameFolderFile())
+  let projDeleteFile = projPm.addItem("Delete...", proc(s: MenuItem) = discard ide.deleteFolderFile())
+  let projSepMain = projPm.addSeparator()
+  let projSetMain = projPm.addItem("Set as Main File", proc(s: MenuItem) = discard ide.setFolderMainFileCmd())
+  let projClearMain = projPm.addItem("Clear Main File", proc(s: MenuItem) = discard ide.clearFolderMainFile())
+  let projSepCommon = projPm.addSeparator()
+  let projRefresh = projPm.addItem("Refresh", proc(s: MenuItem) = discard ide.refreshFolderWorkspace())
   let projCopyPath = projPm.addItem("Copy Path", proc(s: MenuItem) =
     let f = projSelPath()
     if f.len > 0: Application.clipboard = f)
@@ -905,12 +929,34 @@ proc buildDocking*(ide: IdeForm) =
                                  proc(s: MenuItem) = discard ide.deleteUnitToTrash(ide.projectTree.selectedUnit))
   projPm.onPopup = proc(m: PopupMenu) =
     ide.refreshActions()
-    projOpen.enabled = ide.project != nil
-    projCopyPath.enabled = projSelPath().len > 0
-    projReveal.enabled = ide.project != nil
-    let sel = ide.projectTree.selectedUnit
-    projTrash.enabled = ide.project != nil and not ide.busy and sel.len > 0 and
-                        ide.canRemoveUnit(sel)
+    let isFolder = ide.project != nil and ide.project.isFolder()
+    for item in [projSepManifest1, projNewForm, projNewFrame, projNewDm, projAddUnit, projTrash]:
+      item.visible = not isFolder
+    for item in [projNewFile, projRename, projDeleteFile, projSepMain, projSetMain, projClearMain, projRefresh]:
+      item.visible = isFolder
+    projSepCommon.visible = true
+    if isFolder:
+      let nodeOpt = ide.projectTree.selectedNode()
+      let isFile = nodeOpt.isSome and nodeOpt.get().kind == pnFile
+      let rel = if isFile: nodeOpt.get().relativePath else: ""
+      let full = if isFile: resolveContainedPath(ide.project.rootDir, rel) else: ""
+      let hasUserMain = ide.settings.folderStateOf(ide.project.projectKeyPath()).mainFile.len > 0
+      projOpen.enabled = isFile
+      projNewFile.enabled = not ide.busy
+      projRename.enabled = isFile and not ide.busy
+      projDeleteFile.enabled = isFile and not ide.busy
+      projSetMain.enabled = isFile and not ide.busy and full.len > 0 and isNimFilePath(full) and fileExists(full)
+      projClearMain.enabled = not ide.busy and hasUserMain
+      projRefresh.enabled = not ide.busy
+      projCopyPath.enabled = projSelPath().len > 0
+      projReveal.enabled = true
+    else:
+      projOpen.enabled = ide.project != nil
+      projCopyPath.enabled = projSelPath().len > 0
+      projReveal.enabled = ide.project != nil
+      let sel = ide.projectTree.selectedUnit
+      projTrash.enabled = ide.project != nil and not ide.busy and sel.len > 0 and
+                          ide.canRemoveUnit(sel)
   ide.projectTree.tree.popupMenu = projPm
   ide.messages = newMessagesPanel(nil, ide.ideIcons)
   ide.messages.setFixShortcut(ide.acts[aQuickFix].shortcutLabel())

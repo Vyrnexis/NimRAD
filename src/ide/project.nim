@@ -1296,20 +1296,33 @@ proc removeFont*(p: Project, file: string, deleteFile = true): ProjectFont =
 
 # ------------------------------------------------------------------ main file
 
-proc refreshFolderFiles*(p: Project) =
+proc refreshFolderFiles*(p: Project, keepUnits: openArray[string] = []) =
   ## Rescans a folder-backed workspace and refreshes `p.folderIndex` and
   ## `p.units`, keeping lazily registered non-`.nim` files that remain inside
-  ## the workspace root.
+  ## the workspace root, preserving form metadata on existing units, and
+  ## keeping any unit records named in `keepUnits` (e.g. open dirty editors
+  ## whose files disappeared on disk).
   if not p.isFolder(): return
   let idx = scanFolder(p.rootDir, p.allProfileIgnoredDirs())
   p.folderIndex = idx
+  var prevUnits = initTable[string, ProjectUnit]()
+  for u in p.units:
+    prevUnits[u.name] = u
   var nextUnits: seq[ProjectUnit] = @[]
   var seen = initHashSet[string]()
   for rel in idx.nimFiles:
-    nextUnits.add ProjectUnit(name: rel, nimPath: rel)
+    if prevUnits.hasKey(rel) and prevUnits[rel].isForm:
+      nextUnits.add prevUnits[rel]
+    else:
+      nextUnits.add ProjectUnit(name: rel, nimPath: rel)
     seen.incl rel
   for u in p.units:
-    if isNimFilePath(u.nimPath) or u.nimPath in seen: continue
+    if u.name in seen or u.nimPath in seen: continue
+    if u.name in keepUnits:
+      nextUnits.add u
+      seen.incl u.name
+      continue
+    if isNimFilePath(u.nimPath): continue
     if resolveContainedPath(p.rootDir, u.nimPath).len > 0:
       nextUnits.add u
       seen.incl u.nimPath

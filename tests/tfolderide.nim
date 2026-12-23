@@ -1,9 +1,10 @@
 ## Core lifecycle tests for opening folder-backed workspaces from menus,
 ## commands, Reopen, startup, and the command line.
 
-import std/[os, strutils, tables, unittest]
+import std/[options, os, strutils, tables, unittest]
 import nimvcl
-import ide/[actions, fileio, ideconfig, ideeditors, ideform, mainform, project, projlock, session, uniteditor]
+import ide/[actions, fileio, filewatch, ideconfig, ideeditors, ideform, localhistory, mainform,
+            osshell, project, projectcommands, projecttree, projlock, recoverycmds, session, uniteditor]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -29,6 +30,15 @@ var
   lockPrompts: seq[tuple[name: string, pid: int]]
   lockAnswer = false
   convertPrompts = 0
+  askTextQueue: seq[string]
+  askTextAnswer = true
+  trashPrompts: seq[tuple[unit: string, files: seq[string]]]
+  trashAnswer = true
+  trashedPaths: seq[string]
+  trashError = ""
+  revealedPaths: seq[string]
+  missingAnswer = mcCancel
+  missingPrompts: seq[tuple[unit: string, files: seq[string]]]
 
 ide.showError = proc(text: string) = errors.add text
 ide.askOverwrite = proc(text: string): bool = false
@@ -41,6 +51,26 @@ ide.askLocked = proc(projectName: string, pid: int): bool =
 ide.askConvertForms = proc(forms: seq[string], target: string, atOpen: bool): bool =
   inc convertPrompts
   false
+ide.askText = proc(caption, prompt: string, value: var string): bool =
+  if not askTextAnswer: return false
+  if askTextQueue.len > 0:
+    value = askTextQueue[0]
+    askTextQueue.delete(0)
+  true
+ide.askTrash = proc(unitName: string, files: seq[string]): bool =
+  trashPrompts.add (unitName, files)
+  trashAnswer
+ide.trashPath = proc(path: string) =
+  if trashError.len > 0:
+    raise newException(OSError, trashError)
+  trashedPaths.add path
+  removeFile(path)
+ide.revealPath = proc(path: string): RevealResult =
+  revealedPaths.add path
+  (true, "")
+ide.askMissing = proc(unitName: string, files: seq[string]): MissingChoice =
+  missingPrompts.add (unitName, files)
+  missingAnswer
 
 proc snapshotDir(dir: string): Table[string, string] =
   result = initTable[string, string]()
@@ -614,6 +644,345 @@ suite "editable workspace text files and routing":
     check ide.openFolder(emptyDir)
     check ide.openMain() == nil
     check "No Nim main file" in ide.status.panels[ord spMessage].text
+    check ide.closeProject()
+
+suite "hierarchical project tree for folders":
+  setup:
+    errors.setLen 0
+    revealedPaths.setLen 0
+
+  test "populates directories before files sorted case-insensitively with stable ties and [main] label":
+    let appDir = makePlainApp(root / "tree_sort_ws", @[
+      ("main.nim", "echo \"main\"\n"),
+      ("zeta.nim", "echo \"z\"\n"),
+      ("Alpha.nim", "echo \"A\"\n"),
+      ("alpha.nim", "echo \"a\"\n"),
+      ("b_dir/nested.nim", "echo \"nested\"\n"),
+      ("A_dir/sub/deep.nim", "echo \"deep\"\n"),
+      ("README.md", "# hi\n")
+    ])
+    check ide.openFolder(appDir)
+    let treeRoot = ide.projectTree.tree.items.top(0)
+    check treeRoot != nil
+    check treeRoot.text == "tree_sort_ws"
+
+    var topLabels: seq[string] = @[]
+    for ch in treeRoot.children:
+      topLabels.add ch.text
+    check topLabels == @["A_dir", "b_dir", "Alpha.nim", "alpha.nim", "main.nim [main]", "README.md", "zeta.nim"]
+
+    # Node metadata stays clean (no [main] suffix in relativePath or unitName)
+    let mainNode = ide.projectTree.nodeOf("main.nim")
+    check mainNode != nil
+    check mainNode.text == "main.nim [main]"
+    ide.projectTree.selectPath("main.nim")
+    let mainInfo = ide.projectTree.selectedNode()
+    check mainInfo.isSome
+    check mainInfo.get().kind == pnFile
+    check mainInfo.get().relativePath == "main.nim"
+    check mainInfo.get().unitName == "main.nim"
+
+    # Nested selection resolves recursively
+    ide.projectTree.selectUnit("A_dir/sub/deep.nim")
+    check ide.projectTree.selectedPath() == "A_dir/sub/deep.nim"
+    check ide.projectTree.selectedUnit() == "A_dir/sub/deep.nim"
+
+    # Enter toggles directory expansion and opens files via onOpenFile
+    let bDirNode = treeRoot.children[1]
+    ide.projectTree.tree.selected = bDirNode
+    let wasExp = bDirNode.expanded
+    var key = keyEnter
+    ide.projectTree.tree.onKeyDown(ide.projectTree.tree, key, {})
+    check bDirNode.expanded == (not wasExp)
+    key = keyEnter
+    ide.projectTree.tree.onKeyDown(ide.projectTree.tree, key, {})
+    check bDirNode.expanded == wasExp
+
+    # Selecting nested file and pressing Enter opens it editable
+    ide.projectTree.selectPath("b_dir/nested.nim")
+    key = keyEnter
+    ide.projectTree.tree.onKeyDown(ide.projectTree.tree, key, {})
+    check ide.activeEditor != nil
+    check ide.activeEditor.unitName == "b_dir/nested.nim"
+    check not ide.activeEditor.isExternal
+    check ide.closeProject()
+
+  test "preserves expanded directories and nested selection across refresh":
+    let appDir = makePlainApp(root / "tree_preserve_ws", @[
+      ("main.nim", "echo 1\n"),
+      ("src/mod1.nim", "echo 1\n"),
+      ("src/sub/deep.nim", "echo 2\n"),
+      ("other/item.txt", "hello\n")
+    ])
+    check ide.openFolder(appDir)
+    ide.projectTree.selectPath("src/sub/deep.nim")
+    # Expand other/ explicitly too
+    let otherNode = ide.projectTree.tree.items.top(0).children[0]
+    otherNode.expand()
+    check otherNode.expanded
+
+    # Add a new file on disk and refresh workspace
+    writeFile(appDir / "src/new_added.nim", "echo 3\n")
+    check ide.refreshFolderWorkspace()
+
+    check ide.projectTree.selectedPath() == "src/sub/deep.nim"
+    let refreshedRoot = ide.projectTree.tree.items.top(0)
+    var foundOtherExpanded = false
+    var foundSrcExpanded = false
+    for ch in refreshedRoot.children:
+      if ch.text == "other": foundOtherExpanded = ch.expanded
+      if ch.text == "src": foundSrcExpanded = ch.expanded
+    check foundOtherExpanded
+    check foundSrcExpanded
+    check ide.projectTree.nodeOf("src/new_added.nim") != nil
+    check ide.closeProject()
+
+suite "folder file operations":
+  setup:
+    errors.setLen 0
+    askedSave.setLen 0
+    saveAnswer = scSave
+    askTextQueue.setLen 0
+    askTextAnswer = true
+    trashPrompts.setLen 0
+    trashAnswer = true
+    trashedPaths.setLen 0
+    trashError = ""
+    revealedPaths.setLen 0
+
+  test "newFolderFile creates in selected dir, selected file parent, and root, and rejects traversal/overwrite":
+    let appDir = makePlainApp(root / "ops_new_ws", @[
+      ("main.nim", "echo \"main\"\n"),
+      ("src/a.nim", "echo \"a\"\n")
+    ])
+    check ide.openFolder(appDir)
+
+    # Selected directory -> creates inside src/
+    ide.projectTree.selectPath("src")
+    let ed1 = ide.newFolderFile(name = "created_in_dir.nim")
+    check ed1 != nil
+    check ed1.unitName == "src/created_in_dir.nim"
+    check fileExists(appDir / "src/created_in_dir.nim")
+    check readFile(appDir / "src/created_in_dir.nim") == ""
+
+    # Selected file -> creates in parent dir (src/)
+    ide.projectTree.selectPath("src/a.nim")
+    let ed2 = ide.newFolderFile(name = "sibling.txt")
+    check ed2 != nil
+    check ed2.unitName == "src/sibling.txt"
+    check fileExists(appDir / "src/sibling.txt")
+
+    # Selected root -> creates in workspace root
+    ide.projectTree.tree.selected = ide.projectTree.tree.items.top(0)
+    let ed3 = ide.newFolderFile(name = "root_note.md")
+    check ed3 != nil
+    check ed3.unitName == "root_note.md"
+    check fileExists(appDir / "root_note.md")
+
+    # Reject traversal, absolute path, and overwrite
+    check ide.newFolderFile(name = "../escape.nim") == nil
+    check ide.newFolderFile(name = "/tmp/escape.nim") == nil
+    check ide.newFolderFile(name = "root_note.md") == nil
+    check errors.len == 3
+    check not fileExists(root / "escape.nim")
+    check ide.closeProject()
+
+  test "renameFolderFile updates open editor identity, session, local history, and mainFile override":
+    let appDir = makePlainApp(root / "ops_rename_ws", @[
+      ("main.nim", "import src/old_util\necho \"main\"\n"),
+      ("src/old_util.nim", "echo \"v1\"\n"),
+      ("src/sub/keep.nim", "echo \"keep\"\n")
+    ])
+    check ide.openFolder(appDir)
+    # Set explicit mainFile override to src/old_util.nim
+    check ide.setFolderMainFileCmd("src/old_util.nim")
+    check ide.project.mainFile == "src/old_util.nim"
+    check ide.settings.folderStateOf(appDir).mainFile == "src/old_util.nim"
+
+    # Open and save once to record local history under src/old_util.nim
+    let ed = ide.openWorkspaceFile(appDir / "src/old_util.nim")
+    check ed != nil
+    ed.code.text = "echo \"v2\"\n"
+    ed.code.modified = true
+    check ide.trySave(ed)
+    check listVersions(ide.projectHistoryRoot, "src/old_util.nim", ".nim", isFolder = true).len >= 1
+
+    # Reject directory rename, traversal, overwrite, and cancel on dirty editor
+    check not ide.renameFolderFile("src", "src2")
+    check not ide.renameFolderFile("src/old_util.nim", "../bad.nim")
+    check not ide.renameFolderFile("src/old_util.nim", "sub/keep.nim")
+    check not ide.renameFolderFile("src/old_util.nim", "a/b.nim")
+    writeFile(appDir / "src/existing.nim", "echo \"exists\"\n")
+    check ide.refreshFolderWorkspace()
+    check not ide.renameFolderFile("src/old_util.nim", "existing.nim")
+
+    ed.code.text = "echo \"v3 dirty\"\n"
+    ed.code.modified = true
+    saveAnswer = scCancel
+    check not ide.renameFolderFile("src/old_util.nim", "new_util.nim")
+    check fileExists(appDir / "src/old_util.nim")
+    check not fileExists(appDir / "src/new_util.nim")
+
+    # Save & rename
+    saveAnswer = scSave
+    check ide.renameFolderFile("src/old_util.nim", "new_util.nim")
+    check not fileExists(appDir / "src/old_util.nim")
+    check fileExists(appDir / "src/new_util.nim")
+    check readFile(appDir / "src/new_util.nim") == "echo \"v3 dirty\"\n"
+    # Imports are NOT rewritten for arbitrary folders
+    check "import src/old_util" in readFile(appDir / "main.nim")
+    # Open editor identity, session state, local history, and mainFile override updated
+    check ed.unitName == "src/new_util.nim"
+    check ide.editorFilePath(ed) == appDir / "src/new_util.nim"
+    check ide.project.mainFile == "src/new_util.nim"
+    check ide.settings.folderStateOf(appDir).mainFile == "src/new_util.nim"
+    check "src/new_util.nim" in ide.settings.sessionOf(appDir).units
+    check "src/old_util.nim" notin ide.settings.sessionOf(appDir).units
+    check listVersions(ide.projectHistoryRoot, "src/new_util.nim", ".nim", isFolder = true).len >= 1
+
+    # Renaming overridden main .nim to non-.nim clears override and re-resolves
+    check ide.renameFolderFile("src/new_util.nim", "notes.txt")
+    check ide.settings.folderStateOf(appDir).mainFile == ""
+    check ide.project.mainFile == "main.nim"
+    check ide.closeProject()
+
+  test "deleteFolderFile moves to trash, closes editor, and re-resolves mainFile override":
+    let appDir = makePlainApp(root / "ops_delete_ws", @[
+      ("main.nim", "echo \"main\"\n"),
+      ("src/alt.nim", "echo \"alt\"\n"),
+      ("src/sub/x.nim", "echo \"x\"\n")
+    ])
+    check ide.openFolder(appDir)
+    check ide.setFolderMainFileCmd("src/alt.nim")
+    check ide.openWorkspaceFile(appDir / "src/alt.nim") != nil
+
+    # Reject deleting a directory
+    check not ide.deleteFolderFile("src")
+    check dirExists(appDir / "src")
+
+    # Cancel leaves file untouched
+    trashAnswer = false
+    check not ide.deleteFolderFile("src/alt.nim")
+    check fileExists(appDir / "src/alt.nim")
+
+    # Confirm moves file to trash, closes editor, clears override, and re-resolves main
+    trashAnswer = true
+    check ide.deleteFolderFile("src/alt.nim")
+    check trashedPaths == @[appDir / "src/alt.nim"]
+    check not fileExists(appDir / "src/alt.nim")
+    check ide.editorOf("src/alt.nim") == nil
+    check ide.settings.folderStateOf(appDir).mainFile == ""
+    check ide.project.mainFile == "main.nim"
+    check ide.closeProject()
+
+  test "setFolderMainFileCmd and clearFolderMainFile persist in FolderState and reveal uses selected path":
+    let appDir = makePlainApp(root / "ops_main_ws", @[
+      ("main.nim", "echo \"main\"\n"),
+      ("src/cli.nim", "echo \"cli\"\n"),
+      ("README.md", "# docs\n")
+    ])
+    check ide.openFolder(appDir)
+    check ide.project.mainFile == "main.nim"
+    check ide.project.mainFileSource == msConvention
+
+    # Reject non-.nim file as main
+    check not ide.setFolderMainFileCmd("README.md")
+    check ide.project.mainFile == "main.nim"
+
+    # Set explicit override
+    check ide.setFolderMainFileCmd("src/cli.nim")
+    check ide.project.mainFile == "src/cli.nim"
+    check ide.project.mainFileSource == msUser
+    check loadSettings(settingsFile).folderStateOf(appDir).mainFile == "src/cli.nim"
+    check ide.projectTree.nodeOf("src/cli.nim").text == "cli.nim [main]"
+    check ide.projectTree.nodeOf("main.nim").text == "main.nim"
+
+    # Clear override restores automatic resolution
+    check ide.clearFolderMainFile()
+    check loadSettings(settingsFile).folderStateOf(appDir).mainFile == ""
+    check ide.project.mainFile == "main.nim"
+    check ide.project.mainFileSource == msConvention
+
+    # Reveal works for selected file, selected dir, and root
+    ide.projectTree.selectPath("src/cli.nim")
+    check ide.revealProjectSelection()
+    check revealedPaths[^1] == appDir / "src/cli.nim"
+    ide.projectTree.selectPath("src")
+    check ide.revealProjectSelection()
+    check revealedPaths[^1] == appDir / "src"
+    ide.projectTree.tree.selected = ide.projectTree.tree.items.top(0)
+    check ide.revealProjectSelection()
+    check revealedPaths[^1] == appDir
+
+    # Popup menu switches between folder and manifest actions
+    let pm = ide.projectTree.tree.popupMenu
+    pm.onPopup(pm)
+    var sawNewFile = false
+    var sawSetMain = false
+    var sawNewFormVisible = false
+    for i in 0 ..< pm.items.count:
+      let item = pm.items[i]
+      if item.caption == "New File..." and item.visible: sawNewFile = true
+      if item.caption == "Set as Main File" and item.visible: sawSetMain = true
+      if item.action == ide.acts[aNewForm] and item.visible: sawNewFormVisible = true
+    check sawNewFile
+    check sawSetMain
+    check not sawNewFormVisible
+    check ide.closeProject()
+
+suite "file watching refresh for folders":
+  setup:
+    errors.setLen 0
+    missingPrompts.setLen 0
+    missingAnswer = mcCancel
+
+  test "watcher refresh picks up added and deleted files while preserving dirty editors":
+    let appDir = makePlainApp(root / "watch_folder_ws", @[
+      ("main.nim", "echo \"main\"\n"),
+      ("src/tracked.nim", "echo \"v1\"\n")
+    ])
+    check ide.openFolder(appDir)
+    let dirtyEd = ide.openWorkspaceFile(appDir / "src/tracked.nim")
+    check dirtyEd != nil
+    dirtyEd.code.text = "echo \"unsaved\"\n"
+    dirtyEd.code.modified = true
+
+    # File addition triggers folder rescan and tree update
+    writeFile(appDir / "src/added_ext.nim", "echo \"new\"\n")
+    ide.onFileWatchBatch(WatchBatch(paths: @["src/added_ext.nim"]))
+    ide.flushFileWatch()
+    check ide.projectTree.nodeOf("src/added_ext.nim") != nil
+
+    # Deferred while checkingDiskChanges is active
+    writeFile(appDir / "src/deferred.nim", "echo \"deferred\"\n")
+    ide.checkingDiskChanges = true
+    ide.onFileWatchBatch(WatchBatch(paths: @["src/deferred.nim"]))
+    ide.flushFileWatch()
+    check ide.watchDeferred
+    check ide.projectTree.nodeOf("src/deferred.nim") == nil
+    ide.checkingDiskChanges = false
+    ide.pollDiskIdle()
+    check not ide.watchDeferred
+    check ide.projectTree.nodeOf("src/deferred.nim") != nil
+
+    # File deletion runs checkDiskChanges first, removes from tree, preserves dirty editor & unit record
+    removeFile(appDir / "src/tracked.nim")
+    ide.onFileWatchBatch(WatchBatch(paths: @["src/tracked.nim"]))
+    ide.flushFileWatch()
+    check missingPrompts.len >= 1
+    check ide.projectTree.nodeOf("src/tracked.nim") == nil
+    check ide.editorOf("src/tracked.nim") == dirtyEd
+    check dirtyEd.modified
+    check dirtyEd.code.text == "echo \"unsaved\"\n"
+    check ide.project.findUnit("src/tracked.nim") >= 0
+
+    # Overflow batch triggers full rescan
+    writeFile(appDir / "src/after_overflow.nim", "echo \"ov\"\n")
+    ide.onFileWatchBatch(WatchBatch(overflow: true))
+    ide.flushFileWatch()
+    check ide.projectTree.nodeOf("src/after_overflow.nim") != nil
+
+    dirtyEd.code.modified = false
     check ide.closeProject()
 
 removeDir(root)

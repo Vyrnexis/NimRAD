@@ -3,9 +3,9 @@
 ## model and tell the window to refresh; the dialogs come from the hooks.
 
 import nimvcl
-import std/[os, strutils, sequtils]
+import std/[options, os, strutils, sequtils]
 when defined(posix): import std/posix
-import ./[testmodel, buildcheck, cmdargs, terminalpanel, project, formfile, icons, ideconfig, messagespanel, uniteditor, mainfile,
+import ./[testmodel, buildcheck, cmdargs, terminalpanel, project, projecttree, folderproject, formfile, icons, ideconfig, messagespanel, uniteditor, mainfile,
           ideform, ideeditors, lspcmds, codecmds, projlock, nimsuggest, osshell, navhistory, recentfiles,
           recoverycmds, restorecmds, fileio]
 
@@ -1122,3 +1122,384 @@ proc saveProjectAs*(ide: IdeForm, newName = ""): bool =
     v = ide.project.name
     if not ide.askText("Save Project As", "Project name:", v): return false
   ide.renameProject(v)
+
+# folder workspace file operations --------------------------------------
+
+proc validateRelativeSegments(raw: string): tuple[ok: bool, rel, err: string] =
+  let trimmed = raw.strip()
+  if trimmed.len == 0:
+    return (false, "", "File name cannot be empty.")
+  if '\0' in trimmed:
+    return (false, "", "File name contains invalid characters.")
+  if trimmed.isAbsolute or trimmed.startsWith('/') or trimmed.startsWith('\\'):
+    return (false, "", "Path must be relative to the selected folder.")
+  if trimmed.len >= 2 and trimmed[1] == ':' and trimmed[0] in {'A'..'Z', 'a'..'z'}:
+    return (false, "", "Path must be relative to the selected folder.")
+  let posix = trimmed.replace('\\', '/')
+  if posix.endsWith('/'):
+    return (false, "", "File name cannot end with a path separator.")
+  let parts = posix.split('/')
+  for part in parts:
+    if part.len == 0 or part == "." or part == "..":
+      return (false, "", "Invalid path segment '" & part & "'.")
+  (true, posix, "")
+
+proc validateSingleFileName(raw: string): tuple[ok: bool, name, err: string] =
+  let trimmed = raw.strip()
+  if trimmed.len == 0:
+    return (false, "", "File name cannot be empty.")
+  if '\0' in trimmed or '/' in trimmed or '\\' in trimmed:
+    return (false, "", "File name cannot contain path separators.")
+  if trimmed == "." or trimmed == "..":
+    return (false, "", "Invalid file name '" & trimmed & "'.")
+  if trimmed.len >= 2 and trimmed[1] == ':' and trimmed[0] in {'A'..'Z', 'a'..'z'}:
+    return (false, "", "Invalid file name.")
+  (true, trimmed, "")
+
+proc isRegularWorkspaceFile(absPath: string): bool =
+  if absPath.len == 0: return false
+  try:
+    getFileInfo(absPath, followSymlink = false).kind == pcFile
+  except OSError:
+    false
+
+proc folderNewFileBaseDir(ide: IdeForm, targetDir: string): tuple[ok: bool, absDir, relDir, err: string] =
+  let p = ide.project
+  var rel = normalizeRelPath(targetDir)
+  if rel.len == 0 and targetDir.len == 0:
+    let nodeOpt = ide.projectTree.selectedNode()
+    if nodeOpt.isSome:
+      let node = nodeOpt.get()
+      case node.kind
+      of pnDirectory:
+        rel = normalizeRelPath(node.relativePath)
+      of pnFile:
+        let par = node.relativePath.parentDir
+        rel = if par == "." or par.len == 0: "" else: normalizeRelPath(par)
+      of pnRoot:
+        rel = ""
+  if rel.len == 0:
+    return (true, p.rootDir, "", "")
+  let absDir = resolveContainedPath(p.rootDir, rel)
+  if absDir.len == 0 or not dirExists(absDir):
+    return (false, "", "", "Target folder is outside the workspace or does not exist.")
+  (true, absDir, normalizeRelPath(relPosix(absDir, p.rootDir)), "")
+
+proc newFolderFile*(ide: IdeForm, targetDir = "", name = ""): UnitEditor =
+  ## Creates an empty file in a folder workspace (in `targetDir`, or the
+  ## selected directory / selected file's parent / root), refreshes the tree,
+  ## and opens it in the editor. Rejects traversal, escapes, and overwrites.
+  if ide.refuseWhileBusy("create a file"): return nil
+  if ide.project == nil or not ide.project.isFolder(): return nil
+  let p = ide.project
+  let baseInfo = ide.folderNewFileBaseDir(targetDir)
+  if not baseInfo.ok:
+    ide.fail baseInfo.err
+    return nil
+  var rawName = name
+  if rawName.len == 0:
+    if ide.askText == nil or not ide.askText("New File", "File name:", rawName):
+      return nil
+  let valid = validateRelativeSegments(rawName)
+  if not valid.ok:
+    ide.fail "Cannot create file: " & valid.err
+    return nil
+  let candidate = baseInfo.absDir / valid.rel
+  let dest = resolveDestination(candidate)
+  let root = canonicalPath(p.rootDir)
+  if dest.len == 0 or not insideDestination(dest, root) or sameDestination(dest, root):
+    ide.fail "Cannot create file outside the workspace root."
+    return nil
+  if fileExists(dest) or dirExists(dest) or symlinkExists(dest):
+    ide.fail "Cannot create file: '" & valid.rel & "' already exists."
+    return nil
+  try:
+    let parent = dest.parentDir
+    if not dirExists(parent):
+      createDir(parent)
+    if not writeFileAtomicNew(dest, ""):
+      ide.fail "Cannot create file: '" & valid.rel & "' already exists."
+      return nil
+  except CatchableError as e:
+    ide.fail "Cannot create file: " & e.msg
+    return nil
+  var keepUnits: seq[string] = @[]
+  for e in ide.editors:
+    if not e.isExternal: keepUnits.add e.unitName
+  p.refreshFolderFiles(keepUnits)
+  ide.refreshProject()
+  result = ide.openWorkspaceFile(dest)
+  if result != nil:
+    let rel = normalizeRelPath(relPosix(dest, p.rootDir))
+    ide.projectTree.selectPath(rel)
+    ide.say "Created " & rel
+
+proc renameFolderFile*(ide: IdeForm, relPath = "", newName = ""): bool =
+  ## Renames a regular file inside a folder workspace (directories are rejected
+  ## in Phase 1). Updates open-editor identity, session state, local history,
+  ## and explicit `mainFile` override when affected. Does not rewrite imports.
+  if ide.refuseWhileBusy("rename a file"): return false
+  if ide.project == nil or not ide.project.isFolder(): return false
+  let p = ide.project
+  var targetRel = normalizeRelPath(relPath)
+  if targetRel.len == 0:
+    let nodeOpt = ide.projectTree.selectedNode()
+    if nodeOpt.isNone or nodeOpt.get().kind != pnFile:
+      ide.fail "Select a file to rename (renaming folders is not supported yet)."
+      return false
+    targetRel = normalizeRelPath(nodeOpt.get().relativePath)
+  let oldAbs = resolveContainedPath(p.rootDir, targetRel)
+  if oldAbs.len == 0:
+    ide.fail "Cannot rename: file is outside the workspace or does not exist."
+    return false
+  if dirExists(oldAbs) and not symlinkExists(oldAbs):
+    ide.fail "Cannot rename: renaming folders is not supported yet."
+    return false
+  if not isRegularWorkspaceFile(oldAbs):
+    ide.fail "Cannot rename: only regular workspace files can be renamed."
+    return false
+  let normOldRel = normalizeRelPath(relPosix(oldAbs, p.rootDir))
+  var requested = newName
+  if requested.len == 0:
+    requested = normOldRel.extractFilename
+    if ide.askText == nil or not ide.askText("Rename File", "New name:", requested):
+      return false
+  let valid = validateSingleFileName(requested)
+  if not valid.ok:
+    ide.fail "Cannot rename: " & valid.err
+    return false
+  let newCandidate = oldAbs.parentDir / valid.name
+  let newDest = resolveDestination(newCandidate)
+  let root = canonicalPath(p.rootDir)
+  if newDest.len == 0 or not insideDestination(newDest, root) or sameDestination(newDest, root):
+    ide.fail "Cannot rename outside the workspace root."
+    return false
+  let normNewRel = normalizeRelPath(relPosix(newDest, root))
+  if normNewRel == normOldRel:
+    return true
+  if fileExists(newDest) or dirExists(newDest) or symlinkExists(newDest):
+    ide.fail "Cannot rename: '" & valid.name & "' already exists."
+    return false
+
+  let ed = ide.editorOf(normOldRel)
+  var discarded = false
+  if ed != nil and ed.modified:
+    if ide.askSave == nil: return false
+    case ide.askSave(ed.unitName)
+    of scCancel: return false
+    of scSave:
+      if not ide.trySave(ed): return false
+    of scDiscard:
+      discarded = true
+
+  let hadEd = ed != nil
+  if hadEd:
+    ide.lspCloseEditor(ed)
+
+  try:
+    moveFile(oldAbs, newDest)
+  except CatchableError as e:
+    if hadEd:
+      ide.lspOpenEditor(ed)
+    ide.fail "Cannot rename " & normOldRel & ": " & e.msg
+    return false
+
+  # Update unit metadata before refreshing folder files so lazy non-.nim units stay registered.
+  let uIdx = p.findUnit(normOldRel)
+  var nextUnit = ProjectUnit(name: normNewRel, nimPath: normNewRel)
+  if isNimFilePath(normNewRel):
+    let pairedNif = findPairedForm(p.rootDir, newDest)
+    if pairedNif.len > 0:
+      nextUnit.isForm = true
+      nextUnit.nfmPath = pairedNif
+      nextUnit.formType = formTypeOfNfm(p.resolve(pairedNif))
+  if uIdx >= 0:
+    p.units[uIdx] = nextUnit
+
+  if hadEd:
+    ed.rebindUnit(nextUnit)
+    if discarded:
+      ed.reloadFromDisk(preserveUndo = false)
+    ide.recentFiles.remove(oldAbs)
+    ide.recentFiles.touch(newDest)
+    ide.lspOpenEditor(ed)
+    ide.refreshColorSwatches(ed)
+    ide.refreshGitDiff(ed)
+    ide.updateTabs()
+
+  ide.historyUnitRenamed(normOldRel, normNewRel)
+
+  let fs = ide.settings.folderStateOf(p.projectKeyPath())
+  let wasOverride = normalizeRelPath(fs.mainFile) == normOldRel
+  if wasOverride:
+    if isNimFilePath(normNewRel):
+      ide.settings.setFolderMainFile(p.projectKeyPath(), normNewRel)
+      ide.saveSettings()
+      p.applyResolvedMain(MainFileResolution(relativePath: normNewRel, source: msUser))
+    else:
+      ide.settings.setFolderMainFile(p.projectKeyPath(), "")
+      ide.saveSettings()
+      let res = p.resolveFolderMain(overridePath = "")
+      p.applyResolvedMain(res)
+  elif normalizeRelPath(p.mainFile) == normOldRel:
+    let res = p.resolveFolderMain(overridePath = fs.mainFile)
+    p.applyResolvedMain(res)
+
+  var keepUnits: seq[string] = @[]
+  for e in ide.editors:
+    if not e.isExternal: keepUnits.add e.unitName
+  p.refreshFolderFiles(keepUnits)
+  discard ide.messages.requestSearch()
+  ide.messages.clearSearchRows()
+  ide.rememberOpenUnits()
+  ide.refreshProject()
+  ide.projectTree.selectPath(normNewRel)
+  ide.say "Renamed " & normOldRel & " to " & normNewRel
+  true
+
+proc deleteFolderFile*(ide: IdeForm, relPath = ""): bool =
+  ## Confirms and moves a regular file in a folder workspace to the OS Trash.
+  ## Closes any open editor cleanly and re-resolves the main target if needed.
+  if ide.refuseWhileBusy("delete a file"): return false
+  if ide.project == nil or not ide.project.isFolder(): return false
+  let p = ide.project
+  var targetRel = normalizeRelPath(relPath)
+  if targetRel.len == 0:
+    let nodeOpt = ide.projectTree.selectedNode()
+    if nodeOpt.isNone or nodeOpt.get().kind != pnFile:
+      ide.fail "Select a file to delete (deleting folders is not supported yet)."
+      return false
+    targetRel = normalizeRelPath(nodeOpt.get().relativePath)
+  let absPath = resolveContainedPath(p.rootDir, targetRel)
+  if absPath.len == 0:
+    ide.fail "Cannot delete: file is outside the workspace or does not exist."
+    return false
+  if dirExists(absPath) and not symlinkExists(absPath):
+    ide.fail "Cannot delete: deleting folders is not supported yet."
+    return false
+  if not isRegularWorkspaceFile(absPath):
+    ide.fail "Cannot delete: only regular workspace files can be deleted."
+    return false
+  let normRel = normalizeRelPath(relPosix(absPath, p.rootDir))
+  if ide.askTrash == nil or not ide.askTrash(normRel, @[absPath]):
+    return false
+
+  let ed = ide.editorOf(normRel)
+  if ed != nil and ed.modified:
+    if ide.askSave == nil: return false
+    case ide.askSave(ed.unitName)
+    of scCancel: return false
+    of scSave:
+      if not ide.trySave(ed): return false
+    of scDiscard: discard
+
+  try:
+    if ide.trashPath != nil: ide.trashPath(absPath)
+    else: moveToTrash(absPath)
+  except CatchableError as e:
+    let targetTrash = when defined(windows): "Recycle Bin" else: "Trash"
+    ide.fail "Cannot move " & normRel & " to " & targetTrash & ": " & e.msg
+    return false
+
+  if ed != nil:
+    discard ide.closeEditor(ed, promptSave = false)
+  ide.recentFiles.remove(absPath)
+  ide.historyUnitRemoved(normRel)
+
+  let uIdx = p.findUnit(normRel)
+  if uIdx >= 0:
+    p.units.delete(uIdx)
+
+  let fs = ide.settings.folderStateOf(p.projectKeyPath())
+  let wasOverride = normalizeRelPath(fs.mainFile) == normRel
+  if wasOverride:
+    ide.settings.setFolderMainFile(p.projectKeyPath(), "")
+    ide.saveSettings()
+
+  var keepUnits: seq[string] = @[]
+  for e in ide.editors:
+    if not e.isExternal: keepUnits.add e.unitName
+  p.refreshFolderFiles(keepUnits)
+
+  if wasOverride or normalizeRelPath(p.mainFile) == normRel:
+    let nextOverride = if wasOverride: "" else: fs.mainFile
+    let activeFile = if ide.activeEditor != nil and not ide.activeEditor.isExternal and ide.activeEditor.isNimFile:
+                       ide.activeEditor.unitName
+                     else: ""
+    let res = p.resolveFolderMain(overridePath = nextOverride, activeFile = activeFile)
+    p.applyResolvedMain(res)
+    if res.warning.len > 0:
+      ide.messages.addNote(res.warning, icWarning)
+
+  discard ide.messages.requestSearch()
+  ide.messages.clearSearchRows()
+  ide.rememberOpenUnits()
+  ide.refreshProject()
+  ide.say "Moved " & normRel & " to Trash"
+  true
+
+proc setFolderMainFileCmd*(ide: IdeForm, relPath = ""): bool =
+  ## Persists `relPath` (or the selected `.nim` file) as the folder's explicit
+  ## main file in `FolderState` and refreshes the tree and target indicator.
+  if ide.refuseWhileBusy("set main file"): return false
+  if ide.project == nil or not ide.project.isFolder(): return false
+  let p = ide.project
+  var targetRel = normalizeRelPath(relPath)
+  if targetRel.len == 0:
+    let nodeOpt = ide.projectTree.selectedNode()
+    if nodeOpt.isNone or nodeOpt.get().kind != pnFile:
+      ide.fail "Select an in-root .nim file to set as the main file."
+      return false
+    targetRel = normalizeRelPath(nodeOpt.get().relativePath)
+  let absPath = resolveContainedPath(p.rootDir, targetRel)
+  if absPath.len == 0 or not fileExists(absPath) or not isNimFilePath(absPath):
+    ide.fail "Only an existing in-root .nim file can be set as the main file."
+    return false
+  let normRel = normalizeRelPath(relPosix(absPath, p.rootDir))
+  ide.settings.setFolderMainFile(p.projectKeyPath(), normRel)
+  ide.saveSettings()
+  p.applyResolvedMain(MainFileResolution(relativePath: normRel, source: msUser))
+  ide.refreshProject()
+  ide.say "Main file set to " & normRel
+  true
+
+proc clearFolderMainFile*(ide: IdeForm): bool =
+  ## Clears any explicit `mainFile` override for the active folder workspace and
+  ## re-runs automatic target resolution.
+  if ide.refuseWhileBusy("clear main file"): return false
+  if ide.project == nil or not ide.project.isFolder(): return false
+  let p = ide.project
+  ide.settings.setFolderMainFile(p.projectKeyPath(), "")
+  ide.saveSettings()
+  let activeFile = if ide.activeEditor != nil and not ide.activeEditor.isExternal and ide.activeEditor.isNimFile:
+                     ide.activeEditor.unitName
+                   else: ""
+  let res = p.resolveFolderMain(overridePath = "", activeFile = activeFile)
+  p.applyResolvedMain(res)
+  if res.warning.len > 0:
+    ide.messages.addNote(res.warning, icWarning)
+  ide.refreshProject()
+  ide.say(if p.hasMainFile(): "Main file reset to " & p.mainFile
+          else: "Main file override cleared")
+  true
+
+proc refreshFolderWorkspace*(ide: IdeForm): bool {.discardable.} =
+  ## Rescans the open folder workspace and reconciles the Project Manager tree
+  ## while preserving expanded directories and selection.
+  if ide.project == nil or not ide.project.isFolder(): return false
+  let p = ide.project
+  var keepUnits: seq[string] = @[]
+  for e in ide.editors:
+    if not e.isExternal: keepUnits.add e.unitName
+  p.refreshFolderFiles(keepUnits)
+  if p.hasMainFile() and resolveContainedPath(p.rootDir, p.mainFile).len == 0:
+    let fs = ide.settings.folderStateOf(p.projectKeyPath())
+    let res = p.resolveFolderMain(overridePath = fs.mainFile)
+    p.applyResolvedMain(res)
+    if res.staleOverride:
+      ide.settings.setFolderMainFile(p.projectKeyPath(), "")
+      ide.saveSettings()
+    if res.warning.len > 0:
+      ide.messages.addNote(res.warning, icWarning)
+  ide.refreshProject()
+  true
