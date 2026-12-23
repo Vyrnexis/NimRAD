@@ -473,21 +473,20 @@ proc folderUsesNimvcl*(rootDir: string, nimFiles: openArray[string], mainFile = 
   let realRoot = canonicalPath(rootDir)
   if realRoot.len == 0 or not dirExists(realRoot): return false
 
-  if mainFile.len > 0:
-    let realMain = resolveContainedPath(realRoot, mainFile)
-    if realMain.len > 0:
-      if findPairedForm(realRoot, realMain).len > 0: return true
-      let (ok, text) = readBoundedText(realMain)
-      if ok and importsNimvcl(text): return true
+  proc showsUse(rel: string): bool =
+    let file = resolveContainedPath(realRoot, rel)
+    if file.len == 0: return false
+    let (ok, text) = readBoundedText(file)
+    if not ok: return false
+    # Every file of the folder comes by here for each build: only the few that
+    # have the words at all are worth the lexer.
+    ("nimvcl" in text.toLowerAscii and importsNimvcl(text)) or
+      ("loadForm" in text and findPairedForm(realRoot, file).len > 0)
 
+  if mainFile.len > 0 and showsUse(mainFile): return true
+  let main = normalizeRelPath(mainFile)
   for rel in nimFiles:
-    if isExampleDirPath(rel): continue
-    if mainFile.len > 0 and normalizeRelPath(rel) == normalizeRelPath(mainFile): continue
-    let realFile = resolveContainedPath(realRoot, rel)
-    if realFile.len == 0: continue
-    if findPairedForm(realRoot, realFile).len > 0: return true
-    let (ok, text) = readBoundedText(realFile)
-    if ok and importsNimvcl(text): return true
+    if not isExampleDirPath(rel) and rel != main and showsUse(rel): return true
 
 # ------------------------------------------------------- static .nimble / main
 
