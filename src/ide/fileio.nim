@@ -42,6 +42,9 @@ proc expandLong(path: string): string =
       n = getLongPathNameW(wide, cast[WideCString](addr buf[0]), buf.len.uint32)
     if n > 0 and n.int < buf.len:
       result = $cast[WideCString](addr buf[0])
+    # Windows keeps a trailing separator: the same folder, another spelling.
+    # A drive root (`D:\`) needs its own.
+    while result.len > 3 and result[^1] in {'/', '\\'}: result.setLen(result.len - 1)
 
 proc canonicalPath*(path: string): string =
   ## Absolute path with symlinks resolved (and long names on Windows); when

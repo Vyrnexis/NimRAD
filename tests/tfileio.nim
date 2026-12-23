@@ -51,6 +51,9 @@ suite "writeFileAtomic":
       check canonicalPath(drive & "\\") == drive & "\\"
       check not isInside(drive & "\\nimrad-no-such", getCurrentDir())
 
+  test "a trailing separator does not change the canonical path":
+    check canonicalPath(dir & $DirSep) == canonicalPath(dir)
+
   test "writes and replaces the content, leaving no temporary file":
     let f = dir / "a.txt"
     writeFileAtomic(f, "one")
