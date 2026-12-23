@@ -889,8 +889,8 @@ proc resolveFolderMain*(rootDir: string, overridePath = "",
   ## Priority:
   ## 1. Valid user-selected `overridePath`
   ## 2. Static `.nimble` `bin` entries combined with `srcDir`
-  ## 3. `src/<folder>.nim`
-  ## 4. `<folder>.nim`
+  ## 3. The package's own module, `<srcDir>/<package>.nim` (a library)
+  ## 4. `src/<folder>.nim`, then `<folder>.nim`
   ## 5. `src/main.nim`, then `main.nim`
   ## 6. Currently active editable in-root `.nim` file (`activeFile`)
   ## 7. `msNone`
@@ -928,6 +928,7 @@ proc resolveFolderMain*(rootDir: string, overridePath = "",
     return
 
   # Priority 2: static .nimble manifest bin entries combined with srcDir.
+  var conventions: seq[string] = @[]
   let nimblePath = findRootNimble(realRoot)
   if nimblePath.len > 0:
     let (ok, text) = readBoundedText(nimblePath)
@@ -935,6 +936,8 @@ proc resolveFolderMain*(rootDir: string, overridePath = "",
       let manifestPkg = nimblePath.splitFile.name
       let meta = parseNimbleStatic(text, manifestPkg)
       let srcPrefix = normalizeRelPath(meta.srcDir.strip())
+      let package = if meta.packageName.len > 0: meta.packageName else: manifestPkg
+      conventions.add (if srcPrefix.len == 0: "" else: srcPrefix & "/") & package & ".nim"
       var validBins: seq[string] = @[]
       for rawEntry in meta.bin:
         let entry = normalizeRelPath(rawEntry.strip())
@@ -972,7 +975,6 @@ proc resolveFolderMain*(rootDir: string, overridePath = "",
         )
 
   # Priorities 3-5: conventional entry points.
-  var conventions: seq[string] = @[]
   if folderName.len > 0:
     conventions.add "src/" & folderName & ".nim"
     conventions.add folderName & ".nim"

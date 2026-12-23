@@ -256,6 +256,15 @@ when defined(linux):
     check res.warning == ""
     check not res.staleOverride
 
+  test "a library's own module is found by the package name":
+    let d = makeDir(root / "nim-shapes")               # a checkout folder with another name
+    writeText(d / "shapes.nimble", "version = \"1.0\"\nsrcDir = \"src\"\n")
+    writeText(d / "src" / "shapes.nim", "discard\n")
+    writeText(d / "src" / "other.nim", "discard\n")
+    let res = resolveFolderMain(d, "", "src/other.nim")
+    check res.source == msConvention
+    check res.relativePath == "src/shapes.nim"
+
   test "stale override preserves warning when automatic detection also warns":
     let d = makeDir(root / "both_warn")
     writeText(d / "both_warn.nimble", "bin = @[\"a\", \"b\"]\n")
