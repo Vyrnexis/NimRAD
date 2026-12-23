@@ -1292,6 +1292,15 @@ proc folderNewFileBaseDir(ide: IdeForm, targetDir: string): tuple[ok: bool, absD
     return (false, "", "", "Target folder is outside the workspace or does not exist.")
   (true, absDir, normalizeRelPath(relPosix(absDir, p.rootDir)), "")
 
+proc folderFileTarget(ide: IdeForm, relPath: string): string =
+  ## The file a folder command is about: `relPath`, else the one selected in the
+  ## tree ("" when that is not a file).
+  result = normalizeRelPath(relPath)
+  if result.len == 0:
+    let node = ide.projectTree.selectedNode()
+    if node.isSome and node.get().kind == pnFile:
+      result = normalizeRelPath(node.get().relativePath)
+
 proc newFolderFile*(ide: IdeForm, targetDir = "", name = ""): UnitEditor =
   ## Creates an empty file in a folder workspace (in `targetDir`, or the
   ## selected directory / selected file's parent / root), refreshes the tree,
@@ -1330,10 +1339,7 @@ proc newFolderFile*(ide: IdeForm, targetDir = "", name = ""): UnitEditor =
   except CatchableError as e:
     ide.fail "Cannot create file: " & e.msg
     return nil
-  var keepUnits: seq[string] = @[]
-  for e in ide.editors:
-    if not e.isExternal: keepUnits.add e.unitName
-  p.refreshFolderFiles(keepUnits)
+  ide.rescanFolder()
   ide.refreshProject()
   result = ide.openWorkspaceFile(dest)
   if result != nil:
@@ -1348,13 +1354,10 @@ proc renameFolderFile*(ide: IdeForm, relPath = "", newName = ""): bool =
   if ide.refuseWhileBusy("rename a file"): return false
   if ide.project == nil or not ide.project.isFolder(): return false
   let p = ide.project
-  var targetRel = normalizeRelPath(relPath)
+  let targetRel = ide.folderFileTarget(relPath)
   if targetRel.len == 0:
-    let nodeOpt = ide.projectTree.selectedNode()
-    if nodeOpt.isNone or nodeOpt.get().kind != pnFile:
-      ide.fail "Select a file to rename (renaming folders is not supported yet)."
-      return false
-    targetRel = normalizeRelPath(nodeOpt.get().relativePath)
+    ide.fail "Select a file to rename (renaming folders is not supported yet)."
+    return false
   let oldAbs = resolveContainedPath(p.rootDir, targetRel)
   if oldAbs.len == 0:
     ide.fail "Cannot rename: file is outside the workspace or does not exist."
@@ -1454,10 +1457,7 @@ proc renameFolderFile*(ide: IdeForm, relPath = "", newName = ""): bool =
     p.applyResolvedMain(res)
   ide.syncFolderLanguageServices(prevMain)
 
-  var keepUnits: seq[string] = @[]
-  for e in ide.editors:
-    if not e.isExternal: keepUnits.add e.unitName
-  p.refreshFolderFiles(keepUnits)
+  ide.rescanFolder()
   discard ide.messages.requestSearch()
   ide.messages.clearSearchRows()
   ide.rememberOpenUnits()
@@ -1472,13 +1472,10 @@ proc deleteFolderFile*(ide: IdeForm, relPath = ""): bool =
   if ide.refuseWhileBusy("delete a file"): return false
   if ide.project == nil or not ide.project.isFolder(): return false
   let p = ide.project
-  var targetRel = normalizeRelPath(relPath)
+  let targetRel = ide.folderFileTarget(relPath)
   if targetRel.len == 0:
-    let nodeOpt = ide.projectTree.selectedNode()
-    if nodeOpt.isNone or nodeOpt.get().kind != pnFile:
-      ide.fail "Select a file to delete (deleting folders is not supported yet)."
-      return false
-    targetRel = normalizeRelPath(nodeOpt.get().relativePath)
+    ide.fail "Select a file to delete (deleting folders is not supported yet)."
+    return false
   let absPath = resolveContainedPath(p.rootDir, targetRel)
   if absPath.len == 0:
     ide.fail "Cannot delete: file is outside the workspace or does not exist."
@@ -1525,10 +1522,7 @@ proc deleteFolderFile*(ide: IdeForm, relPath = ""): bool =
     ide.settings.setFolderMainFile(p.projectKeyPath(), "")
     ide.saveSettings()
 
-  var keepUnits: seq[string] = @[]
-  for e in ide.editors:
-    if not e.isExternal: keepUnits.add e.unitName
-  p.refreshFolderFiles(keepUnits)
+  ide.rescanFolder()
 
   let prevMain = p.mainPath
   if wasOverride or normalizeRelPath(p.mainFile) == normRel:
@@ -1555,13 +1549,10 @@ proc setFolderMainFileCmd*(ide: IdeForm, relPath = ""): bool =
   if ide.refuseWhileBusy("set main file"): return false
   if ide.project == nil or not ide.project.isFolder(): return false
   let p = ide.project
-  var targetRel = normalizeRelPath(relPath)
+  let targetRel = ide.folderFileTarget(relPath)
   if targetRel.len == 0:
-    let nodeOpt = ide.projectTree.selectedNode()
-    if nodeOpt.isNone or nodeOpt.get().kind != pnFile:
-      ide.fail "Select an in-root .nim file to set as the main file."
-      return false
-    targetRel = normalizeRelPath(nodeOpt.get().relativePath)
+    ide.fail "Select an in-root .nim file to set as the main file."
+    return false
   let absPath = resolveContainedPath(p.rootDir, targetRel)
   if absPath.len == 0 or not fileExists(absPath) or not isNimFilePath(absPath):
     ide.fail "Only an existing in-root .nim file can be set as the main file."
@@ -1603,10 +1594,7 @@ proc refreshFolderWorkspace*(ide: IdeForm): bool {.discardable.} =
   ## while preserving expanded directories and selection.
   if ide.project == nil or not ide.project.isFolder(): return false
   let p = ide.project
-  var keepUnits: seq[string] = @[]
-  for e in ide.editors:
-    if not e.isExternal: keepUnits.add e.unitName
-  p.refreshFolderFiles(keepUnits)
+  ide.rescanFolder()
   if p.hasMainFile() and resolveContainedPath(p.rootDir, p.mainFile).len == 0:
     let prevMain = p.mainPath
     let fs = ide.settings.folderStateOf(p.projectKeyPath())

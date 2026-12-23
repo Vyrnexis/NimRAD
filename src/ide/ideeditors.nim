@@ -2125,6 +2125,14 @@ proc syncDiskPollTimer*(ide: IdeForm) =
 
 proc refreshProject*(ide: IdeForm)
 
+proc rescanFolder*(ide: IdeForm) =
+  ## Reads the folder workspace's files again; the units of open editors stay,
+  ## also when their file is gone.
+  var open: seq[string] = @[]
+  for ed in ide.editors:
+    if not ed.isExternal: open.add ed.unitName
+  ide.project.refreshFolderFiles(open)
+
 proc folderWatchNeedsRescan(ide: IdeForm, all: bool, paths: openArray[string]): bool =
   ## True when a watcher batch for a folder project could change filesystem
   ## membership (overflow, or any added/removed/changed directory or file entry).
@@ -2182,10 +2190,7 @@ proc flushFileWatch*(ide: IdeForm) =
   elif paths.len > 0:
     discard ide.checkDiskChanges(force = true, onlyPaths = paths)
   if ide.project != nil and ide.project.isFolder() and ide.folderWatchNeedsRescan(overflow, paths):
-    var keepUnits: seq[string] = @[]
-    for ed in ide.editors:
-      if not ed.isExternal: keepUnits.add ed.unitName
-    ide.project.refreshFolderFiles(keepUnits)
+    ide.rescanFolder()
     ide.refreshProject()
   if gitChanged:
     ide.refreshGitBranch()
