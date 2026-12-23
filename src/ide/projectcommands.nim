@@ -1263,12 +1263,59 @@ proc validateSingleFileName(raw: string): tuple[ok: bool, name, err: string] =
     return (false, "", "Invalid file name.")
   (true, trimmed, "")
 
-proc isRegularWorkspaceFile(absPath: string): bool =
-  if absPath.len == 0: return false
-  try:
-    getFileInfo(absPath, followSymlink = false).kind == pcFile
-  except OSError:
-    false
+proc regularFolderFile(p: Project, rel, verb, verbing: string): tuple[path, err: string] =
+  ## The absolute path of the file `rel` that a rename or delete is about, or why
+  ## it is not for them. A link is refused: once resolved, the command would act
+  ## on the file it leads to and leave the link dangling.
+  var step = p.rootDir
+  for part in rel.split('/'):
+    step = step / part
+    if symlinkExists(step):
+      return ("", "Cannot " & verb & " " & rel & ": it is (or goes through) a symbolic link.")
+  let path = resolveContainedPath(p.rootDir, rel)
+  if path.len == 0:
+    return ("", "Cannot " & verb & ": file is outside the workspace or does not exist.")
+  if dirExists(path):
+    return ("", "Cannot " & verb & ": " & verbing & " folders is not supported yet.")
+  var regular = false
+  try: regular = getFileInfo(path, followSymlink = false).kind == pcFile and
+                 not getFileInfo(path).isSpecial
+  except OSError: discard
+  if not regular:
+    return ("", "Cannot " & verb & ": only regular workspace files can be " & verb & "d.")
+  (path, "")
+
+proc settleEdits(ide: IdeForm, ed: UnitEditor): tuple[go, discarded: bool] =
+  ## Asks about the unsaved edits of `ed` (nil: none) before its file is renamed
+  ## or deleted; `go` is false on Cancel or a failed save.
+  if ed == nil or not ed.modified: return (true, false)
+  if ide.askSave == nil: return (false, false)
+  case ide.askSave(ed.unitName)
+  of scCancel: (false, false)
+  of scSave: (ide.trySave(ed), false)
+  of scDiscard: (true, true)
+
+proc editorOnFile(ide: IdeForm, rel: string): tuple[ed: UnitEditor, formOwner: string] =
+  ## The editor that holds the file `rel`. A form file belongs to the tab of the
+  ## unit that loads it, named in `formOwner` ("" for any other file).
+  let owner = if isFormFile(rel): ide.project.unitOfFormFile(ide.project.resolve(rel)) else: ""
+  (ide.editorOf(if owner.len > 0: owner else: rel), owner)
+
+proc reopenEditor(ide: IdeForm, ed: UnitEditor, name: string) =
+  ## A unit gained or lost its form: the tab is made again with the right views.
+  let active = ide.activeEditor
+  if not ide.closeEditor(ed, promptSave = false): return
+  discard ide.openWorkspaceFile(ide.project.resolve(name))
+  if active != ed and active != nil: discard ide.openUnit(active.unitName)
+
+proc refreshPairing(p: Project, name: string) =
+  ## Looks up again which form file the unit `name` loads, if any.
+  let i = p.findUnit(name)
+  if i < 0: return
+  let form = if isNimFilePath(name): findPairedForm(p.rootDir, name) else: ""
+  p.units[i].isForm = form.len > 0
+  p.units[i].nfmPath = form
+  p.units[i].formType = if form.len > 0: formTypeOfNfm(p.resolve(form)) else: ""
 
 proc folderNewFileBaseDir(ide: IdeForm, targetDir: string): tuple[ok: bool, absDir, relDir, err: string] =
   let p = ide.project
@@ -1358,16 +1405,11 @@ proc renameFolderFile*(ide: IdeForm, relPath = "", newName = ""): bool =
   if targetRel.len == 0:
     ide.fail "Select a file to rename (renaming folders is not supported yet)."
     return false
-  let oldAbs = resolveContainedPath(p.rootDir, targetRel)
-  if oldAbs.len == 0:
-    ide.fail "Cannot rename: file is outside the workspace or does not exist."
+  let source = p.regularFolderFile(targetRel, "rename", "renaming")
+  if source.err.len > 0:
+    ide.fail source.err
     return false
-  if dirExists(oldAbs) and not symlinkExists(oldAbs):
-    ide.fail "Cannot rename: renaming folders is not supported yet."
-    return false
-  if not isRegularWorkspaceFile(oldAbs):
-    ide.fail "Cannot rename: only regular workspace files can be renamed."
-    return false
+  let oldAbs = source.path
   let normOldRel = normalizeRelPath(relPosix(oldAbs, p.rootDir))
   var requested = newName
   if requested.len == 0:
@@ -1391,53 +1433,50 @@ proc renameFolderFile*(ide: IdeForm, relPath = "", newName = ""): bool =
     ide.fail "Cannot rename: '" & valid.name & "' already exists."
     return false
 
-  let ed = ide.editorOf(normOldRel)
-  var discarded = false
-  if ed != nil and ed.modified:
-    if ide.askSave == nil: return false
-    case ide.askSave(ed.unitName)
-    of scCancel: return false
-    of scSave:
-      if not ide.trySave(ed): return false
-    of scDiscard:
-      discarded = true
-
-  let hadEd = ed != nil
-  if hadEd:
-    ide.lspCloseEditor(ed)
-
-  try:
-    moveFile(oldAbs, newDest)
-  except CatchableError as e:
-    if hadEd:
-      ide.lspOpenEditor(ed)
-    ide.fail "Cannot rename " & normOldRel & ": " & e.msg
+  if ide.editorOf(normNewRel) != nil:      # its file is gone, the tab is not
+    ide.fail "Cannot rename: close the open tab of '" & valid.name & "' first."
     return false
 
+  let (ed, formOwner) = ide.editorOnFile(normOldRel)
+  let edits = ide.settleEdits(ed)
+  if not edits.go: return false
+  if ed != nil: ide.lspCloseEditor(ed)
+  # The prompts may have been open for long: the name is claimed now or not at all.
+  var why = ""
+  try:
+    if not renameFileNew(oldAbs, newDest): why = "'" & valid.name & "' already exists."
+  except CatchableError as e: why = e.msg
+  if why.len > 0:
+    if ed != nil: ide.lspOpenEditor(ed)
+    ide.fail "Cannot rename " & normOldRel & ": " & why
+    return false
+  ide.recentFiles.remove(oldAbs)
+
   # Update unit metadata before refreshing folder files so lazy non-.nim units stay registered.
-  let uIdx = p.findUnit(normOldRel)
-  var nextUnit = ProjectUnit(name: normNewRel, nimPath: normNewRel)
-  if isNimFilePath(normNewRel):
-    let pairedNif = findPairedForm(p.rootDir, newDest)
-    if pairedNif.len > 0:
-      nextUnit.isForm = true
-      nextUnit.nfmPath = pairedNif
-      nextUnit.formType = formTypeOfNfm(p.resolve(pairedNif))
-  if uIdx >= 0:
-    p.units[uIdx] = nextUnit
+  var reopen = formOwner.len > 0
+  if formOwner.len > 0:
+    p.refreshPairing(formOwner)
+  else:
+    let uIdx = p.findUnit(normOldRel)
+    if uIdx >= 0:
+      let before = p.units[uIdx]
+      p.units[uIdx] = ProjectUnit(name: normNewRel, nimPath: normNewRel)
+      p.refreshPairing(normNewRel)
+      reopen = before.isForm != p.units[uIdx].isForm or before.nfmPath != p.units[uIdx].nfmPath
+      if ed != nil: ed.rebindUnit(p.units[uIdx])
+  if ed != nil:
+    if reopen:
+      ide.reopenEditor(ed, if formOwner.len > 0: formOwner else: normNewRel)
+    else:
+      if edits.discarded: ed.reloadFromDisk(preserveUndo = false)
+      else: discard ed.reloadCleanFromDisk()
+      ide.recentFiles.touch(newDest)
+      ide.lspOpenEditor(ed)
+      ide.refreshColorSwatches(ed)
+      ide.refreshGitDiff(ed)
+      ide.updateTabs()
 
-  if hadEd:
-    ed.rebindUnit(nextUnit)
-    if discarded:
-      ed.reloadFromDisk(preserveUndo = false)
-    ide.recentFiles.remove(oldAbs)
-    ide.recentFiles.touch(newDest)
-    ide.lspOpenEditor(ed)
-    ide.refreshColorSwatches(ed)
-    ide.refreshGitDiff(ed)
-    ide.updateTabs()
-
-  ide.historyUnitRenamed(normOldRel, normNewRel)
+  if formOwner.len == 0: ide.historyUnitRenamed(normOldRel, normNewRel)
 
   let prevMain = p.mainPath
   let fs = ide.settings.folderStateOf(p.projectKeyPath())
@@ -1463,7 +1502,8 @@ proc renameFolderFile*(ide: IdeForm, relPath = "", newName = ""): bool =
   ide.rememberOpenUnits()
   ide.refreshProject()
   ide.projectTree.selectPath(normNewRel)
-  ide.say "Renamed " & normOldRel & " to " & normNewRel
+  ide.say "Renamed " & normOldRel & " to " & normNewRel &
+    (if formOwner.len > 0: ". Update the loadForm of " & formOwner & " to keep its form." else: "")
   true
 
 proc deleteFolderFile*(ide: IdeForm, relPath = ""): bool =
@@ -1476,28 +1516,17 @@ proc deleteFolderFile*(ide: IdeForm, relPath = ""): bool =
   if targetRel.len == 0:
     ide.fail "Select a file to delete (deleting folders is not supported yet)."
     return false
-  let absPath = resolveContainedPath(p.rootDir, targetRel)
-  if absPath.len == 0:
-    ide.fail "Cannot delete: file is outside the workspace or does not exist."
+  let source = p.regularFolderFile(targetRel, "delete", "deleting")
+  if source.err.len > 0:
+    ide.fail source.err
     return false
-  if dirExists(absPath) and not symlinkExists(absPath):
-    ide.fail "Cannot delete: deleting folders is not supported yet."
-    return false
-  if not isRegularWorkspaceFile(absPath):
-    ide.fail "Cannot delete: only regular workspace files can be deleted."
-    return false
+  let absPath = source.path
   let normRel = normalizeRelPath(relPosix(absPath, p.rootDir))
   if ide.askTrash == nil or not ide.askTrash(normRel, @[absPath]):
     return false
 
-  let ed = ide.editorOf(normRel)
-  if ed != nil and ed.modified:
-    if ide.askSave == nil: return false
-    case ide.askSave(ed.unitName)
-    of scCancel: return false
-    of scSave:
-      if not ide.trySave(ed): return false
-    of scDiscard: discard
+  let (ed, formOwner) = ide.editorOnFile(normRel)
+  if not ide.settleEdits(ed).go: return false
 
   try:
     if ide.trashPath != nil: ide.trashPath(absPath)
@@ -1507,14 +1536,16 @@ proc deleteFolderFile*(ide: IdeForm, relPath = ""): bool =
     ide.fail "Cannot move " & normRel & " to " & targetTrash & ": " & e.msg
     return false
 
-  if ed != nil:
-    discard ide.closeEditor(ed, promptSave = false)
   ide.recentFiles.remove(absPath)
-  ide.historyUnitRemoved(normRel)
-
-  let uIdx = p.findUnit(normRel)
-  if uIdx >= 0:
-    p.units.delete(uIdx)
+  if formOwner.len > 0:                  # the unit stays, as plain code
+    p.refreshPairing(formOwner)
+    if ed != nil: ide.reopenEditor(ed, formOwner)
+  else:
+    if ed != nil: discard ide.closeEditor(ed, promptSave = false)
+    ide.historyUnitRemoved(normRel)
+    let uIdx = p.findUnit(normRel)
+    if uIdx >= 0:
+      p.units.delete(uIdx)
 
   let fs = ide.settings.folderStateOf(p.projectKeyPath())
   let wasOverride = normalizeRelPath(fs.mainFile) == normRel

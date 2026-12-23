@@ -1311,8 +1311,10 @@ proc refreshFolderFiles*(p: Project, keepUnits: openArray[string] = []) =
   var nextUnits: seq[ProjectUnit] = @[]
   var seen = initHashSet[string]()
   for rel in idx.nimFiles:
-    if prevUnits.hasKey(rel) and prevUnits[rel].isForm:
-      nextUnits.add prevUnits[rel]
+    let prev = prevUnits.getOrDefault(rel)
+    # an open editor still answers for a form file that is gone
+    if prev.isForm and (rel in keepUnits or fileExists(p.nfmPathOf(prev))):
+      nextUnits.add prev
     else:
       nextUnits.add ProjectUnit(name: rel, nimPath: rel)
     seen.incl rel

@@ -93,7 +93,71 @@ suite "folder workspace file safety":
     check readFile(ws / "notes.txt") == "saved é\n"
     check ide.closeProject()
 
+  test "a rename never replaces a file made while its prompt was open":
+    let ws = makeFolder("race", [("main.nim", "echo 1\n"), ("a.nim", "echo 2\n")])
+    check ide.openFolder(ws)
+    let ed = ide.openWorkspaceFile(ws / "a.nim")
+    ed.edit("echo 3\n")
+    onAskSave = proc() = writeFile(ws / "b.nim", "precious\n")
+    check not ide.renameFolderFile("a.nim", "b.nim")
+    check readFile(ws / "b.nim") == "precious\n"
+    check readFile(ws / "a.nim") == "echo 3\n"
+    check ed.unitName == "a.nim"
+    check ide.closeProject()
+
+  test "a rename takes an edit another program just made, not hides it":
+    let ws = makeFolder("foreign", [("main.nim", "echo 1\n"), ("a.nim", "echo 2\n")])
+    check ide.openFolder(ws)
+    let ed = ide.openWorkspaceFile(ws / "a.nim")
+    writeFile(ws / "a.nim", "echo \"from outside\"\n")
+    check ide.renameFolderFile("a.nim", "b.nim")
+    check ed.unitName == "b.nim"
+    check ed.code.text == "echo \"from outside\"\n"
+    check ide.closeProject()
+
+  test "a rename onto the name of an open tab whose file is gone is refused":
+    let ws = makeFolder("ghost", [("main.nim", "echo 1\n"), ("a.nim", "echo 2\n"), ("b.nim", "echo 3\n")])
+    check ide.openFolder(ws)
+    check ide.openWorkspaceFile(ws / "b.nim") != nil
+    removeFile(ws / "b.nim")
+    check not ide.renameFolderFile("a.nim", "b.nim")
+    check fileExists(ws / "a.nim")
+    check ide.closeEditor(ide.editorOf("b.nim"), promptSave = false)
+    check ide.renameFolderFile("a.nim", "b.nim")
+    check ide.closeProject()
+
+  test "renaming or deleting a form file turns its open unit into plain code":
+    let src = root / "form_src"
+    discard newApplicationProject(src, "FormSrc")
+    for verb in ["rename", "delete"]:
+      let ws = makeFolder("form_" & verb, [("unit1.nim", readFile(src / "unit1.nim")),
+                                           ("unit1.nif", readFile(src / "unit1.nif")),
+                                           ("other.nim", "discard\n")])
+      check ide.openFolder(ws)
+      let ed = ide.openWorkspaceFile(ws / "unit1.nim")
+      check ed.isForm and ed.hasDesigner
+      ed.edit(ed.code.text & "# mine\n")
+      if verb == "rename": check ide.renameFolderFile("unit1.nif", "old.nif")
+      else: check ide.deleteFolderFile("unit1.nif")
+      check "# mine" in readFile(ws / "unit1.nim")       # Save was the answer
+      let now = ide.editorOf("unit1.nim")
+      check now != nil and not now.isForm
+      check now.vanishedFiles.len == 0
+      check not fileExists(ws / "unit1.nif")
+      check ide.closeProject()
+    check errors.len == 0
+
   when defined(posix):
+    test "rename and delete refuse a symbolic link and leave its target alone":
+      let ws = makeFolder("links", [("main.nim", "echo 1\n"), ("src/util.nim", "discard\n")])
+      createSymlink(ws / "src/util.nim", ws / "link.nim")
+      check ide.openFolder(ws)
+      check not ide.deleteFolderFile("link.nim")
+      check not ide.renameFolderFile("link.nim", "other.nim")
+      check errors.len == 2 and "symbolic link" in errors[0] and "symbolic link" in errors[1]
+      check symlinkExists(ws / "link.nim") and fileExists(ws / "src/util.nim")
+      check ide.closeProject()
+
     test "Recreate refuses a folder replaced by a link out of the workspace":
       let ws = makeFolder("gone_link", [("main.nim", "echo 1\n"), ("lib/util.nim", "discard\n")])
       let outside = makeFolder("gone_outside", [("keep.txt", "x\n")])

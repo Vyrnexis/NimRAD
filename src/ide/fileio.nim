@@ -548,6 +548,12 @@ proc writeFileAtomicNew*(path, content: string): bool =
   ## the same moment.
   writeAtomic(path, content, false, newOnly = true)
 
+proc renameFileNew*(path, dest: string): bool =
+  ## Renames the file `path` to `dest` unless something has that name: false (and
+  ## nothing changed) when it is taken, also by a file another process made at
+  ## the same moment (`moveFile` would replace it).
+  publishNew(path, dest)
+
 proc writePrivateFile*(path, content: string) =
   ## See `writeAtomic`: the IDE's own storage (0600, links refused).
   writeAtomic(path, content, true)
