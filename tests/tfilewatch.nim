@@ -1,6 +1,6 @@
 ## Event-based file watching (`filewatch` + `IdeForm` integration) and
 ## fallback-to-poll tests.
-import std/[unittest, os, strutils, times]
+import std/[unittest, os, strutils, times, monotimes]
 import nimvcl
 import ide/[mainform, project, uniteditor, session, filewatch, fileio]
 
@@ -19,15 +19,15 @@ proc rewrite(path, text: string, secs = 5) =
   bump(path, secs)
 
 proc pumpUntil(cond: proc(): bool, maxSeconds = 4.0): bool =
-  let t0 = epochTime()
-  while epochTime() - t0 < maxSeconds:
+  let deadline = getMonoTime() + initDuration(milliseconds = int(maxSeconds * 1000))
+  while getMonoTime() < deadline:
     if cond(): return true
     Application.processMessages(20)
   cond()
 
 proc pumpFor(seconds: float) =
-  let t0 = epochTime()
-  while epochTime() - t0 < seconds:
+  let deadline = getMonoTime() + initDuration(milliseconds = int(seconds * 1000))
+  while getMonoTime() < deadline:
     Application.processMessages(20)
 
 suite "filewatch path filtering":
@@ -72,30 +72,44 @@ suite "filewatch path filtering":
     check not shouldIgnoreWatchPath("output.nim", extraIgnore = "out")
     check not shouldIgnoreWatchPath("dist/unit1.nim", extraIgnore = "dist/bin")
 
+Application.init()
 when defined(linux) and FileWatchSupported:
   suite "recursive inotify watches":
     test "new subdirectories deliver subsequent edits without a safety poll":
       let folder = root / "nested"
       createDir(folder)
+      var seenPaths: seq[string]
+      setWatchHandler(proc(batch: WatchBatch) =
+        seenPaths.add batch.paths)
+      defer:
+        setWatchHandler(nil)
+        shutdownFileWatch()
+      proc waitForWatchPath(relPath: string, timeoutMs = 4000): bool =
+        let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
+        while getMonoTime() < deadline:
+          if relPath in seenPaths: return true
+          Application.processMessages(10)
+        relPath in seenPaths
       require startFileWatch(root)
-      defer: shutdownFileWatch()
       let child = folder / "new"
       createDir(child)
-      # Wait for inotify to register the new directory before testing edits.
-      proc sawWrite(name: string): bool =
-        let path = child / name
-        let deadline = epochTime() + 4.0
-        while epochTime() < deadline:
-          writeFile(path, $epochTime())
-          sleep(100)
-          if "nested/new/" & name in drainWatchBatch().paths: return true
-        false
-      require sawWrite("probe.nim")
-      discard drainWatchBatch()
-      check sawWrite("probe.nim")
-      check sawWrite("another.nim")
+      # Phase 1: wait for inotify to register `child` using a separate readiness file.
+      let readyPath = child / "ready.tmp"
+      var ready = false
+      let readyDeadline = getMonoTime() + initDuration(milliseconds = 4000)
+      var seqNo = 0
+      while not ready and getMonoTime() < readyDeadline:
+        inc seqNo
+        writeFile(readyPath, $seqNo)
+        ready = waitForWatchPath("nested/new/ready.tmp", timeoutMs = 200)
+      require ready
+      seenPaths.setLen 0
+      # Phase 2: single write per file — a lost first event fails the test.
+      writeFile(child / "probe.nim", "first\n")
+      check waitForWatchPath("nested/new/probe.nim")
+      writeFile(child / "another.nim", "first\n")
+      check waitForWatchPath("nested/new/another.nim")
 
-Application.init()
 when not FileWatchSupported:
   suite "event-based file watching in the IDE":
     test "the watcher is off on this platform: polling only":
