@@ -832,6 +832,7 @@ formatter, the language server and the IDE version.
 |---|---|
 | File > New Application | A new project with one form |
 | File > Open Project... (`Ctrl+F11`) | Opens a `.nimproj` file |
+| File > Open Folder... | Opens any existing Nim folder or `.nimble` repository without creating a `.nimproj` or touching `nim.cfg` (also `nimrad /path/to/dir` or `nimrad .`) |
 | File > Reopen | The last ten projects. An entry whose project file is gone is removed when you click it. A project opens with the units that were open when it was closed (or the IDE was left) and the same one active; the list is kept in `settings.json` for the last 20 projects, not in the `.nimproj` |
 | File > Save (`Ctrl+S`) / Save All (`Shift+Ctrl+S`) | Saves the unit / everything and the project |
 | File > Save As... | Renames the current unit: its `.nim` and form file (`.nif`), the `import` lines in the program and in the other units, and the `loadForm` file name all follow. The form type (`Form2`) keeps its name. On the program file it renames the project |
@@ -868,6 +869,28 @@ A project is a folder with `<name>.nimproj` (JSON), `<name>.nim` (the program),
 `nim.cfg` (the path to nimvcl's source), and for each form `unitN.nim` and `unitN.nif` (NIF, see "Form files" below).
 Everything is plain text and builds with a plain `nim c <name>.nim` too (the
 options of the project then have to be given on the command line).
+
+### Opening existing Nim folders
+
+Use **File > Open Folder...** (or pass a directory on the command line, e.g.
+`nimrad .` or `nimrad /path/to/app`) to browse, edit, build, and run an existing
+Nim repository or console application without converting it into a `.nimproj`.
+
+- **No repository changes:** opening a folder never creates a `.nimproj` and
+  never edits `nim.cfg` or `config.nims`. Your chosen main file, build profiles,
+  run arguments, and open tabs are stored in NimRAD's user settings.
+- **Directory tree and file actions:** Project Manager shows a hierarchical
+  directory tree (skipping `.git`, `nimcache`, `build`, `bin`, and `node_modules`)
+  with right-click actions for **New File...**, **Rename...**, **Delete...**,
+  **Set as Main File**, **Clear Main File**, **Refresh**, and **Reveal**.
+- **Main-file resolution:** Compile and Run (`F9`) pick the target in order:
+  your **Set as Main File** override, static `.nimble` `bin` + `srcDir`,
+  `src/<folder>.nim`, `<folder>.nim`, `src/main.nim` / `main.nim`, or the active
+  `.nim` tab. Plain Nim folders compile with ordinary `nim c` without injecting
+  `nimvcl` or SDL flags.
+- **Automatic Code Layout:** Tool Palette and Object Inspector hide automatically
+  while editing source files in a folder workspace and reappear if you open a
+  recognized paired `.nim`/`.nif` form, without overwriting your saved layout.
 
 ### Form files
 

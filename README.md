@@ -157,6 +157,12 @@ Each group is covered in the [user guide](docs/user-guide.md).
 - **Fast builds**: a form unit imports only the nimvcl modules of the controls it
   uses, in a block the IDE keeps up to date. Your own component classes (or those
   in `classImports` of the `.nimproj`) are imported too.
+- **Plain Nim folders**: **File > Open Folder...** (or `nimrad /path/to/repo`)
+  opens existing Nim repositories, `.nimble` packages, and console applications
+  without creating a `.nimproj` or editing `nim.cfg`. Designer panels hide
+  automatically while editing code, main targets resolve from your override,
+  `.nimble` `bin`, conventional entry points, or the active `.nim` file, and
+  plain Nim builds run without injecting `nimvcl` or SDL flags.
 - **Compile** (`Ctrl+F9`) and **Run** (`F9`) run in the background. Errors,
   warnings and hints are listed in Messages, the first error opens and `F8` goes
   to the next. Output is shown live with the exit code; Run skips the compiler
