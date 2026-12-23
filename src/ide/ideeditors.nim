@@ -637,6 +637,7 @@ proc toggleCodeLayout*(ide: IdeForm) =
       ide.settings.designLayout =
         if ide.autoSavedDesignLayout.len > 0: ide.autoSavedDesignLayout
         else: ide.site.saveLayout()
+      ide.settings.folderLayout = ide.site.saveLayout()    # comes back when this mode is left
       ide.clearAutoCodeLayout()
     else:
       ide.settings.designLayout = ide.site.saveLayout()

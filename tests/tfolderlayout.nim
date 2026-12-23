@@ -145,6 +145,21 @@ suite "folder automatic designer chrome":
     check next.pnlExplorer.state == dpDocked
     next.close()
 
+  test "Code Layout on and off keeps the folder's own arrangement":
+    let ide = newIdeForm(settingsFile = root / "toggle_settings.json")
+    stubDialogs(ide)
+    ide.showWindow(1280, 760)
+    check ide.openFolder(makeFolder("toggle_ws", @[("main.nim", "echo 1\n")]))
+    ide.sync()
+    ide.pnlExplorer.hide()
+    let mine = ide.site.visibleLayout()
+    ide.toggleCodeLayout()
+    check ide.pnlExplorer.state == dpDocked
+    ide.toggleCodeLayout()
+    ide.sync()
+    check ide.site.visibleLayout() == mine
+    ide.close()
+
   test "empty folder hides designer panels and closing restores them":
     let sf = root / "empty_settings.json"
     let ide = newIdeForm(settingsFile = sf)
