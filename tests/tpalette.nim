@@ -63,6 +63,12 @@ suite "tool palette":
     for tab in paletteTabs:
       for name in tab.classes:
         check name in pal.classes
+    for i in 0 ..< pal.tree.items.topCount:
+      let cat = pal.tree.items.top(i)
+      for j in 0 ..< cat.childCount:
+        let leaf = cat.child(j)
+        checkpoint leaf.text
+        check leaf.imageIndex >= 0
 
   test "typing filters across all categories, case-insensitive":
     filterWith "BUT"
@@ -102,7 +108,7 @@ suite "tool palette":
     filterWith "lv"
     check pal.matches == @["ListView"]
     filterWith "cb"
-    check pal.matches == @["CheckBox", "ComboBox"]
+    check pal.matches == @["CheckBox", "ComboBox", "CheckListBox"]
     filterWith "box"
     check pal.matches[0] == "CheckBox"         # substring in name ranks above keyword alias ("Edit")
     pal.clearFilter()
