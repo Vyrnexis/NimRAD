@@ -43,7 +43,7 @@ suite "form designer context menu":
       (true, aCut),
       (false, aBringToFront), (false, aSendToBack),
       (true, aCut),
-      (false, aAlignDlg), (false, aSizeDlg), (false, aTabOrder), (false, aDesignerPreview),
+      (false, aAlignDlg), (false, aSizeDlg), (false, aTabOrder), (false, aAnchorEditor), (false, aDesignerPreview),
       (true, aCut),
       (false, aRevertComponent), (false, aInsertFrame), (false, aOpenSourceFrame),
       (true, aCut),

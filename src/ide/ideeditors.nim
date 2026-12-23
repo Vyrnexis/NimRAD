@@ -1015,6 +1015,11 @@ proc refreshActions*(ide: IdeForm) =
   a[aSelectAll].enabled = ed != nil
   for id in [aAlignDlg, aSizeDlg]: a[id].enabled = hasCompSel
   a[aTabOrder].enabled = hasSel
+  a[aAnchorEditor].enabled = designer and not ed.isDataModule and
+                             ed.designer.selection.len == 1 and
+                             ed.designer.primary != nil and
+                             ed.designer.primary != Control(ed.designedForm) and
+                             not (ed.designer.primary of NonVisualTile)
   a[aRevertProp].enabled = designer and ide.canRevertProperty      # the Inspector's selected row differs
   a[aRevertComponent].enabled = designer and ide.canRevertComponent
   for id in [aFind, aReplace, aFindNext, aGotoLine]: a[id].enabled = ed != nil
@@ -1414,6 +1419,22 @@ proc openExternalFile*(ide: IdeForm, filePath: string, title = "",
     ide.fail "Cannot open " & path & ": " & e.msg
     return nil
   ide.attachEditor(ed, sheet)
+  if ed.hasMarkdownPreview:
+    ed.onLinkClick = proc(href: string) =
+      let trimmed = href.strip()
+      if trimmed.len == 0: return
+      if trimmed.startsWith("http://") or trimmed.startsWith("https://"):
+        ide.say "External link: " & trimmed
+        return
+      let cleanPath =
+        if '#' in trimmed: trimmed[0 ..< trimmed.find('#')]
+        else: trimmed
+      if cleanPath.len == 0: return
+      let target = normalizedPath(ed.externalPath.parentDir / cleanPath)
+      if fileExists(target):
+        discard ide.openExternalFile(target)
+      else:
+        ide.say "Link target not found: " & cleanPath
   ide.say "Opened " & path & " (read-only)"
   ed
 

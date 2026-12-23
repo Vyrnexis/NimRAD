@@ -12,7 +12,7 @@ import nimvcl
 import nimvcl/controls/inspector
 import std/[monotimes, os, sequtils, tables, strutils]
 import ./[project, builder, ideconfig, actions, palette, projecttree,
-          messagespanel, uniteditor, findinfiles, todopanel, codeexplorer,
+          messagespanel, uniteditor, anchoreditor, findinfiles, todopanel, codeexplorer,
           projlock, osshell, colorschemes, terminalpanel, testmodel]
 from ./recovery import DiskState, RecoveryManifest
 from ./clippanel import ClipPanel
@@ -462,6 +462,8 @@ type
     askOrder*: proc(title: string, items: seq[string]): seq[int]
       ## A list the user puts in order (Move Up, Move Down): the indexes of
       ## `items` in the new order, or empty when cancelled.
+    askAnchors*: proc(c: Control, spec: var AnchorEditSpec): bool
+      ## Visual Anchor Editor hook (nil uses `showAnchorEditorDialog`).
     askRecover*: proc(rows: seq[RecoverRow], act: proc(i: int, a: RecoverAction): ActResult)
       ## The Recover unsaved changes dialog: the leftover copies, and `act` for
       ## the buttons (row `i` of `rows`). Closing it without choosing keeps the

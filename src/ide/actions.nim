@@ -13,7 +13,7 @@ type
   ActId* = enum
     aNewApp, aNewForm, aNewFrame, aNewDataModule, aNewInheritedForm, aOpenProject, aSave, aSaveAs, aSaveProjectAs, aSaveAll,
     aCompareSaved, aCompareHead, aLocalHistory, aRevealFile, aClose, aExit,
-    aUndo, aRedo, aUndoBranches, aCut, aCopy, aPaste, aDelete, aSelectAll, aCodeComplete, aCodeTemplate, aParamHints, aFormatUnit, aRevertProp, aRevertComponent, aAlignDlg, aSizeDlg, aTabOrder,
+    aUndo, aRedo, aUndoBranches, aCut, aCopy, aPaste, aDelete, aSelectAll, aCodeComplete, aCodeTemplate, aParamHints, aFormatUnit, aRevertProp, aRevertComponent, aAlignDlg, aSizeDlg, aTabOrder, aAnchorEditor,
     aFind, aReplace, aFindNext, aFindInFiles, aReplaceInFiles, aQuickOpen, aFileSymbols, aRecentFiles, aGotoLine, aGotoDef, aFindUsages, aRenameSymbol, aIntroduceVar, aExtractProc, aNavBack, aNavForward, aFindUnit, aQuickFix,
     aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewGitChanges, aViewTerminal, aViewTerminalHistory, aViewClipboard, aViewExplorer, aViewPalette, aNextPanel, aPreviousPanel, aMaximizeEditor, aCodeLayout, aFocusSplit, aResetLayout, aToggleView, aSplitView, aSwapSplitPanes, aViewFormAsText, aTheme,
     aViewUnits, aViewForms,
@@ -68,6 +68,7 @@ const defs: array[ActId, ActDef] = [
   (aAlignDlg, "&Align...", "Align the selected controls: sides, centers, equal spacing, centered in the window", "", -1),
   (aSizeDlg, "&Size...", "Give the selected controls the same width and height, or an exact size", "", -1),
   (aTabOrder, "Ta&b Order...", "Set the order in which Tab visits the controls of the selected control's parent", "", -1),
+  (aAnchorEditor, "Anchor &Editor...", "Configure side-to-side sibling and parent anchoring for the selected control", "", -1),
   (aFind, "&Find...", "Find text", "Ctrl+F", icFind),
   (aReplace, "&Replace...", "Find and replace text", "Ctrl+H", -1),
   (aFindNext, "Find &Next", "Find the next match", "F3", -1),
@@ -226,7 +227,7 @@ type
 proc actCategory(id: ActId): string =
   case id
   of aNewApp .. aExit: "File"
-  of aUndo .. aTabOrder: "Edit"
+  of aUndo .. aAnchorEditor: "Edit"
   of aFind .. aQuickFix: "Search & Refactor"
   of aViewProjectMgr .. aViewForms: "View"
   of aAddToProject .. aBuildProfiles: "Project"

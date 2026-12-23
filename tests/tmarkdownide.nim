@@ -1,0 +1,76 @@
+## Tests for Markdown rendering (RichView) and syntax highlighting in NimRAD.
+import std/[unittest, os, exitprocs]
+import nimvcl
+import ide/[mainform, session, ideeditors, uniteditor, findinfiles]
+
+if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
+putEnv("SDL_RENDER_DRIVER", "software")
+
+let root = getTempDir() / ("nimrad-markdown-" & $getCurrentProcessId())
+removeDir root
+createDir root
+addExitProc(proc() = removeDir root)
+
+Application.init()
+let ide = newIdeForm(settingsFile = root / "settings.json")
+ide.showWindow(1280, 800)
+
+suite "markdown viewer in IDE":
+  test "external markdown files open rendered in RichView with source toggle and link navigation":
+    let docDir = root / "docs"
+    createDir docDir
+    let linked = docDir / "guide.md"
+    writeFile(linked, "# Guide\n\nSecond document.\n")
+    let mainMd = docDir / "tutorial.md"
+    writeFile(mainMd, """# NimRAD Tutorial
+
+Welcome to **NimRAD**!
+
+- Open [Guide](guide.md)
+- Press `F9` to run
+
+```nim
+echo "hello"
+```
+""")
+    let ed = ide.openExternalFile(mainMd, title = "Tutorial [RO]")
+    check ed != nil
+    check ed.hasMarkdownPreview
+    check ed.markdownPreviewVisible
+    check ed.previewView != nil
+    check ed.previewView.visible
+    check not ed.code.visible
+    check ed.previewView.document.blocks.len == 5
+    check ed.code.language == "markdown"
+
+    # Toggle to highlighted source view and back.
+    ed.showMarkdownPreview(false)
+    check not ed.markdownPreviewVisible
+    check not ed.previewView.visible
+    check ed.code.visible
+    ed.showMarkdownPreview(true)
+    check ed.markdownPreviewVisible
+    check ed.previewView.visible
+
+    # Relative Markdown link opens the target file in a rendered tab.
+    ed.onLinkClick("guide.md")
+    let active = ide.activeEditor
+    check active != nil
+    check active != ed
+    check active.hasMarkdownPreview
+    check active.markdownPreviewVisible
+    check active.previewView.document.blocks.len == 2
+
+  test "Quick Open finds markdown files while Find in Files excludes them":
+    let projDir = root / "proj"
+    check ide.newApplication(projDir, "ProjMd")
+    writeFile(projDir / "README.md", "# Project\n")
+    let qo = quickOpenFiles(ide.project)
+    let fif = projectFiles(ide.project, fsFolder)
+    var qoHasMd, fifHasMd = false
+    for f in qo:
+      if f.extractFilename == "README.md": qoHasMd = true
+    for f in fif:
+      if f.extractFilename == "README.md": fifHasMd = true
+    check qoHasMd
+    check not fifHasMd
