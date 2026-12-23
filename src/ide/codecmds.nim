@@ -564,7 +564,7 @@ proc collectProjectFiles(ide: IdeForm): seq[(string, string)] =
       result.add (af, act.code.text)
   let p = ide.project
   if p == nil: return
-  var files: seq[string]
+  var files: seq[string] = @[]
   for u in p.units:
     let up = p.nimPathOf(u)
     if isNimFilePath(up): files.add normalizedPath(absolutePath(up))

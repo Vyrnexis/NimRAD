@@ -274,6 +274,7 @@ proc quickOpenFiles*(p: Project): seq[string] =
   ## Include highlighted read-only resources without expanding bulk replace.
   ## For folder-backed workspaces, reuses the discovered folder index.
   if p.isFolder() and p.folderIndex.rootDir.len > 0:
+    result = @[]
     for entry in p.folderIndex.entries:
       if entry.kind != fekFile: continue
       if result.len >= MaxFiles: break

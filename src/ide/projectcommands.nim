@@ -46,7 +46,7 @@ proc rememberOpenUnits*(ide: IdeForm) =
   ## Keeps the open units of the project and the active one in the settings
   ## (not in the `.nimproj`), for the next time it is opened.
   if ide.project == nil: return
-  var units: seq[string]
+  var units: seq[string] = @[]
   var views: seq[ViewMode]
   for e in ide.editors:
     if e.isExternal: continue     # read-only files outside the project are not remembered
