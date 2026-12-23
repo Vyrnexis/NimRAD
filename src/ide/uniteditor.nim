@@ -24,6 +24,7 @@ import ./[project, codegen, fileio, formfile, nimsource, unitimports, bookmarks,
 export undobranches
 export reloaddiff.ReloadKind, reloaddiff.FallbackReason
 from ./ideconfig import DefaultTabWidth
+from ./anchoreditor import validAnchorTargets
 from ./findinfiles import readSource
 from ./fastsyms import FileSyms, extractNimSyms
 from ./wordindex import FileWordIndex, buildFileWordIndex
@@ -136,6 +137,15 @@ const
   TitleH = 28'f32
   FramePad = 1'f32
   ClipMark = "(.nif27)\n(form :nvclipboard Panel"
+  AnchorControlProps: array[Anchor, string] = [
+    akLeft: "anchorLeftControl",
+    akTop: "anchorTopControl",
+    akRight: "anchorRightControl",
+    akBottom: "anchorBottomControl"
+  ]
+  NestedLinkedReadOnlyMsg =
+    "Nested linked frame children are read-only; edit the source frame instead."
+  DataModuleOnlyMsg = "DataModules hold non-visual components only."
 
 var gClipboard = ""   ## fallback when the system clipboard cannot hold the text
 
@@ -733,6 +743,19 @@ proc isEvent(className, prop: string): bool =
   let p = if ci == nil: nil else: ci.findProp(prop)
   p != nil and p.kind == pkEvent
 
+proc parentLinkedFrame(c: Component): Frame =
+  ## Nearest linked `Frame` strictly enclosing `c` (excludes `c` itself).
+  if c != nil and c of Control and Control(c).parent != nil:
+    return enclosingLinkedFrame(Control(c).parent)
+  nil
+
+proc isNestedLinkedDescendant*(c: Component): bool =
+  ## True when `c` lies inside a linked `Frame` that is itself nested inside
+  ## another linked `Frame`. Such descendants cannot yet persist overrides on
+  ## the outer host, so they are read-only in the host designer.
+  let lf = parentLinkedFrame(c)
+  lf != nil and parentLinkedFrame(Component(lf)) != nil
+
 proc handlerNameFor(e: UnitEditor, c: Component, event: string): string =
   let tail = if event.startsWith("on") and event.len > 2: event[2 .. ^1] else: event
   ## Delphi style: component name plus the event, e.g. `Button1Click`, `FormShow`.
@@ -741,10 +764,9 @@ proc handlerNameFor(e: UnitEditor, c: Component, event: string): string =
                  elif e.fForm of Frame: "Frame"
                  else: "Form"
     return prefix & tail
-  if c of Control:
-    let lf = enclosingLinkedFrame(Control(c))
-    if lf != nil and Component(lf) != c:
-      return lf.name & c.name & tail
+  let lf = parentLinkedFrame(c)
+  if lf != nil:
+    return lf.name & c.name & tail
   c.name & tail
 
 proc createHandler(e: UnitEditor, target: Component, event, handler: string,
@@ -766,6 +788,9 @@ proc openHandler(e: UnitEditor, target: Component, event: string) =
   ## Names a handler for `event` of `target` when it has none, creates its stub
   ## and shows the code at it.
   if event.len == 0: return
+  if isNestedLinkedDescendant(target):
+    e.say NestedLinkedReadOnlyMsg
+    return
   var h = handlerNameOf(Obj(target), event)
   let hadName = h.len > 0
   if h.len == 0:
@@ -825,7 +850,9 @@ proc addTile(e: UnitEditor, comp: Component, className: string) =
   e.fDesigner.addNonVisual(comp, className)
 
 proc collectNonVisual(c: Component, seen: HashSet[Obj], res: var seq[Component]) =
+  if c of Frame and Frame(c).isLinked: return
   for x in c.components:
+    if x of Frame and Frame(x).isLinked: continue
     if x of Control:
       collectNonVisual(x, seen, res)
     elif Obj(x) notin seen and classOf(Obj(x)) != nil and classOf(Obj(x)).isNonVisualClass:
@@ -931,6 +958,9 @@ proc installDesigner(e: UnitEditor) =
   d.onDoubleClick = proc(f: FormDesigner, c: Control) =
     let comp = e.componentOf(c)
     if comp == nil: return
+    if isNestedLinkedDescendant(comp):
+      e.say NestedLinkedReadOnlyMsg
+      return
     let editor = case comp.className
       of "MainMenu", "PopupMenu": "items"
       of "ActionList": "actions"
@@ -967,6 +997,7 @@ proc buildDesign(e: UnitEditor, text: string, strict = true) =
   body.initPanel(frame)
   frame.insertControl body
   body.borderStyle = pbNone
+  body.name = "Parent"
   e.fFrame = frame
   e.fTitle = title
   e.fBody = body
@@ -1019,18 +1050,24 @@ proc buildDesign(e: UnitEditor, text: string, strict = true) =
     if b == mbLeft and e.fDesigner != nil: e.fDesigner.select(Control(e.fBody))
   e.syncNames()
 
+proc stopCopyServices(o: Obj)
+
 proc teardownDesign(e: UnitEditor) =
   e.previewPages.setLen(0)
   if e.fDesigner != nil or e.fForm != nil: inc e.fDesignGen
   if e.fDesigner != nil:
+    e.fDesigner.clearUndo()
     e.fDesigner.detach()
     for t in e.tiles:
       if t.component of Timer: Timer(t.component).enabled = false
-  if e.fBody != nil: e.fBody.popupMenu = nil
+  if e.fBody != nil:
+    stopCopyServices(Obj(e.fBody))
+    e.fBody.popupMenu = nil
   if e.fFrame != nil: e.fFrame.free()
   # the hidden model form owns the non-visual components (action lists, menus,
   # image lists): free it like `releaseCopy` does, it has no window of its own
   if e.fForm != nil:
+    stopCopyServices(Obj(e.fForm))
     try:
       if e.fForm of Control: Control(e.fForm).free()
       elif e.fForm of DataModule: DataModule(e.fForm).free()
@@ -1152,11 +1189,14 @@ proc stopCopyServices(o: Obj) =
   stop(o)
 
 proc releaseCopy(o: Obj) =
-  ## Frees a form that was only built to be read (its timers must not run).
+  ## Frees a form, frame, or data module that was only built to be read
+  ## (its timers and actions must not stay registered).
   stopCopyServices(o)
-  if o of Control:
-    try: Control(o).free()
-    except CatchableError: discard
+  try:
+    if o of Control: Control(o).free()
+    elif o of DataModule: DataModule(o).free()
+    elif o of Component: Component(o).releaseResources()
+  except CatchableError: discard
 
 proc dropAncestor(e: UnitEditor) =
   if e.fAnc != nil: releaseCopy e.fAnc
@@ -1185,27 +1225,32 @@ proc ancestorCopy(e: UnitEditor, recheckAfter = 0.0): Obj =
   if e.fAnc != nil and stamp == e.fAncStamp: return e.fAnc
   e.dropAncestor()
   try:
-    e.fAnc = loadNfmFile(path, nil, newNfmOptions(strict = false))
+    let opt = newNfmOptions(strict = false)
+    opt.designMode = true
+    e.fAnc = loadNfmFile(path, nil, opt)
     e.fAncStamp = stamp
   except CatchableError: discard
   e.fAnc
 
 proc linkedCounterpart(c: Component): Obj =
   ## The source-frame counterpart of a linked `Frame` instance or one of its
-  ## children (nil for ordinary components).
-  if c == nil: return nil
+  ## directly overridable children (nil for ordinary components and for nested
+  ## linked-frame descendants, which are read-only in the host).
+  if c == nil or isNestedLinkedDescendant(c): return nil
+  let parentLf = parentLinkedFrame(c)
+  if parentLf != nil:
+    if parentLf.sourceDefaults != nil:
+      for (cur, orig) in parentLf.sourceChildren:
+        if cur == c: return Obj(orig)
+    return nil
   if c of Frame and Frame(c).sourceDefaults != nil:
     return Obj(Frame(c).sourceDefaults)
-  if c of Control:
-    let lf = enclosingLinkedFrame(Control(c))
-    if lf != nil and lf.sourceDefaults != nil:
-      for (cur, orig) in lf.sourceChildren:
-        if cur == c: return Obj(orig)
   nil
 
 proc counterpart(e: UnitEditor, c: Component, recheckAfter = 0.0): Obj =
   ## The reference object that `c` inherits from (its source frame snapshot for
   ## a linked Frame instance or child, else the ancestor form's counterpart).
+  if c == nil or isNestedLinkedDescendant(c): return nil
   let lo = linkedCounterpart(c)
   if lo != nil: return lo
   let anc = e.ancestorCopy(recheckAfter)
@@ -1215,10 +1260,11 @@ proc counterpart(e: UnitEditor, c: Component, recheckAfter = 0.0): Obj =
   else: nil
 
 proc isRevertibleTarget(e: UnitEditor, c: Component): bool =
-  c != nil and (c == Component(e.fForm) or c.inherited or
-                (c of Frame and Frame(c).sourceDefaults != nil))
+  if c == nil or isNestedLinkedDescendant(c): return false
+  c == Component(e.fForm) or c.inherited or
+    (c of Frame and Frame(c).sourceDefaults != nil)
 
-proc sameValue(info: PropInfo, a, b: Obj): bool =
+proc sameValue(e: UnitEditor, info: PropInfo, a, b: Obj): bool =
   try:
     if info.kind == pkEvent: return handlerNameOf(a, info.name) == handlerNameOf(b, info.name)
     # a value that follows the parent (parentColor, parentFont) is "not set": two
@@ -1226,6 +1272,23 @@ proc sameValue(info: PropInfo, a, b: Obj): bool =
     if isDefault(a, info) and isDefault(b, info): return true
     if info.kind == pkFont:                  # no text form: compare the fonts
       return info.get(a).font == info.get(b).font
+    if info.kind == pkObject:
+      let va = info.get(a).obj
+      let vb = info.get(b).obj
+      if va == nil and vb == nil: return true
+      if va == nil or vb == nil: return false
+      if a of Component:
+        let lf = parentLinkedFrame(Component(a))
+        if lf != nil and lf.sourceDefaults != nil:
+          let aIsFrameRoot = va == Obj(lf)
+          let bIsFrameRoot = vb == Obj(lf.sourceDefaults)
+          if aIsFrameRoot and bIsFrameRoot: return true
+          if aIsFrameRoot != bIsFrameRoot: return false
+      let aIsFormRoot = va == Obj(e.fBody) or va == Obj(e.fForm)
+      let bIsAncRoot = e.fAnc != nil and vb == e.fAnc
+      if aIsFormRoot and bIsAncRoot: return true
+      if aIsFormRoot != bIsAncRoot: return false
+      return objectName(va) == objectName(vb)
     let x = toNfmValue(info, info.get(a))
     let y = toNfmValue(info, info.get(b))
     x.kind == y.kind and x.text == y.text and x.items == y.items
@@ -1244,7 +1307,7 @@ proc canRevert*(e: UnitEditor, c: Component, prop: string, recheckAfter = 0.0): 
   let info = if ci == nil: nil else: ci.findProp(prop)
   if not info.revertible: return false
   let o = e.counterpart(c, recheckAfter)
-  o != nil and not sameValue(info, Obj(c), o)
+  o != nil and not e.sameValue(info, Obj(c), o)
 
 proc overridden*(e: UnitEditor, prop: string): bool =
   ## The single selected inherited or linked-frame component's property differs
@@ -1273,20 +1336,27 @@ proc putBack(e: UnitEditor, info: PropInfo, c: Component, o: Obj): bool =
       if v.obj == nil: info.set(Obj(c), pvObject(nil))
       else:
         # a reference to another component: the same one of this frame or form
-        let name = objectName(v.obj)
         var t: Obj = nil
-        if name.len > 0:
-          var seen = initHashSet[Obj]()
-          if c of Control:
-            let lf = enclosingLinkedFrame(Control(c))
+        let lf = parentLinkedFrame(c)
+        if lf != nil and lf.sourceDefaults != nil and v.obj == Obj(lf.sourceDefaults):
+          t = Obj(lf)
+        elif e.fAnc != nil and v.obj == e.fAnc:
+          t = if c of Control and Control(c).parent == Container(e.fBody): Obj(e.fBody)
+              else: Obj(e.fForm)
+        if t == nil:
+          let name = objectName(v.obj)
+          if name.len > 0:
+            var seen = initHashSet[Obj]()
             if lf != nil: t = findNamed(Obj(lf), name, seen)
-          if t == nil:
-            seen.clear()
-            t = findNamed(Obj(e.fBody), name, seen)
-          if t == nil:
-            for tile in e.tiles:
-              t = findNamed(Obj(tile.component), name)
-              if t != nil: break
+            if t == nil:
+              seen.clear()
+              for k in kidsOf(Obj(e.fBody)):
+                t = findNamed(k, name, seen)
+                if t != nil: break
+            if t == nil:
+              for tile in e.tiles:
+                t = findNamed(Obj(tile.component), name)
+                if t != nil: break
         if t == nil: return false
         info.set(Obj(c), pvObject(t))
     else:
@@ -1325,7 +1395,7 @@ proc revertComponent*(e: UnitEditor, c: Component): int =
   let ci = classOf(Obj(c))
   if ci == nil: return 0
   for info in ci.propsOf:
-    if not info.revertible or sameValue(info, Obj(c), o): continue
+    if not info.revertible or e.sameValue(info, Obj(c), o): continue
     if info.name in ["left", "top"] and c == Component(e.fForm): continue
     if e.putBack(info, c, o): inc result
   let oc = Component(o)
@@ -1347,7 +1417,7 @@ proc canRevertComponent*(e: UnitEditor, c: Component, recheckAfter = 0.25): bool
   let ci = classOf(Obj(c))
   if o == nil or ci == nil: return false
   for info in ci.propsOf:
-    if not info.revertible or sameValue(info, Obj(c), o): continue
+    if not info.revertible or e.sameValue(info, Obj(c), o): continue
     if info.name in ["left", "top"] and c == Component(e.fForm): continue
     return true
   let oc = Component(o)
@@ -1434,6 +1504,10 @@ proc bindInspector*(e: UnitEditor, insp: ObjectInspector) =
   insp.isOverridden = proc(prop: string): bool = e.overridden(prop)
   insp.onPropertyChanging = proc(s: Control, t: Obj, prop: string, v: PropValue,
                                  accept: var bool, message: var string) =
+    if t of Component and isNestedLinkedDescendant(Component(t)):
+      accept = false
+      message = NestedLinkedReadOnlyMsg
+      return
     if prop == "name" and t of Component and v.kind == pkString:
       message = e.nameProblem(Component(t), v.s)
       accept = message.len == 0
@@ -1453,6 +1527,9 @@ proc bindInspector*(e: UnitEditor, insp: ObjectInspector) =
   insp.onCreateHandler = proc(s: Control, t: Obj, event: string): string =
     if not (t of Component): return ""
     let c = Component(t)
+    if isNestedLinkedDescendant(c):
+      e.say NestedLinkedReadOnlyMsg
+      return ""
     let h = e.handlerNameFor(c, event)
     let r = e.createHandler(c, event, h)
     e.touchDesign()
@@ -1463,13 +1540,36 @@ proc bindInspector*(e: UnitEditor, insp: ObjectInspector) =
     handlerNames(e.codeOf, e.fUnit.formType)
   insp.knownHandlers = @[]
   attachEditors(insp, e.propHost)
+  let baseExtra = insp.onEditExtra
+  if baseExtra != nil:
+    insp.onEditExtra = proc(s: Control, t: Obj, prop: string) =
+      if t of Component and isNestedLinkedDescendant(Component(t)):
+        e.say NestedLinkedReadOnlyMsg
+        return
+      baseExtra(s, t, prop)
   insp.onGetChoices = proc(s: Control, t: Obj, prop: string): seq[Obj] =
     ## the components of the designed form (the design surface sits inside the
     ## IDE window, so walking up from the target would find the IDE's own)
-    var all: seq[Obj]
+    result = @[]
+    var anchorKind = akLeft
+    var isAnchorCtrl = false
+    case prop
+    of "anchorLeftControl":
+      anchorKind = akLeft; isAnchorCtrl = true
+    of "anchorTopControl":
+      anchorKind = akTop; isAnchorCtrl = true
+    of "anchorRightControl":
+      anchorKind = akRight; isAnchorCtrl = true
+    of "anchorBottomControl":
+      anchorKind = akBottom; isAnchorCtrl = true
+    else: discard
+    if isAnchorCtrl:
+      if t of Control and Obj(t) != Obj(e.fBody) and Obj(t) != Obj(e.fForm):
+        for target in validAnchorTargets(Control(t), anchorKind):
+          result.add Obj(target)
+      return
     for (c, _) in e.componentTree:
-      if c != Component(e.fForm): all.add Obj(c)
-    all
+      if c != Component(e.fForm): result.add Obj(c)
   e.refreshInspector()
 
 proc unbindInspector*(e: UnitEditor) =
@@ -1495,7 +1595,7 @@ proc inBody(e: UnitEditor, c: Control): bool =
 proc selectComponent*(e: UnitEditor, c: Component) =
   if e.fDesigner == nil or c == nil: return
   e.fExtra = nil
-  if c == Component(e.fForm):
+  if c == Component(e.fForm) or c == Component(e.fBody):
     e.fDesigner.select(Control(e.fBody))
   elif e.tileOf(c) != nil:
     e.fDesigner.select(Control(e.tileOf(c)))
@@ -1517,7 +1617,7 @@ proc beginCreate*(e: UnitEditor, className: string) =
   let ci = classByName(className)
   if ci == nil: return
   if e.isDataModule and ci.isControlClass:
-    e.say "DataModules hold non-visual components only."
+    e.say DataModuleOnlyMsg
     return
   if ci.isControlClass and ci.name != "MainMenu":
     e.revealDesigner()
@@ -1549,6 +1649,21 @@ proc topSelected(e: UnitEditor): seq[Control] =
   for c in e.fDesigner.selection:
     if c != Control(e.fBody) and not (c of NonVisualTile): result.add c
 
+proc setOrReplaceProp(n: NfmNode, name: string, value: NfmValue) =
+  for p in n.props.mitems:
+    if p.name == name:
+      p.value = value
+      return
+  n.props.add NfmProp(name: name, value: value)
+
+proc stripOverrideEvents(o: NfmNode) =
+  var kept: seq[NfmProp] = @[]
+  for p in o.props:
+    if not isEvent(o.className, p.name): kept.add p
+  o.props = kept
+  for sub in o.overrides:
+    stripOverrideEvents(sub)
+
 proc copySelection*(e: UnitEditor): bool {.discardable.} =
   ## Puts the selected controls (with their children) on the clipboard as
   ## form file text. Tiles and the form itself are not copied.
@@ -1560,7 +1675,12 @@ proc copySelection*(e: UnitEditor): bool {.discardable.} =
   for (comp, _) in e.componentTree: references.add Obj(comp)
   for c in sel:
     let n = objectToNfmNode(Obj(c), references = references)
-    if n != nil: root.children.add n
+    if n != nil:
+      if c.parent == Container(e.fBody) and e.fForm != nil and e.fForm.name.len > 0:
+        for k in Anchor:
+          if c.anchorSide(k).control == Control(e.fBody):
+            setOrReplaceProp(n, AnchorControlProps[k], nfmIdent(e.fForm.name))
+      root.children.add n
   if root.children.len != sel.len: return false
   let clip = writeNifForm(root)
   Application.clipboard = clip
@@ -1640,14 +1760,21 @@ proc pasteText*(e: UnitEditor, clip: string): bool {.discardable.} =
     for n in walk(top):
       if n.name in dupNodes:
         # A duplicated copy gets fresh event handlers instead of hijacking the original's.
-        var kept: seq[NfmProp]
+        var kept: seq[NfmProp] = @[]
         for p in n.props:
           if not isEvent(n.className, p.name): kept.add p
         n.props = kept
+        for ov in n.overrides:
+          stripOverrideEvents(ov)
       for p in n.props.mitems:
         if p.value.kind == nvIdent and not isEvent(n.className, p.name) and
            p.value.text in renamed:
           p.value.text = renamed[p.value.text]
+    if e.fForm != nil and e.fForm.name.len > 0:
+      for p in top.props.mitems:
+        if p.value.kind == nvIdent and p.name in AnchorControlProps and
+           p.value.text == e.fForm.name:
+          p.value.text = "nvclipboard"
   var tmp: Obj
   let popt = newNfmOptions(strict = true)
   popt.designMode = true
@@ -1666,15 +1793,40 @@ proc pasteText*(e: UnitEditor, clip: string): bool {.discardable.} =
   inc e.fPasteCount
   let off = max(e.fDesigner.grid, 8) * float32(e.fPasteCount)
   var added: seq[Control]
+  proc pasteTargetFor(c: Control): Container =
+    result = e.fDesigner.targetContainer(c)
+    if result != nil: return
+    let pri = e.fDesigner.primary
+    if pri == nil or enclosingLinkedFrame(pri) == nil: return nil
+    var p = enclosingLinkedFrame(pri).parent
+    while p != nil:
+      if enclosingLinkedFrame(Control(p)) == nil and e.fDesigner.canAccept(p, c):
+        return p
+      if p == Container(e.fBody): break
+      p = p.parent
+    result = nil
   let pasted = Container(tmp).children
   for c in pasted:
-    if e.fDesigner.targetContainer(c) == nil:
-      e.say "Place dock panels directly inside a DockSite and other controls inside its panels."
+    if pasteTargetFor(c) == nil:
+      if e.isDataModule: e.say DataModuleOnlyMsg
+      else: e.say "Place dock panels directly inside a DockSite and other controls inside its panels."
       return false
   if pasted.len == 0: return false
-  let target = e.fDesigner.targetContainer(pasted[0])
+  let target = pasteTargetFor(pasted[0])
   for c in pasted:
     if not e.fDesigner.canAccept(target, c): return false
+  type PasteAnchorSnap = object
+    ctrl: Control
+    anchors: set[Anchor]
+    sides: array[Anchor, tuple[target: Control, side: AnchorSideRef, space: float32]]
+  var anchorSnaps: seq[PasteAnchorSnap] = @[]
+  for c in pasted:
+    var snap = PasteAnchorSnap(ctrl: c, anchors: c.anchors)
+    for k in Anchor:
+      let s = c.anchorSide(k)
+      let tgt = if s.control == Control(tmp): Control(target) else: s.control
+      snap.sides[k] = (tgt, s.side, s.space)
+    anchorSnaps.add snap
   e.fDesigner.beginGroup()
   defer: e.fDesigner.endGroup()
   for c in pasted:
@@ -1683,17 +1835,27 @@ proc pasteText*(e: UnitEditor, clip: string): bool {.discardable.} =
     var cn = classOf(Obj(c))
     e.fDesigner.insertNew(target, c, if cn != nil: cn.name else: "")
     added.add c
+  for snap in anchorSnaps:
+    snap.ctrl.anchors = snap.anchors
+    for k in Anchor:
+      let s = snap.sides[k]
+      if s.target != nil or s.side != asrTop or s.space != 0'f32:
+        discard snap.ctrl.setAnchorSide(k, s.target, s.side, s.space)
   if added.len > 0: e.fDesigner.select(added)
   e.syncNames()
   e.touchDesign()
   true
 
+proc designNode(e: UnitEditor): NfmNode
 proc designNfm(e: UnitEditor): string
 proc syncImportsFrom(e: UnitEditor, nfm: string)
 
 proc insertLinkedFrame*(e: UnitEditor, frameUnit: ProjectUnit): bool =
   ## Inserts a live-linked instance of `frameUnit` onto the designed form.
   if not e.hasDesigner or e.project == nil or not e.project.isFrame(frameUnit):
+    return false
+  if e.isDataModule:
+    e.say DataModuleOnlyMsg
     return false
   if frameUnit.name == e.unitName:
     e.say "A frame cannot contain an instance of itself."
@@ -1724,14 +1886,48 @@ proc insertLinkedFrame*(e: UnitEditor, frameUnit: ProjectUnit): bool =
   if nfm.len > 0: e.syncImportsFrom(nfm)
   true
 
+proc detachSubtreeFrames(o: Obj, saved: var seq[tuple[fr: Frame, defaults: Frame]]) =
+  if o == nil: return
+  if o of Frame:
+    let fr = Frame(o)
+    if fr.sourceDefaults != nil:
+      saved.add (fr, fr.sourceDefaults)
+      fr.sourceDefaults = nil
+  for k in kidsOf(o):
+    detachSubtreeFrames(k, saved)
+
 proc insertFrameCopy*(e, source: UnitEditor, frame: Frame): bool =
-  ## Copy a frame's layout and internal links. Event handlers and references
-  ## outside the frame belong to its source form.
+  ## Copy a frame's layout and internal links as a detached, independent frame
+  ## (works for open Frame unit roots, inline Frames, and live-linked Frame
+  ## instances). Event handlers and references outside the frame belong to its
+  ## source form.
   if not e.hasDesigner or not source.hasDesigner or frame == nil or
-     e.project != source.project or not source.fBody.isAncestorOf(frame): return false
+     e.isDataModule or e.project != source.project: return false
+  let isSourceRoot = source.fForm != nil and Obj(frame) == Obj(source.fForm)
+  if not isSourceRoot and not source.fBody.isAncestorOf(frame): return false
+  var savedFrames: seq[tuple[fr: Frame, defaults: Frame]] = @[]
+  var savedAncPath = ""
+  var clearedAnc = false
+  if isSourceRoot:
+    detachSubtreeFrames(Obj(source.fBody), savedFrames)
+    if source.fForm.ancestorPath.len > 0:
+      savedAncPath = source.fForm.ancestorPath
+      source.fForm.ancestorPath = ""
+      clearedAnc = true
+  else:
+    detachSubtreeFrames(Obj(frame), savedFrames)
+  defer:
+    if clearedAnc: source.fForm.ancestorPath = savedAncPath
+    for (fr, defs) in savedFrames:
+      fr.sourceDefaults = defs
   let root = newNfmNode("nvclipboard", "Panel")
-  let node = objectToNfmNode(Obj(frame))
+  let node = if isSourceRoot: source.designNode() else: objectToNfmNode(Obj(frame))
   if node == nil: return false
+  node.frameSource = ""
+  node.inherited = false
+  node.ancestor = ""
+  node.className = "Frame"
+  node.overrides.setLen(0)
   root.children.add node
   proc relativeImage(path: string): string =
     if path.len == 0 or path.isAbsolute or source.nfmDir == e.nfmDir: return path
@@ -1739,6 +1935,9 @@ proc insertFrameCopy*(e, source: UnitEditor, frame: Frame): bool =
   for n in walk(node):
     let ci = classByName(n.className)
     if ci == nil: return false
+    n.frameSource = ""
+    n.inherited = false
+    n.overrides.setLen(0)
     var props: seq[NfmProp]
     for p in n.props:
       let info = ci.findProp(p.name)
@@ -1794,19 +1993,7 @@ proc designNode(e: UnitEditor): NfmNode =
   var kids: seq[Obj]
   for c in e.fBody.children: kids.add Obj(c)
   for t in e.tiles: kids.add Obj(t.component)
-  result = formToNfmNode(e.fForm, kids)
-  if e.fForm.name.len > 0:
-    const propNames: array[Anchor, string] = [
-      akLeft: "anchorLeftControl", akTop: "anchorTopControl",
-      akRight: "anchorRightControl", akBottom: "anchorBottomControl"
-    ]
-    for c in e.fBody.children:
-      for k in Anchor:
-        if c.anchorSide(k).control == Control(e.fBody):
-          for chNode in result.children:
-            if chNode.name == c.name:
-              chNode.props.add NfmProp(name: propNames[k], value: nfmIdent(e.fForm.name))
-              break
+  result = formToNfmNode(e.fForm, kids, rootAlias = Obj(e.fBody))
 
 proc newPreviewForm*(e: UnitEditor): Form =
   ## A detached copy with no event bindings, window or running timers.
@@ -2470,7 +2657,9 @@ proc reloadFromDisk*(e: UnitEditor, nim = true, nfm = true, safe = false,
       try:
         stamp = fileStamp(path)      # before reading: a change meanwhile is noticed
         text = readFile(path)
-        releaseCopy(Obj(loadNfmDesignRoot(text, nil, newNfmOptions(strict = true), path)))
+        let opt = newNfmOptions(strict = true)
+        opt.designMode = true
+        releaseCopy(Obj(loadNfmDesignRoot(text, nil, opt, path)))
       except CatchableError as ex:
         ok = false
         # Not tried again until it changes. The baseline `fNfmStamp` stays that of the
@@ -2714,7 +2903,9 @@ proc formTextProblem(e: UnitEditor, text: string): ref CatchableError =
   ## copy, so nothing of the designed form is touched.
   let path = e.project.nfmPathOf(e.fUnit)
   try:
-    releaseCopy(Obj(loadNfmDesignRoot(text, nil, newNfmOptions(strict = true), path)))
+    let opt = newNfmOptions(strict = true)
+    opt.designMode = true
+    releaseCopy(Obj(loadNfmDesignRoot(text, nil, opt, path)))
   except CatchableError as ex:
     result = ex
 

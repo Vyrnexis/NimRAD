@@ -429,12 +429,7 @@ proc liveFrameLookup(ide: IdeForm): DescendantLookup =
   proc(name: string): LiveForm =
     let ed = ide.editorOf(name)
     if ed == nil: return (false, "", "")
-    let nfm = if ed.isForm:
-                let pending = ed.pendingFormText()
-                if pending.len > 0: pending
-                elif ed.hasDesigner: ed.designNfmText()
-                else: ""
-              else: ""
+    let nfm = if ed.isForm: ed.pendingFormText() else: ""
     (true, nfm, ed.code.text)
 
 proc validateUnitRemovable(ide: IdeForm, unitName: string, u: var ProjectUnit): bool =

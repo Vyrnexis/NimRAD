@@ -106,4 +106,73 @@ suite "DataModule in IDE":
     discard ide.closeProject()
     ide.free()
 
+  test "R17 and R23: DataModule validation uses designMode, frees copies, and rejects visual controls cleanly":
+    let ide = newIdeForm(settingsFile = root / "settings-r17.json")
+    ide.askSave = proc(unitName: string): SaveChoice = scDiscard
+    var messages: seq[string] = @[]
+    let app = root / "dmr17"
+    check ide.newApplication(app, "dmr17")
+    let formEd = ide.activeEditor
+    let btn = newButton()
+    btn.name = "CopyBtn"
+    check formEd.designer.insertNew(formEd.designedForm, btn, "Button")
+    formEd.selectComponent(btn)
+    check formEd.copySelection()
+
+    let dmEd = ide.newDataModuleUnit()
+    check dmEd != nil and dmEd.isDataModule
+    dmEd.onMessage = proc(e: UnitEditor, msg: string) = messages.add msg
+
+    # R23: dropComponent and paste on DataModule use the nonvisual-only message (not DockSite)
+    check not ide.dropComponent("Button")
+    let dropMsg = ide.status.panels[ord spMessage].text
+    check dropMsg == "DataModules hold non-visual components only."
+    check "DockSite" notin dropMsg
+
+    messages.setLen(0)
+    check not dmEd.paste()
+    check messages.len > 0
+    check messages[^1] == "DataModules hold non-visual components only."
+    check "DockSite" notin messages[^1]
+
+    # R20/R23: Insert frame copy submenu is hidden on DataModules
+    ide.designerMenu.onPopup(ide.designerMenu)
+    for it in ide.designerMenu.items:
+      if it.caption == "Insert frame copy":
+        check not it.visible
+
+    # R17: Repeated text toggles and safe reloads with enabled Timer and ActionList
+    let dmUnitIdx = ide.project.findUnit(dmEd.unitName)
+    let dmNifPath = ide.project.nfmPathOf(ide.project.units[dmUnitIdx])
+    writeFile(dmNifPath, """(.nif27)
+(form :DataModule2 DataModule
+  (width 320)
+  (height 240)
+  (object :Timer1 Timer
+    (interval 250)
+    (enabled (true)))
+  (object :ActionList1 ActionList
+    (object :Action1 Action
+      (caption "Run"))))
+""")
+    var timerStarts = 0
+    let prevStart = startTimerImpl
+    startTimerImpl = proc(intervalMs: uint32, tag: int): uint32 =
+      inc timerStarts
+      prevStart(intervalMs, tag)
+    defer: startTimerImpl = prevStart
+
+    for round in 1 .. 3:
+      check dmEd.reloadFromDisk(nim = false, nfm = true, safe = true)
+      check dmEd.viewFormAsText()
+      let updated = dmEd.formText.text.replace("(interval " & $(250 + (round - 1) * 10) & ")",
+                                               "(interval " & $(250 + round * 10) & ")")
+      dmEd.formText.text = updated
+      check dmEd.viewFormAsForm()
+      ide.saveEditor(dmEd)
+    check timerStarts == 0
+
+    discard ide.closeProject()
+    ide.free()
+
 removeSmokeProjects(root)

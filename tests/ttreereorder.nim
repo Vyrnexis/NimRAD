@@ -3,7 +3,7 @@
 
 import std/[unittest, options, os, strutils]
 import nimvcl
-import ide/[treereorder, mainform, project, uniteditor, ideform, session]
+import ide/[treereorder, mainform, project, uniteditor, ideform, ideeditors, projectcommands, session]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -169,6 +169,31 @@ suite "reorderControlSibling on headless Form":
     let idxS1 = sb.children.find(Control(s1))
     check idxS2 >= 0 and idxS1 >= 0 and idxS2 < idxS1
 
+    # Children inside a linked Frame cannot be reordered, while the Frame instance itself can
+    let lf = newFrame(f)
+    lf.name = "LinkedCard1"
+    lf.sourceNif = "card.nif"
+    let lc1 = newButton(lf, "LC1")
+    lc1.name = "LinkedChild1"
+    let lc2 = newButton(lf, "LC2")
+    lc2.name = "LinkedChild2"
+    let nestedPnl = newPanel(lf)
+    nestedPnl.name = "NestedPanel"
+    let ns1 = newLabel(nestedPnl, "NS1")
+    ns1.name = "NestedSub1"
+    let ns2 = newLabel(nestedPnl, "NS2")
+    ns2.name = "NestedSub2"
+
+    check reorderControlSibling(lc2, -1).isNone
+    check reorderControlSibling(lc1, 1).isNone
+    check lf.childNames == @["LinkedChild1", "LinkedChild2", "NestedPanel"]
+    check reorderControlSibling(ns2, -1).isNone
+    check nestedPnl.childNames == @["NestedSub1", "NestedSub2"]
+
+    let moveFrame = reorderControlSibling(lf, -1)
+    check moveFrame.isSome
+    check f.childNames[^2] == "LinkedCard1"
+
     f.free()
 
 suite "IDE Object TreeView Alt+Up / Alt+Down integration":
@@ -283,6 +308,43 @@ suite "IDE Object TreeView Alt+Up / Alt+Down integration":
     let savedNfm = readFile(nfmPath)
     check savedNfm.find(":Button2") < savedNfm.find(":Button1")
     check savedNfm.find(":Edit1") < savedNfm.find(":Label1")
+
+    # Linked frame children in Object TreeView refuse Alt+Up / Alt+Down and leave form clean
+    let frEd = ide.newFrameUnit()
+    let fl1 = newLabel()
+    fl1.name = "FrameLbl1"
+    let fl2 = newLabel()
+    fl2.name = "FrameLbl2"
+    check frEd.designer.insertNew(frEd.designedForm, fl1, "Label")
+    check frEd.designer.insertNew(frEd.designedForm, fl2, "Label")
+    frEd.save()
+
+    discard ide.openUnit("unit1")
+    check ide.insertFrame("unit2")
+    ed.save()
+    ide.sync()
+    check not ed.designModified
+
+    var linkedFr: Frame = nil
+    var linkedCh2: Control = nil
+    for (comp, _) in ed.componentTree:
+      if comp of Frame and Frame(comp).isLinked:
+        linkedFr = Frame(comp)
+      elif comp.name == "FrameLbl2":
+        linkedCh2 = Control(comp)
+    check linkedFr != nil and linkedCh2 != nil
+
+    ide.activeControl = ide.objTree
+    ide.selectTreeComp(Component(linkedCh2))
+    ide.sendKey(keyUp, {ssAlt})
+    check linkedFr.childNames == @["FrameLbl1", "FrameLbl2"]
+    check not ed.designModified
+
+    # The linked frame instance itself can still be reordered among host siblings
+    ide.selectTreeComp(Component(linkedFr))
+    ide.sendKey(keyUp, {ssAlt})
+    check ed.designModified
+    check ed.designedForm.childNames[^2] == linkedFr.name
 
     check errors.len == 0
     ide.close()

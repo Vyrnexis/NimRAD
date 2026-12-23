@@ -1210,7 +1210,9 @@ proc dropComponent*(ide: IdeForm, className: string): bool {.discardable.} =
   let target = d.targetContainer(c)
   if target == nil:
     c.free()
-    if d.primary of PageControl:
+    if ed.isDataModule:
+      ide.say "DataModules hold non-visual components only."
+    elif d.primary of PageControl:
       ide.say "Double-click the PageControl to add a page before placing controls."
     else:
       ide.say "Place dock panels directly inside a DockSite and other controls inside its panels."
@@ -1556,13 +1558,12 @@ proc formatActiveUnit*(ide: IdeForm): bool =
   true
 
 proc unitFormText(ide: IdeForm, u: ProjectUnit): string =
-  ## Effective NIF text for dependency graph building: pending text or live
-  ## designer output for open editors, otherwise the file on disk.
+  ## Use pending edits or the saved file. Serializing a clean inherited
+  ## designer would require its ancestor even while recreating that file.
   let openEd = ide.editorOf(u.name)
   if openEd != nil and openEd.isForm:
     let pending = openEd.pendingFormText()
     if pending.len > 0: return pending
-    if openEd.hasDesigner: return openEd.designNfmText()
   let f = ide.project.nfmPathOf(u)
   if f.len > 0 and fileExists(f):
     try: readFile(f) except CatchableError: ""
@@ -1589,9 +1590,9 @@ proc openDescendants(ide: IdeForm, unitName: string): seq[tuple[ed: UnitEditor, 
       addEdge(u.ancestor, u.name)
     if not u.isForm or u.nfmPath.len == 0: continue
     let nfmFile = ide.project.nfmPathOf(u)
-    let src = ide.unitFormText(u)
-    if src.len == 0: continue
     try:
+      let src = ide.unitFormText(u)
+      if src.len == 0: continue
       for frameKey in nfmFrameSources(src, nfmFile):
         if frameKey in pathToUnit:
           addEdge(pathToUnit[frameKey], u.name)
