@@ -182,6 +182,8 @@ proc activateProject(ide: IdeForm) =
     elif ide.project.units.len > 0:
       discard ide.openUnit(ide.project.units[0].name)
   ide.syncDesignerChrome()
+  if ide.project.isFolder() and ide.pnlProject.state == dpHidden and not ide.focusMode:
+    ide.pnlProject.show()        # the file tree is the way into a folder
   ide.refreshGitBranch()
   ide.gitChangesDirty = true
   discard ide.startFileWatch()
@@ -273,7 +275,9 @@ proc installWorkspace(ide: IdeForm, p: Project): bool =
   elif p.isFolder() and mainRes.warning.len > 0:
     ide.say mainRes.warning
   else:
-    ide.say (if p.isFolder(): "Opened folder " & p.name else: "Opened project " & p.name)
+    ide.say (if not p.isFolder(): "Opened project " & p.name
+             elif ide.editors.len == 0: "Opened folder " & p.name & ": double-click a file in Files to open it"
+             else: "Opened folder " & p.name)
   if not p.isFolder():
     if p.unitNameWarning.len > 0:
       ide.messages.addNote(p.unitNameWarning, icWarning)

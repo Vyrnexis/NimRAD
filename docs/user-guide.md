@@ -879,9 +879,13 @@ Nim repository or console application without converting it into a `.nimproj`.
 - **No repository changes:** opening a folder never creates a `.nimproj` and
   never edits `nim.cfg` or `config.nims`. Your chosen main file, build profiles,
   run arguments, and open tabs are stored in NimRAD's user settings.
-- **Directory tree and file actions:** Project Manager shows a hierarchical
-  directory tree (skipping `.git`, `nimcache`, `build`, `bin`, and `node_modules`)
-  with right-click actions for **New File...**, **Rename...**, **Delete...**,
+- **Files panel:** the Project Manager becomes **Files**, a directory tree on the
+  left with the Code Explorer below it. The folder with your source starts
+  unfolded; double-click (or `Enter`) opens a file, and the selection follows the
+  active tab. Move or resize the panels as you like: folders keep their own
+  arrangement, separate from the designer's (**View > Reset Layout** forgets both).
+- **File actions:** the tree (skipping `.git`, `nimcache`, `build`, `bin`, and `node_modules`) has right-click
+  actions for **New File...**, **Rename...**, **Delete...**,
   **Set as Main File**, **Clear Main File**, **Refresh**, and **Reveal**.
 - **Main-file resolution:** Compile and Run (`F9`) pick the target in order:
   your **Set as Main File** override, static `.nimble` `bin` + `srcDir`,

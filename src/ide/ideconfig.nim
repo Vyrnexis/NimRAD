@@ -106,6 +106,7 @@ type
     nimPath*: string               ## the compiler to run ("nim" = look in PATH)
     designLayout*: string          ## previous dock arrangement while Code Layout is active
     layout*: string                ## docking layout string (opaque to this module)
+    folderLayout*: string          ## the dock arrangement used while editing code in a folder workspace
     showHints*: bool               ## compiler hints are requested and listed
     terminalHistory*: bool         ## the Terminal shows its history list
     recordTerminalHistory*: bool   ## commands are remembered (and saved), shown or not
@@ -386,6 +387,8 @@ proc loadSettings*(path = settingsPath()): Settings =
     result.layout = j["layout"].getStr
     if result.layout.len > 0 and j.hasKey("designLayout") and j["designLayout"].kind == JString:
       result.designLayout = j["designLayout"].getStr
+  if j.hasKey("folderLayout") and j["folderLayout"].kind == JString:
+    result.folderLayout = j["folderLayout"].getStr
   if j.hasKey("lspPath") and j["lspPath"].kind == JString:
     result.lspPath = j["lspPath"].getStr.strip
   if j.hasKey("lspTimeoutMs") and j["lspTimeoutMs"].kind == JInt:
@@ -533,7 +536,7 @@ proc saveSettings*(s: Settings, path = settingsPath()): bool =
                "editorFontSize": s.editorFontSize, "editorFontFamily": s.editorFontFamily,
                "editorTabWidth": s.editorTabWidth, "editorInsertSpaces": s.editorInsertSpaces,
                "editorLineNumbers": s.editorLineNumbers, "nimPath": s.nimPath,
-               "layout": s.layout, "designLayout": s.designLayout, "showHints": s.showHints, "terminalHistory": s.terminalHistory,
+               "layout": s.layout, "designLayout": s.designLayout, "folderLayout": s.folderLayout, "showHints": s.showHints, "terminalHistory": s.terminalHistory,
                "recordTerminalHistory": s.recordTerminalHistory,
                "recordClipboardHistory": s.recordClipboardHistory,
                "clipboardMaxBytes": s.clipboardMaxBytes,

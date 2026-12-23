@@ -573,24 +573,37 @@ proc editorShowsDesigner(ed: UnitEditor): bool =
 proc clearAutoCodeLayout(ide: IdeForm) =
   ide.autoCodeLayoutActive = false
   ide.autoSavedDesignLayout = ""
-  ide.autoHiddenPanels.setLen(0)
-  ide.autoShownExplorer = false
+
+proc arrangeFolderLayout(ide: IdeForm) =
+  ## The first arrangement of a folder workspace: Files down the left with the
+  ## Code Explorer under it, no designer panels. Other panels that shared a
+  ## group with a designer panel (Git Changes, say) become tabs beside Files, so
+  ## hiding the designer does not leave them alone in a column of their own.
+  let designers = [ide.pnlTree, ide.pnlInspector, ide.pnlPalette]
+  var companions: seq[DockPanel] = @[]
+  for d in designers:
+    if d.state != dpDocked: continue
+    for p in d.group.panels:
+      if p notin designers and p notin [ide.pnlEditors, ide.pnlProject, ide.pnlExplorer]:
+        companions.add p
+  for d in designers:
+    if d.state != dpHidden: d.hide()
+  ide.site.dock(ide.pnlProject, nil, dsLeft, 0.18)
+  ide.site.dock(ide.pnlExplorer, ide.pnlProject, dsBottom, 0.35)
+  for p in companions: ide.site.dock(p, ide.pnlProject)
+  ide.pnlProject.activate()
 
 proc restoreAutoDesignerChrome(ide: IdeForm) =
   if not ide.autoCodeLayoutActive: return
-  let restored = ide.autoSavedDesignLayout.len > 0 and
-                 ide.site.loadLayoutEx(ide.autoSavedDesignLayout).ok
-  if not restored:
-    for p in ide.autoHiddenPanels:
-      if p != nil and p.state == dpHidden: p.show()
-    if ide.autoShownExplorer and ide.pnlExplorer != nil and ide.pnlExplorer.state != dpHidden:
-      ide.pnlExplorer.hide()
+  ide.settings.folderLayout = ide.site.saveLayout()   # the user's own sizes come back next time
+  if not ide.site.loadLayoutEx(ide.autoSavedDesignLayout).ok:
+    discard ide.site.loadLayoutEx(ide.defaultLayout)
   ide.clearAutoCodeLayout()
   ide.actionsDirty = true
 
 proc syncDesignerChrome*(ide: IdeForm) =
-  ## Automatically hides designer panels for non-designer documents in
-  ## folder-backed workspaces and restores them for recognized forms in design
+  ## Switches a folder workspace to its own arrangement (`folderLayout`) while
+  ## code is edited and back to the designer's for a recognized form in design
   ## or split view, without touching `settings.designLayout`. Manifest
   ## `.nimproj` projects keep their established default layout.
   if ide.focusMode: return
@@ -608,15 +621,9 @@ proc syncDesignerChrome*(ide: IdeForm) =
   if wantAutoHide == ide.autoCodeLayoutActive: return
   if wantAutoHide:
     ide.autoSavedDesignLayout = ide.site.saveLayout()
-    ide.autoHiddenPanels.setLen(0)
-    ide.autoShownExplorer = false
-    for panel in [ide.pnlTree, ide.pnlInspector, ide.pnlPalette]:
-      if panel != nil and panel.state != dpHidden:
-        ide.autoHiddenPanels.add panel
-        panel.hide()
-    if ide.pnlExplorer != nil and ide.pnlExplorer.state == dpHidden:
-      ide.pnlExplorer.show()
-      ide.autoShownExplorer = true
+    if ide.settings.folderLayout.len == 0 or
+       not ide.site.loadLayoutEx(ide.settings.folderLayout).ok:
+      ide.arrangeFolderLayout()
     ide.autoCodeLayoutActive = true
     ide.actionsDirty = true
   else:
@@ -648,6 +655,7 @@ proc toggleCodeLayout*(ide: IdeForm) =
 
 proc resetLayout*(ide: IdeForm) =
   ide.settings.designLayout = ""
+  ide.settings.folderLayout = ""
   ide.clearAutoCodeLayout()
   ide.focusedSplit = nil
   ide.actionsDirty = true
@@ -661,6 +669,9 @@ proc resetLayout*(ide: IdeForm) =
 
 proc saveLayout*(ide: IdeForm) =
   ## Stores the docking layout in the settings (and writes them).
+  if ide.autoCodeLayoutActive:
+    ide.settings.folderLayout =
+      if ide.focusMode: ide.focusSavedLayout else: ide.site.saveLayout()
   ide.settings.layout =
     if ide.autoCodeLayoutActive and ide.autoSavedDesignLayout.len > 0:
       ide.autoSavedDesignLayout
@@ -862,6 +873,13 @@ proc syncFolderLanguageServices*(ide: IdeForm, prevMainPath: string) =
   else:
     ide.stopProjectLsp()
 
+proc selectInProjectTree(ide: IdeForm, ed: UnitEditor) =
+  ## The Project Manager follows the active tab. In a folder the unit name is the
+  ## path; text files are found by it even before they are units.
+  if ed == nil or ed.isExternal: return
+  if ide.project != nil and ide.project.isFolder(): ide.projectTree.selectPath(ed.unitName)
+  else: ide.projectTree.selectUnit(ed.unitName)
+
 proc bindActive*(ide: IdeForm) =
   ## Makes the active editor the one the Object Inspector and TreeView show.
   let ed = ide.activeEditor
@@ -888,7 +906,7 @@ proc bindActive*(ide: IdeForm) =
       ide.syncFolderLanguageServices(prevMain)
       ide.refreshBuildProfiles()
       ide.projectTree.refresh(ide.project)
-  if ed != nil and not ed.isExternal: ide.projectTree.selectUnit(ed.unitName)
+  ide.selectInProjectTree(ed)
   if ed != nil:
     ide.recentFiles.touch(ide.editorFilePath(ed))
     ide.refreshOccurrences(ed)
@@ -2424,14 +2442,15 @@ proc refreshProject*(ide: IdeForm) =
   ide.todoDirty = true
   ide.gitChangesDirty = true
   ide.projectTree.refresh(ide.project)
+  let isFolder = ide.project != nil and ide.project.isFolder()
+  ide.pnlProject.caption = if isFolder: "Files" else: "Project Manager"
+  ide.acts[aViewProjectMgr].caption = if isFolder: "&Files" else: "&Project Manager"
   ide.refreshBuildProfiles()
   ide.updateCaption()
   ide.updateTabs()
   ide.actionsDirty = true
-  let ed = ide.activeEditor
-  if ed != nil and not ed.isExternal:
-    if ide.project == nil or not ide.project.isFolder() or ide.projectTree.selectedNode().isNone:
-      ide.projectTree.selectUnit(ed.unitName)
+  if not isFolder or ide.projectTree.selectedNode().isNone:
+    ide.selectInProjectTree(ide.activeEditor)
 
 # jumping ---------------------------------------------------------------
 

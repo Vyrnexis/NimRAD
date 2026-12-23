@@ -1,7 +1,7 @@
 ## Automatic designer panel adaptation and capability-based action availability
 ## for folder-backed workspaces vs manifest `.nimproj` projects.
 
-import std/[os, sequtils, unittest]
+import std/[os, sequtils, strutils, unittest]
 import nimvcl
 import ide/[actions, fileio, ideconfig, ideeditors, ideform, mainform,
             project, projectcommands, session, uniteditor]
@@ -56,6 +56,11 @@ proc makePairedFormSources(): tuple[nimText, nifText: string] =
 
 let (sampleFormNim, sampleFormNif) = makePairedFormSources()
 
+proc visibleLayout(site: DockSite): string =
+  ## The docked part of the layout; a reload rounds the hidden panels' hints.
+  let text = site.saveLayout()
+  text[0 ..< text.find(",\"floats\"")]
+
 proc designerPanelsHidden(ide: IdeForm): bool =
   ide.pnlPalette.state == dpHidden and
     ide.pnlInspector.state == dpHidden and
@@ -100,6 +105,44 @@ suite "folder automatic designer chrome":
     next.showWindow(1280, 760)
     check next.designerPanelsVisible()
     check next.settings.designLayout == ""
+    next.close()
+
+  test "Files sits on the left with its neighbours, and the folder arrangement is remembered":
+    let sf = root / "files_settings.json"
+    let ide = newIdeForm(settingsFile = sf)
+    stubDialogs(ide)
+    ide.showWindow(1280, 760)
+    ide.site.dock(ide.pnlGitChanges, ide.pnlTree)      # shares the designer's column
+    let base = ide.site.visibleLayout()
+    let ws = makeFolder("files_ws", @[("src/main.nim", "echo 1\n")])
+    check ide.openFolder(ws)
+    ide.sync()
+    ide.settle
+    check ide.pnlProject.caption == "Files"
+    check ide.pnlProject.group.panels == @[ide.pnlProject, ide.pnlGitChanges]
+    check ide.site.groupRect(ide.pnlProject.group).x < ide.site.groupRect(ide.pnlEditors.group).x
+    check ide.site.groupRect(ide.pnlExplorer.group).y > ide.site.groupRect(ide.pnlProject.group).y
+
+    ide.pnlExplorer.hide()                             # the user's own choice
+    check ide.closeProject()
+    check ide.site.visibleLayout() == base
+    check ide.pnlProject.caption == "Project Manager"
+    check ide.openFolder(ws)
+    ide.sync()
+    check ide.pnlExplorer.state == dpHidden
+    ide.pnlProject.hide()
+    ide.close()
+
+    let next = newIdeForm(settingsFile = sf)
+    stubDialogs(next)
+    next.showWindow(1280, 760)
+    check next.site.visibleLayout() == base
+    check next.openFolder(ws)
+    next.sync()
+    check next.pnlExplorer.state == dpHidden
+    check next.pnlProject.state == dpDocked            # opening a folder always shows its files
+    next.resetLayout()
+    check next.pnlExplorer.state == dpDocked
     next.close()
 
   test "empty folder hides designer panels and closing restores them":
