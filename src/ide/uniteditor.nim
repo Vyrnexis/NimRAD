@@ -2647,8 +2647,7 @@ proc reloadCode(e: UnitEditor, path: string, preserveUndo = false): bool =
   else:
     try: data = readFile(path)
     except IOError, OSError: return false
-  if preserveUndo and not e.isExternal and not e.fCode.readOnly and not e.fCode.modified and
-     validateUtf8(data) == -1:
+  if preserveUndo and not e.isExternal and not e.fCode.readOnly and not e.fCode.modified:
     let m = e.fCode.model
     let plan = planReload(m.codeLines, data,
                           TextFormat(bom: m.hasBom, crlf: m.lineEnding == leCRLF,
