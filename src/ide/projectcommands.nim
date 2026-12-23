@@ -1479,7 +1479,9 @@ proc renameFolderFile*(ide: IdeForm, relPath = "", newName = ""): bool =
       let res = p.resolveFolderMain(overridePath = "")
       p.applyResolvedMain(res)
   elif normalizeRelPath(p.mainFile) == normOldRel:
-    let res = p.resolveFolderMain(overridePath = fs.mainFile)
+    # a main file that was only the open tab stays that under its new name
+    let tab = if p.mainFileSource == msActiveEditor: normNewRel else: ""
+    let res = p.resolveFolderMain(overridePath = fs.mainFile, activeFile = tab)
     p.applyResolvedMain(res)
   ide.syncFolderLanguageServices(prevMain)
 

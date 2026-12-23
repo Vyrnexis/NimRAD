@@ -852,12 +852,12 @@ proc syncFolderMainTarget*(ide: IdeForm, reportWarning = false): tuple[changed: 
     return (false, MainFileResolution())
   let fs = ide.settings.folderStateOf(p.projectKeyPath())
   let ed = ide.activeEditor
-  let activeFile = if ed != nil and not ed.isExternal and ed.isNimFile: ed.unitName else: ""
-  var res = p.resolveFolderMain(overridePath = fs.mainFile, activeFile = activeFile)
-  if res.source == msNone and p.mainFileSource == msActiveEditor and ide.editorOf(p.mainFile) != nil:
-    # another kind of file is active: the last Nim tab is still what runs
-    res.relativePath = p.mainFile
-    res.source = msActiveEditor
+  let activeFile =
+    if ed != nil and not ed.isExternal and ed.isNimFile: ed.unitName
+    elif p.mainFileSource == msActiveEditor and ide.editorOf(p.mainFile) != nil:
+      p.mainFile             # another kind of file is active: the last Nim tab still runs
+    else: ""
+  let res = p.resolveFolderMain(overridePath = fs.mainFile, activeFile = activeFile)
   let changed = p.mainFile != res.relativePath or p.mainFileSource != res.source
   if res.staleOverride:
     ide.settings.setFolderMainFile(p.projectKeyPath(), "")
