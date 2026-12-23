@@ -52,6 +52,14 @@ echo "hello"
     check ed.markdownPreviewVisible
     check ed.previewView.visible
 
+    for bad in ["screenshot.png", "large.md", "binary.md", "absent.md"]:
+      if bad == "large.md": writeFile(docDir / bad, newString(MaxFileSize + 1))
+      elif bad != "absent.md": writeFile(docDir / bad, "a\0b")
+      ed.onLinkClick(bad)
+      check ide.activeEditor == ed
+    ed.onLinkClick(linked)
+    check ide.activeEditor == ed
+
     # Relative Markdown link opens the target file in a rendered tab.
     ed.onLinkClick("guide.md")
     let active = ide.activeEditor

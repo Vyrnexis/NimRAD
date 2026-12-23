@@ -1430,11 +1430,17 @@ proc openExternalFile*(ide: IdeForm, filePath: string, title = "",
         if '#' in trimmed: trimmed[0 ..< trimmed.find('#')]
         else: trimmed
       if cleanPath.len == 0: return
+      if cleanPath.isAbsolute or ':' in cleanPath or '\0' in cleanPath or
+          cleanPath.startsWith("\\") or languageForFile(cleanPath) != "markdown":
+        ide.say "Only relative Markdown links can be opened: " & cleanPath
+        return
       let target = normalizedPath(ed.externalPath.parentDir / cleanPath)
-      if fileExists(target):
-        discard ide.openExternalFile(target)
-      else:
-        ide.say "Link target not found: " & cleanPath
+      var data = ""
+      if not readSource(target, data) or '\0' in data:
+        ide.say "Cannot open binary, oversized or unreadable file: " & cleanPath
+        return
+      let linked = ide.openExternalFile(target, content = data, preloaded = true)
+      if linked != nil: linked.showMarkdownPreview(true)
   ide.say "Opened " & path & " (read-only)"
   ed
 
