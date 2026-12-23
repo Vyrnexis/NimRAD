@@ -12,6 +12,7 @@
   - Renames never replace another file, symbolic links are left alone, and files that vanish can be made again with **Recreate**.
 - **Text that is not UTF-8 opens read-only.** Saving such a file used to replace the characters the editor could not read.
 - **Git commands ignore `core.fsmonitor` and textconv programs** named in a repository's configuration, so opening an unpacked archive does not start them.
+- **Windows:** closing a project while its files were changing could corrupt memory and crash the IDE, mostly at exit.
 
 ## 0.13.0 - 2026-12-23
 
