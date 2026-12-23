@@ -42,6 +42,7 @@ suite "Visual Anchor Editor in IDE":
     edit.name = "NameEdit"
     edit.setBounds(90, 20, 120, 24)
     check ed.designer.insertNew(ed.designedForm, edit, "Edit")
+    let beforeBounds = edit.boundsRect
 
     # Form root selected -> aAnchorEditor disabled
     ed.designer.select(Control(ed.designedForm))
@@ -63,27 +64,31 @@ suite "Visual Anchor Editor in IDE":
       true
 
     check ide.anchorEditorDialog()
+    let afterBounds = edit.boundsRect
     check edit.anchors == {akLeft, akTop, akRight}
     check edit.anchorLeftControl == lbl
     check edit.anchorLeftSide == asrBottom
     check edit.anchorLeftSpace == 8'f32
     check edit.anchorRightControl == Control(ed.designedForm)
     check edit.left == 84'f32
+    check afterBounds.w == ed.designedForm.width - 16'f32 - 84'f32
 
     # Cycle detection excludes NameEdit as a horizontal anchor target for NameLabel
     let lblTargets = validAnchorTargets(lbl, akLeft)
     check edit notin lblTargets
     check Control(ed.designedForm) in lblTargets
 
-    # Atomic undo restores previous anchors
+    # Atomic undo restores previous anchors AND bounds (R19)
     check ed.undo()
     check edit.anchorLeftControl == nil
     check edit.anchors == DefaultAnchors
+    check edit.boundsRect == beforeBounds
 
-    # Redo restores sibling & parent anchors
+    # Redo restores sibling & parent anchors AND bounds (R19)
     check ed.redo()
     check edit.anchorLeftControl == lbl
     check edit.anchorRightControl == Control(ed.designedForm)
+    check edit.boundsRect == afterBounds
 
     # Save and verify NIF persistence + compile + --smoke
     ide.saveEditor(ed)
@@ -96,5 +101,57 @@ suite "Visual Anchor Editor in IDE":
 
     discard ide.closeProject()
     ide.free()
+
+  test "R3 & R10: real dialog checkboxes toggle their own row and spacing preserves 2.5 and 1200":
+    let host = newForm(nil, 400, 300)
+    defer: host.free()
+    let lbl = newLabel(host, "L", 10, 10, 50, 20)
+    lbl.name = "Lbl"
+    let btn = newButton(host, "B", 80, 10, 80, 24)
+    btn.name = "Btn"
+
+    var spec = defaultAnchorSpec()
+    spec[akLeft] = AnchorSideEdit(enabled: true, target: lbl, side: asrBottom, space: 2.5'f32)
+    spec[akTop] = AnchorSideEdit(enabled: true, target: Control(host), side: asrTop, space: 1200'f32)
+    spec[akRight] = AnchorSideEdit(enabled: false, target: nil, side: asrTop, space: 0'f32)
+    spec[akBottom] = AnchorSideEdit(enabled: false, target: nil, side: asrTop, space: 0'f32)
+
+    let ui = newAnchorEditorDialog(host, btn, spec)
+    defer: ui.form.free()
+
+    # Initial enable states match spec
+    check ui.targetCombos[akLeft].enabled and ui.sideCombos[akLeft].enabled and ui.spaceEdits[akLeft].enabled
+    check ui.targetCombos[akTop].enabled and ui.sideCombos[akTop].enabled and ui.spaceEdits[akTop].enabled
+    check not ui.targetCombos[akRight].enabled and not ui.sideCombos[akRight].enabled and not ui.spaceEdits[akRight].enabled
+    check not ui.targetCombos[akBottom].enabled and not ui.sideCombos[akBottom].enabled and not ui.spaceEdits[akBottom].enabled
+
+    # R3: toggle each actual checkbox independently and verify only its own row changes
+    ui.checks[akRight].checked = true
+    check ui.targetCombos[akRight].enabled and ui.sideCombos[akRight].enabled and ui.spaceEdits[akRight].enabled
+    check not ui.targetCombos[akBottom].enabled and not ui.sideCombos[akBottom].enabled and not ui.spaceEdits[akBottom].enabled
+
+    ui.checks[akLeft].checked = false
+    check not ui.targetCombos[akLeft].enabled and not ui.spaceEdits[akLeft].enabled
+    check ui.targetCombos[akTop].enabled and ui.targetCombos[akRight].enabled
+    check not ui.targetCombos[akBottom].enabled
+
+    ui.checks[akBottom].checked = true
+    check ui.targetCombos[akBottom].enabled and ui.spaceEdits[akBottom].enabled
+    ui.checks[akTop].checked = false
+    check not ui.targetCombos[akTop].enabled and not ui.spaceEdits[akTop].enabled
+    check ui.targetCombos[akBottom].enabled
+
+    # Restore left/top enabled without touching their spacing text, edit right side
+    ui.checks[akLeft].checked = true
+    ui.checks[akTop].checked = true
+    ui.checks[akBottom].checked = false
+    ui.spaceEdits[akRight].text = "12.5"
+
+    let outSpec = ui.readAnchorEditor()
+    check outSpec[akLeft].space == 2.5'f32
+    check outSpec[akTop].space == 1200'f32
+    check outSpec[akRight].enabled
+    check outSpec[akRight].space == 12.5'f32
+    check not outSpec[akBottom].enabled
 
 removeSmokeProjects(root)

@@ -3,6 +3,7 @@
 ## separated from the modal dialog (`showAnchorEditorDialog`) so tests can
 ## drive both headlessly.
 
+import std/[math, strutils]
 import nimvcl
 import nimvcl/dsl/props
 
@@ -14,6 +15,22 @@ type
     space*: float32
 
   AnchorEditSpec* = array[Anchor, AnchorSideEdit]
+
+  AnchorEditorDialog* = ref object
+    ## Live controls for the modal Anchor Editor dialog, exposed so tests can
+    ## exercise individual rows headlessly without blocking on `showModal`.
+    form*: Form
+    control*: Control
+    checks*: array[Anchor, CheckBox]
+    targetCombos*: array[Anchor, ComboBox]
+    sideCombos*: array[Anchor, ComboBox]
+    spaceEdits*: array[Anchor, Edit]
+    targetLists*: array[Anchor, seq[Control]]
+    origSpace: array[Anchor, float32]
+    origSpaceText: array[Anchor, string]
+    resetBtn*: Button
+    okBtn*: Button
+    cancelBtn*: Button
 
 proc readAnchorSpec*(c: Control): AnchorEditSpec =
   ## Snapshots `c`'s current `anchors` and `AnchorSides`.
@@ -87,52 +104,95 @@ proc applyAnchorSpec*(d: FormDesigner, c: Control, spec: AnchorEditSpec): bool {
     d.setProp(Obj(c), AnchorSideProps[k], pvEnum(ord(sd)))
     d.setProp(Obj(c), AnchorSpaceProps[k], pvFloat(sp))
   if c.parent != nil:
-    c.parent.layout()
+    d.layoutAndRecord(c.parent)
   d.refresh()
   true
 
-proc showAnchorEditorDialog*(owner: Form, c: Control, spec: var AnchorEditSpec): bool =
-  ## Modal Anchor Editor dialog for `c`. Updates `spec` and returns `true` on OK.
-  if c == nil: return false
+const
+  AnchorSideRefs = [asrTop, asrBottom, asrCenter]
+
+proc formatAnchorSpace(v: float32): string =
+  if classify(v) in {fcNormal, fcSubnormal, fcZero, fcNegZero} and
+     v == round(v) and abs(v) < 1e7'f32:
+    if v == 0'f32: "0" else: $int64(v)
+  else:
+    $v
+
+proc parseAnchorSpace(text: string, origText: string, origVal: float32): float32 =
+  let trimmed = text.strip()
+  if trimmed == origText:
+    return origVal
+  if trimmed.len == 0:
+    return origVal
+  try:
+    let v = parseFloat(trimmed)
+    if classify(v) in {fcNormal, fcSubnormal, fcZero, fcNegZero}:
+      return float32(v)
+  except ValueError:
+    discard
+  origVal
+
+proc syncAnchorEditor*(ui: AnchorEditorDialog, cur: AnchorEditSpec) =
+  for k in Anchor:
+    ui.checks[k].checked = cur[k].enabled
+    var ti = 0
+    if cur[k].target != nil:
+      for i, ctrl in ui.targetLists[k]:
+        if ctrl == cur[k].target:
+          ti = i + 1
+          break
+    ui.targetCombos[k].itemIndex = ti
+    var si = 0
+    for i, r in AnchorSideRefs:
+      if r == cur[k].side:
+        si = i
+        break
+    ui.sideCombos[k].itemIndex = si
+    let txt = formatAnchorSpace(cur[k].space)
+    ui.origSpace[k] = cur[k].space
+    ui.origSpaceText[k] = txt
+    ui.spaceEdits[k].text = txt
+    ui.targetCombos[k].enabled = cur[k].enabled
+    ui.sideCombos[k].enabled = cur[k].enabled
+    ui.spaceEdits[k].enabled = cur[k].enabled
+
+proc readAnchorEditor*(ui: AnchorEditorDialog): AnchorEditSpec =
+  result = default(AnchorEditSpec)
+  for k in Anchor:
+    let en = ui.checks[k].checked
+    let ti = ui.targetCombos[k].itemIndex
+    let tgt = if ti > 0 and ti - 1 < ui.targetLists[k].len: ui.targetLists[k][ti - 1] else: nil
+    let si = ui.sideCombos[k].itemIndex
+    let sd = if si >= 0 and si < AnchorSideRefs.len: AnchorSideRefs[si] else: asrTop
+    result[k] = AnchorSideEdit(
+      enabled: en,
+      target: tgt,
+      side: sd,
+      space: parseAnchorSpace(ui.spaceEdits[k].text, ui.origSpaceText[k], ui.origSpace[k]))
+
+proc bindAnchorRowToggle(cb: CheckBox, tc, sc: ComboBox, sp: Control) =
+  # Helper proc so each checkbox callback captures its own row controls.
+  cb.onChange = proc(s: Control) =
+    let on = cb.checked
+    tc.enabled = on
+    sc.enabled = on
+    sp.enabled = on
+
+proc newAnchorEditorDialog*(owner: Form, c: Control, spec: AnchorEditSpec): AnchorEditorDialog =
+  ## Builds the Anchor Editor modal form without calling `showModal`.
+  result = AnchorEditorDialog(control: c)
   let dlg = newForm(owner, 520, 390)
   dlg.caption = "Anchor Editor - " & (if c.name.len > 0: c.name else: "Control")
   dlg.borderStyle = bsSingle
   dlg.position = poScreenCenter
   dlg.padding = spacing(12)
-
-  var checks: array[Anchor, CheckBox] = [nil, nil, nil, nil]
-  var targetCombos: array[Anchor, ComboBox] = [nil, nil, nil, nil]
-  var sideCombos: array[Anchor, ComboBox] = [nil, nil, nil, nil]
-  var spaceEdits: array[Anchor, SpinEdit] = [nil, nil, nil, nil]
-  var targetLists: array[Anchor, seq[Control]] = [@[], @[], @[], @[]]
+  result.form = dlg
 
   let titles: array[Anchor, string] = [
     akLeft: "Left Anchor", akTop: "Top Anchor",
     akRight: "Right Anchor", akBottom: "Bottom Anchor"
   ]
   let sideLabels = ["Top / Left", "Bottom / Right", "Center"]
-  let sideRefs = [asrTop, asrBottom, asrCenter]
-
-  proc syncUi(cur: AnchorEditSpec) =
-    for k in Anchor:
-      checks[k].checked = cur[k].enabled
-      var ti = 0
-      if cur[k].target != nil:
-        for i, ctrl in targetLists[k]:
-          if ctrl == cur[k].target:
-            ti = i + 1
-            break
-      targetCombos[k].itemIndex = ti
-      var si = 0
-      for i, r in sideRefs:
-        if r == cur[k].side:
-          si = i
-          break
-      sideCombos[k].itemIndex = si
-      spaceEdits[k].value = int(cur[k].space)
-      targetCombos[k].enabled = cur[k].enabled
-      sideCombos[k].enabled = cur[k].enabled
-      spaceEdits[k].enabled = cur[k].enabled
 
   for idx, k in [akLeft, akTop, akRight, akBottom]:
     let col = idx mod 2
@@ -141,57 +201,48 @@ proc showAnchorEditorDialog*(owner: Form, c: Control, spec: var AnchorEditSpec):
     let gy = 12'f32 + float32(row) * 155'f32
     let gb = newGroupBox(dlg, titles[k], gx, gy, 240, 145)
     let cb = newCheckBox(gb, "Enabled", false, 10, 22, 100, 22)
-    checks[k] = cb
+    result.checks[k] = cb
     discard newLabel(gb, "Target:", 10, 50, 52, 22)
     let tc = newComboBox(gb, csDropDownList, 66, 48, 162, 24)
-    targetLists[k] = validAnchorTargets(c, k)
+    result.targetLists[k] = validAnchorTargets(c, k)
     var tItems: seq[string] = @["(None)"]
-    for ctrl in targetLists[k]:
+    for ctrl in result.targetLists[k]:
       if ctrl == Control(c.parent): tItems.add "(Parent)"
       else: tItems.add(if ctrl.name.len > 0: ctrl.name else: "Control")
     tc.items = tItems
-    targetCombos[k] = tc
+    result.targetCombos[k] = tc
     discard newLabel(gb, "Side:", 10, 82, 52, 22)
     let sc = newComboBox(gb, csDropDownList, 66, 80, 162, 24)
     sc.items = @sideLabels
-    sideCombos[k] = sc
+    result.sideCombos[k] = sc
     discard newLabel(gb, "Space:", 10, 112, 52, 22)
-    let sp = newSpinEdit(gb, 0, 66, 110, 80, 24)
-    sp.minValue = -1000
-    sp.maxValue = 1000
-    spaceEdits[k] = sp
-    let kindCapture = k
-    cb.onChange = proc(s: Control) =
-      let on = checks[kindCapture].checked
-      targetCombos[kindCapture].enabled = on
-      sideCombos[kindCapture].enabled = on
-      spaceEdits[kindCapture].enabled = on
+    let sp = newEdit(gb, "0", 66, 110, 80, 24)
+    result.spaceEdits[k] = sp
+    bindAnchorRowToggle(cb, tc, sc, sp)
 
-  syncUi(spec)
+  result.syncAnchorEditor(spec)
 
+  let ui = result
   let resetBtn = newButton(dlg, "Reset", 12, 336, 90, 28)
   resetBtn.onClick = proc(s: Control) =
-    syncUi(defaultAnchorSpec())
+    ui.syncAnchorEditor(defaultAnchorSpec())
+  result.resetBtn = resetBtn
 
   let okBtn = newButton(dlg, "OK", 320, 336, 90, 28)
   okBtn.isDefault = true
   okBtn.modalResult = mrOk
+  result.okBtn = okBtn
 
   let cancelBtn = newButton(dlg, "Cancel", 418, 336, 90, 28)
   cancelBtn.isCancel = true
   cancelBtn.modalResult = mrCancel
+  result.cancelBtn = cancelBtn
 
-  result = dlg.showModal() == mrOk
+proc showAnchorEditorDialog*(owner: Form, c: Control, spec: var AnchorEditSpec): bool =
+  ## Modal Anchor Editor dialog for `c`. Updates `spec` and returns `true` on OK.
+  if c == nil: return false
+  let ui = newAnchorEditorDialog(owner, c, spec)
+  result = ui.form.showModal() == mrOk
   if result:
-    for k in Anchor:
-      let en = checks[k].checked
-      let ti = targetCombos[k].itemIndex
-      let tgt = if ti > 0 and ti - 1 < targetLists[k].len: targetLists[k][ti - 1] else: nil
-      let si = sideCombos[k].itemIndex
-      let sd = if si >= 0 and si < sideRefs.len: sideRefs[si] else: asrTop
-      spec[k] = AnchorSideEdit(
-        enabled: en,
-        target: tgt,
-        side: sd,
-        space: float32(spaceEdits[k].value))
-  dlg.free()
+    spec = ui.readAnchorEditor()
+  ui.form.free()

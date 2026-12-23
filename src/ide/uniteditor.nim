@@ -1006,7 +1006,7 @@ proc buildDesign(e: UnitEditor, text: string, strict = true) =
         menus.add c
         cont.removeControl c
       else:
-        cont.removeControl c
+        cont.removeControl(c, preserveAnchors = true)
         body.insertControl c
         for k in Anchor:
           let s = c.anchorSide(k)
