@@ -994,6 +994,7 @@ proc refreshActions*(ide: IdeForm) =
   for id in [aNewApp, aOpenProject]: a[id].enabled = not busy     # the build belongs to this project
   a[aNewForm].enabled = hasProject
   a[aNewFrame].enabled = hasProject
+  a[aNewDataModule].enabled = hasProject
   a[aNewInheritedForm].enabled = hasProject and ide.project.formUnits.len > 0
   a[aSave].enabled = writable
   a[aSaveAs].enabled = writable
@@ -1090,9 +1091,9 @@ proc refreshActions*(ide: IdeForm) =
       if item.action == nil and item.caption != "(no project)" and item.caption != "-":
         item.enabled = hasProject and not busy
   a[aPointer].enabled = designer
-  a[aInsertFrame].enabled = designer and hasProject and ide.project.frameUnits.len > 0
+  a[aInsertFrame].enabled = designer and hasProject and not ed.isDataModule and ide.project.frameUnits.len > 0
   a[aOpenSourceFrame].enabled = designer and ide.selectedLinkedFrame != nil
-  a[aDesignerPreview].enabled = designer
+  a[aDesignerPreview].enabled = designer and not ed.isDataModule
   for id in [aBringToFront, aSendToBack, aAlignLefts, aAlignTops, aCenterH, aCenterV]:
     a[id].enabled = hasCompSel
   a[aViewProjectMgr].checked = ide.pnlProject.state != dpHidden

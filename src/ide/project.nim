@@ -83,6 +83,7 @@ const
   tmplInhNim = staticRead("../../templates/inherited.nim.tmpl")
   tmplInhForm = staticRead("../../templates/inherited.nif.tmpl")
   tmplFrame = "(.nif27)\n(form :${form} Frame\n  (width 320)\n  (height 240))\n"
+  tmplDataModule = "(.nif27)\n(form :${form} DataModule\n  (width 320)\n  (height 240))\n"
 
 type
   UnusedProfileEntry = tuple[after: string, node: JsonNode, why: string]
@@ -1206,26 +1207,36 @@ proc classesOf(p: Project, u: ProjectUnit): seq[string] =
     result = found
   except CatchableError: discard
 
-proc isFrame*(p: Project, u: ProjectUnit): bool =
-  ## True when `u` is a form unit whose NIF root class is `Frame`
-  ## (directly or through inherited form files).
-  result = false
-  if not u.isForm or u.nfmPath.len == 0: return false
+proc rootClassOf*(p: Project, u: ProjectUnit): string =
+  ## The resolved NIF root class of `u` (`Form`, `Frame`, `DataModule`, ...),
+  ## following inherited form files safely.
+  result = ""
+  if not u.isForm or u.nfmPath.len == 0: return ""
   var path = p.nfmPathOf(u)
   var seen: seq[string] = @[]
   while path.len > 0 and fileExists(path):
     let key = canonicalPath(path)
-    if key in seen: return false
+    if key in seen: return ""
     seen.add key
     var root: NfmNode = nil
     try:
       root = parseFormText(readFile(path), path)
     except CatchableError:
-      return false
-    if root.className == "Frame": return true
-    if not root.inherited or root.ancestor.len == 0: return false
+      return ""
+    if not root.inherited or root.ancestor.len == 0:
+      return root.className
     path = normalizedPath(if root.ancestor.isAbsolute: root.ancestor
                           else: path.parentDir / root.ancestor)
+
+proc isFrame*(p: Project, u: ProjectUnit): bool =
+  ## True when `u` is a form unit whose NIF root class is `Frame`
+  ## (directly or through inherited form files).
+  p.rootClassOf(u) == "Frame"
+
+proc isDataModule*(p: Project, u: ProjectUnit): bool =
+  ## True when `u` is a form unit whose NIF root class is `DataModule`
+  ## (directly or through inherited form files).
+  p.rootClassOf(u) == "DataModule"
 
 proc userClassImports*(p: Project, forUnit = ""): seq[(string, string)] =
   ## (class, module to import) for the component classes that are not nimvcl's
@@ -1267,7 +1278,7 @@ proc syncFontsBlock*(p: Project): bool {.discardable.} =
 
 proc isMainForm*(p: Project, u: ProjectUnit): bool =
   ## Whether the unit's form is the one the main program shows.
-  u.isForm and not p.isFrame(u) and fileExists(p.mainPath) and
+  u.isForm and not p.isFrame(u) and not p.isDataModule(u) and fileExists(p.mainPath) and
     mainfile.isMainForm(readFile(p.mainPath), u.formType)
 
 proc inheritorsOf*(p: Project, name: string): seq[string] =
@@ -1588,10 +1599,11 @@ proc nextFormNumber(p: Project): int =
     let key = styleKey("unit" & $result)
     let formKey = styleKey("Form" & $result)
     let frameKey = styleKey("Frame" & $result)
+    let dmKey = styleKey("DataModule" & $result)
     var used = p.name.styleKey == key
     for u in p.units:
       let ft = u.formType.styleKey
-      if u.name.styleKey == key or ft == formKey or ft == frameKey: used = true
+      if u.name.styleKey == key or ft == formKey or ft == frameKey or ft == dmKey: used = true
     if not used and not fileExists(p.dir / ("unit" & $result & ".nim")) and
          not fileExists(p.dir / ("unit" & $result & NifExt)): return
     inc result
@@ -1600,12 +1612,12 @@ proc importModeOf(p: Project, src: string): string =
   ## A freshly generated file in the project's import mode (see `importAll`).
   if p.importAll: setImportAll(src, true) else: src
 
-proc unitAndForm(p: Project, name: string, frame = false): tuple[unit, form: string] =
-  ## The unit and form/frame type names of a new unit: the next `unitN` /
-  ## `FormN` (or `FrameN`), or `name` and its capitalised form. Raises
+proc unitAndForm(p: Project, name: string, prefix = "Form",
+                 kindLabel = "form"): tuple[unit, form: string] =
+  ## The unit and form/frame/data module type names of a new unit: the next
+  ## `unitN` / `<prefix>N`, or `name` and its capitalised form. Raises
   ## `ProjectError` when the name is bad, the unit or its files exist, or the
   ## type name is a unit's already.
-  let prefix = if frame: "Frame" else: "Form"
   var unit = name
   var form: string
   if unit.len == 0:
@@ -1617,7 +1629,7 @@ proc unitAndForm(p: Project, name: string, frame = false): tuple[unit, form: str
     form = unit.capitalizeAscii
     if form == unit: form &= prefix
     if form.moduleOf.len > 0 or classByName(form) != nil:
-      raise newException(ProjectError, "the " & (if frame: "frame" else: "form") &
+      raise newException(ProjectError, "the " & kindLabel &
                          " type " & form & " would hide the nimvcl class " &
                          form & "; choose another unit name")
   p.reserveProgramName(unit)
@@ -1661,18 +1673,28 @@ proc newFrameUnit*(p: Project, name = ""): ProjectUnit =
   ## and registers it; `name` chooses another unit name (the frame type is
   ## then its capitalised form). The main file imports it as an ordinary module
   ## without creating a top-level instance (`addToMain`).
-  let (unit, form) = p.unitAndForm(name, frame = true)
+  let (unit, form) = p.unitAndForm(name, prefix = "Frame", kindLabel = "frame")
   let vars = {"unit": unit, "form": form, "formFile": unit & NifExt}
   let formSrc = expand(tmplFrame, vars)
   let nimSrc = p.importModeOf(syncFromNfm(expand(tmplUnit, vars), formSrc, p.dir))
   p.createFormUnit(unit, form, "", nimSrc, formSrc)
 
+proc newDataModuleUnit*(p: Project, name = ""): ProjectUnit =
+  ## Adds `unitN.nim` / `unitN.nif` (`DataModuleN`, NIF root class `DataModule`)
+  ## and registers it; the main file imports it and creates the shared instance.
+  let (unit, form) = p.unitAndForm(name, prefix = "DataModule", kindLabel = "data module")
+  let vars = {"unit": unit, "form": form, "formFile": unit & NifExt}
+  let formSrc = expand(tmplDataModule, vars)
+  let nimSrc = p.importModeOf(syncFromNfm(expand(tmplUnit, vars), formSrc, p.dir))
+  p.createFormUnit(unit, form, "", nimSrc, formSrc)
+
 proc formUnits*(p: Project): seq[ProjectUnit] =
   ## The form units (what File > New Inherited Form offers as ancestors).
-  ## Frame units are excluded.
+  ## Frame and DataModule units are excluded.
   result = @[]
   for u in p.units:
-    if u.isForm and u.formType.len > 0 and u.nfmPath.len > 0 and not p.isFrame(u):
+    if u.isForm and u.formType.len > 0 and u.nfmPath.len > 0 and
+       not p.isFrame(u) and not p.isDataModule(u):
       result.add u
 
 proc frameUnits*(p: Project): seq[ProjectUnit] =
@@ -1680,6 +1702,13 @@ proc frameUnits*(p: Project): seq[ProjectUnit] =
   result = @[]
   for u in p.units:
     if u.isForm and u.formType.len > 0 and u.nfmPath.len > 0 and p.isFrame(u):
+      result.add u
+
+proc dataModuleUnits*(p: Project): seq[ProjectUnit] =
+  ## The non-visual DataModule units of the project.
+  result = @[]
+  for u in p.units:
+    if u.isForm and u.formType.len > 0 and u.nfmPath.len > 0 and p.isDataModule(u):
       result.add u
 
 proc newInheritedFormUnit*(p: Project, ancestorUnit: string, name = ""): ProjectUnit =
@@ -1694,6 +1723,8 @@ proc newInheritedFormUnit*(p: Project, ancestorUnit: string, name = ""): Project
     raise newException(ProjectError, "unit " & ancestorUnit & " is not a form")
   if p.isFrame(anc):
     raise newException(ProjectError, "unit " & ancestorUnit & " is a frame; a form cannot inherit from a frame")
+  if p.isDataModule(anc):
+    raise newException(ProjectError, "unit " & ancestorUnit & " is a data module; a form cannot inherit from a data module")
   if not fileExists(p.nfmPathOf(anc)):
     raise newException(ProjectError, "the form file of " & ancestorUnit & " is missing")
   let (unit, form) = p.unitAndForm(name)

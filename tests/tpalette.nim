@@ -54,7 +54,7 @@ suite "tool palette":
 
   test "every standalone registered component is offered and importable":
     for ci in allClasses():
-      if ci.abstract or ci.name in ["Form", "ListColumn", "StatusPanel", "MenuItem",
+      if ci.abstract or ci.name in ["Form", "DataModule", "ListColumn", "StatusPanel", "MenuItem",
                                     "TabSheet", "ToolButton", "Action"]: continue
       let name = if ci.name == "ImageControl": "Image" else: ci.name
       checkpoint name

@@ -71,7 +71,7 @@ type
     fScroll: ScrollBox
     fFrame, fBody: Panel
     fTitle: Panel
-    fForm: Container               ## the model of the designed form or frame
+    fForm: Component               ## the model of the designed form, frame, or data module
     fDesigner: FormDesigner
     previewPages: seq[tuple[pages: PageControl, original, shown: TabSheet]]
     fDesignerMenu: PopupMenu
@@ -230,6 +230,10 @@ proc designerVisible*(e: UnitEditor): bool =
 proc isInherited*(e: UnitEditor): bool =
   ## The unit's form inherits from another form of the project.
   e.fUnit.isForm and e.fUnit.ancestor.len > 0
+
+proc isDataModule*(e: UnitEditor): bool =
+  ## True when the designed root is a non-visual `DataModule`.
+  e.fForm != nil and e.fForm of DataModule
 
 proc isExternal*(e: UnitEditor): bool = e.externalPath.len > 0
   ## A read-only view of a file outside the project (a unit of nimvcl, the
@@ -705,7 +709,10 @@ proc handlerNameFor(e: UnitEditor, c: Component, event: string): string =
   let tail = if event.startsWith("on") and event.len > 2: event[2 .. ^1] else: event
   ## Delphi style: component name plus the event, e.g. `Button1Click`, `FormShow`.
   if c == Component(e.fForm):
-    return (if e.fForm of Frame: "Frame" else: "Form") & tail
+    let prefix = if e.fForm of DataModule: "DataModule"
+                 elif e.fForm of Frame: "Frame"
+                 else: "Form"
+    return prefix & tail
   if c of Control:
     let lf = enclosingLinkedFrame(Control(c))
     if lf != nil and Component(lf) != c:
@@ -746,13 +753,22 @@ proc openHandler(e: UnitEditor, target: Component, event: string) =
 
 proc syncGeometry(e: UnitEditor) =
   ## The frame, title and design root follow the form's size, caption, colour.
-  let w = max(e.fForm.width, 16)
-  let h = max(e.fForm.height, 16)
-  e.fTitle.caption = if e.fForm of Frame: e.fForm.name & " (Frame)" else: e.fForm.caption
+  var w = 320'f32
+  var h = 240'f32
+  if e.fForm of DataModule:
+    let dm = DataModule(e.fForm)
+    w = max(dm.width, 16)
+    h = max(dm.height, 16)
+    e.fTitle.caption = dm.name & " (DataModule)"
+  elif e.fForm of Control:
+    let ct = Control(e.fForm)
+    w = max(ct.width, 16)
+    h = max(ct.height, 16)
+    e.fTitle.caption = if e.fForm of Frame: ct.name & " (Frame)" else: ct.caption
+    if not ct.parentColor: e.fBody.color = ct.color
   e.fBody.setBounds(FramePad, FramePad + TitleH, w, h)
   e.fTitle.setBounds(FramePad, FramePad, w, TitleH)
   e.fFrame.setBounds(e.fFrame.left, e.fFrame.top, w + 2 * FramePad, h + TitleH + 2 * FramePad)
-  if not e.fForm.parentColor: e.fBody.color = e.fForm.color
   e.fTitle.invalidate()
   e.fBody.invalidate()
 
@@ -842,6 +858,8 @@ proc clearIncomingLinks(e: UnitEditor, selection: seq[Control]) =
 
 proc installDesigner(e: UnitEditor) =
   let d = newFormDesigner(e.fBody, attachNow = false)
+  d.canAcceptChild = proc(parent: Container, child: Control): bool =
+    not e.isDataModule or child of NonVisualTile
   e.fDesigner = d
   d.componentOwner = e.fForm
   d.createControl = proc(className: string): Control =
@@ -907,7 +925,7 @@ proc buildDesign(e: UnitEditor, text: string, strict = true) =
   ## is skipped and reported through `onMessage`.
   let opt = newNfmOptions(strict = strict)
   opt.designMode = true
-  let form = loadNfmRoot(text, nil, opt, e.project.nfmPathOf(e.fUnit))
+  let form = loadNfmDesignRoot(text, nil, opt, e.project.nfmPathOf(e.fUnit))
   for w in opt.warnings: e.say w          # e.g. a picture that is not there
   inc e.fDesignGen
   e.fBusy = true
@@ -932,25 +950,36 @@ proc buildDesign(e: UnitEditor, text: string, strict = true) =
     if e.fForm == nil or e.fBody == nil: return
     let w = int(e.fBody.width)
     let h = int(e.fBody.height)
-    if w != int(e.fForm.width) or h != int(e.fForm.height):
-      e.fForm.width = float32(w)
-      e.fForm.height = float32(h)
-      e.syncGeometry()
-      e.touchDesign()
+    if e.fForm of DataModule:
+      let dm = DataModule(e.fForm)
+      if w != int(dm.width) or h != int(dm.height):
+        dm.width = float32(w)
+        dm.height = float32(h)
+        e.syncGeometry()
+        e.touchDesign()
+    elif e.fForm of Control:
+      let ct = Control(e.fForm)
+      if w != int(ct.width) or h != int(ct.height):
+        ct.width = float32(w)
+        ct.height = float32(h)
+        e.syncGeometry()
+        e.touchDesign()
   # tiles: menus and the components that are not controls
   var seen: HashSet[Obj]
   collectKids(Obj(form), seen)
   var comps: seq[Component]
   collectNonVisual(Component(form), seen, comps)
-  var kids = form.children
   var menus: seq[Component]
-  for c in kids:
-    if c of MainMenu:
-      menus.add c
-      form.removeControl c
-    else:
-      form.removeControl c
-      body.insertControl c
+  if form of Container:
+    let cont = Container(form)
+    var kids = cont.children
+    for c in kids:
+      if c of MainMenu:
+        menus.add c
+        cont.removeControl c
+      else:
+        cont.removeControl c
+        body.insertControl c
   e.installDesigner()
   for m in menus: e.addTile(m, "MainMenu")
   for c in comps: e.addTile(c, c.className)
@@ -970,7 +999,9 @@ proc teardownDesign(e: UnitEditor) =
   # the hidden model form owns the non-visual components (action lists, menus,
   # image lists): free it like `releaseCopy` does, it has no window of its own
   if e.fForm != nil:
-    try: e.fForm.free()
+    try:
+      if e.fForm of Control: Control(e.fForm).free()
+      elif e.fForm of DataModule: DataModule(e.fForm).free()
     except CatchableError: discard
   e.fDesigner = nil
   e.fFrame = nil
@@ -1453,6 +1484,9 @@ proc beginCreate*(e: UnitEditor, className: string) =
   if e.fDesigner == nil: return
   let ci = classByName(className)
   if ci == nil: return
+  if e.isDataModule and ci.isControlClass:
+    e.say "DataModules hold non-visual components only."
+    return
   if ci.isControlClass and ci.name != "MainMenu":
     e.revealDesigner()
     e.fDesigner.beginCreate(className)
@@ -1471,7 +1505,7 @@ proc beginCreate*(e: UnitEditor, className: string) =
     if c of TrayIcon: TrayIcon(c).prepareForDesign()
     if c of MainMenu and e.fForm of Form and Form(e.fForm).menu == nil:
       Form(e.fForm).menu = MainMenu(c)
-      e.fForm.removeControl(Control(c))
+      Form(e.fForm).removeControl(Control(c))
     e.addTile(c, className)
     e.fDesigner.select(Control(e.tileOf(c)))
     e.syncNames()
@@ -2387,7 +2421,7 @@ proc reloadFromDisk*(e: UnitEditor, nim = true, nfm = true, safe = false,
       try:
         stamp = fileStamp(path)      # before reading: a change meanwhile is noticed
         text = readFile(path)
-        releaseCopy(Obj(loadNfmRoot(text, nil, newNfmOptions(strict = true), path)))
+        releaseCopy(Obj(loadNfmDesignRoot(text, nil, newNfmOptions(strict = true), path)))
       except CatchableError as ex:
         ok = false
         # Not tried again until it changes. The baseline `fNfmStamp` stays that of the
@@ -2631,7 +2665,7 @@ proc formTextProblem(e: UnitEditor, text: string): ref CatchableError =
   ## copy, so nothing of the designed form is touched.
   let path = e.project.nfmPathOf(e.fUnit)
   try:
-    releaseCopy(Obj(loadNfmRoot(text, nil, newNfmOptions(strict = true), path)))
+    releaseCopy(Obj(loadNfmDesignRoot(text, nil, newNfmOptions(strict = true), path)))
   except CatchableError as ex:
     result = ex
 

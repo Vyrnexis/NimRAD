@@ -11,7 +11,7 @@ import ./icons
 
 type
   ActId* = enum
-    aNewApp, aNewForm, aNewFrame, aNewInheritedForm, aOpenProject, aSave, aSaveAs, aSaveProjectAs, aSaveAll,
+    aNewApp, aNewForm, aNewFrame, aNewDataModule, aNewInheritedForm, aOpenProject, aSave, aSaveAs, aSaveProjectAs, aSaveAll,
     aCompareSaved, aCompareHead, aLocalHistory, aRevealFile, aClose, aExit,
     aUndo, aRedo, aUndoBranches, aCut, aCopy, aPaste, aDelete, aSelectAll, aCodeComplete, aCodeTemplate, aParamHints, aFormatUnit, aRevertProp, aRevertComponent, aAlignDlg, aSizeDlg, aTabOrder,
     aFind, aReplace, aFindNext, aFindInFiles, aReplaceInFiles, aQuickOpen, aFileSymbols, aRecentFiles, aGotoLine, aGotoDef, aFindUsages, aRenameSymbol, aIntroduceVar, aExtractProc, aNavBack, aNavForward, aFindUnit, aQuickFix,
@@ -38,6 +38,7 @@ const defs: array[ActId, ActDef] = [
   (aNewApp, "New &Application", "Create a new application", "", icNewApp),
   (aNewForm, "New &Form", "Add a new form to the project", "", icNewForm),
   (aNewFrame, "New F&rame", "Add a new reusable frame unit to the project", "", icFormUnit),
+  (aNewDataModule, "New &DataModule", "Add a new non-visual data module unit to the project", "", icFormUnit),
   (aNewInheritedForm, "New &Inherited Form...", "Add a form that inherits from another form of the project", "", icFormUnit),
   (aOpenProject, "&Open Project...", "Open a project", "Ctrl+F11", icOpen),
   (aSave, "&Save", "Save the current unit", "Ctrl+S", icSave),
