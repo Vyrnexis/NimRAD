@@ -132,3 +132,10 @@ block contrast:
   c.fg = rgba(0, 0, 0, 40)
   c.bg = hex"#ffffff"
   doAssert checkSiblings([c]).hits(pcContrast) == @["Alpha"]
+  var bgOnly = item("BgOnly")
+  bgOnly.hasCustomBg = true
+  bgOnly.fg = hex"#e6e8ec"
+  bgOnly.bg = hex"#909090"
+  doAssert checkSiblings([bgOnly]).hits(pcContrast) == @["BgOnly"]
+  bgOnly.disabled = true
+  doAssert checkSiblings([bgOnly]).hits(pcContrast).len == 0

@@ -18,6 +18,7 @@ type
     focusable*, tabStop*: bool
     tabOrder*: int
     hasCustomFg*: bool               ## explicit font.color (alpha > 0)
+    hasCustomBg*: bool               ## explicit/inherited custom background color
     fg*, bg*: Color
 
   PreviewCheck* = enum
@@ -99,7 +100,7 @@ func checkSiblings*(items: openArray[PreviewItem]): seq[PreviewIssue] =
           report(pcTabOrder, "TabOrder " & $item.tabOrder & " also used by " &
                  other.name & " (child order breaks the tie)")
     if item.hidden: continue
-    if not item.disabled and item.hasCustomFg and item.fg.a > 0:
+    if not item.disabled and (item.hasCustomFg or item.hasCustomBg) and item.fg.a > 0:
       let effFg = if item.fg.a >= 255: item.fg
                   else: mix(item.bg, item.fg.withAlpha(255), item.fg.a.float32 / 255'f32)
       let ratio = contrastRatio(effFg, item.bg)
