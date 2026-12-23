@@ -103,6 +103,10 @@ proc cmpFolderEntry(a, b: FolderEntry): int =
   let bDir = b.kind == fekDir
   if aDir != bDir:
     return (if aDir: -1 else: 1)
+  # .git*, .vscode, ... after the names people look for
+  let aDot = a.name.startsWith('.')
+  if aDot != b.name.startsWith('.'):
+    return (if aDot: 1 else: -1)
   result = cmpIgnoreCase(a.name, b.name)
   if result == 0:
     result = cmp(a.name, b.name)
@@ -154,6 +158,22 @@ proc collectExpandedDirs(t: ProjectTree): tuple[rootExpanded: bool, dirs: HashSe
 proc addNodeInfo(t: ProjectTree, node: TreeNode, info: ProjectNode) =
   node.tag = t.nodes.len
   t.nodes.add info
+
+proc revealSources(t: ProjectTree, p: Project) =
+  ## Opens the folder that holds the code, so a freshly opened repository shows
+  ## `.nim` files at once: the main file's, else `src`, else (when the root has
+  ## no `.nim` file) that of the first one found.
+  var dir = ""
+  if p.hasMainFile(): dir = parentRelOf(normalizeRelPath(p.mainFile))
+  elif t.findNodeByRelPath("src") != nil: dir = "src"
+  else:
+    for rel in p.folderIndex.nimFiles:
+      if '/' notin rel: return
+    if p.folderIndex.nimFiles.len > 0: dir = parentRelOf(p.folderIndex.nimFiles[0])
+  var node = t.findNodeByRelPath(dir)
+  while node != nil:
+    node.expand()
+    node = node.parent
 
 proc refresh*(t: ProjectTree, p: Project) =
   ## Rebuilds the tree, preserving expanded directories and selection across
@@ -228,6 +248,7 @@ proc refresh*(t: ProjectTree, p: Project) =
       root.expand()
     for dn in dirNodesToExpand:
       dn.expand()
+    if not sameFolder: t.revealSources(p)
 
     if sameFolder and keepOpt.isSome:
       let keep = keepOpt.get()

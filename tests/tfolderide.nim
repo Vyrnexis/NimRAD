@@ -295,6 +295,18 @@ suite "openFolder and openWorkspace lifecycle":
     check ide.activeEditor.unitName == "src/helper.nim"
     check ide.closeProject()
 
+  test "a repository opens with its source folder unfolded and dot folders last":
+    let appDir = makePlainApp(root / "reveal_ws", @[
+      ("src/one.nim", "echo 1\n"), ("src/two.nim", "echo 2\n"),
+      ("zoo/z.txt", "z\n"), (".github/ci.yml", "x\n"), (".gitignore", "x\n"), ("LICENSE", "x\n")])
+    check ide.openFolder(appDir)
+    check ide.editors.len == 0                   # two candidates, no main file
+    var labels: seq[string] = @[]
+    for n in ide.projectTree.tree.items.top(0).children: labels.add n.text
+    check labels == @["src", "zoo", ".github", "LICENSE", ".gitignore"]
+    check ide.projectTree.nodeOf("src/one.nim").parent.expanded
+    check ide.closeProject()
+
   test "lock conflict and cancel preserve current project and distinct lock identity":
     let projDir = root / "lock_host"
     check ide.newApplication(projDir, "LockHost")
