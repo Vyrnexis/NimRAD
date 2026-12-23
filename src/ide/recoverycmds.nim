@@ -11,7 +11,7 @@
 ## copy is due and is off otherwise. With recovery and history both off,
 ## nothing is written and no thread is started.
 
-import std/[os, strutils, tables, times, monotimes]
+import std/[os, tables, times, monotimes]
 from nimvcl/dsl/props import hash   # of an editor (a `ref RootObj`), for the tables
 import nimvcl
 import ./[ideform, ideconfig, uniteditor, recovery, localhistory, project, fileio]
