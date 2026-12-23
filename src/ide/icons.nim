@@ -563,6 +563,48 @@ proc pFloatSpinS(u, v: float): bool =
     path(u, v, [(0.73, 0.56), (0.8, 0.64), (0.87, 0.56)]) or
     ln(u, v, 0.18, 0.5, 0.3, 0.5) or disc(u, v, 0.39, 0.58, gW * 0.55) or
     ln(u, v, 0.48, 0.5, 0.56, 0.5)
+proc pCalendarS(u, v: float): bool =
+  if box(u, v, 0.1, 0.18, 0.9, 0.9, 0.1) or ln(u, v, 0.1, 0.38, 0.9, 0.38) or
+      ln(u, v, 0.32, 0.08, 0.32, 0.24) or ln(u, v, 0.68, 0.08, 0.68, 0.24):
+    return true
+  for r in 0 .. 1:
+    for c in 0 .. 2:
+      if disc(u, v, 0.28 + c.float * 0.22, 0.54 + r.float * 0.18, gW * 0.45):
+        return true
+  false
+proc pCalendarF(u, v: float): bool = rrect(u, v, 0.1, 0.18, 0.9, 0.9, 0.1) and v <= 0.38
+proc pDateEditS(u, v: float): bool =
+  box(u, v, 0.06, 0.26, 0.94, 0.74, 0.1) or ln(u, v, 0.58, 0.26, 0.58, 0.74) or
+    ln(u, v, 0.16, 0.5, 0.28, 0.5) or ln(u, v, 0.38, 0.5, 0.48, 0.5) or
+    box(u, v, 0.67, 0.38, 0.86, 0.64, 0.03) or ln(u, v, 0.67, 0.47, 0.86, 0.47)
+proc pCollapsibleS(u, v: float): bool =
+  box(u, v, 0.08, 0.12, 0.92, 0.88, 0.1) or ln(u, v, 0.08, 0.4, 0.92, 0.4) or
+    path(u, v, [(0.2, 0.23), (0.27, 0.3), (0.34, 0.23)]) or ln(u, v, 0.46, 0.26, 0.78, 0.26)
+proc pCollapsibleF(u, v: float): bool = rrect(u, v, 0.08, 0.12, 0.92, 0.88, 0.1) and v <= 0.4
+proc pAccordionS(u, v: float): bool =
+  box(u, v, 0.08, 0.1, 0.92, 0.28, 0.06) or box(u, v, 0.08, 0.34, 0.92, 0.66, 0.06) or
+    box(u, v, 0.08, 0.72, 0.92, 0.9, 0.06) or ln(u, v, 0.22, 0.48, 0.64, 0.48)
+proc pAccordionF(u, v: float): bool = rrect(u, v, 0.08, 0.34, 0.92, 0.66, 0.06)
+proc pBusyS(u, v: float): bool =
+  arc(u, v, 0.5, 0.5, 0.34, -90, 175) or disc(u, v, 0.2, 0.34, gW * 0.48) or
+    disc(u, v, 0.33, 0.2, gW * 0.42)
+proc pBusyF(u, v: float): bool = disc(u, v, 0.5, 0.5, 0.2)
+proc pToastS(u, v: float): bool =
+  box(u, v, 0.08, 0.22, 0.92, 0.78, 0.16) or disc(u, v, 0.25, 0.5, 0.065) or
+    ln(u, v, 0.42, 0.42, 0.78, 0.42) or ln(u, v, 0.42, 0.58, 0.66, 0.58)
+proc pToastF(u, v: float): bool = rrect(u, v, 0.08, 0.22, 0.92, 0.78, 0.16)
+proc pShapeS(u, v: float): bool =
+  box(u, v, 0.12, 0.36, 0.62, 0.86, 0.06) or circ(u, v, 0.62, 0.38, 0.26)
+proc pShapeF(u, v: float): bool =
+  disc(u, v, 0.62, 0.38, 0.26) or rrect(u, v, 0.12, 0.36, 0.62, 0.86, 0.06)
+proc pChartS(u, v: float): bool =
+  path(u, v, [(0.12, 0.14), (0.12, 0.86), (0.9, 0.86)]) or
+    box(u, v, 0.24, 0.58, 0.38, 0.86, 0.02) or
+    box(u, v, 0.48, 0.38, 0.62, 0.86, 0.02) or
+    box(u, v, 0.72, 0.2, 0.86, 0.86, 0.02)
+proc pChartF(u, v: float): bool =
+  rc(u, v, 0.24, 0.58, 0.38, 0.86) or rc(u, v, 0.48, 0.38, 0.62, 0.86) or
+    rc(u, v, 0.72, 0.2, 0.86, 0.86)
 
 proc makePaletteIcons*(size = 16, dark = false): tuple[images: ImageList, index: Table[string, int]] =
   ## One icon per palette class, plus "Form" (the form itself); `index` maps a
@@ -610,7 +652,15 @@ proc makePaletteIcons*(size = 16, dark = false): tuple[images: ImageList, index:
     ("CheckGroup", def(pCheckGroupS, pGroupBoxF, acEmerald)),
     ("FileNameEdit", def(pFileEditS, pFileEditF, acSky)),
     ("DirectoryEdit", def(pDirEditS, pDirEditF, acAmber)),
-    ("FloatSpinEdit", def(pFloatSpinS, pSpinF, acSky))]
+    ("FloatSpinEdit", def(pFloatSpinS, pSpinF, acSky)),
+    ("CalendarView", def(pCalendarS, pCalendarF, acSky)),
+    ("DateEdit", def(pDateEditS, pFileEditF, acSky)),
+    ("CollapsiblePanel", def(pCollapsibleS, pCollapsibleF, acAmber)),
+    ("Accordion", def(pAccordionS, pAccordionF, acAmber)),
+    ("BusyIndicator", def(pBusyS, pBusyF, acEmerald)),
+    ("Toast", def(pToastS, pToastF, acInfo)),
+    ("Shape", def(pShapeS, pShapeF, acPink)),
+    ("SimpleChart", def(pChartS, pChartF, acViolet))]
   for (name, d) in defs:
     result.index[name] = result.images.count
     result.images.add render(size, d, dark)
