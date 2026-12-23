@@ -143,11 +143,13 @@ proc updateConditions(stack: var seq[CondFrame], raw: string, nims: bool): strin
 
 proc configFilesOf(p: Project): seq[string] =
   ## The config files the compiler reads for `p`'s main file that can hold options.
+  let main = p.mainPath
+  if main.len == 0: return
   let userDir = getConfigDir() / "nim"
   for name in ["nim.cfg", "config.nims"]:
     result.add userDir / name
   var dirs: seq[string]
-  var d = parentDir(p.mainPath)
+  var d = parentDir(main)
   while d.len > 0:
     dirs.add d
     let up = parentDir(d)
@@ -156,13 +158,12 @@ proc configFilesOf(p: Project): seq[string] =
   for i in countdown(dirs.high, 0):          # from the root down, as the compiler does
     for name in ["nim.cfg", "config.nims"]:
       result.add dirs[i] / name
-  let main = p.mainPath
   for ext in ["nimcfg", "nim.cfg", "nims"]:
     result.add main.changeFileExt(ext)
 
 proc configModeDefines*(p: Project): seq[ConfigModeHit] =
   ## The lines of the config files of `p` that define `release` or `danger`.
-  if p == nil or p.mainFile.len == 0: return
+  if p == nil or p.mainPath.len == 0: return
   var seen: seq[string]
   for f in p.configFilesOf:
     let key = toPosixPath(f)

@@ -120,6 +120,9 @@ proc closeProject*(ide: IdeForm): bool =
   ide.buildProfileFingerprint = ""
   ide.buildProfileRunArgs.setLen 0
   ide.buildProfileWorkDir = ""
+  ide.buildMainFile = ""
+  ide.buildMainPath = ""
+  ide.buildExePath = ""
   ide.checkOnSavePending = false
   if ide.terminal != nil: ide.terminal.setHistoryProject("")
   ide.messages.clear()
@@ -839,8 +842,21 @@ proc runParameters*(ide: IdeForm): string =
 
 proc setRunParameters*(ide: IdeForm, text: string) =
   if ide.project == nil: return
-  ide.project.runArgs = splitArgs(text)
+  let args = splitArgs(text)
+  if ide.project.isFolder():
+    var staged = ide.settings
+    staged.setFolderRunArgs(ide.project.projectKeyPath(), args)
+    if ideconfig.saveSettings(staged, ide.settingsFile):
+      ide.settings = staged
+      ide.project.runArgs = args
+      ide.say "Run parameters saved"
+    else:
+      ide.fail "Cannot save run parameters to " & ide.settingsFile
+    return
+  let prev = ide.project.runArgs
+  ide.project.runArgs = args
   if ide.trySaveProject(): ide.say "Run parameters saved"
+  else: ide.project.runArgs = prev
 
 proc showRunParameters*(ide: IdeForm) =
   ## Run > Parameters: the command line arguments of the program.
@@ -869,8 +885,21 @@ proc switchBuildProfile*(ide: IdeForm): bool {.discardable.} =
   if idx < 0 or idx >= ordered.len: return false
   ide.selectBuildProfile(ordered[idx].id)
 
+proc persistProjectBuildProfiles(ide: IdeForm): bool =
+  let p = ide.project
+  if p == nil: return false
+  if p.isFolder():
+    var staged = ide.settings
+    staged.setFolderBuildProfiles(p.projectKeyPath(), p.buildProfiles)
+    if ideconfig.saveSettings(staged, ide.settingsFile):
+      ide.settings = staged
+      return true
+    ide.fail "Cannot save build profiles to " & ide.settingsFile
+    return false
+  ide.trySaveProject()
+
 proc toggleBuildProfileFavourite*(ide: IdeForm, id: string): bool {.discardable.} =
-  ## Pins or unpins profile `id` as a favourite and saves the project.
+  ## Pins or unpins profile `id` as a favourite and saves the project (or folder settings).
   if ide.project == nil: return false
   let p = ide.project
   let prevProfiles = p.buildProfiles
@@ -878,7 +907,7 @@ proc toggleBuildProfileFavourite*(ide: IdeForm, id: string): bool {.discardable.
   if not res.ok:
     ide.fail "Build profile '" & id & "' no longer exists."
     return false
-  if not ide.trySaveProject():
+  if not ide.persistProjectBuildProfiles():
     p.buildProfiles = prevProfiles
     ide.refreshBuildProfiles()
     return false
@@ -933,7 +962,7 @@ proc applyBuildProfiles*(ide: IdeForm, newProfiles: seq[BuildProfile],
   p.retireProfileIds(removedProfileIds(prevProfiles, normalized))
   p.buildProfiles = normalized
   p.activeProfile = targetActive
-  if not ide.trySaveProject():
+  if not ide.persistProjectBuildProfiles():
     p.buildProfiles = prevProfiles
     p.activeProfile = prevActive
     p.retiredProfileIds = prevRetired

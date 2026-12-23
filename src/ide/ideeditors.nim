@@ -753,6 +753,27 @@ proc selectionChanged*(ide: IdeForm) =
     elif sel.len > 1: ide.say $sel.len & " components selected"
   ide.updateBreadcrumbs()        # the Design trail shows the selected control
 
+proc refreshBuildProfiles*(ide: IdeForm)
+
+proc syncFolderMainTarget*(ide: IdeForm, reportWarning = false): tuple[changed: bool, res: MainFileResolution] =
+  ## Re-resolves a folder project's effective main file from the stored
+  ## override and active editable in-root `.nim` file. Deferred while `ide.busy`.
+  let p = ide.project
+  if p == nil or not p.isFolder() or ide.busy:
+    return (false, MainFileResolution())
+  let fs = ide.settings.folderStateOf(p.projectKeyPath())
+  let ed = ide.activeEditor
+  let activeFile = if ed != nil and not ed.isExternal and ed.isNimFile: ed.unitName else: ""
+  let res = p.resolveFolderMain(overridePath = fs.mainFile, activeFile = activeFile)
+  let changed = p.mainFile != res.relativePath or p.mainFileSource != res.source
+  if res.staleOverride:
+    ide.settings.setFolderMainFile(p.projectKeyPath(), "")
+    ide.saveSettings()
+  p.applyResolvedMain(res)
+  if reportWarning and res.warning.len > 0:
+    ide.messages.addNote(res.warning, icWarning)
+  (changed, res)
+
 proc bindActive*(ide: IdeForm) =
   ## Makes the active editor the one the Object Inspector and TreeView show.
   let ed = ide.activeEditor
@@ -771,6 +792,12 @@ proc bindActive*(ide: IdeForm) =
   ide.treeSig = "\0"
   ide.actionsDirty = true
   ide.refreshTree()
+  if ide.project != nil and ide.project.isFolder() and not ide.busy and
+     ide.project.mainFileSource in {MainFileSource.msNone, MainFileSource.msActiveEditor}:
+    let (changed, _) = ide.syncFolderMainTarget(reportWarning = false)
+    if changed:
+      ide.refreshBuildProfiles()
+      ide.projectTree.refresh(ide.project)
   if ed != nil and not ed.isExternal: ide.projectTree.selectUnit(ed.unitName)
   if ed != nil:
     ide.recentFiles.touch(ide.editorFilePath(ed))
@@ -829,7 +856,6 @@ proc canFormat*(ed: UnitEditor): bool =
   ed != nil and not ed.isExternal and ed.isNimFile and not ed.code.readOnly and
     not (ed.isForm and (ed.designerVisible or ed.textViewVisible))
 
-proc refreshBuildProfiles*(ide: IdeForm)
 proc selectBuildProfile*(ide: IdeForm, id: string): bool {.discardable.}
 
 proc profileClickHandler(ide: IdeForm, id: string): MenuItemEvent =
@@ -879,16 +905,22 @@ proc refreshBuildProfiles*(ide: IdeForm) =
       let prof = p.activeBuildProfile
       let relExe = p.profileDisplayExe(prof)
       # a long path keeps its end (the file name decides), and `&` is text, not a mnemonic
-      let shown = if relExe.runeLen > MaxTargetChars:
+      let shown = if relExe.len == 0: "(no main file)"
+                  elif relExe.runeLen > MaxTargetChars:
                     "\u2026" & relExe.runeSubStr(relExe.runeLen - MaxTargetChars + 1)
                   else: relExe
       ide.profileTargetLabel.caption = shown.replace("&", "&&")
       ide.profileTargetLabel.width = clamp(float32(shown.runeLen * 7 + 14), 96'f32, 240'f32)
       if ide.profileTargetLabel.parent != nil:
         ide.profileTargetLabel.parent.requestLayout()
+      let targetHint = if p.hasMainFile():
+                         (if p.isFolder(): "Main file: " & p.mainFile & "\n" else: "") &
+                         "Target executable: " & p.profileExePath(prof) & "\n"
+                       else:
+                         "Main file: (none — open a .nim file or choose Set as Main File)\n"
       ide.profileTargetLabel.hint =
         "Active profile: " & prof.name & " (" & prof.id & ")\n" &
-        "Target executable: " & p.profileExePath(prof) & "\n" &
+        targetHint &
         "Nimcache: " & p.profileNimcachePath(prof) & "\n" &
         "Working dir: " & p.profileWorkingDir(prof) & "\n" &
         "Click to manage build profiles"

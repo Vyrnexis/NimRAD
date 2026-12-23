@@ -47,6 +47,9 @@ type
   DoneProc* = proc(ok: bool, exe: string)
   ExitProc* = proc(exitCode: int)
 
+const NoMainFileMsg* =
+  "No Nim main file found. Open a .nim file or choose Set as Main File in Project Manager."
+
 proc defaultBuildOptions*(): BuildOptions =
   BuildOptions(nimExe: "nim", hints: false)
 
@@ -99,9 +102,10 @@ proc compileArgsFor(p: Project, prof: BuildProfile, paths: BuildPaths, mainPath:
     result.add "-d:" & d
   if p.title.len > 0: result.add "-d:appTitle=" & p.title
   if p.version.len > 0: result.add "-d:appVersion=" & p.version
-  let src = p.nimvclSrc
-  if src.len > 0: result.add "--path:" & src
-  result.add sdlLinkArgs()
+  if p.usesNimvcl():
+    let src = p.nimvclSrc
+    if src.len > 0: result.add "--path:" & src
+    result.add sdlLinkArgs()
   result.add opts.extraArgs
   # A project's nim.cfg can suppress linking and still return success, leaving
   # a previous binary at the expected path. A Run build always needs a link.
@@ -301,9 +305,17 @@ proc runCompiler(nimExe: string, args: seq[string], dir, target: string,
 
 # --------------------------------------------------------------- sync variants
 
+proc buildPathsFor(p: Project, prof: BuildProfile, mainPath: string): BuildPaths =
+  result = p.buildPaths(prof)
+  if mainPath.len > 0:
+    let wantExe = result.outputPath / (mainPath.splitFile.name.addFileExt(ExeExt))
+    if result.exePath.len == 0 or cmpPaths(result.exePath, wantExe) != 0:
+      result.exePath = wantExe
+
 proc isUpToDate*(p: Project, prof: BuildProfile, opts = defaultBuildOptions()): bool =
   ## Whether the program of the last successful build of `prof` is still what
   ## building now would give (see `buildcheck`); false at any doubt.
+  if not p.hasMainFile(): return false
   if p.buildFlagError(prof, opts).len > 0: return false
   let paths = p.buildPaths(prof)
   let mainPath = p.mainPath
@@ -322,16 +334,19 @@ proc collectLines(lines: ref seq[string], onLine: LineProc): proc(ls: seq[string
         if onLine != nil: onLine(l)
 
 proc compileProjectSync*(p: Project, prof: BuildProfile, onLine: LineProc = nil,
-                         opts = defaultBuildOptions()): CompileResult =
+                         opts = defaultBuildOptions(), mainPath = ""): CompileResult =
   ## Compiles `prof` on the calling thread; `onLine` (optional) gets each line,
   ## and all lines are also returned in `lines`.
+  let effectiveMain = if mainPath.len > 0: mainPath else: p.mainPath
+  if effectiveMain.len == 0:
+    if onLine != nil: onLine(NoMainFileMsg)
+    return CompileResult(ok: false, exitCode: -1, lines: @[NoMainFileMsg], exe: "")
   let flagErr = p.buildFlagError(prof, opts)
   if flagErr.len > 0:
     if onLine != nil: onLine(flagErr)
     return CompileResult(ok: false, exitCode: -1, lines: @[flagErr], exe: "")
-  let paths = p.buildPaths(prof)
-  let mainPath = p.mainPath
-  let args = compileArgsFor(p, prof, paths, mainPath, opts)
+  let paths = p.buildPathsFor(prof, effectiveMain)
+  let args = compileArgsFor(p, prof, paths, effectiveMain, opts)
   let nimExe = resolveNimExe(opts.nimExe)
   createDir paths.outputPath
   if paths.nimcachePath.len > 0: createDir paths.nimcachePath
@@ -516,11 +531,15 @@ proc deliverStartFailure(flagErr: string, onLines: LinesProc, onDone: DoneProc) 
   runOnUi(DoneMsg(kind: jkCompile, gen: gen, code: -1, exe: ""), deliverDone)
 
 proc compileProject*(p: Project, prof: BuildProfile, onLines: LinesProc, onDone: DoneProc,
-                     opts = defaultBuildOptions()): bool =
+                     opts = defaultBuildOptions(), mainPath = ""): bool =
   ## Starts the compiler for `prof` in a worker thread. Returns false (and does
   ## nothing) when a build or program is already running. `onLines` and `onDone`
   ## run on the UI thread; `onDone(ok, exe)` gets `exe = ""` when the build failed.
   if gState != bsIdle: return false
+  let effectiveMain = if mainPath.len > 0: mainPath else: p.mainPath
+  if effectiveMain.len == 0:
+    deliverStartFailure(NoMainFileMsg, onLines, onDone)
+    return true
   let flagErr = p.buildFlagError(prof, opts)
   if flagErr.len > 0:
     deliverStartFailure(flagErr, onLines, onDone)
@@ -528,11 +547,10 @@ proc compileProject*(p: Project, prof: BuildProfile, onLines: LinesProc, onDone:
   gState = bsCompiling
   gOnCompileDone = onDone
   try:
-    let paths = p.buildPaths(prof)
-    let mainPath = p.mainPath
+    let paths = p.buildPathsFor(prof, effectiveMain)
     createDir paths.outputPath
     if paths.nimcachePath.len > 0: createDir paths.nimcachePath
-    let cArgs = compileArgsFor(p, prof, paths, mainPath, opts)
+    let cArgs = compileArgsFor(p, prof, paths, effectiveMain, opts)
     # the worker resolves a bare `nim` (it may run `nim dump`), not the UI thread
     startJob(jkCompile, JobArgs(kind: jkCompile, exe: opts.nimExe, args: applyCommandOpts(cArgs, opts),
                                 compileArgs: if opts.check: @[] else: cArgs,

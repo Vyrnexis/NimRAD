@@ -363,6 +363,9 @@ type
     buildProfileFingerprint*: string  ## profile config fingerprint captured at build start
     buildProfileRunArgs*: seq[string] ## structured run arguments captured at build start
     buildProfileWorkDir*: string      ## working directory captured at build start
+    buildMainFile*: string            ## effective main file relative path captured at build start
+    buildMainPath*: string            ## effective main file absolute path captured at build start
+    buildExePath*: string             ## effective executable path captured at build start
     lastRunProfileSnapshot*: BuildProfileSnapshot  ## last profile run in this session
     lastExitCode*: int          ## exit code of the program that ran last
     lastBuildOk*: bool

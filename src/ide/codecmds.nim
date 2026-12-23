@@ -151,13 +151,14 @@ proc suggestOptions(ide: IdeForm): SuggestOptions =
         result.args.add f
         break
   for d in p.defines: result.args.add "-d:" & d
-  let src = p.nimvclSrc
-  if src.len > 0: result.args.add "--path:" & src
+  if p.usesNimvcl():
+    let src = p.nimvclSrc
+    if src.len > 0: result.args.add "--path:" & src
 
 proc suggestFallback(ide: IdeForm): bool =
   ## nimsuggest stands in for the language server: it is not ready, a project
-  ## is open and nimsuggest is available.
-  not lspReady() and ide.project != nil and suggestAvailable()
+  ## is open with a resolved main file, and nimsuggest is available.
+  not lspReady() and ide.project != nil and ide.project.hasMainFile() and suggestAvailable()
 
 proc dirtyTextOf(ed: UnitEditor): string =
   ## The unsaved text of the code view ("" when the file on disk is current).
@@ -306,7 +307,7 @@ proc openCompletion(ide: IdeForm, ed: UnitEditor, auto: bool): bool =
   proc suggestItems(onDone: proc(extra: seq[Candidate])): bool =
     ## Asks nimsuggest for the completions at `pos`.
     let file = lspFileOf(ed)
-    if file.len == 0: return false
+    if file.len == 0 or not ide.project.hasMainFile(): return false
     suggestCompletion(ide.project.mainPath, file, pos.line + 1, pos.col, dirtyTextOf(ed),
       proc(items: seq[SuggestItem]) =
         var extra: seq[Candidate]
@@ -479,7 +480,7 @@ proc gotoDefinition*(ide: IdeForm): bool {.discardable.} =
         else: ide.jumpToLocation(locs[0]))
   elif ide.suggestFallback():
     let file = lspFileOf(ed)
-    if file.len > 0:
+    if file.len > 0 and ide.project.hasMainFile():
       result = suggestDefinition(ide.project.mainPath, file, pos.line + 1, pos.col,
         dirtyTextOf(ed),
         proc(locs: seq[SuggestItem]) =
@@ -633,7 +634,7 @@ proc findUsages*(ide: IdeForm): bool {.discardable.} =
         else: local("local"))
     ide.say "Finding usages of '" & name & "'..."
     return true
-  if ide.suggestFallback() and file.len > 0:
+  if ide.suggestFallback() and file.len > 0 and ide.project.hasMainFile():
     let asked = suggestUsages(ide.project.mainPath, file, pos.line + 1, pos.col, dirtyTextOf(ed),
       proc(items: seq[SuggestItem]) =
         if items.len > 0: ide.showUsagesInMessages(gen, name, ide.hitsOfSuggestions(items, name), "nimsuggest")
@@ -963,7 +964,7 @@ proc hintsAt(ide: IdeForm, ed: UnitEditor, quiet: bool): bool =
     ide.lspSyncEditorNow(ed)
     lspRequestSignatureHelp(file, pos.line, utf8ColToUtf16(c.lineAt(pos.line), pos.col),
                             onLabels)
-  elif not suggestContext(ide.project.mainPath, file, pos.line + 1, pos.col, dirtyTextOf(ed),
+  elif not ide.project.hasMainFile() or not suggestContext(ide.project.mainPath, file, pos.line + 1, pos.col, dirtyTextOf(ed),
       proc(items: seq[SuggestItem]) = onLabels(items.mapIt(it.heading)),
       ide.suggestOptions):
     return sigs.len > 0

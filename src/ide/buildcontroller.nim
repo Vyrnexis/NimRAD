@@ -28,8 +28,11 @@ proc currentBuildOptions*(ide: IdeForm): BuildOptions =
 
 proc countLines(ide: IdeForm): int =
   if ide.project == nil: return 0
-  var files = @[ide.project.mainPath]
-  for u in ide.project.units: files.add ide.project.nimPathOf(u)
+  var files: seq[string] = @[]
+  if ide.project.hasMainFile(): files.add ide.project.mainPath
+  for u in ide.project.units:
+    let up = ide.project.nimPathOf(u)
+    if up.len > 0 and up notin files: files.add up
   for f in files:
     try: result += readFile(f).countLines
     except CatchableError: discard
@@ -125,6 +128,15 @@ proc resolveTargetProfile(ide: IdeForm, profileId: string): tuple[ok: bool, prof
     return (true, got.prof)
   (true, ide.project.activeBuildProfile)
 
+proc reportNoMainFile(ide: IdeForm) =
+  ide.checkOnSavePending = false
+  ide.messages.clear()
+  ide.clearErrorMarkers()
+  ide.messages.showMessages()
+  ide.messages.addNote(NoMainFileMsg, icError)
+  ide.say NoMainFileMsg
+  ide.refreshActions()
+
 proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
                 force = false, saveFirst = true, profileId = ""): bool =
   ## Saves everything (unless `saveFirst` is false) and starts the compiler;
@@ -133,6 +145,21 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
   if saveFirst and not ide.saveAll(): return false
   ide.restoreStarterMessages()
   let retrying = phase in {bpRetrying, bpRetryingForRun}
+  var mainWarn = ""
+  if not retrying and ide.project.isFolder():
+    let (changed, res) = ide.syncFolderMainTarget(reportWarning = false)
+    mainWarn = res.warning
+    if changed: ide.refreshBuildProfiles()
+  let effectiveMain = if retrying and ide.buildMainPath.len > 0: ide.buildMainPath
+                      else: ide.project.mainPath
+  if effectiveMain.len == 0:
+    if not retrying:
+      ide.reportNoMainFile()
+    else:
+      ide.messages.addNote(NoMainFileMsg, icError)
+      ide.say NoMainFileMsg
+      ide.refreshActions()
+    return false
   # the automatic import retry belongs to the build that failed: it keeps that
   # build's profile snapshot and launch configuration, whatever was edited since
   let resolved =
@@ -162,7 +189,7 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
     ide.say flagErr
     ide.refreshActions()
     return false
-  if ide.project.nimvclSrc.len == 0:
+  if ide.project.usesNimvcl() and ide.project.nimvclSrc.len == 0:
     ide.buildPhase = beforePhase
     ide.buildForce = beforeForce
     if not retrying:
@@ -181,6 +208,9 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
     ide.buildProfileFingerprint = prof.profileFingerprint
     ide.buildProfileRunArgs = ide.project.profileRunArgs(prof)
     ide.buildProfileWorkDir = ide.project.profileWorkingDir(prof)
+    ide.buildMainFile = ide.project.mainFile
+    ide.buildMainPath = effectiveMain
+    ide.buildExePath = ide.project.profileExePath(prof)
   var cleared = not retrying
   # config files that switch release on behind a Debug profile's back (a retry
   # of a build keeps the ones shown with that build)
@@ -208,7 +238,7 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
       ide.compileDone(ok, exe)
   var started = false
   try:
-    started = compileProject(ide.project, prof, onLines, onDone, opts)
+    started = compileProject(ide.project, prof, onLines, onDone, opts, mainPath = effectiveMain)
   except CatchableError as e:
     ide.buildPhase = bpIdle
     ide.buildForce = beforeForce
@@ -235,11 +265,12 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
     ide.messages.clear()
     ide.clearErrorMarkers()
     ide.messages.showMessages()
+    if mainWarn.len > 0: ide.messages.addNote(mainWarn, icWarning)
     for n in notes: ide.messages.addNote(n)
     for n in configNotes: ide.messages.addNote(n, icWarning)
   # after the messages were cleared: a warning about the settings file has to stay
   if phase.forRun and not retrying:      # a retry is the same run: its snapshot stays the first one
-    ide.recordLastRunProfile(prof, ide.project.profileExePath(prof))
+    ide.recordLastRunProfile(prof, ide.buildExePath)
   let checking = phase == bpChecking
   ide.setPart(spState, if checking: "Checking..." else: "Compiling...")
   ide.say (if checking: "Checking " else: "Compiling ") & ide.project.name & " [" & prof.name & "]"
@@ -272,6 +303,10 @@ proc runCheckOnSave*(ide: IdeForm): bool {.discardable.} =
     return false
   if ide.busy or ide.testDiscovering: return false
   ide.checkOnSavePending = false
+  if ide.project.isFolder():
+    let (changed, _) = ide.syncFolderMainTarget(reportWarning = false)
+    if changed: ide.refreshBuildProfiles()
+    if not ide.project.hasMainFile(): return false
   ide.startBuild(bpChecking, saveFirst = false)
 
 proc runProfile*(ide: IdeForm, profileId = "", notes: seq[string] = @[]): bool =
@@ -284,6 +319,14 @@ proc runProfile*(ide: IdeForm, profileId = "", notes: seq[string] = @[]): bool =
   if not ide.saveAll(): return false
   let resolved = ide.resolveTargetProfile(profileId)
   if not resolved.ok: return false
+  var mainWarn = ""
+  if ide.project.isFolder():
+    let (changed, res) = ide.syncFolderMainTarget(reportWarning = false)
+    mainWarn = res.warning
+    if changed: ide.refreshBuildProfiles()
+  if not ide.project.hasMainFile():
+    ide.reportNoMainFile()
+    return false
   let prof = resolved.prof
   let opts = ide.buildOptions
   let exe = ide.project.profileExePath(prof)
@@ -292,6 +335,7 @@ proc runProfile*(ide: IdeForm, profileId = "", notes: seq[string] = @[]): bool =
     ide.messages.clear()
     ide.clearErrorMarkers()
     ide.messages.showMessages()
+    if mainWarn.len > 0: ide.messages.addNote(mainWarn, icWarning)
     for n in notes: ide.messages.addNote(n, icInfo)
     ide.messages.addNote("Up to date: " & ide.project.name & " [" & prof.name & "] is not built again", icSuccess)
     ide.say "Up to date (" & prof.name & ")"
