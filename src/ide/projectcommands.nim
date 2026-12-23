@@ -4,9 +4,26 @@
 
 import nimvcl
 import std/[os, strutils, sequtils]
+when defined(posix): import std/posix
 import ./[testmodel, buildcheck, cmdargs, terminalpanel, project, formfile, icons, ideconfig, messagespanel, uniteditor, mainfile,
           ideform, ideeditors, lspcmds, codecmds, projlock, nimsuggest, osshell, navhistory, recentfiles,
           recoverycmds, restorecmds, fileio]
+
+proc pathDefinitelyMissing*(path: string): bool =
+  ## True only when `path` genuinely does not exist; returns false when it
+  ## exists or cannot be inspected due to permissions, so recent history is kept.
+  if path.len == 0: return true
+  if fileExists(path) or dirExists(path): return false
+  try:
+    discard getFileInfo(path, followSymlink = true)
+    false
+  except OSError as e:
+    when defined(posix):
+      e.errorCode == ENOENT.cint or e.errorCode == ENOTDIR.cint
+    elif defined(windows):
+      e.errorCode == 2'i32 or e.errorCode == 3'i32
+    else:
+      true
 
 proc lockDir(ide: IdeForm): string =
   if ide.projectLockDir.len > 0: ide.projectLockDir else: defaultLockDir()
@@ -52,7 +69,8 @@ proc restoreOpenUnits*(ide: IdeForm): bool {.discardable.} =
   for name in s.units:
     let i = ide.project.findUnit(name)
     let path = if i >= 0: ide.project.nimPathOf(ide.project.units[i])
-               elif name == ide.project.mainEditorName: ide.project.mainPath
+               elif not ide.project.isFolder() and ide.project.hasMainFile() and name == ide.project.mainEditorName:
+                 ide.project.mainPath
                else: ""
     if path.len > 0 and fileExists(path):
       let ed = ide.openUnit(name)
@@ -112,13 +130,29 @@ proc rememberProject*(ide: IdeForm) =
   ide.settings.addRecent(ide.project.projectKeyPath())
   ide.saveSettings()
 proc openProject*(ide: IdeForm, path: string): bool
+proc openFolder*(ide: IdeForm, dir: string): bool
+proc openWorkspace*(ide: IdeForm, path: string): bool
 proc convertFormsToNif*(ide: IdeForm, atOpen = false): bool
 
+proc isManifestEntry(path: string): bool =
+  ## True when a recent entry refers to a `.nimproj` manifest rather than a folder.
+  not dirExists(path) and path.toLowerAscii.endsWith(ProjectExt)
+
+proc recentEntryLabel(path: string): string =
+  let clean = path.strip(chars = {'/', '\\'}, leading = false)
+  let base = if clean.len > 0: clean else: path
+  if isManifestEntry(path):
+    base.extractFilename.changeFileExt("") & "   " & base.parentDir
+  else:
+    let tail = base.extractFilename
+    let name = if tail.len > 0: tail else: path
+    name & "/   " & base.parentDir
+
 proc openHandler(ide: IdeForm, path: string): MenuItemEvent =
-  result = proc(s: MenuItem) = discard ide.openProject(path)
+  result = proc(s: MenuItem) = discard ide.openWorkspace(path)
 
 proc rebuildRecentMenu*(ide: IdeForm) =
-  ## File > Reopen: the recent projects (at most `MaxRecent`), newest first.
+  ## File > Reopen: the recent projects and folders (at most `MaxRecent`), newest first.
   ide.recentMenu.clear()
   if ide.settings.recentProjects.len == 0:
     let none = ide.recentMenu.addItem("(none)")
@@ -126,7 +160,7 @@ proc rebuildRecentMenu*(ide: IdeForm) =
     return
   for i, path in ide.settings.recentProjects:
     let num = if i < 9: "&" & $(i + 1) else: "1&0"
-    let label = path.extractFilename.changeFileExt("") & "   " & path.parentDir
+    let label = recentEntryLabel(path)
     ide.recentMenu.addItem(num & "  " & label.replace("&", "&&"),   # `&&` is a literal `&`, not a mnemonic
                            openHandler(ide, path))
 
@@ -137,8 +171,12 @@ proc activateProject(ide: IdeForm) =
   ide.refreshProject()
   ide.rememberProject()
   ide.rebuildRecentMenu()
-  if not ide.restoreOpenUnits() and ide.project.units.len > 0:
-    discard ide.openUnit(ide.project.units[0].name)
+  if not ide.restoreOpenUnits():
+    if ide.project.isFolder():
+      if ide.project.hasMainFile() and ide.project.findUnit(ide.project.mainFile) >= 0:
+        discard ide.openUnit(ide.project.mainFile)
+    elif ide.project.units.len > 0:
+      discard ide.openUnit(ide.project.units[0].name)
   ide.refreshGitBranch()
   ide.gitChangesDirty = true
   discard ide.startFileWatch()
@@ -168,22 +206,9 @@ proc restoreProfileState(ide: IdeForm) =
       p.activeProfile = DefaultProfileId
       discard ide.persistProfileState(modal = false)
 
-proc openProject*(ide: IdeForm, path: string): bool =
-  ## Opens a `.nimproj` (the current project is closed first). Refused while a
-  ## build or program is running.
-  if ide.refuseWhileBusy("open a project"): return false
-  var p: Project
-  try:
-    p = loadProject(path)
-  except CatchableError as e:
-    let gone = not fileExists(path)
-    if gone:                           # a project that is only unreadable or too new stays in the list
-      ide.settings.removeRecent(path)
-      ide.saveSettings()
-      ide.rebuildRecentMenu()
-    ide.fail(if gone: "The project " & path & " no longer exists; it was removed from the Reopen list."
-             else: "Cannot open " & path & ": " & e.msg)
-    return false
+proc installWorkspace(ide: IdeForm, p: Project): bool =
+  ## Shared lock, close, install, preference restore, target resolution and
+  ## activation sequence for both `.nimproj` and folder-backed workspaces.
   let ldir = ide.lockDir
   let keyPath = p.projectKeyPath()
   let sameHeld = ide.project != nil and ide.projectLock.isHeld and
@@ -206,13 +231,32 @@ proc openProject*(ide: IdeForm, path: string): bool =
     ide.acquireLock(keyPath, newLock)
   ide.projectLock = newLock
   ide.project = p
-  ide.restoreProfileState()
-  try:
-    if p.syncNimCfg(): ide.say "Updated nim.cfg nimvcl path"
-  except CatchableError as e:
-    ide.say "Cannot update nim.cfg: " & e.msg
-  p.registerFonts()
+
+  var mainRes = MainFileResolution()
+  if p.isFolder():
+    let fs = ide.settings.folderStateOf(keyPath)
+    if fs.buildProfiles.len > 0:
+      p.buildProfiles = fs.buildProfiles
+    if fs.runArgs.len > 0:
+      p.runArgs = fs.runArgs
+    ide.restoreProfileState()
+    mainRes = p.resolveFolderMain(overridePath = fs.mainFile)
+    p.applyResolvedMain(mainRes)
+    if mainRes.staleOverride:
+      ide.settings.setFolderMainFile(keyPath, "")
+      ide.saveSettings()
+  else:
+    ide.restoreProfileState()
+    try:
+      if p.syncNimCfg(): ide.say "Updated nim.cfg nimvcl path"
+    except CatchableError as e:
+      ide.say "Cannot update nim.cfg: " & e.msg
+    p.registerFonts()
+
   ide.activateProject()
+
+  if p.isFolder() and mainRes.warning.len > 0:
+    ide.messages.addNote(mainRes.warning, icWarning)
   if p.profileWarning.len > 0:
     for line in p.profileWarning.splitLines:
       if line.len > 0: ide.messages.addNote(line, icWarning)
@@ -220,16 +264,64 @@ proc openProject*(ide: IdeForm, path: string): bool =
     # folders outside the project are this user's call: ask now (Compile and Run ask too)
     if ide.offerOutsideFolders(p.profiles):
       ide.messages.addNote("Builds into the approved folders outside the project are allowed.", icInfo)
+  elif p.isFolder() and mainRes.warning.len > 0:
+    ide.say mainRes.warning
   else:
-    ide.say "Opened project " & p.name
-  if p.unitNameWarning.len > 0:
-    ide.messages.addNote(p.unitNameWarning, icWarning)
-    ide.say p.unitNameWarning
-  if p.nfmFormUnits.len > 0:
-    # the retired .nfm forms cannot load: offer to convert them now. Declined, the
-    # project stays open, the forms show the load error and Project > Convert Forms remains
-    discard ide.convertFormsToNif(atOpen = true)
+    ide.say (if p.isFolder(): "Opened folder " & p.name else: "Opened project " & p.name)
+  if not p.isFolder():
+    if p.unitNameWarning.len > 0:
+      ide.messages.addNote(p.unitNameWarning, icWarning)
+      ide.say p.unitNameWarning
+    if p.nfmFormUnits.len > 0:
+      # the retired .nfm forms cannot load: offer to convert them now. Declined, the
+      # project stays open, the forms show the load error and Project > Convert Forms remains
+      discard ide.convertFormsToNif(atOpen = true)
   true
+
+proc openFolder*(ide: IdeForm, dir: string): bool =
+  ## Opens an existing directory as a folder-backed workspace (always as a
+  ## folder, even when it contains a `.nimproj`). Refused while a build or
+  ## program is running.
+  if ide.refuseWhileBusy("open a folder"): return false
+  var p: Project
+  try:
+    p = openFolderProject(dir)
+  except CatchableError as e:
+    let gone = pathDefinitelyMissing(dir)
+    if gone:
+      ide.settings.removeRecent(dir)
+      ide.saveSettings()
+      ide.rebuildRecentMenu()
+    ide.fail(if gone: "The folder " & dir & " no longer exists; it was removed from the Reopen list."
+             else: "Cannot open folder " & dir & ": " & e.msg)
+    return false
+  ide.installWorkspace(p)
+
+proc openProject*(ide: IdeForm, path: string): bool =
+  ## Opens a `.nimproj` (the current project is closed first). Refused while a
+  ## build or program is running.
+  if ide.refuseWhileBusy("open a project"): return false
+  var p: Project
+  try:
+    p = loadProject(path)
+  except CatchableError as e:
+    let gone = pathDefinitelyMissing(path)
+    if gone:                           # a project that is only unreadable or too new stays in the list
+      ide.settings.removeRecent(path)
+      ide.saveSettings()
+      ide.rebuildRecentMenu()
+    ide.fail(if gone: "The project " & path & " no longer exists; it was removed from the Reopen list."
+             else: "Cannot open " & path & ": " & e.msg)
+    return false
+  ide.installWorkspace(p)
+
+proc openWorkspace*(ide: IdeForm, path: string): bool =
+  ## Dispatches directories to `openFolder()` and files to `openProject()`.
+  if path.len == 0: return false
+  if dirExists(path) or (not fileExists(path) and not path.toLowerAscii.endsWith(ProjectExt)):
+    ide.openFolder(path)
+  else:
+    ide.openProject(path)
 
 proc nextProjectName(dir: string): string =
   var n = 1
@@ -240,7 +332,7 @@ proc newApplication*(ide: IdeForm, dir = "", name = ""): bool =
   ## File > New Application: a project with one form. Without `dir` it goes to
   ## `~/nimvcl-projects/ProjectN`. Refused while a build or program is running.
   if ide.refuseWhileBusy("create a project"): return false
-  let previous = if ide.project != nil: ide.project.filePath else: ""
+  let previous = if ide.project != nil: ide.project.projectKeyPath() else: ""
   if not ide.closeProject(): return false
   var d = dir
   var n = name
@@ -253,7 +345,7 @@ proc newApplication*(ide: IdeForm, dir = "", name = ""): bool =
   try:
     ide.project = newApplicationProject(d, n)   # removes what it made when it fails
   except CatchableError as e:
-    if previous.len > 0: discard ide.openProject(previous)   # the old project stays open
+    if previous.len > 0: discard ide.openWorkspace(previous)   # the old workspace stays open
     ide.fail "Cannot create the project: " & e.msg
     return false
   ide.acquireLock(ide.project.projectKeyPath(), ide.projectLock)
@@ -971,6 +1063,9 @@ proc renameProject*(ide: IdeForm, newName: string): bool =
   ## File > Save Project As: renames the project (the `.nimproj` and the main
   ## file), the units stay.
   if ide.project == nil: return false
+  if ide.project.isFolder():
+    ide.fail "Save Project As is not available for folder workspaces."
+    return false
   let name = newName.strip
   if name == ide.project.name: return true
   if not ide.saveAll(): return false      # a file that cannot be saved is reported; nothing is renamed
@@ -1018,6 +1113,9 @@ proc saveAs*(ide: IdeForm, newName = ""): bool =
 proc saveProjectAs*(ide: IdeForm, newName = ""): bool =
   if ide.project == nil:
     ide.fail "No project is open"
+    return false
+  if ide.project.isFolder():
+    ide.fail "Save Project As is not available for folder workspaces."
     return false
   var v = newName
   if v.len == 0:

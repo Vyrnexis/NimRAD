@@ -427,6 +427,7 @@ type
     showError*: proc(text: string)
     askText*: proc(caption, prompt: string, value: var string): bool
     pickFile*: proc(title: string, filters: seq[(string, string)]): string
+    pickFolder*: proc(title: string): string
     pickItem*: proc(title: string, items: seq[string], selected: int): int
       ## A list to choose from; the index, or -1 when cancelled.
     askAlign*: proc(o: var AlignOptions): bool
@@ -530,7 +531,7 @@ proc fail*(ide: IdeForm, text: string) =
 
 proc trySaveProject*(ide: IdeForm, closing = false): bool =
   ## Saves the project file; a failure is reported and gives false.
-  if ide.project == nil: return true
+  if ide.project == nil or ide.project.isFolder(): return true
   try:
     let p = ide.project
     let name = p.filePath.extractFilename
@@ -705,8 +706,8 @@ proc updateCaption*(ide: IdeForm) =
 
 proc isMainEditor*(ide: IdeForm, ed: UnitEditor): bool =
   ## The editor of the program file (it is not a unit of the project).
-  ide.project != nil and ed != nil and ed.project != nil and ed.project != ide.project and
-    ed.project.mainPath == ide.project.mainPath
+  ide.project != nil and not ide.project.isFolder() and ed != nil and ed.project != nil and
+    ed.project != ide.project and ed.project.mainPath == ide.project.mainPath
 
 proc tabCaption*(ide: IdeForm, ed: UnitEditor): string =
   (if ide.isMainEditor(ed): ide.project.mainFile.extractFilename else: ed.unitName) &

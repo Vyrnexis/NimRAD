@@ -242,6 +242,10 @@ proc connectActions*(ide: IdeForm) =
   on aOpenProject:
     let f = ide.pickFile("Open Project", @[("nimvcl projects", "nimproj")])
     if f.len > 0: discard ide.openProject(f)
+  on aOpenFolder:
+    if ide.pickFolder != nil:
+      let d = ide.pickFolder("Open Folder")
+      if d.len > 0: discard ide.openFolder(d)
   on aSave: ide.saveActive()
   on aSaveAs: discard ide.saveAs()
   on aSaveProjectAs: discard ide.saveProjectAs()
@@ -417,6 +421,7 @@ proc buildMenu*(ide: IdeForm) =
   file.addAct a[aNewDataModule]
   file.addAct a[aNewInheritedForm]
   file.addAct a[aOpenProject]
+  file.addAct a[aOpenFolder]
   ide.recentMenu = file.addItem("&Reopen")
   file.addSeparator()
   file.addAct a[aSave]

@@ -991,14 +991,14 @@ proc refreshActions*(ide: IdeForm) =
       if c != Control(ed.designedForm):
         hasCompSel = true
         break
-  for id in [aNewApp, aOpenProject]: a[id].enabled = not busy     # the build belongs to this project
+  for id in [aNewApp, aOpenProject, aOpenFolder]: a[id].enabled = not busy     # the build belongs to this project
   a[aNewForm].enabled = hasProject
   a[aNewFrame].enabled = hasProject
   a[aNewDataModule].enabled = hasProject
   a[aNewInheritedForm].enabled = hasProject and ide.project.formUnits.len > 0
   a[aSave].enabled = writable
   a[aSaveAs].enabled = writable
-  a[aSaveProjectAs].enabled = hasProject
+  a[aSaveProjectAs].enabled = hasProject and not ide.project.isFolder()
   a[aSaveAll].enabled = hasProject
   a[aRevealFile].enabled = ed != nil or hasProject
   a[aCompareSaved].enabled = ed != nil
@@ -1375,8 +1375,9 @@ proc mainEditor*(ide: IdeForm): UnitEditor =
 
 proc openUnit*(ide: IdeForm, unitName: string): UnitEditor =
   ## Opens (or activates) the editor tab of a unit; nil when there is no such unit.
-  if ide.project == nil: return nil
-  let isMain = unitName == ide.project.mainEditorName and ide.project.findUnit(unitName) < 0
+  if ide.project == nil or unitName.len == 0: return nil
+  let isMain = not ide.project.isFolder() and unitName == ide.project.mainEditorName and
+               ide.project.findUnit(unitName) < 0
   let i = if isMain: ide.editors.find(ide.mainEditor) else: ide.editorIndex(unitName)
   if i >= 0:
     ide.recordNav()
