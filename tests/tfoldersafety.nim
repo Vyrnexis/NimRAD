@@ -177,6 +177,14 @@ suite "folder workspace file safety":
     discard ide.openWorkspaceFile(ws / "src/a.nim")
     discard ide.openWorkspaceFile(ws / "notes.txt")
     check ide.project.mainFile == "src/a.nim"
+    check ide.renameFolderFile("src/a.nim", "c.nim")
+    check ide.project.mainFile == "src/c.nim"
+    check ide.projectTree.nodeOf("src/c.nim").text == "c.nim [main]"
+    discard ide.openWorkspaceFile(ws / "src/c.nim")
+    removeFile(ws / "src/c.nim")
+    discard ide.openWorkspaceFile(ws / "notes.txt")
+    check not ide.project.hasMainFile()                # its tab is open, the file is gone
+    check ide.closeEditor(ide.editorOf("src/c.nim"), promptSave = false)
     check ide.closeProject()
 
   test "only changes the Files panel shows make the folder be read again":
@@ -195,6 +203,11 @@ suite "folder workspace file safety":
       createSymlink(outside, ws / "dirlink")
       createSymlink(outside / "o.txt", ws / "o.txt")
       check not rereads("dirlink") and not rereads("o.txt")
+    createDir(ws / "build")
+    check not rereads("build")
+    removeDir(ws / "build")
+    writeFile(ws / "build", "a file, so it is listed\n")
+    check rereads("build")
     writeFile(ws / "new.nim", "echo 2\n")
     check rereads("new.nim")
     removeFile(ws / "new.nim")
@@ -241,6 +254,20 @@ suite "folder workspace file safety":
       check not ide.renameFolderFile("link.nim", "other.nim")
       check errors.len == 2 and "symbolic link" in errors[0] and "symbolic link" in errors[1]
       check symlinkExists(ws / "link.nim") and fileExists(ws / "src/util.nim")
+      check ide.closeProject()
+
+    test "delete looks again after its prompt":
+      let ws = makeFolder("swap", [("main.nim", "echo 1\n"), ("lib/a.nim", "discard\n")])
+      let outside = makeFolder("swap_outside", [("a.nim", "precious\n")])
+      check ide.openFolder(ws)
+      let ask = ide.askTrash
+      ide.askTrash = proc(unitName: string, files: seq[string]): bool =
+        removeDir(ws / "lib")
+        createSymlink(outside, ws / "lib")
+        true
+      check not ide.deleteFolderFile("lib/a.nim")
+      ide.askTrash = ask
+      check fileExists(outside / "a.nim")
       check ide.closeProject()
 
     test "Recreate refuses a folder replaced by a link out of the workspace":

@@ -552,7 +552,22 @@ proc renameFileNew*(path, dest: string): bool =
   ## Renames the file `path` to `dest` unless something has that name: false (and
   ## nothing changed) when it is taken, also by a file another process made at
   ## the same moment (`moveFile` would replace it).
-  publishNew(path, dest)
+  when defined(posix):
+    if c_renameNoReplace(path.cstring, dest.cstring) == 0: return true
+    if errno == EEXIST: return false
+    if errno notin [EINVAL, EPERM, EOPNOTSUPP, ENOSYS]: raiseOSError(osLastError(), path)
+    # No such rename here (NFS, say): a second name, then the first one goes -
+    # unless another program has put a new file there meanwhile.
+    if posix.link(path.cstring, dest.cstring) != 0:
+      if errno == EEXIST: return false
+      raiseOSError(osLastError(), path)
+    if not sameFile(path, dest):
+      raise newException(IOError, path.extractFilename & " changed meanwhile and stays; " &
+                         dest.extractFilename & " has the text from before")
+    if posix.unlink(path.cstring) != 0: raiseOSError(osLastError(), path)
+    true
+  else:
+    publishNew(path, dest)
 
 proc writePrivateFile*(path, content: string) =
   ## See `writeAtomic`: the IDE's own storage (0600, links refused).

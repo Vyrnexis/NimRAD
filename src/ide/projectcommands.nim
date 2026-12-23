@@ -1427,8 +1427,13 @@ proc renameFolderFile*(ide: IdeForm, relPath = "", newName = ""): bool =
   let (ed, formOwner) = ide.editorOnFile(normOldRel)
   let edits = ide.settleEdits(ed)
   if not edits.go: return false
+  # The prompts may have been open for long: the file is looked at again, and the
+  # name is claimed now or not at all.
+  let still = p.regularFolderFile(normOldRel, "rename", "renaming")
+  if still.err.len > 0:
+    ide.fail still.err
+    return false
   if ed != nil: ide.lspCloseEditor(ed)
-  # The prompts may have been open for long: the name is claimed now or not at all.
   var why = ""
   try:
     if not renameFileNew(oldAbs, newDest): why = "'" & valid.name & "' already exists."
@@ -1530,6 +1535,10 @@ proc deleteFolderFile*(ide: IdeForm, relPath = ""): bool =
 
   let (ed, formOwner) = ide.editorOnFile(normRel)
   if not ide.settleEdits(ed).go: return false
+  let still = p.regularFolderFile(normRel, "delete", "deleting")   # after the prompts
+  if still.err.len > 0:
+    ide.fail still.err
+    return false
 
   try:
     if ide.trashPath != nil: ide.trashPath(absPath)
