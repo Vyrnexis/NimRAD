@@ -180,8 +180,7 @@ proc activateProject(ide: IdeForm) =
   ide.rebuildRecentMenu()
   if not ide.restoreOpenUnits():
     if ide.project.isFolder():
-      if ide.project.hasMainFile() and ide.project.findUnit(ide.project.mainFile) >= 0:
-        discard ide.openUnit(ide.project.mainFile)
+      if ide.project.hasMainFile(): discard ide.openWorkspaceFile(ide.project.mainPath)
     elif ide.project.units.len > 0:
       discard ide.openUnit(ide.project.units[0].name)
   ide.syncDesignerChrome()

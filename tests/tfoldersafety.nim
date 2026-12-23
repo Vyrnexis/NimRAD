@@ -126,6 +126,16 @@ suite "folder workspace file safety":
     check ide.renameFolderFile("a.nim", "b.nim")
     check ide.closeProject()
 
+  test "the main file opens with its form when the folder is opened":
+    let src = root / "main_src"
+    discard newApplicationProject(src, "MainSrc")
+    let ws = makeFolder("main_form", [("main.nim", readFile(src / "unit1.nim")),
+                                      ("unit1.nif", readFile(src / "unit1.nif"))])
+    check ide.openFolder(ws)
+    check ide.activeEditor.unitName == "main.nim"
+    check ide.activeEditor.isForm and ide.activeEditor.hasDesigner
+    check ide.closeProject()
+
   test "renaming or deleting a form file turns its open unit into plain code":
     let src = root / "form_src"
     discard newApplicationProject(src, "FormSrc")
