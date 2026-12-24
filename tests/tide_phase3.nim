@@ -3,7 +3,7 @@
 ## 2. Integrated Terminal Panel (Alt+T)
 ## 3. Introduce Variable (Shift+Ctrl+V) & Extract Proc (Shift+Ctrl+M)
 
-import std/[unittest, os, strutils, monotimes, times]
+import std/[unittest, os, sequtils, strutils, monotimes, times]
 import nimvcl
 import ide/[mainform, session, actions, uniteditor, terminalpanel, gitdiff, fileio]
 
@@ -59,13 +59,15 @@ suite "2. Integrated Terminal Panel":
     check ide.acts[aViewTerminal].checked
     ide.terminal.historyDir = getTempDir() / "nimrad_p3_hist"
     check ide.terminal.runCommand("echo phase3_ok")
-    let deadline = getMonoTime() + initDuration(seconds = 5)
+    # generous: a loaded Windows runner can take seconds to start cmd.exe
+    let deadline = getMonoTime() + initDuration(seconds = 30)
     while ide.terminal.isRunning and getMonoTime() < deadline:
       Application.processMessages()
       sleep 10
     Application.processMessages()
     check not ide.terminal.isRunning
-    check "phase3_ok" in ide.terminal.output.text
+    # a line of its own: the panel also shows the command ("> echo phase3_ok")
+    check ide.terminal.output.text.splitLines.anyIt(it.strip == "phase3_ok")
     discard ide.acts[aViewTerminal].execute()
     check ide.pnlTerminal.state == dpHidden
 
