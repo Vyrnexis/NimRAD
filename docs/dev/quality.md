@@ -17,6 +17,14 @@ outside the baseline.
 Run `bash scripts/test.sh` for debug tests and `bash scripts/test.sh -d:release`
 for release tests. `TEST_SHARD=1/4` runs one part of four, as CI does.
 
+Every test that opens the IDE links all of it, so the runner builds related ones
+into one program: `tests/groups.txt` lists the groups. `scripts/test.sh tquickfix`
+builds one file alone and `scripts/test.sh ide_editing` runs one group; the log
+says which file each test is in. `tests/groupstep.nim` closes what a file left open
+before the next one starts. A crash stops the rest of its group, so keep large
+files and those that may crash or hang out of the groups. Put a new IDE test into
+a group; start it with `tests/ideproject.nim` when a small project is all it needs.
+
 CI runs the debug tests on Linux and Windows for every pull request. A push to
 `main` only builds and checks warnings, and a tag runs nothing, so merge a branch
 that is up to date and tag what its pull request tested. The weekly run adds the

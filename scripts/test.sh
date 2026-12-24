@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Run the whole test suite headless (in parallel by default).
 # Usage: scripts/test.sh [extra nim flags, e.g. -d:release] [test names, e.g. targs]
+# tests/groups.txt names related IDE tests that are built into one program: each
+# links the whole IDE, so that saves most of the time. A test given by name is
+# built on its own; the name of a group runs that group.
 # Set TEST_JOBS=N to control concurrency (default: CPU count; TEST_JOBS=1 for serial).
 # Set TEST_TIMEOUT=N to override per-test timeout in seconds (default: 900).
 # Set TEST_SHARD=I/N to run only part I of N (CI splits the suite over machines).
@@ -56,6 +59,28 @@ wanted() {
   return 1
 }
 
+# The members of group $1, or of all groups.
+members_of() {
+  sed -e 's/#.*//' -e 's/\r$//' tests/groups.txt | awk -F: -v g="${1:-}" 'NF == 2 && (g == "" || $1 == g) { print $2 }'
+}
+
+# Writes the program of a group: importing a test file runs it. Imports run before
+# the code of the program, so the step before each file is a module too.
+write_group() {
+  local name="$1" t
+  mkdir -p "$out/groups"
+  for t in $(members_of "$name"); do
+    printf 'import "../../../../tests/groupstep"\nnextTestFile("%s")\n' "$t" > "$out/groups/before_$t.nim"
+    printf 'import "before_%s"\nimport "../../../../tests/%s"\n' "$t" "$t"
+  done > "$out/groups/$name.nim"
+  echo "echo \"$group_end\"" >> "$out/groups/$name.nim"
+}
+group_end="every file of the group ran"
+
+group_note() {
+  if [[ "$1" == "$out"/groups/* ]]; then echo "  ($(echo $(members_of "$2")))"; fi
+}
+
 run_one() {
   local f="$1" cache="$2"
   local name; name=$(basename "$f" .nim)
@@ -81,8 +106,9 @@ run_one() {
   if [ "$timed_out" = 1 ]; then
     echo "FAIL  $name  (timed out; see $log)"
     return 1
-  elif wait "$child"; then
-    echo "ok    $name"
+  elif wait "$child" && { [[ "$f" != "$out"/groups/* ]] || grep -q "^$group_end" "$log"; }; then
+    # (a file that calls quit(0) would hide the rest of its group)
+    echo "ok    $name$(group_note "$f" "$name")"
     return 0
   else
     echo "FAIL  $name  (see $log)"
@@ -94,13 +120,29 @@ run_one() {
   fi
 }
 
+grouped=" $(echo $(members_of)) "
+for t in $grouped; do
+  [ -f "tests/$t.nim" ] || { echo "tests/groups.txt: no tests/$t.nim" >&2; exit 2; }
+done
+twice=$(echo $grouped | tr ' ' '\n' | sort | uniq -d)
+[ -z "$twice" ] || { echo "tests/groups.txt: in two groups:" $twice >&2; exit 2; }
+
 selected=(); position=0
+add() {
+  # every Nth program, so neighbours (often the slow ones) spread out
+  if ((position % shard_count == shard_index - 1)); then selected+=("$1"); fi
+  position=$((position + 1))
+}
+for name in $(sed -e 's/#.*//' tests/groups.txt | awk -F: 'NF == 2 { print $1 }'); do
+  wanted "$name" || continue
+  write_group "$name"
+  add "$out/groups/$name.nim"
+done
 for f in tests/t*.nim; do
   name=$(basename "$f" .nim)
   wanted "$name" || continue
-  # every Nth test, so neighbours with one prefix (often the slow ones) spread out
-  ((position % shard_count == shard_index - 1)) && selected+=("$f")
-  position=$((position + 1))
+  [ ${#names[@]} = 0 ] && [[ "$grouped" == *" $name "* ]] && continue
+  add "$f"
 done
 
 count=${#selected[@]}

@@ -1,0 +1,11 @@
+# IDE tests that scripts/test.sh builds into one program, as "group: files".
+# The files run in this order in one process, so each must close its IDE and clean
+# up after itself. A file that is not listed here gets a program of its own: big
+# ones do, so that a crash or a hang there stops nothing else.
+ide_shell: tpanelkeys tframerefresh tworkspacelayout tfirststart tviewmodes tterminalide tlifecycle
+ide_editing: tclippanel tcodemarks tnavigationide trefactoride trenameide ttypingide tquickfix tformtext tundobranchide twordindex
+ide_opening: tquickopen tquickpreview tfonts tkeybindings toptions tmarkdownide
+ide_designer: tanchoreditoride tdatamoduleide tdesignermenu tframeproject tlinkedframeside tpalette tswapsplit ttreereorder tdesignerpreviewide
+ide_folders: tfolderide tfolderlayout tfoldersafety tfolderbuild tfolderrecovery
+ide_files: tfindinfiles treplaceinfiles tfilewatch tdiskreload texternal tsaveguard tsavesafety tlocalhistory ttrash
+ide_projects: tproject tmainfile ttestexplorer tgitchanges tgitchangesworker tcompare treviewchanges
