@@ -15,7 +15,15 @@ pin and the version check. Vendored sources and external dependencies are
 outside the baseline.
 
 Run `bash scripts/test.sh` for debug tests and `bash scripts/test.sh -d:release`
-for release tests. Linux CI runs both on the weekly schedule and manual dispatch.
+for release tests. `TEST_SHARD=1/4` runs one part of four, as CI does.
+
+CI runs the debug tests on Linux and Windows for every pull request. A push to
+`main` only builds and checks warnings, and a tag runs nothing, so merge a branch
+that is up to date and tag what its pull request tested. The weekly run adds the
+Linux release tests and macOS. To try one platform on a branch:
+`gh workflow run ci.yml --ref <branch> -f platform=macos` (or `windows`, `linux`,
+`all`; `-f release=true` adds the Linux release tests).
+
 The headless tests default to SDL offscreen video and software rendering.
 
 The warning check compiles the IDE entry point with the sibling nimvcl
