@@ -159,7 +159,8 @@ suite "projects":
     check ide.project.name == "Project1"
     check ide.editors.len == 1
     check ide.activeEditor.unitName == "unit1"
-    check ide.activeEditor.designer.selection.len == 0 or true
+    # a newly opened form is itself selected, not Label1 from before
+    check ide.activeEditor.designer.selection == @[Control(ide.activeEditor.designedForm)]
     check ide.objTree.items.count == 3
     check ide.projectTree.unitCount == 1
     check ide.settings.recentProjects[0] == projectFile

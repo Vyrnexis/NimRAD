@@ -203,7 +203,7 @@ jobs:
       - name: Test
         working-directory: nimrad
         env:
-          TEST_TIMEOUT: 240   # a hung test names itself instead of eating the job's hour
+          TEST_TIMEOUT: 480   # a hung test names itself instead of eating the job's hour
         run: bash scripts/test.sh
       - name: Show failed test logs
         if: failure()

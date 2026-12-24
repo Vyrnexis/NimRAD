@@ -510,3 +510,5 @@ suite "Edit > Undo Branches":
     let r = act(0, ubRestore)
     check not r.ok and "several files" in r.msg
     check ed.code.text == "xecho token\n"
+
+removeDir root
