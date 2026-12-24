@@ -280,6 +280,36 @@ suite "Messages filter bar":
     panel.clearFilter()                       # idempotent
     check panel.list.items.count == 8
 
+  test "each filter over a build and a live diagnostic together":
+    let m = panel
+    m.clear()
+    m.clearFilter()
+    m.feed("unit1.nim(6, 5) Error: undeclared identifier: 'foo'")
+    m.feed("unit1.nim(7, 5) Warning: unused variable 'bar'")
+    m.finish()
+    m.setLiveDiagnostics(@[
+      Message(kind: MessageKind.mkError, file: "helper.nim", line: 2, col: 1, text: "live boom")
+    ])
+    check m.list.items.count == 3
+
+    m.setFilterKind(mfErrors)
+    check m.list.items.count == 2
+
+    m.setFilterKind(mfWarnings)
+    check m.list.items.count == 1
+
+    m.setFilterKind(mfLive)
+    check m.list.items.count == 1
+
+    m.setFilterKind(mfAll)
+    m.setFilterText("undeclared")
+    check m.list.items.count == 1
+
+    m.clearFilter()
+    check m.list.items.count == 3
+    m.setLiveDiagnostics(@[])
+    m.clear()
+
   test "clear keeps the filter and applies it to the next build":
     fill()
     panel.setFilterKind(mfErrors)
