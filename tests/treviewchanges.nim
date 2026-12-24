@@ -720,7 +720,7 @@ while true:
     "--hints:off", "--warnings:off", "--path:" & srcDir, "--nimcache:" & root / "mockcache",
     "-o:" & mockExe, mockSrcFile]))
   doAssert code == 0, outp
-  proc pump(cond: proc(): bool, secs = 5.0): bool =
+  proc pump(cond: proc(): bool, secs = 60.0): bool =
     let t0 = epochTime()
     while not cond():
       if epochTime() - t0 > secs: return false

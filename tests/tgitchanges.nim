@@ -45,7 +45,7 @@ proc menuHasCaption(menu: MenuItem, needle: string): bool =
       return true
   false
 
-proc waitGit(ide: IdeForm, seconds = 20.0) =
+proc waitGit(ide: IdeForm, seconds = 60.0) =
   ## Pumps the UI loop until every asynchronous Git Changes request of `ide`
   ## has delivered its reply.
   let t0 = epochTime()

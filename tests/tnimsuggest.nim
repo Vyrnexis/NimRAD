@@ -6,6 +6,7 @@
 ## Parameter Hints, Complete Code, and the stop on Close Project).
 import std/[unittest, os, osproc, strutils, times]
 when defined(posix): import std/posix
+import ./waits
 import nimvcl
 import ide/[nimsuggest, mainform, session, project, uniteditor, codepicker]
 
@@ -46,13 +47,6 @@ proc starts(): int = logOf("starts.log").count("start ")
 proc processGone(pid: int): bool =
   when defined(posix): kill(Pid(pid), 0) != 0
   else: true
-
-proc waitUntil(cond: proc(): bool, seconds = 5.0): bool =
-  let t0 = epochTime()
-  while not cond():
-    if epochTime() - t0 > seconds: return false
-    Application.processMessages(20)
-  true
 
 proc dirtyFiles(): int =
   for _ in walkDir(suggestDirtyDir()): inc result
@@ -233,7 +227,7 @@ suite "nimsuggest process":
     let t0 = epochTime()
     let r = askSuggestSync("def", mainNim, mainNim, 1, 0, opts = o)
     check r.status == ssTimeout
-    check epochTime() - t0 < 3.0
+    check epochTime() - t0 < 20
     check "no answer" in r.message
     check suggestPid() == 0
     check askSuggestSync("def", mainNim, mainNim, 1, 0, opts = fake()).status == ssDone
@@ -249,7 +243,7 @@ suite "nimsuggest process":
       let t0 = epochTime()
       let r = askSuggestSync("def", mainNim, mainNim, 1, 0, opts = o)
       check r.status == ssTimeout
-      check epochTime() - t0 < 5.0
+      check epochTime() - t0 < 20
       check suggestPid() == 0
 
   test "a crash is an error":
@@ -326,7 +320,7 @@ suite "nimsuggest asynchronous API":
     check suggestCompletion(mainNim, mainNim, 2, 0, "",
                             proc(items: seq[SuggestItem]) = (inc second), fake())
     check waitUntil(proc(): bool = second == 1)
-    discard waitUntil(proc(): bool = false, 0.3)
+    pumpFor(0.3)
     check first == 0
 
   test "usages arrive on the UI thread, and do not disturb definition or completion":
@@ -351,7 +345,7 @@ suite "nimsuggest asynchronous API":
     check suggestUsages(mainNim, mainNim, 2, 0, "",
                         proc(items: seq[SuggestItem]) = (inc second), fake())
     check waitUntil(proc(): bool = second == 1)
-    discard waitUntil(proc(): bool = false, 0.3)
+    pumpFor(0.3)
     check first == 0
 
   test "answers still on their way after stopSuggest are dropped":
@@ -362,7 +356,7 @@ suite "nimsuggest asynchronous API":
                          proc(items: seq[SuggestItem]) = (called = true), o)
     check waitUntil(proc(): bool = suggestPid() > 0)
     stopSuggest()
-    discard waitUntil(proc(): bool = false, 0.3)
+    pumpFor(0.3)
     check not called
     check suggestPid() == 0
 

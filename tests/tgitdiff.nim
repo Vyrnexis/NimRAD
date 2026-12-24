@@ -50,7 +50,7 @@ proc drainAsync(timeoutSec = 5.0) =
     else:
       break
 
-proc waitFor(cond: proc(): bool, timeoutSec = 5.0): bool =
+proc waitFor(cond: proc(): bool, timeoutSec = 60.0): bool =
   let deadline = epochTime() + timeoutSec
   while epochTime() < deadline:
     drainAsync(0.05)

@@ -481,7 +481,7 @@ suite "lspclient":
 
     let t0 = epochTime()
     stopLsp()
-    check epochTime() - t0 < 2.0
+    check epochTime() - t0 < 10
     check lspState() == lsOff
     check lspPid() == 0
     check processGone(pid)

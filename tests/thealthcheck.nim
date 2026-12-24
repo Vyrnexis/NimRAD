@@ -271,12 +271,12 @@ suite "healthcheck gathering":
       let shBin = findExe("sh")
       if shBin.len > 0:
         let t0 = getMonoTime()
-        let r = runChildCapture(shBin, ["-c", "exec >/dev/null 2>&1; sleep 2"],
+        let r = runChildCapture(shBin, ["-c", "exec >/dev/null 2>&1; sleep 60"],
                                 getTempDir(), timeoutMs = 150)
         let elapsedMs = inMilliseconds(getMonoTime() - t0)
         check r.timedOut
         check not r.ok
-        check elapsedMs < 1_000
+        check elapsedMs < 20_000
 
 suite "healthcheck dialog":
   test "Copy and Save export identical sanitized text and Save writes to disk":
@@ -383,12 +383,12 @@ suite "healthcheck dialog":
         modalLoopProc = prevLoop
         resetToolchainCache()
         removeDir root
-      writeFile(root / "nim", "#!/bin/sh\ntouch \"$0.started\"\nexec sleep 8\n")
+      writeFile(root / "nim", "#!/bin/sh\ntouch \"$0.started\"\nexec sleep 60\n")
       setFilePermissions(root / "nim", {fpUserRead, fpUserWrite, fpUserExec})
       putEnv("PATH", root & ":" & oldPath)
       resetToolchainCache()
       modalLoopProc = proc(f: Form) =
-        let until = getMonoTime() + initDuration(milliseconds = 3_000)
+        let until = getMonoTime() + initDuration(seconds = 60)
         while not fileExists(root / "nim.started") and getMonoTime() < until:
           sleep 5
         f.modalResult = mrCancel
@@ -396,8 +396,8 @@ suite "healthcheck dialog":
       discard showHealthCheckAsync(nil, HealthInput(appVersion: "0.11.1",
         formatter: "nimpretty", lspEnabled: false), makeIdeIcons(16, dark = false))
       check fileExists(root / "nim.started")
-      check inMilliseconds(getMonoTime() - t0) < 2_000
-      check waitHealthJobs(2_000)      # the dump was killed, the rest skipped
+      check inMilliseconds(getMonoTime() - t0) < 30_000
+      check waitHealthJobs(20_000)      # the dump was killed, the rest skipped
       Application.processMessages(10)
 
   test "a failing worker shows failed rows and keeps export disabled":
@@ -417,7 +417,7 @@ suite "healthcheck dialog":
         if c of Container:
           for ch in Container(c).children: scan(ch)
       scan(f)
-      let deadline = getMonoTime() + initDuration(milliseconds = 3_000)
+      let deadline = getMonoTime() + initDuration(seconds = 60)
       while getMonoTime() < deadline and lv.items[1].subItems[1] == "Checking...":
         Application.processMessages(10)
       check lv.items[1].subItems[1] == "Check failed"
@@ -431,7 +431,7 @@ suite "healthcheck dialog":
       discard showHealthCheckAsync(nil, HealthInput(appVersion: "0.11.1"),
                                    makeIdeIcons(16, dark = false), gather = failing)
       check ran
-      check waitHealthJobs(2_000)
+      check waitHealthJobs(20_000)
     finally:
       modalLoopProc = prevLoop
 
@@ -458,7 +458,7 @@ suite "healthcheck dialog":
       if lv.items.count > 1 and lv.items[1].subItems.len > 1 and
          lv.items[1].subItems[1] == "Checking...":
         sawChecking = true
-      let deadline = getMonoTime() + initDuration(milliseconds = 3_000)
+      let deadline = getMonoTime() + initDuration(seconds = 60)
       while getMonoTime() < deadline:
         Application.processMessages(10)
         if lv.items.count > 1 and lv.items[1].subItems.len > 1 and

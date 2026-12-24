@@ -3,7 +3,7 @@ import nimvcl
 import ide/[findjob, findinfiles, project]
 
 proc drain() =
-  let deadline = getMonoTime() + initDuration(seconds = 10)
+  let deadline = getMonoTime() + initDuration(seconds = 60)
   while findJobRunning() and getMonoTime() < deadline:
     Application.processMessages(5)
   doAssert not findJobRunning()

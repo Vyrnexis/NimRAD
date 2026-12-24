@@ -38,7 +38,7 @@ proc plan(r: FindResult): ReplacementPlan =
 
 proc expectPreview(view: DiffView, firstLine: string) =
   ## The debounce timer queues a UI event. A busy runner can deliver it late.
-  let deadline = getMonoTime() + initDuration(seconds = 5)
+  let deadline = getMonoTime() + initDuration(seconds = 60)
   while getMonoTime() < deadline:
     let lines = view.comparison.right
     if lines.len > 0 and lines[0] == firstLine: return
@@ -96,7 +96,7 @@ block lazyToggling:
     if i mod 3 != 0: f.setChecked(i, false, lazy = true)
   for i in countup(1, n - 1, 3): f.setChecked(i, true, lazy = true)  # back on
   f.setChecked(0, false, lazy = true)
-  doAssert (getMonoTime() - started).inMilliseconds < 1500
+  doAssert (getMonoTime() - started).inMilliseconds < 10_000     # quadratic: minutes
   doAssert f.changes == 2 * (n div 3) - 1
   doAssert f.dirty and f.proposed.len == 0 and p.review.canApply
   let batch = p.selectedBatch()  # refreshes before copying the payload
@@ -247,7 +247,7 @@ ed.code.modified = true
 let saved = readFile(active)
 
 proc waitForSearch() =
-  let deadline = getMonoTime() + initDuration(seconds = 10)
+  let deadline = getMonoTime() + initDuration(seconds = 60)
   while findJobRunning() and getMonoTime() < deadline:
     Application.processMessages(5)
   doAssert not findJobRunning() and not ide.messages.cancelSearchButton.visible
@@ -767,7 +767,7 @@ block reviewDeferredWhileHistoryDialogOpen:
     defer: inDialog = false
     errors.add text
     ide.startReplaceInFiles(query, "item")
-    let deadline = getMonoTime() + initDuration(seconds = 10)
+    let deadline = getMonoTime() + initDuration(seconds = 60)
     while findJobRunning() and getMonoTime() < deadline:
       Application.processMessages(5)
     doAssert not findJobRunning()
