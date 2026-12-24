@@ -3,6 +3,7 @@
 # Usage: scripts/test.sh [extra nim flags, e.g. -d:release] [test names, e.g. targs]
 # Set TEST_JOBS=N to control concurrency (default: CPU count; TEST_JOBS=1 for serial).
 # Set TEST_TIMEOUT=N to override per-test timeout in seconds (default: 900).
+# Set TEST_SHARD=I/N to run only part I of N (CI splits the suite over machines).
 # Each worker slot reuses its own nimcache (build/tests/run-<pid>/cache-w<N>),
 # so parallel workers never clash while still sharing compiled stdlib/nimvcl objects.
 # Logs are kept on failure and removed when all tests pass.
@@ -14,6 +15,11 @@ mkdir -p "$out"
 jobs="${TEST_JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-4}")}"
 case "$jobs" in ''|*[!0-9]*|0) jobs=4 ;; esac
 test_timeout="${TEST_TIMEOUT:-900}"
+shard="${TEST_SHARD:-1/1}"
+if ! [[ "$shard" =~ ^([1-9][0-9]?)/([1-9][0-9]?)$ ]] || ((BASH_REMATCH[1] > BASH_REMATCH[2])); then
+  echo "TEST_SHARD must be I/N with 1 <= I <= N, not '$shard'" >&2; exit 2
+fi
+shard_index="${BASH_REMATCH[1]}" shard_count="${BASH_REMATCH[2]}"
 
 nimflags=(); names=()
 for a in "$@"; do
@@ -88,13 +94,17 @@ run_one() {
   fi
 }
 
-selected=()
+selected=(); position=0
 for f in tests/t*.nim; do
   name=$(basename "$f" .nim)
-  wanted "$name" && selected+=("$f")
+  wanted "$name" || continue
+  # every Nth test, so neighbours with one prefix (often the slow ones) spread out
+  ((position % shard_count == shard_index - 1)) && selected+=("$f")
+  position=$((position + 1))
 done
 
 count=${#selected[@]}
+if [ "$count" = 0 ]; then echo "No tests selected" >&2; rm -rf "$out"; exit 2; fi
 [ "$jobs" -gt "$count" ] && jobs="$count"
 
 fail=0

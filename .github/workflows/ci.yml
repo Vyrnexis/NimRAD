@@ -2,8 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
-    tags: ['v*']
+    branches: [main]      # build and warnings only: the pull request ran the tests
     paths-ignore: &docs
       - '**.md'
       - 'docs/**'
@@ -14,6 +13,16 @@ on:
   schedule:
     - cron: "0 6 * * 1"   # weekly: catch nimvcl main breaking the IDE early
   workflow_dispatch:      # run by hand, for example to try macOS on a branch
+    inputs:
+      platform:
+        description: Platform to test
+        type: choice
+        options: [macos, windows, linux, all]
+        default: macos
+      release:
+        description: Also test the release build (Linux)
+        type: boolean
+        default: false
 
 # nimvcl ref every job builds against: the release nimrad.nimble requires.
 # During a feature cycle set it to main so unreleased nimvcl features can be
@@ -22,7 +31,9 @@ env:
   NIMVCL_REF: v0.10.1
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # by event and platform too: a push to main must not cancel the weekly run,
+  # nor one platform tried by hand another
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ inputs.platform }}
   cancel-in-progress: true
 
 jobs:
@@ -47,9 +58,16 @@ jobs:
         run: python3 scripts/check_warnings.py
 
   linux:
-    name: linux
+    name: linux (${{ matrix.mode }}, ${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'linux' || inputs.platform == 'all'
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # a push to main only builds
+        mode: ${{ fromJSON((github.event_name == 'push' && '["build"]') || ((github.event_name == 'schedule' || inputs.release) && '["debug", "release"]') || '["debug"]') }}
+        shard: ${{ fromJSON(github.event_name == 'push' && '["1/1"]' || '["1/2", "2/2"]') }}
     container: archlinux:latest
     env:
       SDL_VIDEO_DRIVER: offscreen
@@ -71,12 +89,11 @@ jobs:
         working-directory: nimrad
         run: nimble build -y
       - name: Test
+        if: matrix.mode != 'build'
         working-directory: nimrad
-        run: bash scripts/test.sh
-      - name: Test release build
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        working-directory: nimrad
-        run: bash scripts/test.sh -d:release
+        env:
+          TEST_SHARD: ${{ matrix.shard }}
+        run: bash scripts/test.sh ${{ matrix.mode == 'release' && '-d:release' || '' }}
       - name: Show failed test logs
         if: failure()
         working-directory: nimrad
@@ -87,11 +104,15 @@ jobs:
   # Only NIMVCL_REF is tried. If SDL's
   # "offscreen" video driver turns out to be missing, use SDL_VIDEO_DRIVER=dummy.
   windows:
-    name: windows
+    name: windows (${{ matrix.shard }})
     runs-on: windows-latest
-    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')
+    if: github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.platform == 'windows' || inputs.platform == 'all')
     continue-on-error: true
-    timeout-minutes: 90   # the suite alone takes about an hour
+    timeout-minutes: 45   # a part takes about 15; some runners are half as fast
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/4", "2/4", "3/4", "4/4"]
     defaults:
       run:
         shell: bash
@@ -142,6 +163,7 @@ jobs:
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
+          TEST_SHARD: ${{ matrix.shard }}
         run: bash scripts/test.sh
       - name: Show failed test logs
         if: failure()
@@ -151,9 +173,8 @@ jobs:
   macos:
     name: macos
     runs-on: macos-latest
-    # slow to queue: only on release tags, the weekly run and by hand, so pull
-    # requests do not wait on it
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # slow to queue: only weekly and by hand, so nothing waits on it
+    if: github.event_name == 'schedule' || inputs.platform == 'macos' || inputs.platform == 'all'
     continue-on-error: true
     timeout-minutes: 60   # a stuck run otherwise holds the runner for GitHub's 6-hour limit
     env:
