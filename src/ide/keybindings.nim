@@ -78,7 +78,9 @@ proc saveKeybindings*(acts: IdeActions, path, text, original: string, existed: b
   ## Reject conflicting edits on disk. Only update actions after a successful save.
   let bindings = validated(text)
   if existed:
-    writeFileAtomicIfUnchanged(path, text, original)
+    # The settings folder or the file itself may be a link (dotfile managers):
+    # write to what it points at, the link stays.
+    writeFileAtomicIfUnchanged(canonicalPath(path), text, original)
   else:
     createDir(path.parentDir())
     if not writeNewPrivateFile(path, text):

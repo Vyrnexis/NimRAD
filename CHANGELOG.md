@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Keyboard shortcuts**: changes can be saved again when the settings folder or `keybindings.json` is a symbolic link (common with dotfile managers); it failed with "file changed during write".
+
 ## 0.13.1 - 2026-12-24
 
 Requires nimvcl 0.10.1 or later in the 0.10 series, which fixes many controls and

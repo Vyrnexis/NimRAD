@@ -39,6 +39,20 @@ block disk:
   removeFile(path)
   doAssert acts.reloadKeybindings(path) == ""
   doAssert acts[aSave].shortcut == original
+  when defined(posix):
+    # a linked settings folder, and a linked profile inside it
+    createDir(root / "real")
+    createSymlink(root / "real", root / "linked")
+    writeFile(root / "real" / "profile.json", "{}")
+    createSymlink(root / "real" / "profile.json", root / "real" / "keybindings.json")
+    let linkedPath = keybindingsPath(root / "linked" / "settings.json")
+    acts.saveKeybindings(linkedPath, profile, "{}", true)
+    doAssert readFile(root / "real" / "profile.json") == profile
+    doAssert symlinkExists(root / "real" / "keybindings.json")
+    doAssert acts[aSave].shortcut == shortcut("F5")
+    doAssertRaises CatchableError:             # changed on disk: still refused
+      acts.saveKeybindings(linkedPath, "{}", "{}", true)
+    doAssert readFile(linkedPath) == profile
 acts.list.free()
 
 import ide/[mainform, session, uniteditor, ideform, idedialogs]
