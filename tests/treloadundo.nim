@@ -1124,7 +1124,10 @@ suite "fallbacks load the file as a whole":
 
   test "hunks that would shift too many lines fall back instead of freezing the editor":
     # 1,200 separate inserted lines at the start of a 150,000-line file: each edit
-    # would move all the lines below it
+    # would move all the lines below it. No time limit: a slow runner would
+    # give up with `frTimeout` before the limit this is about.
+    reloadLimits.timeoutMs = 0
+    defer: reloadLimits = defaultReloadLimits()
     var old, disk: seq[string]
     for i in 0 ..< 150_000: old.add "line " & $i
     for i in 0 ..< 150_000:
