@@ -165,7 +165,7 @@ suite "folder recovery and history identities":
 
 suite "end-to-end folder recovery restoration":
   test "restores nested duplicate basenames independently and blocks missing/escaped paths":
-    putEnv("SDL_VIDEO_DRIVER", "offscreen")
+    if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
     putEnv("SDL_RENDER_DRIVER", "software")
     Application.init()
     let cfgDir = tmpRoot / "ide_cfg"
