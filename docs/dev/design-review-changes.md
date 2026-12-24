@@ -1,6 +1,6 @@
 # Review changes before applying
 
-Agreed on 18 December 2026 for roadmap item 6.
+How a project-wide rename or replacement is reviewed, applied and undone. Built in 0.12.0.
 
 ## What the user reviews
 
@@ -95,4 +95,4 @@ order native and shared steps.
 - Try two consecutive project renames, reopening a closed unit, switching projects
   and receiving a language server reply after switching tabs.
 
-Replace in Files will reuse the preview. Its selection rules are a separate design.
+Replace in Files uses the same review window, with matches chosen one by one or by file.

@@ -358,7 +358,7 @@ scripts/test.sh                          # the test suite (add -d:release for a 
 
 - [Tutorial: your first application](docs/tutorial.md)
 - [User guide](docs/user-guide.md)
-- [Module layout](docs/dev/modules.md) and [component audit](docs/dev/archive/component-audit.md) (developer notes)
+- [Module layout](docs/dev/modules.md) and [roadmap](docs/dev/roadmap.md) (developer notes)
 
 ## License
 

@@ -1,6 +1,6 @@
 # NimRAD Roadmap
 
-Active roadmap for NimRAD (post-0.13.0 / Milestone 5 planning). Completed milestones from 0.10.1–0.12.0 are archived in [roadmap-0.10-0.12.md](archive/roadmap-0.10-0.12.md).
+Planned work for NimRAD. Finished work is in the [changelog](../../CHANGELOG.md).
 
 Items marked **↔** depend on companion work in `nimvcl` (see `../nimvcl/docs/dev/roadmap.md`) and ship after `nimvcl` releases its part.
 
@@ -14,6 +14,7 @@ Items marked **↔** depend on companion work in `nimvcl` (see `../nimvcl/docs/d
 |---|---|---|---|
 | Next | Custom controls in the designer | Render forms that use user-defined component subclasses via their `nimvcl` base class or a typed placeholder box instead of forcing the whole form into code-only view, keeping property editing for inherited properties. | Medium |
 | Next | Designer polish | **Lock Controls** toggle (prevent accidental drags/resizes) and an **on-form Tab Order overlay** (clickable `0, 1, 2...` badges directly on the form). | Small–medium |
+| Later | `Form.keyPreview` in the designer **↔** | Make it settable in the Object Inspector and saved in the form file; today it can only be set in code. | Small |
 | Ongoing | Palette wiring for remaining wishlist `nimvcl` controls | Add remaining wishlist controls (`MaskEdit`, `RangeSlider`, pie series on `SimpleChart`) to the Tool Palette, icons, and property editors as they land in `nimvcl`. | Small per control |
 
 ## Editor, Terminal & Workbench Polish
@@ -80,6 +81,7 @@ Phases:
 
 ## Deferred Follow-ups
 
-Remaining manual verification carried forward from the 0.10–0.12 reviews (all code follow-ups shipped in 0.12.2):
+Checks that need a real desktop rather than headless CI:
 
 - Manual verification on a real macOS host (PTY terminal, dmon file watching, process-exit checks, native dialogs/HiDPI) and remaining Windows desktop checks (ConPTY/terminal, tray, clipboard history).
+- Live screen reader session on Linux (Orca with `NIMRAD_ATSPI=1`), including keyboard-only use of the panels.

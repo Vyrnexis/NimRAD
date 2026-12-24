@@ -1,8 +1,6 @@
 # Design: recovery and local history
 
-Agreed with the user on 2026-12-17. Roadmap item "Recovery and local history" (0.12.0, Phase B).
-
-Today NimRAD keeps no copy of unsaved work: a crash, kill or power loss loses it. Saves are already atomic (`fileio.writeFileAtomic`), and the save conflicts R1, R2 and R19 are fixed.
+How NimRAD keeps unsaved work after a crash, and earlier saved versions. Built in 0.12.0.
 
 ## A. Recovery of unsaved work
 
@@ -19,7 +17,6 @@ Today NimRAD keeps no copy of unsaved work: a crash, kill or power loss loses it
   - **Restore:** opens the unit and puts the recovered text in the editor as unsaved changes (one undo step back to the disk text). The file on disk is not touched.
   - **Save as copy...:** writes the recovered text beside the original (default name `<unit>.recovered.nim` / `.nif`), leaving editor and original alone.
   - **Discard:** deletes that recovery copy.
-  - Later, when side-by-side diff exists: **Compare**.
   Closing the dialog without choosing keeps the copies for next time.
 - External read-only tabs are never recovered.
 
@@ -27,7 +24,7 @@ Today NimRAD keeps no copy of unsaved work: a crash, kill or power loss loses it
 
 - **What:** every successful save also stores the saved content under `<settings dir>/history/<project key>/<unit>/<UTC timestamp>.nim` (or `.nif`). A save identical to the newest kept version (SHA-1) is skipped.
 - **Retention:** last 50 versions per file, nothing older than 30 days, at most 50 MB per project; oldest go first. Cleanup runs off the UI thread when a project opens.
-- **UI:** **File > Local History...** and the editor tab context menu. It lists the versions of the active file with time and size. Actions: **Open** (read-only tab), **Restore** (replaces the editor text as one undo step, not saved), **Save as copy...**, later **Compare**.
+- **UI:** **File > Local History...** and the editor tab context menu. It lists the versions of the active file with time and size. Actions: **Open** (read-only tab), **Restore** (replaces the editor text as one undo step, not saved), **Save as copy...**, **Compare Diff**.
 - **Settings (Editor Options):** recovery on/off, history on/off, the three limits, and "Clear history for this project".
 
 ## Known limitations
@@ -43,7 +40,3 @@ Today NimRAD keeps no copy of unsaved work: a crash, kill or power loss loses it
 - **A unit's rename while another window is on the old project name.** The versions that window keeps of the unit under the old key after the rename stay under the unit's old name there.
 - **Retention per key.** The size limit applies to each key's history on its own, so a renamed project can keep up to the limit under each name it had.
 - **Restore** into an editor with other unsaved changes is refused (both versions are kept); save or discard first, or use Save as Copy.
-
-## Build plan
-
-One branch, atomic commits: recovery store and idle snapshots; recovery dialog; history store and retention; history window; settings. Tests for each part (crash simulated by leaving copies and reopening; retention limits; disk-changed status; no writes for external tabs; no recovery files after a clean quit).
