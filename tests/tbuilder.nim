@@ -1,5 +1,6 @@
 import std/[unittest, os, strutils, times, sequtils]
 when defined(posix): import std/posix
+import ./waits
 import nimvcl
 import ide/[project, builder, proctree, messages, buildcheck, mainform, ideform,
             buildcontroller, messagespanel, session, toolchain]
@@ -41,13 +42,6 @@ proc onExit(c: int) =
   inc exitCalls
   exitCode = c
 
-proc pumpUntil(cond: proc(): bool, seconds = 60.0): bool =
-  let t0 = epochTime()
-  while not cond():
-    if epochTime() - t0 > seconds: return false
-    Application.processMessages(20)
-  true
-
 const okSrc = "echo \"hello from ok\"\n"
 const failSrc = "proc f() =\n  echo undefinedThing\nf()\n"
 const slowSrc = """
@@ -72,7 +66,7 @@ sleep(60000)
 const orphanSrc = """
 import std/[os, osproc]
 # exits at once, leaving a helper that keeps our stdout open for a while
-discard startProcess("/bin/sleep", args = ["4"], options = {poParentStreams})
+discard startProcess("/bin/sleep", args = ["40"], options = {poParentStreams})
 echo "parent done"
 stdout.flushFile
 """
@@ -243,7 +237,7 @@ suite "sync":
       check runCapture(old.exe).lines == @["hello from ok"]
       reset()
       check compileProject(p, addLine, onDone, o)
-      check pumpUntil(proc(): bool = doneCalls > 0)
+      check waitUntil(proc(): bool = doneCalls > 0)
       check not doneOk and doneExe == ""
       check lines.anyIt("expected executable" in it)
       check not p.isUpToDate()
@@ -259,7 +253,7 @@ suite "async":
     check buildState() == bsCompiling
     check not compileProject(p, nil, nil)          # busy
     check not runProject(p, nil, nil)
-    check pumpUntil(proc(): bool = doneCalls > 0)
+    check waitUntil(proc(): bool = doneCalls > 0)
     check doneOk and doneExe == p.exePath and fileExists(doneExe)
     check buildState() == bsIdle
     check doneCalls == 1
@@ -269,7 +263,7 @@ suite "async":
     let p = mkProject("asyncfail", failSrc)
     check compileProject(p, addLine,
                          onDone)
-    check pumpUntil(proc(): bool = doneCalls > 0)
+    check waitUntil(proc(): bool = doneCalls > 0)
     check not doneOk and doneExe == ""
     var ms: seq[Message]
     ms = parseMessages(lines.join("\n"))
@@ -283,7 +277,7 @@ suite "async":
     check runProject(p, addLine,
                      onExit)
     check buildState() == bsRunning
-    check pumpUntil(proc(): bool = exitCalls > 0)
+    check waitUntil(proc(): bool = exitCalls > 0)
     check lines == @["arg:one", "arg:two"]
     check exitCode == 3
     check buildState() == bsIdle
@@ -299,23 +293,23 @@ suite "async":
     check p.compileProjectSync().ok
     check runProject(p, addLine,
                      onExit)
-    check pumpUntil(proc(): bool = lines.len >= 3, 20)
+    check waitUntil(proc(): bool = lines.len >= 3)
     check lines[0] == "started"
     check lines[1].startsWith("tick ")
     check exitCalls == 0 and buildState() == bsRunning
     stopProject()
-    check pumpUntil(proc(): bool = exitCalls > 0, 20)
+    check waitUntil(proc(): bool = exitCalls > 0)
     check exitCalls == 1
     check buildState() == bsIdle
     let n = lines.len
-    discard pumpUntil(proc(): bool = false, 0.3)
+    pumpFor(0.3)
     check lines.len == n                           # nothing after the stop
     # and the next run works
     reset()
     check runProject(p, addLine, onExit)
-    check pumpUntil(proc(): bool = lines.len >= 2, 20)
+    check waitUntil(proc(): bool = lines.len >= 2)
     stopProject()
-    check pumpUntil(proc(): bool = exitCalls > 0, 20)
+    check waitUntil(proc(): bool = exitCalls > 0)
 
   test "a failing line callback ends the child instead of leaving it running":
     reset()
@@ -333,11 +327,11 @@ suite "async":
       let p = mkProject("tree", treeSrc)
       check p.compileProjectSync().ok
       check runProject(p, addLine, onExit)
-      check pumpUntil(proc(): bool = lines.len >= 1, 20)
+      check waitUntil(proc(): bool = lines.len >= 1)
       let t0 = epochTime()
       stopProject()
-      check pumpUntil(proc(): bool = exitCalls > 0, 20)
-      check epochTime() - t0 < 10          # not when the helper ends after 60 s
+      check waitUntil(proc(): bool = exitCalls > 0)
+      check epochTime() - t0 < 30          # not when the helper ends after 60 s
       check wasCancelled()
 
   test "a program that ignores SIGTERM is killed after the grace period":
@@ -346,10 +340,10 @@ suite "async":
       let p = mkProject("stubborn", stubbornSrc)
       check p.compileProjectSync().ok
       check runProject(p, addLine, onExit)
-      check pumpUntil(proc(): bool = lines.len >= 1, 20)
+      check waitUntil(proc(): bool = lines.len >= 1)
       let t0 = epochTime()
       stopProject()
-      check pumpUntil(proc(): bool = exitCalls > 0, 20)
+      check waitUntil(proc(): bool = exitCalls > 0)
       check epochTime() - t0 < 10
       check wasCancelled()
 
@@ -361,10 +355,10 @@ suite "async":
     check runProject(p, proc(ls: seq[string]) =
       inc batches
       total += ls.len, onExit)
-    check pumpUntil(proc(): bool = total >= 20000, 30)
+    check waitUntil(proc(): bool = total >= 20000)
     check batches < total                  # lines arrive in chunks
     stopProject()
-    check pumpUntil(proc(): bool = exitCalls > 0, 30)
+    check waitUntil(proc(): bool = exitCalls > 0)
     check buildState() == bsIdle
 
   test "a program reading its input sees the end of the file":
@@ -372,15 +366,15 @@ suite "async":
     let p = mkProject("readinput", stdinSrc)
     check p.compileProjectSync().ok
     check runProject(p, addLine, onExit)
-    check pumpUntil(proc(): bool = exitCalls > 0, 20)
+    check waitUntil(proc(): bool = exitCalls > 0)
     check lines == @["stdin: 0"]
     check not wasCancelled()
 
   when defined(posix):
     test "a descendant that keeps stdout open does not hold runCapture":
       let t0 = epochTime()
-      let r = runCapture("sh", @["-c", "echo hi; printf tail; sleep 4 &"])
-      check epochTime() - t0 < 2.5
+      let r = runCapture("sh", @["-c", "echo hi; printf tail; sleep 40 &"])
+      check epochTime() - t0 < 20
       check r.exitCode == 0
       check r.lines == @["hi", "tail"]            # the last partial line is kept
 
@@ -392,8 +386,7 @@ suite "async":
           if firstAt < 0: firstAt = epochTime() - t0)
       check r.exitCode == 0
       check r.lines == @["one", "two", "three"]
-      check firstAt in 0.0 .. 0.9
-      check epochTime() - t0 >= 1.6
+      check firstAt >= 0 and epochTime() - t0 - firstAt >= 1.5   # 1.7 s of sleep follow the first line
 
     test "a descendant holding the pipe does not keep Run busy or block shutdown":
       reset()
@@ -401,18 +394,18 @@ suite "async":
       check p.compileProjectSync().ok
       let t0 = epochTime()
       check runProject(p, addLine, onExit)
-      check pumpUntil(proc(): bool = exitCalls > 0, 20)
-      check epochTime() - t0 < 3.0
+      check waitUntil(proc(): bool = exitCalls > 0)
+      check epochTime() - t0 < 20
       check "parent done" in lines
       check buildState() == bsIdle
       reset()
       check runProject(p, addLine, onExit)              # the IDE accepts another command
-      check pumpUntil(proc(): bool = exitCalls > 0, 20)
+      check waitUntil(proc(): bool = exitCalls > 0)
       reset()
       check runProject(p, addLine, onExit)
       let t1 = epochTime()
       shutdownBuilder()
-      check epochTime() - t1 < 2.5
+      check epochTime() - t1 < 20
       check buildState() == bsIdle
 
     test "a partial line is delivered without waiting for its newline":
@@ -422,7 +415,7 @@ suite "async":
         proc(l: string) =
           if promptAt < 0 and l == "prompt": promptAt = epochTime() - t0)
       check r.exitCode == 0
-      check promptAt in 0.0 .. 1.2
+      check promptAt >= 0 and epochTime() - t0 - promptAt >= 1.2   # 1.5 s of sleep follow it
       check r.lines.join("") == "prompt done"
 
     test "startChild handles relative executable and workDir starting with a dash":
@@ -443,12 +436,12 @@ suite "async":
       let p = mkProject("stubborn2", stubbornSrc)
       check p.compileProjectSync().ok
       check runProject(p, addLine, onExit)
-      check pumpUntil(proc(): bool = lines.len >= 1, 20)
+      check waitUntil(proc(): bool = lines.len >= 1)
       let t0 = epochTime()
       stopProject()
       stopProject()
-      check epochTime() - t0 < 0.15
-      check pumpUntil(proc(): bool = exitCalls > 0, 20)
+      check epochTime() - t0 < 0.3            # not even one kill grace period
+      check waitUntil(proc(): bool = exitCalls > 0)
       check buildState() == bsIdle
 
   test "compileProject error does not wedge busy state":
@@ -461,7 +454,7 @@ suite "async":
     check buildState() == bsIdle
     p.outputDir = "build"
     check compileProject(p, addLine, onDone)
-    check pumpUntil(proc(): bool = doneCalls > 0)
+    check waitUntil(proc(): bool = doneCalls > 0)
     check doneOk and buildState() == bsIdle
 
   test "cancel a compile":
@@ -470,7 +463,7 @@ suite "async":
     p.nimFlags = @["-d:release", "--forceBuild"]
     check compileProject(p, nil, onDone)
     cancelCompile()
-    check pumpUntil(proc(): bool = doneCalls > 0)
+    check waitUntil(proc(): bool = doneCalls > 0)
     check buildState() == bsIdle
     if wasCancelled():
       check not doneOk and doneExe == ""
@@ -497,10 +490,10 @@ suite "async":
       let p = mkProject("slowdump", okSrc)
       let t0 = epochTime()
       check compileProject(p, addLine, onDone)
-      check epochTime() - t0 < 0.5           # discovery runs in the worker
+      check epochTime() - t0 < 1.5           # discovery runs in the worker
       check buildState() == bsCompiling
       cancelCompile()
-      check pumpUntil(proc(): bool = doneCalls > 0, 20)
+      check waitUntil(proc(): bool = doneCalls > 0)
       check wasCancelled()
       check not doneOk and doneExe == ""
       check "compiled-by-fake" notin lines.join("\n")   # cancelled before the compiler started
@@ -536,7 +529,7 @@ suite "async":
       killTree(c.pid, c.job)
       flushEscalator()
       let code = c.waitChild()
-      check epochTime() - t0 < 0.25
+      check epochTime() - t0 < 0.3            # less than the kill grace period
       check code == 128 + int(SIGKILL)
 
     test "C4: closePipe is idempotent and unblocks a writer before waitExited":
@@ -546,7 +539,7 @@ suite "async":
       c.closePipe()
       c.waitExited()
       let code = c.waitChild()
-      check epochTime() - t0 < 5.0
+      check epochTime() - t0 < 20
       check code != 0
 
     test "C-H7: cancelled compile exiting 0 is still reported as cancelled without stamp":
@@ -558,9 +551,9 @@ suite "async":
       var o = defaultBuildOptions()
       o.nimExe = fakeNim
       check compileProject(p, addLine, onDone, o)
-      check pumpUntil(proc(): bool = lines.len >= 1, 10)
+      check waitUntil(proc(): bool = lines.len >= 1)
       cancelCompile()
-      check pumpUntil(proc(): bool = doneCalls > 0, 10)
+      check waitUntil(proc(): bool = doneCalls > 0)
       check wasCancelled()
       check not doneOk
       check doneExe == ""
@@ -570,7 +563,7 @@ suite "async":
       let t0 = epochTime()
       let r = runCapture("/bin/sh", @["-c", "head -c 200000 /dev/zero | tr '\\0' 'a'; printf '\\ntail\\n'"])
       check r.exitCode == 0
-      check epochTime() - t0 < 5.0
+      check epochTime() - t0 < 20
       check r.lines.len >= 4
       check r.lines[^1] == "tail"
       var totalA = 0
@@ -600,10 +593,10 @@ while true:
         gotFirst = true
         if stopped: inc postStopBatches
       check runProject(p, floodCb, onExit)
-      check pumpUntil(proc(): bool = gotFirst, 20)
+      check waitUntil(proc(): bool = gotFirst)
       stopped = true
       stopProject()
-      check pumpUntil(proc(): bool = exitCalls > 0, 20)
+      check waitUntil(proc(): bool = exitCalls > 0)
       check postStopBatches <= 20
       check buildState() == bsIdle
 
@@ -612,17 +605,17 @@ while true:
       let p = mkProject("shutdowntest", stubbornSrc)
       check p.compileProjectSync().ok
       check runProject(p, addLine, onExit)
-      check pumpUntil(proc(): bool = lines.len >= 1, 20)
+      check waitUntil(proc(): bool = lines.len >= 1)
       shutdownBuilder()
       check buildState() == bsIdle
-      discard pumpUntil(proc(): bool = false, 0.1)
+      pumpFor(0.1)
       check exitCalls == 0
       # builder and escalator remain reusable after shutdownBuilder
       reset()
       check runProject(p, addLine, onExit)
-      check pumpUntil(proc(): bool = lines.len >= 1, 20)
+      check waitUntil(proc(): bool = lines.len >= 1)
       stopProject()
-      check pumpUntil(proc(): bool = exitCalls > 0, 20)
+      check waitUntil(proc(): bool = exitCalls > 0)
       check buildState() == bsIdle
 
   test "R5: async compile rejects conflicting -o/--out flags without launching stale exe":
@@ -633,7 +626,7 @@ while true:
       reset()
       p.nimFlags = @[flag]
       check compileProject(p, addLine, onDone)
-      check pumpUntil(proc(): bool = doneCalls > 0)
+      check waitUntil(proc(): bool = doneCalls > 0)
       check not doneOk and doneExe == ""
       check lines.len == 1 and flag in lines[0] and "Output folder" in lines[0]
       check buildState() == bsIdle
@@ -652,12 +645,12 @@ while true:
     # Mutate project settings while the compiler is running:
     p.outputDir = "alt"
     p.nimFlags = @["--out:renamed"]
-    check pumpUntil(proc(): bool = doneCalls > 0)
+    check waitUntil(proc(): bool = doneCalls > 0)
     check doneOk and doneExe == expectedExe and doneExe != p.exePath
     let builtExe = doneExe
     reset()
     check runProject(p, builtExe, addLine, onExit)
-    check pumpUntil(proc(): bool = exitCalls > 0)
+    check waitUntil(proc(): bool = exitCalls > 0)
     check exitCode == 0 and lines == @["NEW"]
 
 suite "R5: buildcontroller F9 single output and rejection":

@@ -1,5 +1,6 @@
 ## Compiling another program of the project (a test file) with a profile's settings.
 import std/[unittest, os, strutils, times, sequtils]
+import ./waits
 import nimvcl
 import ide/[fileio, project, builder, buildprofiles, buildcheck]
 
@@ -31,13 +32,6 @@ proc mkProject(name: string): Project =
                    outputDir: "build")
   result.save()
 
-proc pumpUntil(cond: proc(): bool, seconds = 120.0): bool =
-  let t0 = epochTime()
-  while not cond():
-    if epochTime() - t0 > seconds: return false
-    Application.processMessages(20)
-  true
-
 Application.init()
 
 proc compile(p: Project, prof: BuildProfile, src: string): tuple[ok: bool, exe: string, lines: seq[string]] =
@@ -52,7 +46,7 @@ proc compile(p: Project, prof: BuildProfile, src: string): tuple[ok: bool, exe: 
     ok = o
     exe = e
   check p.compileFile(prof, src, paths, onLines, onDone)
-  check pumpUntil(proc(): bool = done)
+  check waitUntil(proc(): bool = done)
   (ok, exe, lines)
 
 suite "paths of a file build":
@@ -91,7 +85,7 @@ suite "compile and run a file":
     let onLines = proc(ls: seq[string]) = (out2.add ls)
     let onExit = proc(c: int) = (code = c)
     check p.runProject(r.exe, @["Suite::one", "two"], p.dir, onLines, onExit)
-    check pumpUntil(proc(): bool = code != -99)
+    check waitUntil(proc(): bool = code != -99)
     check code == 0
     check "mode=debug" in out2
     check "args=Suite::one,two" in out2
@@ -106,7 +100,7 @@ suite "compile and run a file":
     let onLines = proc(ls: seq[string]) = (out2.add ls)
     let onExit = proc(c: int) = (code = c)
     check p.runProject(r.exe, @[], p.dir, onLines, onExit)
-    check pumpUntil(proc(): bool = code != -99)
+    check waitUntil(proc(): bool = code != -99)
     check "mode=release" in out2
 
   test "a compile error is reported as the build's output and no program is made":

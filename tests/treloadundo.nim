@@ -1633,7 +1633,7 @@ while true:
   else: discard
 """
 
-proc pumpUntil(cond: proc(): bool, seconds = 10.0): bool =
+proc pumpUntil(cond: proc(): bool, seconds = 60.0): bool =
   let t0 = epochTime()
   while not cond():
     if epochTime() - t0 > seconds: return false

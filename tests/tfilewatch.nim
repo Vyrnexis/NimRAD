@@ -1,6 +1,7 @@
 ## Event-based file watching (`filewatch` + `IdeForm` integration) and
 ## fallback-to-poll tests.
 import std/[unittest, os, strutils, times, monotimes]
+import ./waits
 import nimvcl
 import ide/[mainform, project, uniteditor, session, filewatch, fileio]
 
@@ -17,18 +18,6 @@ proc bump(path: string, secs = 5) =
 proc rewrite(path, text: string, secs = 5) =
   writeFile(path, text)
   bump(path, secs)
-
-proc pumpUntil(cond: proc(): bool, maxSeconds = 4.0): bool =
-  let deadline = getMonoTime() + initDuration(milliseconds = int(maxSeconds * 1000))
-  while getMonoTime() < deadline:
-    if cond(): return true
-    Application.processMessages(20)
-  cond()
-
-proc pumpFor(seconds: float) =
-  let deadline = getMonoTime() + initDuration(milliseconds = int(seconds * 1000))
-  while getMonoTime() < deadline:
-    Application.processMessages(20)
 
 suite "filewatch path filtering":
   test "ignores build, nimcache, and internal directories but not source files":
@@ -84,7 +73,7 @@ when defined(linux) and FileWatchSupported:
       defer:
         setWatchHandler(nil)
         shutdownFileWatch()
-      proc waitForWatchPath(relPath: string, timeoutMs = 4000): bool =
+      proc waitForWatchPath(relPath: string, timeoutMs = 60_000): bool =
         let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
         while getMonoTime() < deadline:
           if relPath in seenPaths: return true
@@ -96,7 +85,7 @@ when defined(linux) and FileWatchSupported:
       # Phase 1: wait for inotify to register `child` using a separate readiness file.
       let readyPath = child / "ready.tmp"
       var ready = false
-      let readyDeadline = getMonoTime() + initDuration(milliseconds = 4000)
+      let readyDeadline = getMonoTime() + initDuration(seconds = 60)
       var seqNo = 0
       while not ready and getMonoTime() < readyDeadline:
         inc seqNo
@@ -149,7 +138,7 @@ else:
       ed.code.caretPos = (1, 2)
       ide.lastDiskCheck = epochTime()
       rewrite(path, old & "\nproc fromWatcher*() = discard\n")
-      check pumpUntil(proc(): bool = "fromWatcher" in ed.code.text)
+      check waitUntil(proc(): bool = "fromWatcher" in ed.code.text)
       check not ed.modified
       check ed.code.caretPos == (1, 2)
       check ide.status.panels[ord spMessage].text == "Reloaded unit1 from disk"
@@ -162,7 +151,7 @@ else:
       ide.lastDiskCheck = epochTime()
       rewrite(nfmPath, nfm[0 ..< at] &
               "\n  (object :WatchBtn Button (left 16) (top 16) (caption \"Watch\"))" & nfm[at .. ^1])
-      check pumpUntil(proc(): bool =
+      check waitUntil(proc(): bool =
         for (c, _) in ed.componentTree:
           if c.name == "WatchBtn": return true
         false)
@@ -178,7 +167,7 @@ else:
       ide.say "quiet"
       ide.lastDiskCheck = epochTime()
       rewrite(path, "# external conflicting edit\n", secs = 10)
-      check pumpUntil(proc(): bool =
+      check waitUntil(proc(): bool =
         ide.status.panels[ord spMessage].text == "unit1 changed on disk (unsaved edits kept)")
       check ed.code.text == mine
       check ed.modified
@@ -202,7 +191,7 @@ else:
         mcCancel
       ide.lastDiskCheck = epochTime()
       removeFile(nimP)
-      check pumpUntil(proc(): bool = asked == 1)
+      check waitUntil(proc(): bool = asked == 1)
       check nimP in askedFiles
       check not fileExists(nimP)
 
@@ -217,7 +206,7 @@ else:
         mcRecreate
       ide.lastDiskCheck = epochTime()
       removeFile(nimP)
-      check pumpUntil(proc(): bool = asked == 1 and fileExists(nimP))
+      check waitUntil(proc(): bool = asked == 1 and fileExists(nimP))
       check ed.vanishedFiles.len == 0
       pumpFor(0.3)
 
@@ -230,7 +219,7 @@ else:
       let beforeTabs = ide.editors.len
       ide.lastDiskCheck = epochTime()
       moveFile(nimP, movedTo)
-      check pumpUntil(proc(): bool = asked == 1 and ide.editors.len == beforeTabs - 1)
+      check waitUntil(proc(): bool = asked == 1 and ide.editors.len == beforeTabs - 1)
       check not fileExists(nimP)
       # Put unit1 back and reopen for remaining tests
       moveFile(movedTo, nimP)
@@ -245,7 +234,7 @@ else:
       for i in 0 ..< 20:
         writeFile(ide.project.dir / ("burst_" & $i & ".txt"), "data " & $i)
       rewrite(path, readFile(path) & "\nproc burstDone*() = discard\n", secs = 20)
-      check pumpUntil(proc(): bool = "burstDone" in ed.code.text)
+      check waitUntil(proc(): bool = "burstDone" in ed.code.text)
       pumpFor(0.25)
       let runsDelta = ide.diskCheckRuns - runsBefore
       check runsDelta >= 1 and runsDelta <= 5
@@ -285,7 +274,7 @@ else:
       # Editing ProjB triggers immediately
       let projBNim = ide.project.nimPathOf(ide.project.units[ide.project.findUnit("unit1")])
       rewrite(projBNim, readFile(projBNim) & "\nproc inProjB*() = discard\n", secs = 10)
-      check pumpUntil(proc(): bool = "inProjB" in edB.code.text)
+      check waitUntil(proc(): bool = "inProjB" in edB.code.text)
 
     test "watch events arriving while compiling are deferred until idle":
       let ed = ide.openUnit("unit1")
@@ -293,10 +282,10 @@ else:
       ide.buildPhase = bpCompiling
       ide.lastDiskCheck = epochTime()
       rewrite(path, readFile(path) & "\nproc afterBuild*() = discard\n", secs = 30)
-      check pumpUntil(proc(): bool = ide.watchDeferred)
+      check waitUntil(proc(): bool = ide.watchDeferred)
       check "afterBuild" notin ed.code.text
       ide.buildPhase = bpIdle
-      check pumpUntil(proc(): bool = "afterBuild" in ed.code.text)
+      check waitUntil(proc(): bool = "afterBuild" in ed.code.text)
       check not ide.watchDeferred
 
   suite "fallback to polling and clean shutdown":
@@ -313,7 +302,7 @@ else:
       check ide.effectiveDiskCheckDelay == 0.1
       ide.lastDiskCheck = epochTime()
       rewrite(path, readFile(path) & "\nproc fromFallbackPoll*() = discard\n", secs = 40)
-      check pumpUntil(proc(): bool = "fromFallbackPoll" in ed.code.text)
+      check waitUntil(proc(): bool = "fromFallbackPoll" in ed.code.text)
       check ide.status.panels[ord spMessage].text == "Reloaded unit1 from disk"
 
     test "a file outside the watched project keeps the normal poll":

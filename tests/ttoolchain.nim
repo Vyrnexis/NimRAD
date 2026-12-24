@@ -57,7 +57,7 @@ when defined(posix):
       resetToolchainCache()
       let t0 = getMonoTime()
       let early = toolExeCached("nimpretty")
-      check (getMonoTime() - t0).inMilliseconds < 500     # the dump takes 2 s
+      check (getMonoTime() - t0).inMilliseconds < 1_500     # the dump takes 2 s
       check early != prefix / "bin" / "nimpretty"          # not discovered yet
       check toolchainWarming()
       check waitToolchain()

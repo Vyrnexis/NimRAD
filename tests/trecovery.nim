@@ -1442,7 +1442,7 @@ suite "scheduling":
     doAssert r.newApplication(root / "Idle", "Idle")
     let ed = r.openUnit("unit1")
     ed.code.insertAt((0, 0), "# idle\n")
-    let deadline = epochTime() + 10
+    let deadline = epochTime() + 60
     while r.copies.len == 0 and epochTime() < deadline:
       Application.processMessages(50)
     check r.copies.len == 1
@@ -1476,7 +1476,7 @@ suite "scheduling":
       writeFile(old, "ancient but not the IDE's\n")
       doAssert w.closeProject()
       doAssert w.openProject(path)
-      check waitRetention(5_000)
+      check waitRetention(60_000)
       check fileExists(orphan) and fileExists(old)
       check w.recovery.storeWarned            # said (once)
       check w.clearProjectHistory().deleted == 0

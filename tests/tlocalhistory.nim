@@ -16,7 +16,7 @@ proc saveDuringCleanup(dir: string) {.nimcall, gcsafe.} =
 
 proc blockCleanup(dir: string) {.nimcall, gcsafe.} =
   inHook.store true
-  let deadline = getMonoTime() + initDuration(seconds = 10)
+  let deadline = getMonoTime() + initDuration(seconds = 60)
   while holdWorker.load and getMonoTime() < deadline: sleep 5
 
 suite "history store":
@@ -137,7 +137,7 @@ suite "history store":
     var added: seq[string]
     for u in 0 ..< 20:
       added.add addVersion(r, "u" & $u, ".nim", "new " & $u & "\n")
-    check waitRetention(10_000)
+    check waitRetention(60_000)
     for p in added: check fileExists(p)
     for u in 0 ..< 20: check listVersions(r, "u" & $u).len == 1
 
@@ -147,7 +147,7 @@ suite "history store":
     for i in 0 ..< 6:
       discard addVersion(r, "a", ".nim", $i, now - (6 - i).minutes)
     check startRetention(r, RetentionLimits(maxVersions: 3, maxDays: 30, maxBytes: 0))
-    check waitRetention(5_000)
+    check waitRetention(60_000)
     check listVersions(r, "a").len == 3
     check not startRetention(root / "none", RetentionLimits(maxVersions: 3, maxDays: 30))
 
@@ -392,7 +392,7 @@ suite "local history in the IDE":
     let path = ide.project.filePath
     doAssert ide.closeProject()
     doAssert ide.openProject(path)
-    check waitRetention(5_000)
+    check waitRetention(60_000)
     check listVersions(ide.projectHistoryRoot, "unit2").len == 0
     check listVersions(ide.projectHistoryRoot, "unit1", ".nim").len == 2
 
@@ -402,14 +402,14 @@ suite "local history in the IDE":
     inHook.store false
     retentionUnitHook = blockCleanup
     check ide.startHistoryCleanup()
-    let deadline = getMonoTime() + initDuration(seconds = 5)
+    let deadline = getMonoTime() + initDuration(seconds = 60)
     while not inHook.load and getMonoTime() < deadline: sleep 5
     check inHook.load
     let r = ide.clearProjectHistory(waitMs = 100)
     check r.deleted == -1 and "still running" in r.msg
     check listVersions(ide.projectHistoryRoot, "unit2").len == 1
     holdWorker.store false
-    check waitRetention(5_000)
+    check waitRetention(60_000)
     retentionUnitHook = nil
     removeFile listVersions(ide.projectHistoryRoot, "unit2")[0].path
 

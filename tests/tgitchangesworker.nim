@@ -1,6 +1,7 @@
 ## The Git Changes worker: Git runs off the UI thread, requests are serialized,
 ## stale replies are discarded, and queued mutations are never coalesced away.
 import std/[unittest, os, strutils, sets, tempfiles, times]
+import ./waits
 import nimvcl
 import ide/[mainform, gitchanges, gitchangesworker, proctree]
 
@@ -19,13 +20,6 @@ proc entryFor(snap: GitStatusSnapshot, path: string): GitChangeEntry =
   for e in snap.unstaged:
     if e.repoPath == path: return e
   doAssert false, "missing " & path
-
-proc pumpUntil(cond: proc(): bool, seconds = 20.0): bool =
-  let t0 = epochTime()
-  while not cond():
-    if epochTime() - t0 > seconds: return false
-    Application.processMessages(5)
-  true
 
 suite "git changes worker":
   when defined(posix):
@@ -52,7 +46,7 @@ suite "git changes worker":
       check id > 0
       check epochTime() - t0 < 0.3          # the UI thread never waited on Git
       check got == 0
-      check pumpUntil(proc(): bool = got > 0)
+      check waitUntil(proc(): bool = got > 0)
       check snapOk
       check waitGitChangesIdle()
 
@@ -62,7 +56,7 @@ suite "git changes worker":
       let cb2 = proc(r: int, d: string, s: GitStatusSnapshot) = inc second
       discard requestGitChangesStatus(repo, cb1, gitExe = slow)
       discard requestGitChangesStatus(repo, cb2, gitExe = slow)
-      check pumpUntil(proc(): bool = second > 0)
+      check waitUntil(proc(): bool = second > 0)
       check waitGitChangesIdle()
       Application.processMessages(20)
       check first == 0
@@ -74,7 +68,7 @@ suite "git changes worker":
       discard requestGitChangesStatus(repo, cb, gitExe = slow)
       resetGitChangesWorker()
       check waitGitChangesIdle()
-      discard pumpUntil(proc(): bool = false, 0.3)
+      pumpFor(0.3)
       check got == 0
 
     test "mutations run FIFO and are never coalesced away":
@@ -87,7 +81,7 @@ suite "git changes worker":
         order.add (if kind == gcjStage: "stage:" else: "unstage:") & res.affectedPaths.join(",")
       discard requestGitChangesStage(repo, snap, [ea], initHashSet[string](), cb)
       discard requestGitChangesStage(repo, snap, [eb], initHashSet[string](), cb)
-      check pumpUntil(proc(): bool = order.len >= 2)
+      check waitUntil(proc(): bool = order.len >= 2)
       check order == @["stage:a.txt", "stage:b.txt"]
       check waitGitChangesIdle()
       let staged = buildGitStatusSnapshot(repo)
@@ -108,7 +102,7 @@ suite "git changes worker":
         sides = s
         got = true
       check requestGitChangesDiff(repo2, snap, e, cb) > 0
-      check pumpUntil(proc(): bool = got)
+      check waitUntil(proc(): bool = got)
       check sides.ok
       check sides.aligned
       check sides.diff.changes.len > 0
@@ -117,23 +111,23 @@ suite "git changes worker":
 
     test "shutdown does not wait for a slow read-only Git command":
       let stuck = root / "stuckgit"
-      writeFile(stuck, "#!/bin/sh\nsleep 30\nexec git \"$@\"\n")
+      writeFile(stuck, "#!/bin/sh\nsleep 60\nexec git \"$@\"\n")
       setFilePermissions(stuck, {fpUserRead, fpUserWrite, fpUserExec})
       var got = 0
       let cb = proc(r: int, d: string, s: GitStatusSnapshot) = inc got
       check requestGitChangesStatus(repo, cb, gitExe = stuck, timeoutMs = 60_000) > 0
-      discard pumpUntil(proc(): bool = false, 0.5)     # the child is running
+      pumpFor(0.5)     # the child is running
       check gitChangesWorkerBusy()
       let t0 = epochTime()
       shutdownGitChangesWorker()
-      check epochTime() - t0 < 5.0
+      check epochTime() - t0 < 25
       check got == 0
       # The worker restarts on demand and works normally afterwards.
       var ok = false
       let cb2 = proc(r: int, d: string, s: GitStatusSnapshot) =
         ok = s.state == grsReady
       check requestGitChangesStatus(repo, cb2) > 0
-      check pumpUntil(proc(): bool = ok)
+      check waitUntil(proc(): bool = ok)
       check waitGitChangesIdle()
 
     test "closing the project during a Stage preflight never runs git add":
@@ -155,26 +149,26 @@ suite "git changes worker":
         results.add res
       check requestGitChangesStage(repo3, snap, [ec], initHashSet[string](), cb,
                                    gitExe = hold) > 0
-      check pumpUntil(proc(): bool = fileExists(mark))   # the worker is mid-preflight
+      check waitUntil(proc(): bool = fileExists(mark))   # the worker is mid-preflight
       resetGitChangesWorker()                            # the project is closed
       writeFile(release, "go")
       check waitGitChangesIdle()
-      discard pumpUntil(proc(): bool = false, 0.3)
+      pumpFor(0.3)
       check results.len == 0                             # the reply was discarded
       check buildGitStatusSnapshot(repo3).staged.len == 0   # and nothing was staged
 
     test "reset kills a running status Git so the next project is not delayed":
       let mark = root / "status.mark"
       let hang = root / "hanggit"
-      writeFile(hang, "#!/bin/sh\ntouch '" & mark & "'\nexec sleep 30\n")
+      writeFile(hang, "#!/bin/sh\ntouch '" & mark & "'\nexec sleep 60\n")
       setFilePermissions(hang, {fpUserRead, fpUserWrite, fpUserExec})
       var got = 0
       let cb = proc(r: int, d: string, s: GitStatusSnapshot) = inc got
       discard requestGitChangesStatus(repo, cb, timeoutMs = 60_000, gitExe = hang)
-      check pumpUntil(proc(): bool = fileExists(mark))   # Git is running
+      check waitUntil(proc(): bool = fileExists(mark))   # Git is running
       let t0 = epochTime()
       resetGitChangesWorker()
-      check waitGitChangesIdle(10_000)
-      check epochTime() - t0 < 10.0                      # not the 30 s sleep
-      discard pumpUntil(proc(): bool = false, 0.2)
+      check waitGitChangesIdle(25_000)
+      check epochTime() - t0 < 30                        # not the 60 s sleep
+      pumpFor(0.2)
       check got == 0

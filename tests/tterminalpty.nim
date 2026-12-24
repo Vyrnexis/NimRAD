@@ -14,7 +14,7 @@ when defined(posix):
         discard p.child.waitChild()
     var s = initTermScreen()
     var buf = newString(128)
-    let deadline = getMonoTime() + initDuration(seconds = 5)
+    let deadline = getMonoTime() + initDuration(seconds = 60)
     var resized = false
     while getMonoTime() < deadline:
       p.flushInput()

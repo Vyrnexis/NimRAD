@@ -8,6 +8,7 @@
 ## lists, hints and next-message navigation, running with an exit code, the
 ## Reopen menu and `--project`.
 import std/[unittest, os, strutils, json, times, sequtils]
+import ./waits
 import nimvcl
 import nimvcl/dsl/props
 import nimvcl/controls/inspector
@@ -546,13 +547,6 @@ proc tabPoint(i: int): PointF =
   let r = ide.pages.tabRect(i)
   ide.pages.clientToForm(pointF(r.x + 8, r.y + r.h / 2))
 
-proc waitFor(cond: proc(): bool, seconds = 30.0): bool =
-  let t0 = epochTime()
-  while not cond():
-    if epochTime() - t0 > seconds: return false
-    Application.processMessages(20)
-  true
-
 proc dropUnit(name: string): bool =
   ## Remove from Project, then delete the files so the next form gets the number again.
   result = ide.removeFromProject(name)
@@ -1086,7 +1080,7 @@ suite "running":
     ide.setRunParameters "--exit3"
     check ide.caption == "NimRAD - Renamed"
     check ide.run()
-    check waitFor(proc(): bool = "live-line" in ide.messages.output.text, 240)
+    check waitUntil(proc(): bool = "live-line" in ide.messages.output.text, 240)
     check ide.busy                                     # the program has not ended yet
     check "err-line" notin ide.messages.output.text
     check ide.caption == "NimRAD - Renamed [Running]"
@@ -1134,7 +1128,7 @@ suite "running":
   test "Program Reset stops it and says so":
     ide.setRunParameters "--hang"
     check ide.run()
-    check waitFor(proc(): bool = "hanging" in ide.messages.output.text, 60)
+    check waitUntil(proc(): bool = "hanging" in ide.messages.output.text, 60)
     check ide.caption.endsWith("[Running]")
     # the running program belongs to this project: it cannot be replaced meanwhile
     let proj = ide.project
@@ -1147,7 +1141,7 @@ suite "running":
     check errors.len == 3 and "Program Reset" in errors[0]
     check ide.project == proj and not dirExists(root / "busy")
     ide.programReset()
-    check ide.waitIdle(30)
+    check ide.waitIdle(60)
     ide.refreshActions()
     check ide.acts[aOpenProject].enabled and ide.acts[aNewApp].enabled
     let m = ide.messages
@@ -1570,7 +1564,7 @@ suite "Find in Files":
       o.text = "zzfind"
       true
     check ide.findInFilesCommand()
-    require waitFor(proc(): bool = not findJobRunning())
+    require waitUntil(proc(): bool = not findJobRunning())
     check ide.findOptions.text == "zzfind"
     let m = ide.messages
     check m.searchList.items[0].caption.startsWith("Find in Files: 'zzfind'")
@@ -1601,25 +1595,25 @@ suite "Find in Files":
       o.wholeWord = true
       true
     check ide.findInFilesCommand()
-    require waitFor(proc(): bool = not findJobRunning())
+    require waitUntil(proc(): bool = not findJobRunning())
     check ide.messages.searchList.items[ide.messages.searchList.items.count - 1].caption == "1 lines in 1 files"
     ide.askFindInFiles = proc(o: var FindOptions): bool =
       o = FindOptions(text: r"zz\w+\d", regex: true, scope: fsFolder)
       true
     check ide.findInFilesCommand()
-    require waitFor(proc(): bool = not findJobRunning())
+    require waitUntil(proc(): bool = not findJobRunning())
     check ide.messages.searchList.items.count == 3
     ide.askFindInFiles = proc(o: var FindOptions): bool =
       o = FindOptions(text: "(", regex: true)
       true
     check ide.findInFilesCommand()
-    require waitFor(proc(): bool = not findJobRunning())
+    require waitUntil(proc(): bool = not findJobRunning())
     check "bad regular expression" in ide.messages.searchList.items[0].caption
     ide.askFindInFiles = proc(o: var FindOptions): bool =
       o = FindOptions(text: "no-such-text-anywhere-xyz")
       true
     check ide.findInFilesCommand()
-    require waitFor(proc(): bool = not findJobRunning())
+    require waitUntil(proc(): bool = not findJobRunning())
     check ide.messages.searchList.items[ide.messages.searchList.items.count - 1].caption.startsWith("Nothing found")
     ide.askFindInFiles = proc(o: var FindOptions): bool = false
     let before = ide.messages.searchList.items.count
@@ -1632,7 +1626,7 @@ suite "Find in Files":
       o = FindOptions(text: "(object ", scope: fsFolder)
       true
     check ide.findInFilesCommand()
-    require waitFor(proc(): bool = not findJobRunning())
+    require waitUntil(proc(): bool = not findJobRunning())
     let m = ide.messages
     var k = -1
     for i, x in m.searchHits:

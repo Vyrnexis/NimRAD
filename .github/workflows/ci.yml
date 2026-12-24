@@ -67,7 +67,7 @@ jobs:
       matrix:
         # a push to main only builds
         mode: ${{ fromJSON((github.event_name == 'push' && '["build"]') || ((github.event_name == 'schedule' || inputs.release) && '["debug", "release"]') || '["debug"]') }}
-        shard: ${{ fromJSON(github.event_name == 'push' && '["1/1"]' || '["1/2", "2/2"]') }}
+        shard: ${{ fromJSON(github.event_name == 'push' && '["1/1"]' || '["1/3", "2/3", "3/3"]') }}
     container: archlinux:latest
     env:
       SDL_VIDEO_DRIVER: offscreen

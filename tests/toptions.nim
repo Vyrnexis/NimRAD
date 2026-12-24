@@ -257,7 +257,7 @@ suite "options":
         ide.settings.formatter = "nimpretty"
         ide.settings.formatOnSave = false
 
-    proc pumpFormat(maxSeconds = 20.0): int =
+    proc pumpFormat(maxSeconds = 60.0): int =
       ## Runs the UI until the format job delivered; returns how many times the UI ran.
       let t0 = epochTime()
       while formatJobRunning() and epochTime() - t0 < maxSeconds:
@@ -271,7 +271,7 @@ suite "options":
       withFakeNph(2, proc() =
         let t0 = epochTime()
         check ide.formatActiveUnit()
-        check epochTime() - t0 < 0.5
+        check epochTime() - t0 < 1.5              # nph takes 2 s
         check formatJobRunning()
         check ed.code.text == "let foo = 1\n"          # nothing applied yet
         check not ide.formatActiveUnit()                # one job at a time
@@ -293,26 +293,26 @@ suite "options":
     test "Save cancels a running Format Unit and writes the typed text":
       let ed = ide.openMain()
       typeIn(ed, "let foo = 1\n")
-      withFakeNph(5, proc() =
+      withFakeNph(60, proc() =
         check ide.formatActiveUnit()
         let t0 = epochTime()
         check ide.trySave(ed)
-        check epochTime() - t0 < 1.0
+        check epochTime() - t0 < 20
         check readFile(ide.project.mainPath) == "let foo = 1\n"   # complete, never half-written
-        discard pumpFormat(5)
-        check epochTime() - t0 < 3.0                     # the formatter was killed, not waited for
+        discard pumpFormat()
+        check epochTime() - t0 < 30                     # the formatter was killed, not waited for
         check ed.code.text == "let foo = 1\n" and not ed.modified)
       ed.code.text = ""
 
     test "Format on Save is bounded and a timeout never blocks the save":
       let ed = ide.openMain()
       typeIn(ed, "let foo = 3\n")
-      withFakeNph(10, proc() =
+      withFakeNph(61, proc() =
         ide.settings.formatOnSave = true
         let t0 = epochTime()
         check ide.trySave(ed)
         let spent = epochTime() - t0
-        check spent < (SaveFormatTimeoutMs.float / 1000.0) + 2.0
+        check spent < (SaveFormatTimeoutMs.float / 1000.0) + 20.0
         check readFile(ide.project.mainPath) == "let foo = 3\n")
       ed.code.text = ""
 

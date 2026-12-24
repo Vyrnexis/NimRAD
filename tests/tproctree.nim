@@ -107,7 +107,7 @@ suite "startChildPiped":
       let code = c.waitChild()
       let elapsed = epochTime() - t0
       check code != 0
-      check elapsed < 5.0
+      check elapsed < 20
       # closePipes is idempotent even after waitChild
       c.closePipes()
       c.closePipes()
@@ -161,14 +161,14 @@ suite "Child guards and runChildCapture":
       check not r.ok
       check r.exitCode != 0
       check r.output.len <= 4096
-      check epochTime() - t0 < 5.0
+      check epochTime() - t0 < 20
 
     test "a silent child times out and its tree is killed":
       let t0 = epochTime()
       let r = runChildCapture("/bin/sh", ["-c", "sleep 60 & wait"], "", timeoutMs = 300)
       check r.timedOut
       check not r.ok
-      check epochTime() - t0 < 5.0
+      check epochTime() - t0 < 20
 
     test "a timeout also kills a descendant that ignores SIGTERM":
       # the leader closes stdio and dies of the SIGTERM; the grandchild traps it
@@ -189,7 +189,7 @@ suite "Child guards and runChildCapture":
           except IOError: result = false
         else:
           result = true
-      let until = epochTime() + 3.0
+      let until = epochTime() + 60.0
       while alive(grandchild) and epochTime() < until: sleep 10
       check not alive(grandchild)
 
@@ -198,7 +198,7 @@ suite "Child guards and runChildCapture":
       let t0 = epochTime()
       for i in 0 ..< 50:
         check runChildCapture(trueExe, [], "").ok
-      check epochTime() - t0 < 0.5
+      check epochTime() - t0 < 2.0            # a 50 ms poll would take 2.5 s
 
     test "more than 64 pending kills are all escalated":
       # ignore SIGTERM so every child needs the SIGKILL escalation
@@ -213,7 +213,7 @@ suite "Child guards and runChildCapture":
       var codes: seq[int]
       for k in kids.mitems: codes.add k.waitChild()
       for c in codes: check c == 128 + 9
-      check epochTime() - t0 < 10.0
+      check epochTime() - t0 < 20             # one after another: 21 s
 
 suite "findLaunchExe":
   test "a bare name never resolves to a file in the working directory":

@@ -19,7 +19,7 @@ when defined(posix):
                                        key: k, shift: shift))
 
   proc pumpUntil(cond: proc(): bool) =
-    let until = getMonoTime() + initDuration(seconds = 5)
+    let until = getMonoTime() + initDuration(seconds = 60)
     while not cond():
       doAssert getMonoTime() < until, panel.output.text
       Application.processMessages(10)

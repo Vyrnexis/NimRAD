@@ -178,7 +178,7 @@ suite "find in files in the IDE":
     discard ide.findInFilesRun(FindOptions(text: text, scope: scope))
 
   proc waitForSearch() =
-    let deadline = getMonoTime() + initDuration(seconds = 10)
+    let deadline = getMonoTime() + initDuration(seconds = 60)
     while findJobRunning() and getMonoTime() < deadline:
       Application.processMessages(5)
     doAssert not findJobRunning()

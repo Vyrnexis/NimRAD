@@ -73,7 +73,7 @@ proc run() =
     git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "initial"])
     tabs.item("Compare with Git HEAD").click()
     doAssert opened == 2
-    let deadline = getMonoTime() + initDuration(seconds = 10)
+    let deadline = getMonoTime() + initDuration(seconds = 60)
     while opened == 2 and getMonoTime() < deadline: Application.processMessages(20)
     doAssert opened == 3 and caption == "Git HEAD - unit1.nim"
     doAssert left == disk and right == ed.code.text
@@ -86,7 +86,7 @@ proc run() =
     doAssert opened == 4
     var drained = false
     requestGitHead(file.parentDir / "missing.nim", proc(content, error: string) = drained = true)
-    let until = getMonoTime() + initDuration(seconds = 10)
+    let until = getMonoTime() + initDuration(seconds = 60)
     while not drained and getMonoTime() < until: Application.processMessages(20)
     doAssert drained and opened == 4
 

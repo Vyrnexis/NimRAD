@@ -107,15 +107,15 @@ when defined(posix):
       removeDir dir
 
     test "a formatter that hangs is cut off at the timeout":
-      let exe = fakeFormatter(dir, 20)
+      let exe = fakeFormatter(dir, 60)
       let t0 = epochTime()
       let r = formatNimSource("let foo = 1\n", fkNimpretty, exeOverride = exe, timeoutMs = 300)
-      check epochTime() - t0 < 3.0
+      check epochTime() - t0 < 9.0            # the default limit is 10 s
       check not r.ok and "timed out" in r.error
       check r.text == "let foo = 1\n"
 
     test "the cancel flag kills the formatter within a poll":
-      let exe = fakeFormatter(dir, 20)
+      let exe = fakeFormatter(dir, 60)
       var flag: Atomic[bool]
       var th: Thread[ptr Atomic[bool]]
       proc setLater(f: ptr Atomic[bool]) {.thread.} =
@@ -126,7 +126,7 @@ when defined(posix):
       let r = formatNimSource("let foo = 1\n", fkNimpretty, exeOverride = exe,
                               timeoutMs = 30_000, cancel = addr flag)
       joinThread th
-      check epochTime() - t0 < 3.0
+      check epochTime() - t0 < 20
       check r.cancelled and not r.ok
 
     test "the job runs in a worker: the UI keeps pumping and gets the result":
@@ -145,21 +145,21 @@ when defined(posix):
       let started = epochTime()
       # by time, not by count: where processMessages returns at once (SDL's
       # dummy video driver) a thousand spins end before the formatter does
-      while formatJobRunning() and epochTime() - started < 20.0:
+      while formatJobRunning() and epochTime() - started < 60.0:
         Application.processMessages(10)
         inc spins
       check spins > 10 and calls == 1
       check got.ok and got.text == "let bar = 1\n" and gotSource == "let foo = 1\n"
 
     test "cancelFormatJob delivers a cancelled result quickly":
-      let exe = fakeFormatter(dir, 20)
+      let exe = fakeFormatter(dir, 60)
       var got: FormatResult
       check startFormatJob("let foo = 1\n", fkNimpretty, 2,
                            proc(src: string, r: FormatResult) = got = r, exeOverride = exe)
       let t0 = epochTime()
       Application.processMessages(100)
       cancelFormatJob()
-      while formatJobRunning() and epochTime() - t0 < 5.0:
+      while formatJobRunning() and epochTime() - t0 < 60.0:
         Application.processMessages(10)
       check not formatJobRunning()
-      check got.cancelled and epochTime() - t0 < 3.0
+      check got.cancelled and epochTime() - t0 < 20

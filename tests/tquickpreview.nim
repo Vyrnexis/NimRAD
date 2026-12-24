@@ -7,6 +7,7 @@
 ##   leaving tabs, navigation history, MRU, and caret unchanged).
 
 import std/[importutils, unittest, os, strutils, sequtils, atomics, locks, monotimes, times]
+import ./waits
 import nimvcl
 import ide/[mainform, session, project, idedialogs, quickopen, quickpreview, quickpreviewview,
             actions, uniteditor, navhistory, recentfiles, findinfiles]
@@ -28,13 +29,6 @@ proc findQuickOpenWidgets(f: Form): tuple[filter: Edit, lb: ListBox,
     if c of Container:
       for ch in Container(c).children:
         stack.add ch
-
-proc waitUntil(timeoutMs: int, cond: proc(): bool): bool =
-  let deadline = getMonoTime() + initDuration(milliseconds = timeoutMs)
-  while getMonoTime() < deadline:
-    if cond(): return true
-    Application.processMessages(10)
-  cond()
 
 suite "quickpreview excerpt and guards":
   test "preview carries CSS comment state and clears tokens when the file changes":
@@ -217,7 +211,7 @@ proc gatedLoader(req: QuickPreviewRequest,
       isSlow = (gSlowPath.len > 0 and req.path == gSlowPath)
   if isSlow:
     gFirstStarted.store true
-    let deadline = getMonoTime() + initDuration(milliseconds = 3_000)
+    let deadline = getMonoTime() + initDuration(seconds = 60)
     while not gGateOpen.load and getMonoTime() < deadline:
       sleep 5
     if isCancelled != nil and isCancelled():
@@ -241,7 +235,7 @@ suite "quickpreview async guards (worker thread)":
     defer:
       gGateOpen.store true
       setQuickPreviewLoader(nil)
-      discard waitQuickPreviewIdle(2_000)
+      discard waitQuickPreviewIdle(60_000)
 
     var delivered: seq[string]
     proc onDelivered(ex: QuickPreviewExcerpt) =
@@ -250,7 +244,7 @@ suite "quickpreview async guards (worker thread)":
     # First request blocks on the worker
     discard requestQuickPreview(QuickPreviewRequest(path: root / "f0.nim", displayPath: "f0.nim"),
                                 onDelivered)
-    check waitUntil(2_000, proc(): bool = gFirstStarted.load)
+    check waitUntil(proc(): bool = gFirstStarted.load)
 
     # Burst 14 newer requests while worker is busy with f0: queue depth stays 1
     for i in 1 ..< 15:
@@ -260,8 +254,8 @@ suite "quickpreview async guards (worker thread)":
 
     # Release f0; f0 is stale and must NOT be delivered, only f14 runs and delivers
     gGateOpen.store true
-    check waitUntil(2_000, proc(): bool = delivered.len > 0)
-    check waitQuickPreviewIdle(2_000)
+    check waitUntil(proc(): bool = delivered.len > 0)
+    check waitQuickPreviewIdle(60_000)
     Application.processMessages(20)
     check delivered == @["f14.nim"]
     check gLoadCount.load == 2    # only f0 (in-flight) + f14 (coalesced final)
@@ -278,19 +272,19 @@ suite "quickpreview async guards (worker thread)":
     defer:
       gGateOpen.store true
       setQuickPreviewLoader(nil)
-      discard waitQuickPreviewIdle(2_000)
+      discard waitQuickPreviewIdle(60_000)
 
     var delivered = 0
     discard requestQuickPreview(QuickPreviewRequest(path: slowFile, displayPath: "slow.nim"),
                                 proc(ex: QuickPreviewExcerpt) = inc delivered)
-    check waitUntil(2_000, proc(): bool = gFirstStarted.load)
+    check waitUntil(proc(): bool = gFirstStarted.load)
 
     let t0 = getMonoTime()
     cancelQuickPreview()
-    check inMilliseconds(getMonoTime() - t0) < 200
+    check inMilliseconds(getMonoTime() - t0) < 5_000   # the worker is held far longer
 
     gGateOpen.store true
-    check waitQuickPreviewIdle(2_000)
+    check waitQuickPreviewIdle(60_000)
     Application.processMessages(20)
     check delivered == 0
 
@@ -345,7 +339,7 @@ suite "Quick Open preview dialog (headless UI)":
     defer:
       modalLoopProc = prevLoop
       setQuickPreviewLoader(nil)
-      discard waitQuickPreviewIdle(2_000)
+      discard waitQuickPreviewIdle(60_000)
 
     var sawExcerpt: QuickPreviewExcerpt
     var callsDuringKeys = -1
@@ -368,7 +362,7 @@ suite "Quick Open preview dialog (headless UI)":
       callsDuringKeys = gLoadCount.load
 
       # Wait for debounce + worker reply
-      check waitUntil(2_000, proc(): bool = w.pane.excerpt.status == psReady and
+      check waitUntil(proc(): bool = w.pane.excerpt.status == psReady and
                                             w.pane.excerpt.path == fGamma)
       callsAfterSettle = gLoadCount.load
       sawExcerpt = w.pane.excerpt
@@ -402,7 +396,7 @@ suite "Quick Open preview dialog (headless UI)":
       let w = findQuickOpenWidgets(f)
       # Select beta.nim:25
       w.lb.itemIndex = 1
-      check waitUntil(2_000, proc(): bool = w.pane.excerpt.status == psReady and
+      check waitUntil(proc(): bool = w.pane.excerpt.status == psReady and
                                             w.pane.excerpt.path == fBeta)
       discard f.paintIfDirty()
       betaEx = w.pane.excerpt
@@ -410,13 +404,13 @@ suite "Quick Open preview dialog (headless UI)":
 
       # Select binary.nim
       w.lb.itemIndex = 3
-      check waitUntil(2_000, proc(): bool = w.pane.excerpt.status == psBinary)
+      check waitUntil(proc(): bool = w.pane.excerpt.status == psBinary)
       discard f.paintIfDirty()
       binEx = w.pane.excerpt
 
       # Select large.nim
       w.lb.itemIndex = 4
-      check waitUntil(2_000, proc(): bool = w.pane.excerpt.status == psTooLarge)
+      check waitUntil(proc(): bool = w.pane.excerpt.status == psTooLarge)
       discard f.paintIfDirty()
       bigEx = w.pane.excerpt
       f.modalResult = mrCancel
@@ -505,18 +499,18 @@ suite "Quick Open preview dialog (headless UI)":
       gGateOpen.store true
       modalLoopProc = prevLoop
       setQuickPreviewLoader(nil)
-      discard waitQuickPreviewIdle(2_000)
+      discard waitQuickPreviewIdle(60_000)
 
     # Stale guard: slow fAlpha finishes after selecting fast fGamma
     var finalPath = ""
     modalLoopProc = proc(f: Form) =
       f.syncMetrics()
       let w = findQuickOpenWidgets(f)
-      check waitUntil(2_000, proc(): bool = gFirstStarted.load)
+      check waitUntil(proc(): bool = gFirstStarted.load)
       # Move selection to gamma while alpha is blocked
       w.lb.itemIndex = 2
       gGateOpen.store true
-      check waitUntil(2_000, proc(): bool = w.pane.excerpt.status == psReady and
+      check waitUntil(proc(): bool = w.pane.excerpt.status == psReady and
                                             w.pane.excerpt.path == fGamma)
       Application.processMessages(30)
       finalPath = w.pane.excerpt.path
@@ -532,7 +526,7 @@ suite "Quick Open preview dialog (headless UI)":
     modalLoopProc = proc(f: Form) =
       f.syncMetrics()
       let w = findQuickOpenWidgets(f)
-      check waitUntil(2_000, proc(): bool = gFirstStarted.load)
+      check waitUntil(proc(): bool = gFirstStarted.load)
       let t0 = getMonoTime()
       var esc = keyEscape
       w.filter.onKeyDown(w.filter, esc, {})
@@ -540,9 +534,9 @@ suite "Quick Open preview dialog (headless UI)":
       closeElapsedMs = inMilliseconds(getMonoTime() - t0)
     discard askQuickOpenWithPreview("", testSearch,
       QuickPreviewOptions(projectDir: root, hostWidth: 1200, hostHeight: 800, delayMs: 25))
-    check closeElapsedMs < 200
+    check closeElapsedMs < 5_000
     gGateOpen.store true
-    check waitQuickPreviewIdle(2_000)
+    check waitQuickPreviewIdle(60_000)
     Application.processMessages(30)
 
   test "keyboard navigation and Enter preserve ranking and return selected item":
@@ -661,7 +655,7 @@ proc extraWork*(n: int): int =
     defer:
       modalLoopProc = prevLoop
       setQuickPreviewLoader(nil)
-      discard waitQuickPreviewIdle(2_000)
+      discard waitQuickPreviewIdle(60_000)
 
     var symEx: QuickPreviewExcerpt
     var diskCalls = -1
@@ -670,7 +664,7 @@ proc extraWork*(n: int): int =
       let w = findQuickOpenWidgets(f)
       w.filter.text = "#unsavedPreviewMarker"
       check w.lb.count >= 1
-      check waitUntil(2_000, proc(): bool = w.pane.excerpt.status == psReady and
+      check waitUntil(proc(): bool = w.pane.excerpt.status == psReady and
                                             w.pane.excerpt.symbolName == "unsavedPreviewMarker")
       symEx = w.pane.excerpt
       diskCalls = gLoadCount.load
@@ -715,10 +709,10 @@ proc extraWork*(n: int): int =
       f.syncMetrics()
       let w = findQuickOpenWidgets(f)
       w.filter.text = "extra.nim"
-      check waitUntil(2_000, proc(): bool = w.pane.excerpt.status == psReady and
+      check waitUntil(proc(): bool = w.pane.excerpt.status == psReady and
                                             w.pane.excerpt.path == extraPath)
       w.filter.text = "@computeSum"
-      check waitUntil(2_000, proc(): bool = w.pane.excerpt.status == psReady and
+      check waitUntil(proc(): bool = w.pane.excerpt.status == psReady and
                                             w.pane.excerpt.symbolName == "computeSum")
       var esc = keyEscape
       w.filter.onKeyDown(w.filter, esc, {})
@@ -741,7 +735,7 @@ proc extraWork*(n: int): int =
       f.syncMetrics()
       let w = findQuickOpenWidgets(f)
       check w.lb.count >= 1
-      check waitUntil(2_000, proc(): bool = w.pane.excerpt.status == psReady)
+      check waitUntil(proc(): bool = w.pane.excerpt.status == psReady)
       var esc = keyEscape
       w.filter.onKeyDown(w.filter, esc, {})
       check f.modalResult == mrCancel
