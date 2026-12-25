@@ -1517,8 +1517,8 @@ same session as an automated test, followed by a smoke run of the built program.
   without a newline at the end appears when the program ends.
 * The expansion state of TreeView nodes is not stored in the form; expand them
   in code.
-* A few properties are code only: `ToolButton.glyph`,
-  `CodeEdit`'s highlighter and `Form.keyPreview`.
+* A few properties are code only, such as `ToolButton.glyph` and
+  `CodeEdit`'s highlighter.
 * Cut, copy and paste in the form designer use the clipboard as text, so they
   also work between two IDE windows.
 
