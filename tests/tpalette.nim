@@ -54,7 +54,7 @@ suite "tool palette":
 
   test "every standalone registered component is offered and importable":
     for ci in allClasses():
-      if ci.abstract or ci.name in ["Form", "DataModule", "ListColumn", "StatusPanel", "MenuItem",
+      if ci.abstract or ci.name in ["Form", "DataModule", "ListColumn", "TreeColumn", "StatusPanel", "MenuItem",
                                     "TabSheet", "ToolButton", "Action"]: continue
       let name = if ci.name == "ImageControl": "Image" else: ci.name
       checkpoint name
@@ -106,7 +106,7 @@ suite "tool palette":
     filterWith "sg"
     check pal.matches == @["StringGrid", "ColorSwatchGrid"]
     filterWith "lv"
-    check pal.matches == @["ListView"]
+    check pal.matches == @["ListView", "ShellListView"]
     filterWith "cb"
     check pal.matches == @["CheckBox", "ComboBox", "CheckListBox"]
     filterWith "box"

@@ -665,6 +665,21 @@ proc pNotifierS(u, v: float): bool =    # a bell
 proc pNotifierF(u, v: float): bool =
   poly(u, v, [(0.14, 0.72), (0.26, 0.58), (0.28, 0.36), (0.38, 0.2), (0.5, 0.15), (0.62, 0.2),
               (0.72, 0.36), (0.74, 0.58), (0.86, 0.72)])
+proc pPrintDialogS(u, v: float): bool = # a printer
+  path(u, v, [(0.28, 0.4), (0.28, 0.1), (0.72, 0.1), (0.72, 0.4)]) or
+    path(u, v, [(0.28, 0.72), (0.08, 0.72), (0.08, 0.4), (0.92, 0.4), (0.92, 0.72), (0.72, 0.72)]) or
+    box(u, v, 0.28, 0.58, 0.72, 0.9, 0.04)
+proc pPrintDialogF(u, v: float): bool = rrect(u, v, 0.08, 0.4, 0.92, 0.58, 0.04)
+proc pShellTreeS(u, v: float): bool =  # a folder with two more below it
+  scaled(folderS, u, v, 0.02, 0.0, 0.46) or scaled(folderS, u, v, 0.52, 0.3, 0.4) or
+    scaled(folderS, u, v, 0.52, 0.62, 0.4) or
+    path(u, v, [(0.22, 0.46), (0.22, 0.84), (0.46, 0.84)]) or ln(u, v, 0.22, 0.54, 0.46, 0.54)
+proc pShellTreeF(u, v: float): bool = rrect(u, v, 0.08, 0.14, 0.42, 0.38, 0.04)
+proc pShellListS(u, v: float): bool =  # a folder over the lines of a list
+  scaled(folderS, u, v, 0.02, 0.02, 0.5) or ln(u, v, 0.62, 0.22, 0.92, 0.22) or
+    ln(u, v, 0.62, 0.4, 0.92, 0.4) or ln(u, v, 0.1, 0.64, 0.92, 0.64) or
+    ln(u, v, 0.1, 0.86, 0.92, 0.86)
+proc pShellListF(u, v: float): bool = rrect(u, v, 0.08, 0.16, 0.46, 0.42, 0.04)
 
 proc makePaletteIcons*(size = 16, dark = false): tuple[images: ImageList, index: Table[string, int]] =
   ## One icon per palette class, plus "Form" (the form itself); `index` maps a
@@ -682,6 +697,9 @@ proc makePaletteIcons*(size = 16, dark = false): tuple[images: ImageList, index:
     ("DataSource", def(pDataSourceS, pDataSourceF, acIndigo)),
     ("Validator", def(pValidatorS, pValidatorF, acEmerald)),
     ("TaskDialog", def(pTaskDialogS, pTaskDialogF, acIndigo)),
+    ("PrintDialog", def(pPrintDialogS, pPrintDialogF, acIndigo)),
+    ("ShellTreeView", def(pShellTreeS, pShellTreeF, acAmber)),
+    ("ShellListView", def(pShellListS, pShellListF, acAmber)),
     ("FormStorage", def(pFormStorageS, pFormStorageF, acViolet)),
     ("Notifier", def(pNotifierS, pNotifierF, acIndigo)),
     ("Label", def(pLabelS, pLabelF, acSky)), ("Edit", def(pEditS, fieldF, acSky)),

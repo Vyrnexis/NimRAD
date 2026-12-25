@@ -1455,7 +1455,7 @@ proc itemAdded(e: UnitEditor, parent, item: Obj) =
     if ci != nil and ci.name in ["MenuItem", "TabSheet", "Action"]:
       let p = ci.findProp("caption")
       if p != nil: p.set(item, pvString(c.name))
-  elif ci != nil and ci.name == "ListColumn":
+  elif ci != nil and ci.name in ["ListColumn", "TreeColumn"]:
     let p = ci.findProp("caption")
     if p != nil: p.set(item, pvString("Column" & $(kidsOf(parent).len)))
   e.syncNames()

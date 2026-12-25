@@ -41,7 +41,7 @@ suite "palette icons":
   test "every visible component of nimvcl is on the palette":
     # made by their parents, or not placed on a form
     const parts = ["Form", "DataModule", "StatusPanel", "ToolButton", "TabSheet",
-                   "ListColumn", "MenuItem", "Action"]
+                   "ListColumn", "TreeColumn", "MenuItem", "Action"]
     for ci in allClasses():
       if ci.abstract or ci.name in parts: continue
       checkpoint ci.name

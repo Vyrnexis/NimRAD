@@ -116,7 +116,7 @@ suite "syncImports":
 # ------------------------------------------------ compile with every class
 
 const nestedIn = {"MenuItem": "MainMenu", "StatusPanel": "StatusBar",
-                  "ListColumn": "ListView", "TabSheet": "PageControl",
+                  "ListColumn": "ListView", "TreeColumn": "TreeView", "TabSheet": "PageControl",
                   "ToolButton": "ToolBar", "Action": "ActionList",
                   "DockPanel": "DockSite"}
 
