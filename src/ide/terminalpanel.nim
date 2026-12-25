@@ -611,9 +611,7 @@ proc setFont*(p: TerminalPanel, f: FontSpec) =
 
 proc inputControl*(p: TerminalPanel): Control =
   ## What takes the keys: the output while a program runs in it, else the input line.
-  when defined(posix):
-    if p.running: return p.output
-  p.cmdEdit
+  if p.running: p.output else: p.cmdEdit
 
 proc focusInput*(p: TerminalPanel) = p.inputControl.setFocus()
 
