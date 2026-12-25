@@ -621,7 +621,7 @@ func hasMarkdownPreview*(e: UnitEditor): bool = e.fPreview != nil
 func markdownPreviewVisible*(e: UnitEditor): bool = e.fPreview != nil and e.fPreviewVisible
 
 proc markdownFocusTarget*(e: UnitEditor): Control =
-  ## RichView accepts keyboard focus only when its document contains links.
+  ## An empty RichView does not take the keyboard focus.
   result = if e.fPreview.canTakeFocus(): Control(e.fPreview) else: Control(e.fPreviewBtn)
 
 proc showMarkdownPreview*(e: UnitEditor, show: bool) =

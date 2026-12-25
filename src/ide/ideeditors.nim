@@ -132,7 +132,9 @@ proc editCut*(ide: IdeForm) =
 proc editCopy*(ide: IdeForm) =
   let ed = ide.activeEditor
   if ed == nil: return
-  if ide.routeToDesigner: ed.copySelection() else: ed.activeCode.copyToClipboard()
+  if ide.routeToDesigner: ed.copySelection()
+  elif ed.markdownPreviewVisible: ed.previewView.copyToClipboard()
+  else: ed.activeCode.copyToClipboard()
 
 proc editPaste*(ide: IdeForm) =
   let ed = ide.activeEditor
@@ -171,6 +173,7 @@ proc editSelectAll*(ide: IdeForm) =
     var all: seq[Control]
     for c in ed.designedForm.children: all.add c
     if all.len > 0: ed.designer.select(all)
+  elif ed.markdownPreviewVisible: ed.previewView.selectAll()
   else: ed.activeCode.selectAll()
 
 proc editorFilePath*(ide: IdeForm, ed: UnitEditor): string
