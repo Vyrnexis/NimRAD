@@ -347,6 +347,12 @@ suite "project classes":
     proj.save()
     check "classImports" notin readFile(proj.filePath)
 
+  when defined(posix):
+    test "a form that names a device as its ancestor is not read for ever":
+      let nfm = "(.nif27)\n(form :Child Child\n  (ancestor \"/dev/zero\")\n  (object :B Button))\n"
+      discard tryImportsFor(nfm, dir)
+      check componentNames(nfm, dir) == @["Child", "B"]
+
   test "a form that uses a class of the project gets the import (rewriteImports)":
     writeFile(dir / "badge.nim", "type Badge* = ref object of RootObj\n")
     var nfm = readFile(dir / "unit1.nif")

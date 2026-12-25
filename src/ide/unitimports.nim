@@ -156,6 +156,7 @@ proc walkWithAncestors(root: NfmNode, baseDir: string,
   if root.inherited and baseDir.len > 0 and depth < 16:
     # an inherited form also uses the classes/names of its ancestors
     let apath = if root.ancestor.isAbsolute: root.ancestor else: baseDir / root.ancestor
+    if not fileExists(apath): return        # also a device, which has no end
     try:
       walkWithAncestors(parseFormText(readFile(apath), apath), apath.parentDir, visit, depth + 1)
     except CatchableError: discard
