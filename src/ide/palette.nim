@@ -62,7 +62,7 @@ const classKeywords* = [
   ("ValueListEditor", "names values keys properties table"),
   ("DataSource", "data binding database list rows records fields"),
   ("Validator", "check required error email validation"),
-  ("TaskDialog", "message box question own buttons dont ask again details"),
+  ("TaskDialog", "message box question dont ask again details"),
   ("FormStorage", "settings save restore window size position splitter ini"),
   ("Notifier", "notification message desktop alert popup"),
   ("Memo", "multiline text box multi line"), ("Button", "push click command"),
