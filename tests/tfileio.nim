@@ -3,6 +3,7 @@ import std/[unittest, os, strutils, tempfiles]
 when defined(linux): import std/[posix, atomics]
 when defined(windows): import std/winlean
 import ide/fileio
+when defined(posix): from std/posix import geteuid
 
 suite "writeFileAtomic":
   let dir = createTempDir("nimrad-fileio", "")
@@ -338,3 +339,14 @@ suite "pathKey":
       defer: removeFile(dir & "-link")
       check isInside(dir & "-link" / "src" / "a.nim", dir)
       check isInside(dir / "src" / "a.nim", dir & "-link")
+
+suite "isOwn":
+  test "a link counts as itself, a file of another user is not ours":
+    when defined(posix):
+      if geteuid() != 0:
+        check not isOwn("/etc/passwd")
+        let link = getTempDir() / "nimrad-own-" & $getCurrentProcessId()
+        createSymlink("/etc/passwd", link)
+        check isOwn(link)
+        removeFile(link)
+      check not isOwn("/no/such/file")

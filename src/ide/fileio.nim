@@ -590,8 +590,12 @@ proc renameCase*(path, dest: string): bool =
   ## itself keeps the old spelling. False (and nothing changed) when `dest` is
   ## another file after all, such as a hard link beside it.
   result = false
-  let tmp = path & ".renaming"
-  if not renameFileNew(path, tmp): return false
+  var tmp = path & ".renaming"
+  var n = 1
+  while not renameFileNew(path, tmp):        # that name is taken
+    if n == 100: raise newException(IOError, "cannot find a free name beside " & path)
+    inc n
+    tmp = path & ".renaming" & $n
   try: result = renameFileNew(tmp, dest)
   finally:
     if not result: discard renameFileNew(tmp, path)
@@ -640,6 +644,14 @@ proc privateDir*(dir: string) =
       if not dirExists(dir) or symlinkExists(dir): raiseOSError(err, dir)
   else:
     createDir dir
+
+proc isOwn*(path: string): bool =
+  ## Whether `path` itself (not what a link names) belongs to this user. True on
+  ## Windows, where the temporary folder is the user's own.
+  when defined(posix):
+    var st = default(Stat)
+    posix.lstat(path.cstring, st) == 0 and st.st_uid == posix.geteuid()
+  else: true
 
 proc privateDirs*(base: string, parts: varargs[string]): string =
   ## `base / parts[0] / parts[1] ...`, each part made with `privateDir` (the

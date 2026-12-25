@@ -582,6 +582,8 @@ proc prepare(command, file: string; line, col: int; dirtyText: string;
   let path = suggestDirtyDir() / ($n & "_" & file.extractFilename)
   try:
     privateDir(suggestDirtyDir())        # other users see /tmp; no link of theirs is followed
+    if not isOwn(suggestDirtyDir()):     # ... and no folder of theirs is used
+      raise newException(IOError, suggestDirtyDir() & " belongs to another user")
     writeFile(path, text)
   except CatchableError as e:
     return "could not write the unsaved text: " & e.msg

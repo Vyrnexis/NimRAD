@@ -898,7 +898,10 @@ suite "folder file operations":
       check fileExists(appDir / "src/existing.nim") and fileExists(appDir / "src/Existing.nim")
       check not fileExists(appDir / "src/existing.nim.renaming")
       removeFile(appDir / "src/Existing.nim")
+      writeFile(appDir / "src/existing.nim.renaming", "mine")
       check renameCase(appDir / "src/existing.nim", appDir / "src/Existing.nim")
+      check readFile(appDir / "src/existing.nim.renaming") == "mine"
+      removeFile(appDir / "src/existing.nim.renaming")
       check not fileExists(appDir / "src/existing.nim")
       check renameCase(appDir / "src/Existing.nim", appDir / "src/existing.nim")
       check ide.refreshFolderWorkspace()
