@@ -239,7 +239,7 @@ proc rebuild(p: ComponentPalette) =
       p.addCategory(g.name, classes)
   p.clearSearch.visible = q.len > 0 and p.nodes.len == 0
   if p.clearSearch.visible:
-    discard p.tree.items.addChild(nil, "No matches")
+    p.tree.items.addChild(nil, "No matches").tag = 1     # not a class
   p.tree.endUpdate()
   p.building = false
 

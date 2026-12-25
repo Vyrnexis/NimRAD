@@ -102,6 +102,18 @@ suite "tool palette":
     check pal.matches == @["Edit", "Memo"]
     pal.clearFilter()
 
+  test "No matches is not a class":
+    filterWith "zzzz"
+    var dropped: seq[string]
+    let prev = pal.onDrop
+    pal.onDrop = proc(cls: string) = dropped.add cls
+    pal.tree.selected = pal.tree.items.top(0)
+    var key = keyEnter
+    pal.filter.onKeyDown(pal.filter, key, {})
+    pal.onDrop = prev
+    check pal.highlighted == "" and dropped.len == 0
+    pal.clearFilter()
+
   test "camel-hump queries match component classes and rank cleanly":
     filterWith "sg"
     check pal.matches == @["StringGrid", "ColorSwatchGrid"]
