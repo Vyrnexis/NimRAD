@@ -219,10 +219,11 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
       ide.clearErrorMarkers()
       ide.messages.showMessages()
       for n in notes: ide.messages.addNote(n)
+  let built = ide.project
   let onLines = proc(lines: seq[string]) =
+    if ide.project != built: return        # not for the messages of the project open now
     clearForRetry()
     ide.messages.feedLines(lines)
-  let built = ide.project
   let onDone = proc(ok: bool, exe: string) =
     if ide.project != built:               # another project is open now: this result is not its
       ide.buildPhase = bpIdle

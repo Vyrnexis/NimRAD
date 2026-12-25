@@ -16,7 +16,7 @@
 ## `setHistoryProject`. Commands that contain a line break are not saved, nor
 ## are private commands (a leading space, as with bash `HISTCONTROL=ignorespace`),
 ## nor any command while `recording` is off.
-## File errors are ignored: the history is a convenience.
+## File errors do not stop the terminal: the history is a convenience.
 ##
 ## Call shutdown on the UI thread before shutdownBuilder.
 
@@ -170,9 +170,9 @@ else:
 
   proc deliverChunk(m: ChunkMsg) =
     {.cast(gcsafe).}:
+      discard gBacklog.fetchSub 1          # also for a closed panel: all panels share the count
       let p = gPanels.getOrDefault(m.id)
       if p == nil or m.gen != p.gen: return
-      discard gBacklog.fetchSub 1
       p.appendLines m.lines
 
   proc deliverDone(m: DoneMsg) =
@@ -575,7 +575,6 @@ proc runCommand*(p: TerminalPanel, cmd: string): bool {.discardable.} =
       return false
     p.joinReader()                         # a stopped run's reader has ended by now
     inc p.gen
-    gBacklog.store 0
     p.ctl = create(JobCtl)
     initLock p.ctl.lock
     p.running = true
