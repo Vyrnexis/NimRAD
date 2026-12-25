@@ -1787,10 +1787,12 @@ proc pasteText*(e: UnitEditor, clip: string): bool {.discardable.} =
         n.props = kept
         for ov in n.overrides:
           stripOverrideEvents(ov)
+      let ci = classByName(n.className)
       for p in n.props.mitems:
-        if p.value.kind == nvIdent and not isEvent(n.className, p.name) and
-           p.value.text in renamed:
-          p.value.text = renamed[p.value.text]
+        if p.value.kind == nvIdent and p.value.text in renamed:
+          let info = if ci == nil: nil else: ci.findProp(p.name)
+          if info != nil and info.kind == pkObject:     # not an enum value of that name
+            p.value.text = renamed[p.value.text]
     if e.fForm != nil and e.fForm.name.len > 0:
       for p in top.props.mitems:
         if p.value.kind == nvIdent and p.name in AnchorControlProps and
