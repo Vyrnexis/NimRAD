@@ -150,24 +150,14 @@ proc pasteText*(ide: IdeForm, text: string) =
     ed.pasteText(text)
     ed.focusDesigner()
   else:
-    # the code editor pastes what `editClipboardGet` returns
-    let prev = editClipboardGet
-    editClipboardGet = proc(): string = text
-    try: ed.activeCode.pasteFromClipboard()
-    finally: editClipboardGet = prev
+    ed.activeCode.pasteText(text)
     ed.activeCode.setFocus()
 
 proc editDelete*(ide: IdeForm) =
   let ed = ide.activeEditor
   if ed == nil: return
   if ide.routeToDesigner: ed.deleteSelection()
-  elif ed.activeCode.hasSelection:
-    # a cut that puts nothing on the clipboard: it may hold a picture or files,
-    # and the Clipboard History would record a copy the user never made
-    let prev = editClipboardSet
-    editClipboardSet = proc(s: string) = discard
-    try: ed.activeCode.cutToClipboard()
-    finally: editClipboardSet = prev
+  else: ed.activeCode.deleteSelection()
 
 proc editSelectAll*(ide: IdeForm) =
   let ed = ide.activeEditor
