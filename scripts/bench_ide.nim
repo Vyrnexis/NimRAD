@@ -172,6 +172,7 @@ proc typingLatency(): BenchResult =
   # idle work and server responses. Only the first edit is a warm-up.
   let root = createTempDir("nimrad-typing-", "")
   defer: removeDir(root)
+  putEnv("XDG_CONFIG_HOME", root)
   let ide = newIdeForm(settingsFile = root / "settings.json")
   ide.settings.lspEnabled = false
   ide.showWindow(1360, 860)
@@ -297,6 +298,7 @@ proc main() =
   let projPath = generateQuickOpenProject(qoRoot, 5000, 200, 5000)
   var rows0, rows1: seq[string]
   var ms5 = 0.0
+  putEnv("XDG_CONFIG_HOME", qoRoot)      # locks and histories: not among the user's own
   let ide = newIdeForm(settingsFile = qoRoot / "settings.json")
   try:
     ide.lsp.autoStart = false
