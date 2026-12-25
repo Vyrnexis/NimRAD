@@ -72,7 +72,7 @@ empty Messages panel. A build brings it back, or press `Alt+0` yourself.
 | Menu and toolbar | top | Full-width single-row toolbar (File, Edit, Search/Check/Format, Compile/Run/Stop, `Design \| Split \| Code` switch, Theme, Options); menus, toolbar buttons and shortcuts share one set of actions |
 | Tool Palette | right, lower | Dockable vertical category tree (`Standard`, `Additional`, `Containers`, `Dialogs`, `Views`, `Docking`, `System`) below Project Manager, with a live filter edit at the top (**View > Tool Palette**, movable to any dock side) |
 | Object TreeView | left, upper | The components of the current form as a tree. Click a node to select that component |
-| Object Inspector | left, lower | Properties and events of the selection. Double click an empty event row to create its handler |
+| Object Inspector | left, lower | Properties and events of the selection. Double click an empty event row to create its handler. Drag the line between names and values, or double click it to fit the longest name; the width is remembered |
 | Editor | centre | One tab per open unit. A tab shows `*` after the name while the unit has unsaved changes. Every tab has a close button (the cross); a middle click on a tab closes it too. Both ask before they drop unsaved changes |
 | Project Manager | right, upper | The project and its units (form units have a window icon). Hover or focus the project root to see the main filename. Clipped names in both trees also have keyboard and pointer hints. Double click opens a unit; double click on the project node opens the program file; right click offers **Reveal in File Manager** and **Move Unit to Trash...** |
 | Messages | bottom | `Messages` lists compiler errors, warnings and hints; `Output` keeps the raw compiler text and, live, what the running program writes |
@@ -106,22 +106,24 @@ search or press `Esc` in the filter to return to the editor.
 
 Clearing the text (or `Esc`) restores the full category tree.
 
-- **Standard** includes `CheckListBox`, `RadioGroup` and `CheckGroup` for
+- **Standard** includes `LinkLabel` (text with links), `MaskEdit` (input after a
+  mask, such as a phone number), `SearchEdit`, `CheckListBox`, `RadioGroup` and `CheckGroup` for
   multi-check lists and grouped choices (`CheckListBox` and `CheckGroup`
   persist checked rows via `checkedIndexLines`).
 - **Additional** includes `ColorPicker` and `ColorSwatchGrid` for colours
   directly on a form, `TabControl` for tabs, `FileNameEdit`, `DirectoryEdit`
   and `FloatSpinEdit` for browse/decimal input, `CalendarView` and `DateEdit`
-  for ISO dates (`DateEdit`'s `+` button increments the day; it does not open
-  a popup calendar), `BusyIndicator` and `Toast` for feedback (`BusyIndicator`
-  needs periodic `step()` calls while `active = true`), and `Shape` and
-  `SimpleChart` for geometry and bar/line charts (`SimpleChart` persists
+  for dates (the button of `DateEdit` opens a calendar), `TimeEdit`,
+  `ShortcutEdit` for a key combination, `RangeSlider` for a from-to range,
+  `ValueListEditor` for names with values, `BusyIndicator` and `Toast` for
+  feedback, and `Shape` and
+  `SimpleChart` for geometry and bar, line and pie charts (`SimpleChart` persists
   `labels` and `valueLines`). Search for “colour” or “color”.
-- **Dialogs** adds non-visual tiles. Call `execute` or `executeModal` on `ColorDialog`, `FontDialog`, `OpenDialog`, `SaveDialog` or `SelectFolderDialog` from a handler. For example, `if self.ColorDialog1.executeModal(): self.Panel1.color = self.ColorDialog1.color`.
+- **Dialogs** adds non-visual tiles, among them `TaskDialog` (a message with your own buttons) and `PrintDialog`. Call `execute` or `executeModal` on `ColorDialog`, `FontDialog`, `OpenDialog`, `SaveDialog` or `SelectFolderDialog` from a handler. For example, `if self.ColorDialog1.executeModal(): self.Panel1.color = self.ColorDialog1.color`.
 - **Containers** includes `FlowPanel`, `GridPanel`, `Frame`,
   `CollapsiblePanel` and `Accordion`. For **Docking**, place a `DockSite`, then place each `DockPanel` directly inside it. Put the content controls inside each panel. Panels become tabs in Preview and at runtime. Use `saveLayout` and `loadLayout` for a custom runtime layout.
-- **Views** includes `DiffView`, `FindBar`, `RichView` and `ObjectInspector`. Link `FindBar.editor` to a `CodeEdit`, or `FindBar.textView` to a `RichView` or `DiffView`, and `ObjectInspector.target` to a component in the Object Inspector (supply `DiffView` texts in code; `RichView.markdown` takes text).
-- **System** includes `TrayIcon`. Link its `popupMenu`, `images` + `imageIndex` or `picture` in the Object Inspector and call `show` in code. Use menu commands for portable actions. Direct icon clicks require the Linux StatusNotifierItem backend.
+- **Views** includes `ShellTreeView` and `ShellListView` for folders and files, `DiffView`, `FindBar`, `RichView` and `ObjectInspector`. Link `FindBar.editor` to a `CodeEdit`, or `FindBar.textView` to a `RichView` or `DiffView`, and `ObjectInspector.target` to a component in the Object Inspector (supply `DiffView` texts in code; `RichView.markdown` takes text).
+- **System** includes `DataSource` (records for lists and edits), `Validator` (checks a field), `FormStorage` (remembers the window and values), `Notifier` (desktop notifications) and `TrayIcon`. Link the `popupMenu` of a `TrayIcon`, its `images` + `imageIndex` or `picture` in the Object Inspector and call `show` in code. Use menu commands for portable actions. Direct icon clicks require the Linux StatusNotifierItem backend.
 
 ![Searching the palette for "grid"](images/ide-palette-search.png)
 
@@ -352,7 +354,7 @@ value (or select the row and press Enter).
 | `items` of a ListView or TreeView | **Items Editor**: Add, Delete, Up, Down (and Add child, Indent, Outdent for a tree), and for the selected item its caption, sub-items (list view), image index, selected image index (tree) and check state. OK also sets the per-item images and checks (`itemImages`, `itemSelectedImages`, `checkedItems`) |
 | `cells` of a StringGrid | Cell editor: an editable grid (type, Tab and arrows move, `Ctrl+V` pastes a block) with Add and Delete for rows and columns; OK sets `colCount`, `rowCount` and the cells |
 | `icon` of a Form | The picture dialog; the file is stored relative to the form file and becomes the window icon |
-| `columns` (ListView), `panels` (StatusBar), `pages` (PageControl), `buttons` (ToolBar), `actions` (ActionList), `items` (MainMenu, PopupMenu, MenuItem) | Collection editor: Add, Delete, Up, Down and an inspector for the selected item. A menu item's `items` opens another editor for its sub-items |
+| `columns` (ListView, TreeView), `panels` (StatusBar), `pages` (PageControl), `buttons` (ToolBar), `actions` (ActionList), `items` (MainMenu, PopupMenu, MenuItem) | Collection editor: Add, Delete, Up, Down and an inspector for the selected item. A menu item's `items` opens another editor for its sub-items |
 
 Pictures are stored in the form file as a path relative to it
 (`(picture "images/logo.png")`). A file you pick from outside the project
@@ -472,7 +474,8 @@ Rendered** toggle button. In Quick Open, selecting a plain Markdown file
 (`README.md`) opens the rendered view, while adding `:line` (`README.md:12`)
 opens the source editor at that line. Relative links to Markdown files open
 in read-only tabs. Web links show their URL in the status line. Images display
-as plain alternative text. The viewer skips binary files and other file types.
+as plain alternative text. Text can be selected and copied, and `Page Up`,
+`Page Down`, `Home` and `End` scroll. The viewer skips binary files and other file types.
 
 **Find in Files** (`Shift+Ctrl+F`, Search menu) searches every unit of the project or the
 whole project folder (`.nim` and `.nif` files; hidden folders, `nimcache`, the output
@@ -1462,6 +1465,7 @@ The table below shows the factory shortcuts.
 | `Ctrl+F9` | Compile |
 | `Shift+F9` | Build (compile everything again) |
 | `F9` | Run |
+| `Shift+Ctrl+F9` | Rerun Last |
 | `Ctrl+F2` | Program Reset |
 | `F8` / `Ctrl+Alt+Down` | Next compiler message |
 | `Alt+F4` | Exit |

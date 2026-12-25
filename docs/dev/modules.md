@@ -12,8 +12,8 @@ that makes the documentation pictures (`src/ide/session.nim`, used by
 
 `mainform` builds the window and re-exports the parts. Everything the user can
 do is a proc on `IdeForm`, so the menu, the scripted session and the tests drive
-the same code. The few modal dialogs are hooks (`askSave`, `askOverwrite`, `askLocked`, `showError`,
-`askText`, `pickFile`, `pickFolder`, `pickItem`, `askAlign`, `askSize`, `askOrder`, `askEditorOptions`, `askFindInFiles`, `askQuickOpen`, `askRename`, `askColor`) that tests replace; `revealPath` is the hook for opening the OS file manager.
+the same code. The modal dialogs are hooks in `ideform` (`askSave`, `askOverwrite`, `askLocked`, `showError`,
+`askText`, `pickFile`, `pickFolder`, `pickItem`, `askAlign`, `askSize`, `askOrder`, `askEditorOptions`, `askFindInFiles`, `askQuickOpen`, `askRename`, `askColor`, `askMissing`, `askTrash`, `askClearAllHistory`, `askForgetStep`, `askConvertForms`, `askBuildProfiles`, `askOutsideFolders`, `askReplaceInFiles`, `reviewChanges`, `askAnchors`, `askRecover`, `pickSavePath`) that tests replace; `revealPath` is the hook for opening the OS file manager.
 
 | Module | Holds |
 |---|---|
