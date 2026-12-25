@@ -7,6 +7,7 @@
 # Set TEST_JOBS=N to control concurrency (default: CPU count; TEST_JOBS=1 for serial).
 # Set TEST_TIMEOUT=N to override per-test timeout in seconds (default: 900).
 # Set TEST_SHARD=I/N to run only part I of N (CI splits the suite over machines).
+# tests/times.txt holds how long each program takes; the parts are split by it.
 # Each worker slot reuses its own nimcache (build/tests/run-<pid>/cache-w<N>),
 # so parallel workers never clash while still sharing compiled stdlib/nimvcl objects.
 # Logs are kept on failure and removed when all tests pass.
@@ -88,7 +89,7 @@ run_one() {
 
   nim c "${base_flags[@]}" --nimcache:"$cache" -r "$f" < /dev/null > "$log" 2>&1 &
   local child=$!
-  local waited=0 timed_out=0
+  local waited=0 timed_out=0 started=$SECONDS
   while kill -0 "$child" 2>/dev/null; do
     if [ "$waited" -ge "$test_timeout" ]; then
       timed_out=1
@@ -108,7 +109,7 @@ run_one() {
     return 1
   elif wait "$child" && { [[ "$f" != "$out"/groups/* ]] || grep -q "^$group_end" "$log"; }; then
     # (a file that calls quit(0) would hide the rest of its group)
-    echo "ok    $name$(group_note "$f" "$name")"
+    echo "ok    $name $((SECONDS - started))s$(group_note "$f" "$name")"
     return 0
   else
     echo "FAIL  $name  (see $log)"
@@ -127,23 +128,39 @@ done
 twice=$(echo $grouped | tr ' ' '\n' | sort | uniq -d)
 [ -z "$twice" ] || { echo "tests/groups.txt: in two groups:" $twice >&2; exit 2; }
 
-selected=(); position=0
-add() {
-  # every Nth program, so neighbours (often the slow ones) spread out
-  if ((position % shard_count == shard_index - 1)); then selected+=("$1"); fi
-  position=$((position + 1))
+# Reads "name path" lines and prints the paths of this part, longest first. Each
+# program goes to the part with the least work so far; every machine computes the
+# same split, so each program runs exactly once.
+pick_shard() {
+  awk '{ sub(/\r$/, ""); sub(/#.*/, "") }
+       timing { if (NF == 2) seconds[$1] = $2; next }
+       NF == 2 { print ($1 in seconds ? seconds[$1] : 20), $1, $2 }' timing=1 tests/times.txt timing=0 - |
+    LC_ALL=C sort -k1,1nr -k2,2 |
+    awk -v me="$shard_index" -v parts="$shard_count" '{
+      least = 1
+      for (i = 2; i <= parts; i++) if (load[i] + 0 < load[least] + 0) least = i
+      load[least] += $1
+      if (least == me) print $3
+    }'
 }
-for name in $(sed -e 's/#.*//' tests/groups.txt | awk -F: 'NF == 2 { print $1 }'); do
-  wanted "$name" || continue
-  write_group "$name"
-  add "$out/groups/$name.nim"
-done
-for f in tests/t*.nim; do
-  name=$(basename "$f" .nim)
-  wanted "$name" || continue
-  [ ${#names[@]} = 0 ] && [[ "$grouped" == *" $name "* ]] && continue
-  add "$f"
-done
+
+list_programs() {
+  local name f
+  for name in $(sed -e 's/#.*//' tests/groups.txt | awk -F: 'NF == 2 { print $1 }'); do
+    wanted "$name" || continue
+    write_group "$name"
+    echo "$name $out/groups/$name.nim"
+  done
+  for f in tests/t*.nim; do
+    name=$(basename "$f" .nim)
+    wanted "$name" || continue
+    [ ${#names[@]} = 0 ] && [[ "$grouped" == *" $name "* ]] && continue
+    echo "$name $f"
+  done
+}
+
+selected=()
+while read -r f; do selected+=("$f"); done < <(list_programs | pick_shard)
 
 count=${#selected[@]}
 if [ "$count" = 0 ]; then echo "No tests selected" >&2; rm -rf "$out"; exit 2; fi
@@ -156,11 +173,12 @@ if [ "$jobs" -le 1 ]; then
   done
 else
   run_worker() {
-    local slot="$1" wfail=0 i="$1"
+    local slot="$1" wfail=0 i
     local cache="$out/cache-w$slot"
-    while [ "$i" -lt "$count" ]; do
+    for ((i = 0; i < count; i++)); do
+      # a free worker takes the next program; only one mkdir of a name succeeds
+      mkdir "$out/taken-$i" 2>/dev/null || continue
       run_one "${selected[$i]}" "$cache" || wfail=1
-      i=$((i + jobs))
     done
     rm -rf "$cache"
     return $wfail
@@ -172,6 +190,7 @@ else
   for p in "${pids[@]}"; do
     wait "$p" || fail=1
   done
+  rmdir "$out"/taken-*
 fi
 
 if [ "$fail" = 0 ] && [ "$interrupted" = 0 ]; then rm -rf "$out"; fi

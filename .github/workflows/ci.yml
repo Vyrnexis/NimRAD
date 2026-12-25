@@ -11,7 +11,7 @@ on:
   pull_request:
     paths-ignore: *docs
   schedule:
-    - cron: "0 6 * * 1"   # weekly: catch nimvcl main breaking the IDE early
+    - cron: "0 6 * * 1"   # weekly, against nimvcl main (see NIMVCL_REF)
   workflow_dispatch:      # run by hand, for example to try macOS on a branch
     inputs:
       platform:
@@ -24,11 +24,12 @@ on:
         type: boolean
         default: false
 
-# nimvcl ref every job builds against: the release nimrad.nimble requires.
+# nimvcl ref every job builds against: the release nimrad.nimble requires, or main
+# in the weekly run, to catch a nimvcl change that breaks the IDE early.
 # During a feature cycle set it to main so unreleased nimvcl features can be
 # used; at release set it back to the nimvcl tag.
 env:
-  NIMVCL_REF: v0.10.1
+  NIMVCL_REF: ${{ github.event_name == 'schedule' && 'main' || 'v0.10.1' }}
 
 concurrency:
   # by event and platform too: a push to main must not cancel the weekly run,
@@ -86,6 +87,7 @@ jobs:
         working-directory: nimvcl
         run: nimble install -d -y
       - name: Build
+        if: startsWith(matrix.shard, '1/')   # once: the tests do not use the program
         working-directory: nimrad
         run: nimble build -y
       - name: Test
@@ -154,6 +156,7 @@ jobs:
         working-directory: nimvcl
         run: nimble install -d -y
       - name: Build
+        if: startsWith(matrix.shard, '1/')   # once: the tests do not use the program
         working-directory: nimrad
         run: nimble build -y
       - name: Test
