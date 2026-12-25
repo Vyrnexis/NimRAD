@@ -594,8 +594,8 @@ when idle, past 500 MB RSS, or when the project closes), alongside the built-in 
   gutter diff stripes alongside the current branch in the status bar.
 * **Next Panel** and **Previous Panel** (`F6` and `Shift+F6`) move between the
   editor, Object TreeView, Object Inspector, Project Manager, Tool Palette
-  filter and the selected Messages page. Hidden and floating panels are
-  skipped. The active panel is highlighted and named in the status bar.
+  filter, the selected Messages page, and the Terminal, To-Do List, Git Changes,
+  Code Explorer and Clipboard History. Hidden and floating panels are skipped. The active panel is highlighted and named in the status bar.
 * **View > Code Layout** shows Code Explorer and hides the form tools.
   Choose it again to restore your previous docks, even after restarting.
   Switching tabs leaves the layout alone. Exit Focus Mode to change layouts.

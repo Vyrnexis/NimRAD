@@ -197,7 +197,8 @@ proc connectClipPaste(ide: IdeForm, row: int) =
 proc cyclePanel(ide: IdeForm, step: int) =
   ## Visit visible workspace panels without changing docking or tab selection.
   let panels = [ide.pnlEditors, ide.pnlTree, ide.pnlInspector, ide.pnlProject,
-                ide.pnlPalette, ide.pnlMessages]
+                ide.pnlPalette, ide.pnlMessages, ide.pnlTerminal, ide.pnlTodo,
+                ide.pnlGitChanges, ide.pnlExplorer, ide.pnlClipboard]
   let current = ide.activeControl
   var start = if step > 0: panels.high else: 0
   for i, panel in panels:
@@ -218,6 +219,11 @@ proc cyclePanel(ide: IdeForm, step: int) =
     elif panel == ide.pnlInspector: target = ide.inspector
     elif panel == ide.pnlProject: target = ide.projectTree.tree
     elif panel == ide.pnlPalette: target = ide.palette.filter
+    elif panel == ide.pnlTerminal: target = ide.terminal.inputControl
+    elif panel == ide.pnlTodo: target = ide.todo.list
+    elif panel == ide.pnlGitChanges: target = ide.gitChanges.tree
+    elif panel == ide.pnlExplorer: target = ide.explorer.tree
+    elif panel == ide.pnlClipboard: target = ide.clipboard.list
     else:
       let m = ide.messages
       case m.root.activePageIndex

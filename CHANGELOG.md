@@ -10,6 +10,10 @@ events of the Object Inspector.
 - **Markdown preview**: text can be selected and copied, and Page Up, Page Down, Home and End scroll it.
 - Text fields and the code editor have a right-click menu with Undo, Cut, Copy, Paste and Select All where there was none.
 - **Keyboard shortcuts**: changes can be saved again when the settings folder or `keybindings.json` is a symbolic link (common with dotfile managers); it failed with "file changed during write".
+- **F6 / Shift+F6** also reach the Terminal, To-Do List, Git Changes, Code Explorer and Clipboard History.
+- **Edit > Delete** leaves a picture or files on the clipboard alone and adds nothing to the Clipboard History.
+- **Clipboard History**: the list keeps the width you gave it after the panel was narrow for a while.
+- Hover tips no longer cut a wide character in two.
 
 ## 0.13.1 - 2026-12-24
 

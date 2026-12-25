@@ -610,12 +610,13 @@ proc setFont*(p: TerminalPanel, f: FontSpec) =
   p.output.font = f
   p.historyList.font = f
 
-proc focusInput*(p: TerminalPanel) =
+proc inputControl*(p: TerminalPanel): Control =
+  ## What takes the keys: the output while a program runs in it, else the input line.
   when defined(posix):
-    if p.running:
-      p.output.setFocus()
-      return
-  p.cmdEdit.setFocus()
+    if p.running: return p.output
+  p.cmdEdit
+
+proc focusInput*(p: TerminalPanel) = p.inputControl.setFocus()
 
 proc historyPrev*(p: TerminalPanel) =
   ## `Up`: the previous command of the history into the input line.
