@@ -2372,6 +2372,7 @@ proc closeEditor*(ide: IdeForm, ed: UnitEditor, promptSave = true): bool =
   if ed.modified:
     if promptSave:
       let choice = ide.askSave(ed.unitName)
+      if ide.editors.find(ed) < 0: return true     # closed behind the question: nothing to save
       case choice
       of scCancel: return false
       of scSave:
@@ -2382,7 +2383,7 @@ proc closeEditor*(ide: IdeForm, ed: UnitEditor, promptSave = true): bool =
     else:
       ide.todoDirty = true
       ide.gitChangesDirty = true
-  let i = ide.editors.find(ed)     # only now: tabs can open and close behind the question
+  let i = ide.editors.find(ed)     # only now: tabs can open and close behind the questions
   if i < 0: return true
   if ide.bound == ed:
     dismissPopups()

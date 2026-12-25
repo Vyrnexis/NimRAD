@@ -264,6 +264,16 @@ block tabClosedBehindTheQuestion:
   ide.askSave = prev
   doAssert ide.editors.len == before - 2 and ide.sheets.len == ide.editors.len
   doAssert first notin ide.editors and changed notin ide.editors and ed in ide.editors
+  # the tab itself is closed behind the question: Save has nothing to save any more
+  writeFile(root / "b.txt", "b")
+  let gone = ide.openExternalFile(root / "b.txt")
+  gone.code.insertAt((0, 0), "changed")
+  ide.askSave = proc(name: string): SaveChoice =
+    doAssert ide.closeEditor(gone, promptSave = false)
+    scSave
+  doAssert ide.closeEditor(gone)
+  ide.askSave = prev
+  doAssert readFile(root / "b.txt") == "b"
 
 doAssert ide.closeProject()
 removeDir root
