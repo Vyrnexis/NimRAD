@@ -414,6 +414,8 @@ elif defined(windows):
       if content.len > 0 and f.writeBuffer(unsafeAddr content[0], content.len) != content.len:
         raise newException(IOError, "cannot write " & tmp)
       if c_fflush(f) != 0 or c_ferror(f) != 0: raise newException(IOError, "cannot write " & tmp)
+      if flushFileBuffers(get_osfhandle(f.getFileHandle.cint)) == 0:    # on the disk, as with `fsync`
+        raiseOSError(osLastError(), tmp)
       closed = true
       if c_fclose(f) != 0: raise newException(IOError, "cannot close " & tmp)
     finally:
@@ -582,6 +584,18 @@ proc renameFileNew*(path, dest: string): bool =
   else:
     publishNew(path, dest)
 
+proc renameCase*(path, dest: string): bool =
+  ## Renames the file `path` to `dest`, the same name in another case, where
+  ## file names ignore case: through a temporary name, as a move of a file onto
+  ## itself keeps the old spelling. False (and nothing changed) when `dest` is
+  ## another file after all, such as a hard link beside it.
+  result = false
+  let tmp = path & ".renaming"
+  if not renameFileNew(path, tmp): return false
+  try: result = renameFileNew(tmp, dest)
+  finally:
+    if not result: discard renameFileNew(tmp, path)
+
 proc writePrivateFile*(path, content: string) =
   ## See `writeAtomic`: the IDE's own storage (0600, links refused).
   writeAtomic(path, content, true)
@@ -667,7 +681,7 @@ proc privateStore*(dir: string, levels: int) =
   var d = dir
   for _ in 0 ..< levels:
     chain.add d
-    d = d.parentDir
+    d = d.folderAbove
   createDir d
   for i in countdown(chain.high, 0): privateDir chain[i]
 
@@ -677,7 +691,7 @@ proc linkFree*(dir: string, levels: int): bool =
   var d = dir
   for _ in 0 ..< levels:
     if d.len == 0 or symlinkExists(d): return d.len == 0
-    d = d.parentDir
+    d = d.folderAbove
   true
 
 proc isStoreDir*(dir: string, levels: int): bool =

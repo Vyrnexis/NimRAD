@@ -891,6 +891,17 @@ suite "folder file operations":
     writeFile(appDir / "src/existing.nim", "echo \"exists\"\n")
     check ide.refreshFolderWorkspace()
     check not ide.renameFolderFile("src/old_util.nim", "existing.nim")
+    when defined(linux):      # another case of the name, but not the same directory entry
+      createHardlink(appDir / "src/existing.nim", appDir / "src/Existing.nim")
+      check ide.refreshFolderWorkspace()
+      check not ide.renameFolderFile("src/existing.nim", "Existing.nim")
+      check fileExists(appDir / "src/existing.nim") and fileExists(appDir / "src/Existing.nim")
+      check not fileExists(appDir / "src/existing.nim.renaming")
+      removeFile(appDir / "src/Existing.nim")
+      check renameCase(appDir / "src/existing.nim", appDir / "src/Existing.nim")
+      check not fileExists(appDir / "src/existing.nim")
+      check renameCase(appDir / "src/Existing.nim", appDir / "src/existing.nim")
+      check ide.refreshFolderWorkspace()
 
     ed.code.text = "echo \"v3 dirty\"\n"
     ed.code.modified = true

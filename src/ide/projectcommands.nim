@@ -577,6 +577,7 @@ proc removeFont*(ide: IdeForm, file = ""): bool =
     try:                              # the files agree with the project again
       ide.project.save()
       ide.project.syncFontsBlock()
+      ide.afterMainEdit(mainEd)
     except CatchableError: discard
     ide.fail "Cannot remove " & target & ": " & e.msg
 
@@ -1408,7 +1409,11 @@ proc renameFolderFile*(ide: IdeForm, relPath = "", newName = ""): bool =
     ide.fail "Cannot rename: " & valid.err
     return false
   let newCandidate = oldAbs.parentDir / valid.name
-  let newDest = resolveDestination(newCandidate)
+  # another case of the same name, where file names ignore case: not "taken"
+  let caseOnly = valid.name != oldAbs.extractFilename and
+    cmpIgnoreCase(valid.name, oldAbs.extractFilename) == 0 and
+    fileExists(newCandidate) and sameFile(oldAbs, newCandidate)
+  let newDest = if caseOnly: newCandidate else: resolveDestination(newCandidate)
   let root = canonicalPath(p.rootDir)
   if newDest.len == 0 or not insideDestination(newDest, root) or sameDestination(newDest, root):
     ide.fail "Cannot rename outside the workspace root."
@@ -1416,11 +1421,11 @@ proc renameFolderFile*(ide: IdeForm, relPath = "", newName = ""): bool =
   let normNewRel = normalizeRelPath(relPosix(newDest, root))
   if normNewRel == normOldRel:
     return true
-  if fileExists(newDest) or dirExists(newDest) or symlinkExists(newDest):
+  if not caseOnly and (fileExists(newDest) or dirExists(newDest) or symlinkExists(newDest)):
     ide.fail "Cannot rename: '" & valid.name & "' already exists."
     return false
 
-  if ide.editorOf(normNewRel) != nil:      # its file is gone, the tab is not
+  if not caseOnly and ide.editorOf(normNewRel) != nil:      # its file is gone, the tab is not
     ide.fail "Cannot rename: close the open tab of '" & valid.name & "' first."
     return false
 
@@ -1436,7 +1441,8 @@ proc renameFolderFile*(ide: IdeForm, relPath = "", newName = ""): bool =
   if ed != nil: ide.lspCloseEditor(ed)
   var why = ""
   try:
-    if not renameFileNew(oldAbs, newDest): why = "'" & valid.name & "' already exists."
+    let done = if caseOnly: renameCase(oldAbs, newDest) else: renameFileNew(oldAbs, newDest)
+    if not done: why = "'" & valid.name & "' already exists."
   except CatchableError as e: why = e.msg
   if why.len > 0:
     if ed != nil: ide.lspOpenEditor(ed)
