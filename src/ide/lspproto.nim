@@ -16,6 +16,9 @@ import std/[json, sets, strutils, tables]
 const MaxMessageLen* = 64 * 1024 * 1024
   ## A larger `Content-Length` is treated as garbage and its header dropped.
 
+const MaxHeaderLen = 64 * 1024
+  ## Bytes without the end of a header beyond this are garbage.
+
 type
   FrameReader* = object
     ## Splits a byte stream into JSON-RPC message bodies.
@@ -55,7 +58,11 @@ proc nextMessage*(r: var FrameReader, msg: var string): bool =
   ## usable `Content-Length` (missing, negative, absurd) is skipped.
   while true:
     let sep = r.buf.find("\r\n\r\n", r.pos)
-    if sep < 0: return false
+    if sep < 0:
+      if r.buf.len - r.pos > MaxHeaderLen:        # no server: do not collect it for ever
+        r.buf.setLen 0
+        r.pos = 0
+      return false
     let len = parseContentLength(r.buf[r.pos ..< sep])
     let bodyStart = sep + 4
     if len < 0 or len > MaxMessageLen:
