@@ -6,7 +6,7 @@ if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
 
 Application.init()
-Application.reraiseDefects = true
+Application.reraiseErrors = true
 
 suite "idedialogs":
   test "gutter picker applies a preset only on OK":

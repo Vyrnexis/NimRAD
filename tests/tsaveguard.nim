@@ -8,7 +8,7 @@ import ide/[mainform, project, uniteditor, session, fileio, ideeditors]
 # canonical, as the project folder is (macOS: /var is /private/var)
 let root = canonicalPath(createTempDir("nimrad-saveguard-", ""))
 Application.init()
-Application.reraiseDefects = true
+Application.reraiseErrors = true
 let ide = newIdeForm(settingsFile = root / "settings.json", diskCheckDelay = 3600)
 ide.showWindow(1200, 800)
 var errors: seq[string]
