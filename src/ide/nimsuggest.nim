@@ -68,7 +68,7 @@
 ## (MIT).
 
 import std/[os, strutils, locks, atomics, monotimes, times, tables]
-import ./[proctree, toolchain]
+import ./[fileio, proctree, toolchain]
 
 when defined(windows):
   import std/winlean
@@ -453,7 +453,7 @@ proc finish(req: Request; res: sink SuggestResult) =
 
 proc answerOne(o: ptr Owner; s: var ptr Session; req: Request) =
   ## Asks the running (or a new) process and replies exactly once.
-  let exe = if req.opts.exe.len > 0: req.opts.exe else: toolExe("nimsuggest")
+  let exe = if req.opts.exe.len > 0: req.opts.exe else: toolExe("nimsuggest", addr stopping)
   if exe.len == 0:
     finish(req, SuggestResult(status: ssError, message: "nimsuggest not found"))
     return
@@ -581,9 +581,7 @@ proc prepare(command, file: string; line, col: int; dirtyText: string;
   let n = dirtyCount.fetchAdd(1)
   let path = suggestDirtyDir() / ($n & "_" & file.extractFilename)
   try:
-    createDir(suggestDirtyDir())
-    when defined(posix):       # other users see /tmp; this also fails in a folder of theirs
-      setFilePermissions(suggestDirtyDir(), {fpUserRead, fpUserWrite, fpUserExec})
+    privateDir(suggestDirtyDir())        # other users see /tmp; no link of theirs is followed
     writeFile(path, text)
   except CatchableError as e:
     return "could not write the unsaved text: " & e.msg
