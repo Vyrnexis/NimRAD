@@ -293,10 +293,12 @@ proc mergeUnsaved*(snap: var GitStatusSnapshot, baseDir: string,
     )
   snap.unsaved.sort(cmpEntries)
 
+  # the key asks the file system: not for every row when nothing is unsaved
+  let any = unsavedKeys.len > 0
   for e in snap.staged.mitems:
-    e.hasUnsaved = gitPathKey(e.absPath) in unsavedKeys
+    e.hasUnsaved = any and gitPathKey(e.absPath) in unsavedKeys
   for e in snap.unstaged.mitems:
-    e.hasUnsaved = gitPathKey(e.absPath) in unsavedKeys
+    e.hasUnsaved = any and gitPathKey(e.absPath) in unsavedKeys
 
 proc stopped(cancel: ptr Atomic[bool]): bool {.inline.} =
   cancel != nil and cancel[].load
