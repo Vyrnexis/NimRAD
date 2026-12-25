@@ -9,7 +9,7 @@
 ##   `deliverGitBranch`, `resetGitDiff`, and `shutdownGitDiff` from the UI thread.
 
 import std/[os, strutils, tables, locks, atomics]
-import ./proctree
+import ./[fileio, proctree]
 
 type
   GitLineKind* = enum
@@ -119,7 +119,7 @@ proc hasGitDir*(startDir: string): bool =
     let dotGit = cur / ".git"
     if dirExists(dotGit) or fileExists(dotGit):
       return true
-    let parent = parentDir(cur)
+    let parent = folderAbove(cur)
     if parent == cur or parent.len == 0: break
     cur = parent
   false
@@ -156,6 +156,8 @@ proc queryGitBranchSync*(dir: string, timeoutMs = 2000): tuple[inRepo: bool, bra
   except CatchableError:
     discard
 
+const MaxDiffBytes = 512 * 1024      # a longer diff gives no marks
+
 proc queryGitDiffSync*(file: string, timeoutMs = 3000): tuple[inRepo: bool, diffs: Table[int, GitLineKind]] =
   ## Queries working-tree line diffs for `file` against `HEAD`/index.
   ## Never raises.
@@ -166,12 +168,13 @@ proc queryGitDiffSync*(file: string, timeoutMs = 3000): tuple[inRepo: bool, diff
     let dir = parentDir(file)
     let name = extractFilename(file)
     var r = runGit(["diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "HEAD", "--", name],
-                   dir, timeoutMs = timeoutMs, maxBytes = 512 * 1024)
+                   dir, timeoutMs = timeoutMs, maxBytes = MaxDiffBytes + 1)
     if not (r.ok and r.exitCode == 0):
       # Unborn branch (no HEAD commit yet): fall back to index diff
       r = runGit(["diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "--", name],
-                 dir, timeoutMs = timeoutMs, maxBytes = 512 * 1024)
+                 dir, timeoutMs = timeoutMs, maxBytes = MaxDiffBytes + 1)
     if r.ok and r.exitCode == 0:
+      if r.output.len > MaxDiffBytes: return (true, initTable[int, GitLineKind]())   # cut off
       return (true, parseUnifiedZeroDiff(r.output))
   except CatchableError:
     discard
