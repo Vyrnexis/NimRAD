@@ -480,6 +480,20 @@ suite "syncNimCfg":
                      "  --passL:\"-framework Cocoa\"\r\n" &
                      "@end\r\n"
 
+  test "a folder whose name would end the quoted entry is not written":
+    when defined(posix):
+      let d = root / "sync3"
+      let vcl = root / "fake\"--define:evil" / "src"
+      createDir d
+      createDir vcl
+      writeFile(vcl / "nimvcl.nim", "")
+      let p = Project(filePath: d / "s.nimproj", name: "s", nimvclPath: vcl)
+      let cfg = "--path:\"../../.nimble/pkgs2/nimvcl-0.6.0-deadbeef\"\n"
+      writeFile(d / "nim.cfg", cfg)
+      check p.nimvclSrc == vcl
+      check not p.syncNimCfg()
+      check readFile(d / "nim.cfg") == cfg
+
   test "returns false and does not modify nim.cfg when already pointing to nimvclSrc":
     let d = root / "sync2"
     let vcl = root / "fake-nimvcl2" / "src"
