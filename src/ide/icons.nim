@@ -609,6 +609,45 @@ proc pChartF(u, v: float): bool =
   rc(u, v, 0.24, 0.58, 0.38, 0.86) or rc(u, v, 0.48, 0.38, 0.62, 0.86) or
     rc(u, v, 0.72, 0.2, 0.86, 0.86)
 
+proc pMaskS(u, v: float): bool =        # a field with blanks to fill in
+  box(u, v, 0.06, 0.26, 0.94, 0.74, 0.1) or ln(u, v, 0.18, 0.6, 0.32, 0.6) or
+    ln(u, v, 0.43, 0.6, 0.57, 0.6) or ln(u, v, 0.68, 0.6, 0.82, 0.6)
+proc pMaskF(u, v: float): bool = rrect(u, v, 0.06, 0.26, 0.94, 0.74, 0.1)
+proc pSearchEditS(u, v: float): bool =
+  box(u, v, 0.06, 0.24, 0.94, 0.76, 0.1) or circ(u, v, 0.27, 0.46, 0.09) or
+    ln(u, v, 0.34, 0.53, 0.41, 0.61) or ln(u, v, 0.56, 0.5, 0.82, 0.5)
+proc pSearchEditF(u, v: float): bool = disc(u, v, 0.27, 0.46, 0.09)
+proc pShortcutS(u, v: float): bool =    # two keys, one behind the other
+  box(u, v, 0.08, 0.36, 0.56, 0.84, 0.08) or path(u, v, [(0.24, 0.62), (0.32, 0.54), (0.4, 0.62)]) or
+    path(u, v, [(0.36, 0.24), (0.42, 0.16), (0.86, 0.16), (0.92, 0.22), (0.92, 0.58),
+                (0.86, 0.66), (0.7, 0.66)])
+proc pShortcutF(u, v: float): bool = rrect(u, v, 0.08, 0.36, 0.56, 0.84, 0.08)
+proc pTimeEditS(u, v: float): bool =
+  box(u, v, 0.06, 0.24, 0.94, 0.76, 0.1) or circ(u, v, 0.68, 0.5, 0.15) or
+    path(u, v, [(0.68, 0.41), (0.68, 0.5), (0.75, 0.53)]) or ln(u, v, 0.18, 0.5, 0.38, 0.5)
+proc pTimeEditF(u, v: float): bool = disc(u, v, 0.68, 0.5, 0.15)
+proc pRangeS(u, v: float): bool =
+  ln(u, v, 0.06, 0.5, 0.2, 0.5) or circ(u, v, 0.32, 0.5, 0.12) or
+    ln(u, v, 0.44, 0.5, 0.56, 0.5) or circ(u, v, 0.68, 0.5, 0.12) or ln(u, v, 0.8, 0.5, 0.94, 0.5)
+proc pRangeF(u, v: float): bool = disc(u, v, 0.32, 0.5, 0.12) or disc(u, v, 0.68, 0.5, 0.12)
+proc pValueListS(u, v: float): bool =
+  box(u, v, 0.08, 0.12, 0.92, 0.88, 0.08) or ln(u, v, 0.42, 0.12, 0.42, 0.88) or
+    ln(u, v, 0.54, 0.32, 0.8, 0.32) or ln(u, v, 0.54, 0.5, 0.7, 0.5) or
+    ln(u, v, 0.54, 0.68, 0.8, 0.68)
+proc pValueListF(u, v: float): bool = rrect(u, v, 0.08, 0.12, 0.92, 0.88, 0.08) and u <= 0.42
+proc pDataSourceS(u, v: float): bool =  # stacked records with an arrow out
+  box(u, v, 0.08, 0.12, 0.62, 0.3, 0.05) or box(u, v, 0.08, 0.41, 0.62, 0.59, 0.05) or
+    box(u, v, 0.08, 0.7, 0.62, 0.88, 0.05) or ln(u, v, 0.7, 0.5, 0.94, 0.5) or
+    path(u, v, [(0.84, 0.4), (0.94, 0.5), (0.84, 0.6)])
+proc pDataSourceF(u, v: float): bool = rrect(u, v, 0.08, 0.41, 0.62, 0.59, 0.05)
+proc pValidatorS(u, v: float): bool =   # a shield with a tick
+  path(u, v, [(0.5, 0.08), (0.86, 0.2), (0.86, 0.52), (0.72, 0.76), (0.5, 0.92), (0.28, 0.76),
+              (0.14, 0.52), (0.14, 0.2), (0.5, 0.08)]) or
+    path(u, v, [(0.34, 0.48), (0.46, 0.6), (0.67, 0.36)])
+proc pValidatorF(u, v: float): bool =
+  poly(u, v, [(0.5, 0.08), (0.86, 0.2), (0.86, 0.52), (0.72, 0.76), (0.5, 0.92), (0.28, 0.76),
+              (0.14, 0.52), (0.14, 0.2)])
+
 proc makePaletteIcons*(size = 16, dark = false): tuple[images: ImageList, index: Table[string, int]] =
   ## One icon per palette class, plus "Form" (the form itself); `index` maps a
   ## class name to its image index (-1 is returned by `iconOf` for unknown names).
@@ -616,6 +655,14 @@ proc makePaletteIcons*(size = 16, dark = false): tuple[images: ImageList, index:
   result.images = newImageList(size.float32, size.float32)
   let defs: seq[(string, IconDef)] = @[
     ("LinkLabel", def(pLinkLabelS, pLinkLabelF, acSky)),
+    ("MaskEdit", def(pMaskS, pMaskF, acSky)),
+    ("SearchEdit", def(pSearchEditS, pSearchEditF, acSky)),
+    ("ShortcutEdit", def(pShortcutS, pShortcutF, acNeutral)),
+    ("TimeEdit", def(pTimeEditS, pTimeEditF, acSky)),
+    ("RangeSlider", def(pRangeS, pRangeF, acEmerald)),
+    ("ValueListEditor", def(pValueListS, pValueListF, acViolet)),
+    ("DataSource", def(pDataSourceS, pDataSourceF, acIndigo)),
+    ("Validator", def(pValidatorS, pValidatorF, acEmerald)),
     ("Label", def(pLabelS, pLabelF, acSky)), ("Edit", def(pEditS, fieldF, acSky)),
     ("Memo", def(pMemoS, sheetF, acSky)), ("Button", def(pButtonS, pButtonF, acEmerald)),
     ("CheckBox", def(pCheckS, pCheckF, acEmerald)), ("RadioButton", def(pRadioS, pRadioF, acEmerald)),

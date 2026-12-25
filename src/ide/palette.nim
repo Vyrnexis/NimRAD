@@ -36,26 +36,32 @@ type
     building: bool                       ## the tree is being rebuilt: its events are ignored
 
 const paletteTabs*: array[7, PaletteTab] = [
-  ("Standard", @["Label", "LinkLabel", "Edit", "Memo", "Button", "CheckBox", "RadioButton",
+  ("Standard", @["Label", "LinkLabel", "Edit", "MaskEdit", "SearchEdit", "Memo", "Button", "CheckBox", "RadioButton",
                  "ToggleSwitch", "SegmentedControl", "ListBox", "CheckListBox",
                  "ComboBox", "ScrollBar", "GroupBox", "RadioGroup", "CheckGroup",
                  "Panel", "MainMenu", "PopupMenu"]),
   ("Additional", @["Bevel", "Shape", "SimpleChart", "Image", "PaintBox",
-                   "SpinEdit", "FloatSpinEdit", "DateEdit", "CalendarView",
-                   "FileNameEdit", "DirectoryEdit", "TrackBar", "ProgressBar",
+                   "SpinEdit", "FloatSpinEdit", "DateEdit", "TimeEdit", "CalendarView",
+                   "FileNameEdit", "DirectoryEdit", "ShortcutEdit", "TrackBar", "RangeSlider", "ProgressBar",
                    "BusyIndicator", "Toast",
                    "ScrollBox", "Splitter", "StatusBar", "ToolBar", "PageControl",
-                   "StringGrid", "DrawGrid", "ColorPicker", "ColorSwatchGrid", "TabControl"]),
+                   "StringGrid", "DrawGrid", "ValueListEditor", "ColorPicker", "ColorSwatchGrid", "TabControl"]),
   ("Containers", @["FlowPanel", "GridPanel", "Frame", "CollapsiblePanel", "Accordion"]),
   ("Dialogs", @["OpenDialog", "SaveDialog", "SelectFolderDialog", "ColorDialog", "FontDialog"]),
   ("Views", @["TreeView", "ListView", "CodeEdit", "RichView", "DiffView", "FindBar", "ObjectInspector"]),
   ("Docking", @["DockSite", "DockPanel"]),
-  ("System", @["Timer", "ImageList", "ActionList", "TrayIcon"])]
+  ("System", @["Timer", "ImageList", "ActionList", "DataSource", "Validator", "TrayIcon"])]
 
 # Words that find a class in the filter besides its name (the hint is the name).
 const classKeywords* = [
   ("LinkLabel", "link url hyperlink web address text"),
   ("Label", "text caption static"), ("Edit", "text box input field single line"),
+  ("MaskEdit", "mask format phone pattern input"), ("SearchEdit", "search find filter query"),
+  ("ShortcutEdit", "hotkey key combination accelerator"), ("TimeEdit", "time clock hour minute"),
+  ("RangeSlider", "slider range from to two thumbs"),
+  ("ValueListEditor", "names values keys properties table"),
+  ("DataSource", "data binding database list rows records fields"),
+  ("Validator", "check required error email validation"),
   ("Memo", "multiline text box multi line"), ("Button", "push click command"),
   ("CheckBox", "check tick toggle option"), ("RadioButton", "radio option choice"),
   ("ToggleSwitch", "toggle switch pill on off bool"),
