@@ -87,6 +87,7 @@ jobs:
         working-directory: nimvcl
         run: nimble install -d -y
       - name: Build
+        if: startsWith(matrix.shard, '1/')   # once: the tests do not use the program
         working-directory: nimrad
         run: nimble build -y
       - name: Test
@@ -155,6 +156,7 @@ jobs:
         working-directory: nimvcl
         run: nimble install -d -y
       - name: Build
+        if: startsWith(matrix.shard, '1/')   # once: the tests do not use the program
         working-directory: nimrad
         run: nimble build -y
       - name: Test
