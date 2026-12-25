@@ -459,6 +459,9 @@ proc pPopupS(u, v: float): bool =
   box(u, v, 0.2, 0.08, 0.8, 0.92, 0.1) or ln(u, v, 0.34, 0.28, 0.66, 0.28) or
     ln(u, v, 0.34, 0.5, 0.66, 0.5) or ln(u, v, 0.34, 0.72, 0.56, 0.72)
 proc pPopupF(u, v: float): bool = rrect(u, v, 0.2, 0.08, 0.8, 0.92, 0.1)
+proc pLinkLabelS(u, v: float): bool =   # the label's A, underlined
+  pLabelS(u, v * 1.25) or ln(u, v, 0.1, 0.9, 0.9, 0.9)
+proc pLinkLabelF(u, v: float): bool = pLabelF(u, v * 1.25)
 proc pBevelS(u, v: float): bool = ln(u, v, 0.08, 0.36, 0.92, 0.36) or ln(u, v, 0.08, 0.64, 0.92, 0.64)
 proc pBevelF(u, v: float): bool = rc(u, v, 0.08, 0.36, 0.92, 0.64)
 proc pImageS(u, v: float): bool =
@@ -612,6 +615,7 @@ proc makePaletteIcons*(size = 16, dark = false): tuple[images: ImageList, index:
   gW = StrokePx / size.float
   result.images = newImageList(size.float32, size.float32)
   let defs: seq[(string, IconDef)] = @[
+    ("LinkLabel", def(pLinkLabelS, pLinkLabelF, acSky)),
     ("Label", def(pLabelS, pLabelF, acSky)), ("Edit", def(pEditS, fieldF, acSky)),
     ("Memo", def(pMemoS, sheetF, acSky)), ("Button", def(pButtonS, pButtonF, acEmerald)),
     ("CheckBox", def(pCheckS, pCheckF, acEmerald)), ("RadioButton", def(pRadioS, pRadioF, acEmerald)),

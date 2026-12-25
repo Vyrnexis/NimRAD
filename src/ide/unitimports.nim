@@ -47,6 +47,7 @@ const
     ("Frame", "nimvcl/controls/frame"),
     ("DataModule", "nimvcl/core/datamodule"),
     ("Label", "nimvcl/controls/label"),
+    ("LinkLabel", "nimvcl/controls/linklabel"),
     ("Button", "nimvcl/controls/button"),
     ("CheckBox", "nimvcl/controls/checkbox"),
     ("RadioButton", "nimvcl/controls/radiobutton"),

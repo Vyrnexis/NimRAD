@@ -120,7 +120,7 @@ Clearing the text (or `Esc`) restores the full category tree.
 - **Dialogs** adds non-visual tiles. Call `execute` or `executeModal` on `ColorDialog`, `FontDialog`, `OpenDialog`, `SaveDialog` or `SelectFolderDialog` from a handler. For example, `if self.ColorDialog1.executeModal(): self.Panel1.color = self.ColorDialog1.color`.
 - **Containers** includes `FlowPanel`, `GridPanel`, `Frame`,
   `CollapsiblePanel` and `Accordion`. For **Docking**, place a `DockSite`, then place each `DockPanel` directly inside it. Put the content controls inside each panel. Panels become tabs in Preview and at runtime. Use `saveLayout` and `loadLayout` for a custom runtime layout.
-- **Views** includes `DiffView`, `FindBar`, `RichView` and `ObjectInspector`. Link `FindBar.editor` to a `CodeEdit` and `ObjectInspector.target` to a component in the Object Inspector (supply `DiffView` texts in code).
+- **Views** includes `DiffView`, `FindBar`, `RichView` and `ObjectInspector`. Link `FindBar.editor` to a `CodeEdit`, or `FindBar.textView` to a `RichView` or `DiffView`, and `ObjectInspector.target` to a component in the Object Inspector (supply `DiffView` texts in code; `RichView.markdown` takes text).
 - **System** includes `TrayIcon`. Link its `popupMenu`, `images` + `imageIndex` or `picture` in the Object Inspector and call `show` in code. Use menu commands for portable actions. Direct icon clicks require the Linux StatusNotifierItem backend.
 
 ![Searching the palette for "grid"](images/ide-palette-search.png)

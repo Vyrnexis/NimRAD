@@ -115,7 +115,7 @@ suite "tool palette":
 
   test "clearing brings the whole tree back":
     filterWith "label"
-    check pal.matches == @["Label"]
+    check pal.matches == @["Label", "LinkLabel"]
     check topNames() == @["Standard"]
     pal.clearFilter()
     ide.settle

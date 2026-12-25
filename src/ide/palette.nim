@@ -36,7 +36,7 @@ type
     building: bool                       ## the tree is being rebuilt: its events are ignored
 
 const paletteTabs*: array[7, PaletteTab] = [
-  ("Standard", @["Label", "Edit", "Memo", "Button", "CheckBox", "RadioButton",
+  ("Standard", @["Label", "LinkLabel", "Edit", "Memo", "Button", "CheckBox", "RadioButton",
                  "ToggleSwitch", "SegmentedControl", "ListBox", "CheckListBox",
                  "ComboBox", "ScrollBar", "GroupBox", "RadioGroup", "CheckGroup",
                  "Panel", "MainMenu", "PopupMenu"]),
@@ -54,6 +54,7 @@ const paletteTabs*: array[7, PaletteTab] = [
 
 # Words that find a class in the filter besides its name (the hint is the name).
 const classKeywords* = [
+  ("LinkLabel", "link url hyperlink web address text"),
   ("Label", "text caption static"), ("Edit", "text box input field single line"),
   ("Memo", "multiline text box multi line"), ("Button", "push click command"),
   ("CheckBox", "check tick toggle option"), ("RadioButton", "radio option choice"),
