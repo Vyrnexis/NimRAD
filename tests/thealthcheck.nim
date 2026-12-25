@@ -28,6 +28,7 @@ author        = "Vyrnexis"
 """
     check parseNimbleVersion(sample) == "0.8.4"
     check parseNimbleVersion("author = \"foo\"\n") == ""
+    check parseNimbleVersion("version = \"1.2.3\"  # was \"1.2.2\"\n") == "1.2.3"
 
   test "readNimbleVersion reads nimvcl.nimble from parent of src":
     let root = getTempDir() / ("nimrad-hc-ver-" & $getCurrentProcessId())
@@ -65,6 +66,7 @@ suite "healthcheck export":
     let home = "/home/alice"
     let proj = "/home/alice/dev/secretproj"
     check exportPath(proj, home, proj) == "<project>"
+    check exportPath("/.." & proj, home, proj) == "<project>"     # nothing is above the root
     check exportPath(proj & "/vendor/nimvcl/src/nimvcl.nim", home, proj) ==
       "<project>/vendor/nimvcl/src/nimvcl.nim"
     check exportPath("/home/alice/.nimble/bin/nimpretty", home, proj) == "<home>/…/nimpretty"
