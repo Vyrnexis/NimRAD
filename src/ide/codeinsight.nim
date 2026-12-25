@@ -560,7 +560,22 @@ func callAt*(line: string, col: int): tuple[name: string, argIndex: int] =
       i = literalEnd(line, i)
       if i > n: return
       continue
-    of '#': return
+    of '#':
+      if not (line.continuesWith("#[", i) or line.continuesWith("##[", i)): return
+      let doc = line[i + 1] == '#'           # `##[ .. ]##`
+      i += (if doc: 3 else: 2)
+      var depth = 1                          # a comment in the line, nested ones too
+      while i < n and depth > 0:
+        if line.continuesWith("#[", i):
+          inc depth
+          i += 2
+        elif line.continuesWith("]#", i):
+          dec depth
+          i += 2
+        else: inc i
+      if doc and i < line.len and line[i] == '#': inc i
+      if depth > 0 or i > n: return
+      continue
     of '(', '[', '{': open.add (i, 0)
     of ')', ']', '}':
       if open.len > 0: open.setLen open.len - 1
