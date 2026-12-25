@@ -25,7 +25,7 @@
 ## by the indent of the line the template starts on, and every group of two
 ## leading spaces in the template is one indent unit of the editor.
 
-import std/[strutils, sets, algorithm, os]
+import std/[strutils, sets, algorithm, os, unicode]
 import nimvcl/controls/nimlexer
 import ./[nimsource, symbolindex, fuzzy, fastsyms]
 
@@ -519,43 +519,62 @@ proc expand*(t: CodeTemplate, baseIndent, unit: string): Expansion =
 
 # --------------------------------------------------------- parameter hints
 
+func literalEnd(line: string, i: int): int =
+  ## Where the string or character that starts at `i` ends (the index after
+  ## it), or `line.len + 1` when it does not end on this line.
+  let n = line.len
+  if line[i] == '\'':
+    if i > 0 and isIdentByte(line[i - 1]): return i + 1       # 1'i32
+    var j = i + 1
+    if j < n and line[j] == '\\': j += 2
+    elif j < n: j += max(runeLenAt(line, j), 1)
+    while j < n and j < i + 12 and isIdentByte(line[j]): inc j   # '\x41'
+    return if j < n and line[j] == '\'': j + 1 else: i + 1
+  if line.continuesWith("\"\"\"", i):
+    let p = line.find("\"\"\"", i + 3)
+    if p < 0: return n + 1
+    result = p + 3
+    while result < n and line[result] == '"': inc result
+    return
+  let raw = i > 0 and isIdentByte(line[i - 1])                # r"..", fmt".."
+  var j = i + 1
+  while j < n:
+    if line[j] == '\\' and not raw: inc j
+    elif line[j] == '"':
+      if raw and j + 1 < n and line[j + 1] == '"': inc j
+      else: return j + 1
+    inc j
+  n + 1
+
 func callAt*(line: string, col: int): tuple[name: string, argIndex: int] =
   ## The call the caret is inside, on this line: the name before the
   ## innermost unclosed `(` and the number of commas before the caret in it.
-  ## The name is "" when there is none.
-  var depth = 0
-  var commas: seq[int] = @[0]
-  var i = min(col, line.len) - 1
-  var inStr = false
-  # walk back; quotes are not tracked precisely, an odd number before the caret
-  # means the caret is inside a string
-  var quotes = 0
-  for j in 0 ..< min(col, line.len):
-    if line[j] == '"': inc quotes
-  inStr = quotes mod 2 == 1
-  if inStr: return
-  while i >= 0:
-    let c = line[i]
-    case c
+  ## The name is "" when there is none, or the caret is in a string or comment.
+  let n = min(col, line.len)
+  var open: seq[tuple[at, commas: int]]      # the brackets not closed yet
+  var i = 0
+  while i < n:
+    case line[i]
+    of '"', '\'':
+      i = literalEnd(line, i)
+      if i > n: return
+      continue
+    of '#': return
+    of '(', '[', '{': open.add (i, 0)
     of ')', ']', '}':
-      inc depth
-      commas.add 0
-    of '(', '[', '{':
-      if depth == 0:
-        if c != '(': return
-        var e = i
-        while e > 0 and line[e - 1] == ' ': dec e
-        var a = e
-        while a > 0 and isIdentByte(line[a - 1]): dec a
-        let name = line[a ..< e]
-        if name.len == 0 or name[0] notin IdentStartChars or name in NimKeywords: return
-        return (name, commas[0])
-      dec depth
-      discard commas.pop
+      if open.len > 0: open.setLen open.len - 1
     of ',':
-      if depth == 0: inc commas[0]
+      if open.len > 0: inc open[^1].commas
     else: discard
-    dec i
+    inc i
+  if open.len == 0 or line[open[^1].at] != '(': return
+  var e = open[^1].at
+  while e > 0 and line[e - 1] == ' ': dec e
+  var a = e
+  while a > 0 and isIdentByte(line[a - 1]): dec a
+  let name = line[a ..< e]
+  if name.len == 0 or name[0] notin IdentStartChars or name in NimKeywords: return
+  (name, open[^1].commas)
 
 proc signaturesOf*(src, name: string): seq[Signature] =
   ## The declarations of `name` in `src` (proc, func, method, template,
