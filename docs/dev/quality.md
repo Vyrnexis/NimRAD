@@ -16,6 +16,8 @@ outside the baseline.
 
 Run `bash scripts/test.sh` for debug tests and `bash scripts/test.sh -d:release`
 for release tests. `TEST_SHARD=1/4` runs one part of four, as CI does.
+The parts are split by the times in `tests/times.txt`, which says how to refresh
+them; a new test needs no entry.
 
 Every test that opens the IDE links all of it, so the runner builds related ones
 into one program: `tests/groups.txt` lists the groups. `scripts/test.sh tquickfix`
