@@ -162,9 +162,12 @@ proc editDelete*(ide: IdeForm) =
   if ed == nil: return
   if ide.routeToDesigner: ed.deleteSelection()
   elif ed.activeCode.hasSelection:
-    let keep = Application.clipboard      # cut would overwrite the clipboard
-    ed.activeCode.cutToClipboard()
-    Application.clipboard = keep
+    # a cut that puts nothing on the clipboard: it may hold a picture or files,
+    # and the Clipboard History would record a copy the user never made
+    let prev = editClipboardSet
+    editClipboardSet = proc(s: string) = discard
+    try: ed.activeCode.cutToClipboard()
+    finally: editClipboardSet = prev
 
 proc editSelectAll*(ide: IdeForm) =
   let ed = ide.activeEditor
@@ -2365,8 +2368,7 @@ proc beforeMainEdit*(ide: IdeForm): tuple[ok: bool, ed: UnitEditor] =
 proc closeEditor*(ide: IdeForm, ed: UnitEditor, promptSave = true): bool =
   ## Closes a unit's tab; asks what to do with unsaved changes when `promptSave`
   ## is true (false = the user cancelled).
-  let i = ide.editors.find(ed)
-  if i < 0: return true
+  if ide.editors.find(ed) < 0: return true
   if ed.modified:
     if promptSave:
       let choice = ide.askSave(ed.unitName)
@@ -2380,6 +2382,8 @@ proc closeEditor*(ide: IdeForm, ed: UnitEditor, promptSave = true): bool =
     else:
       ide.todoDirty = true
       ide.gitChangesDirty = true
+  let i = ide.editors.find(ed)     # only now: tabs can open and close behind the question
+  if i < 0: return true
   if ide.bound == ed:
     dismissPopups()
     if ed.hasDesigner: ed.designer.cancelCreate()

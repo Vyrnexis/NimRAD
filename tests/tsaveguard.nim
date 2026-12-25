@@ -3,7 +3,7 @@
 ## bytes, not only by size and time).
 import std/[os, strutils, tempfiles, times]
 import nimvcl
-import ide/[mainform, project, uniteditor, session, fileio, ideeditors]
+import ide/[mainform, project, uniteditor, session, fileio, ideeditors, projectcommands]
 
 # canonical, as the project folder is (macOS: /var is /private/var)
 let root = canonicalPath(createTempDir("nimrad-saveguard-", ""))
@@ -246,6 +246,25 @@ when defined(posix):
     doAssert not ed.modified and prompts.len == 0 and errors.len == 0
 
 atomicWriteHook = nil
+
+block tabClosedBehindTheQuestion:
+  writeFile(root / "a.txt", "a")
+  let first = ide.openExternalFile(root / "a.txt")
+  doAssert first != nil
+  discard ide.newForm()
+  let changed = ide.activeEditor
+  changed.code.insertAt((0, 0), "# changed\n")
+  doAssert changed.modified and changed != first and changed != ed
+  let before = ide.editors.len
+  let prev = ide.askSave
+  ide.askSave = proc(name: string): SaveChoice =
+    doAssert ide.closeEditor(first)
+    scDiscard
+  doAssert ide.closeEditor(changed)
+  ide.askSave = prev
+  doAssert ide.editors.len == before - 2 and ide.sheets.len == ide.editors.len
+  doAssert first notin ide.editors and changed notin ide.editors and ed in ide.editors
+
 doAssert ide.closeProject()
 removeDir root
 echo "ok"

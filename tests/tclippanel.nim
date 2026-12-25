@@ -255,6 +255,38 @@ suite "IDE wiring":
     ed.code.undo()
     check ed.code.text == before
 
+  test "Edit > Delete leaves the clipboard and the history alone":
+    ed.showCode()
+    ide.activeControl = ed.code
+    let before = ed.code.text
+    var changes = 0
+    let prev = Application.onClipboardChange
+    Application.clipboard = "keep-me"
+    ide.settle()
+    Application.onClipboardChange = proc(text: string) = inc changes
+    let entries = ide.clipboard.entries
+    ed.code.selectAll()
+    ide.editDelete()
+    ide.settle()
+    Application.onClipboardChange = prev
+    check ed.code.text == ""
+    check Application.clipboard == "keep-me"
+    check changes == 0 and ide.clipboard.entries == entries
+    ed.code.undo()
+    check ed.code.text == before
+
+  test "the list gets its width back after a narrow panel":
+    let f = newForm(nil, 700, 300)
+    let p = newClipPanel(f)
+    p.root.align = alNone
+    p.root.setBounds(0, 0, 600, 200)
+    p.list.width = 200
+    p.root.width = 300
+    check p.list.align == alClient
+    p.root.width = 600
+    check p.list.align == alLeft and p.list.width == 200
+    f.free()
+
   test "Terminal History action shows the Terminal and toggles the list":
     ide.pnlTerminal.hide()
     ide.terminal.showHistory(false)
