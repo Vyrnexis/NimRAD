@@ -15,6 +15,7 @@
 ##  "styleCheck": false, "checkOnSave": false, "formatter": "nimpretty", "formatOnSave": false,
 ##  "recoveryEnabled": true, "historyEnabled": true, "historyMaxVersions": 50,
 ##  "historyMaxDays": 30, "historyMaxMB": 50, "splitCodeLeft": false,
+##  "inspectorNameWidth": 180,
 ##  "window": {"x": 100, "y": 60, "w": 1360, "h": 860, "maximized": false},
 ##  "codeTemplates": [{"name": "log", "description": "echo a line", "code": "echo \"|\""}],
 ##  "sessions": [{"project": "/home/me/app/app.nimproj", "units": ["app", "unit1"], "active": "unit1",
@@ -118,6 +119,7 @@ type
     autoComplete*: bool            ## the completion list opens by itself while typing
     autoCompleteDelayMs*: int      ## after this pause (`MinAutoCompleteDelayMs .. MaxAutoCompleteDelayMs`)
     autoCompleteMinChars*: int     ## once the word has this many characters (`MinAutoCompleteMinChars .. MaxAutoCompleteMinChars`)
+    inspectorNameWidth*: int      ## of the name column in the Object Inspector (0: default)
     window*: WindowState           ## where the main window was (w = 0: never saved)
     codeTemplates*: seq[UserTemplate]  ## the user's own code templates (Ctrl+J)
     sessions*: seq[Session]        ## the open units of closed projects, most recent first
@@ -381,6 +383,9 @@ proc loadSettings*(path = settingsPath()): Settings =
   if j.hasKey("editorTabWidth") and j["editorTabWidth"].kind == JInt:
     let n = j["editorTabWidth"].getInt
     if n in 1 .. 16: result.editorTabWidth = n
+  if j.hasKey("inspectorNameWidth") and j["inspectorNameWidth"].kind == JInt:
+    let n = j["inspectorNameWidth"].getInt
+    if n in 60 .. 2000: result.inspectorNameWidth = n
   if j.hasKey("nimPath") and j["nimPath"].kind == JString and j["nimPath"].getStr.strip.len > 0:
     result.nimPath = j["nimPath"].getStr.strip
   if j.hasKey("layout") and j["layout"].kind == JString:
@@ -562,6 +567,7 @@ proc saveSettings*(s: Settings, path = settingsPath()): bool =
                "sessions": s.sessions.mapIt(sessionJson(it)),
                "profileStates": s.profileStates.mapIt(profileStateJson(it)),
                "folderStates": s.folderStates.mapIt(folderStateJson(it)),
+               "inspectorNameWidth": s.inspectorNameWidth,
                "window": {"x": s.window.x, "y": s.window.y, "w": s.window.w, "h": s.window.h,
                           "maximized": s.window.maximized}}
     writeFileAtomic(path, j.pretty & "\n")

@@ -18,6 +18,7 @@
 
 import std/[math, os, strutils]
 import nimvcl
+import nimvcl/controls/inspector
 from sdl3 import Rect, getDisplayContentScale, getDisplayForRect,
                  getDisplayUsableBounds, getPrimaryDisplay
 import ./[fileio, project, folderproject, ideconfig, icons, actions, keybindings, palette, uniteditor, projlock, osshell]
@@ -62,7 +63,9 @@ setGitChangesPoster(postGitChangesReply)
 
 proc rememberWindow*(ide: IdeForm) =
   ## Puts the window's position and size (and whether it is maximized) into the
-  ## settings. A maximized window keeps the size it had before.
+  ## settings. A maximized window keeps the size it had before. Also the width
+  ## of the inspector's name column.
+  if ide.inspector != nil: ide.settings.inspectorNameWidth = int(round(ide.inspector.splitX))
   let w = ide.win
   if w == nil: return
   if ide.windowState == wsMaximized:

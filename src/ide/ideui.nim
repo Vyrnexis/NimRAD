@@ -755,6 +755,8 @@ proc buildDocking*(ide: IdeForm) =
       discard ide.reorderTreeSelection(delta)
       key = Key(0)
   ide.inspector = newObjectInspector(nil)
+  if ide.settings.inspectorNameWidth > 0:
+    ide.inspector.splitX = float32(ide.settings.inspectorNameWidth)
   ide.inspector.onGetFontFamilies = proc(s: Control, t: Obj): seq[string] =
     if ide.project != nil: ide.project.fontFamilies else: @[]
   # the inspector's context menu: put an inherited property or component back

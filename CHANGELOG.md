@@ -5,6 +5,7 @@
 Built with the unreleased nimvcl, whose changelog lists the new properties and
 events of the Object Inspector.
 
+- **Object Inspector**: the line between names and values is easier to grab and the mouse pointer shows it. A double click on it fits the longest name, and the width is remembered.
 - **Tool Palette**: `LinkLabel`, text with links in it.
 - **Markdown preview**: text can be selected and copied, and Page Up, Page Down, Home and End scroll it.
 - Text fields and the code editor have a right-click menu with Undo, Cut, Copy, Paste and Select All where there was none.
