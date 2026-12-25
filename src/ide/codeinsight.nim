@@ -531,11 +531,11 @@ func literalEnd(line: string, i: int): int =
     while j < n and j < i + 12 and isIdentByte(line[j]): inc j   # '\x41'
     return if j < n and line[j] == '\'': j + 1 else: i + 1
   if line.continuesWith("\"\"\"", i):
-    let p = line.find("\"\"\"", i + 3)
+    var p = line.find("\"\"\"", i + 3)
     if p < 0: return n + 1
-    result = p + 3
-    while result < n and line[result] == '"': inc result
-    return
+    p += 3
+    while p < n and line[p] == '"': inc p
+    return p
   let raw = i > 0 and isIdentByte(line[i - 1])                # r"..", fmt".."
   var j = i + 1
   while j < n:
@@ -550,8 +550,9 @@ func callAt*(line: string, col: int): tuple[name: string, argIndex: int] =
   ## The call the caret is inside, on this line: the name before the
   ## innermost unclosed `(` and the number of commas before the caret in it.
   ## The name is "" when there is none, or the caret is in a string or comment.
+  result = ("", 0)
   let n = min(col, line.len)
-  var open: seq[tuple[at, commas: int]]      # the brackets not closed yet
+  var open: seq[tuple[at, commas: int]] = @[]   # the brackets not closed yet
   var i = 0
   while i < n:
     case line[i]
@@ -574,7 +575,7 @@ func callAt*(line: string, col: int): tuple[name: string, argIndex: int] =
   while a > 0 and isIdentByte(line[a - 1]): dec a
   let name = line[a ..< e]
   if name.len == 0 or name[0] notin IdentStartChars or name in NimKeywords: return
-  (name, open[^1].commas)
+  result = (name, open[^1].commas)
 
 proc signaturesOf*(src, name: string): seq[Signature] =
   ## The declarations of `name` in `src` (proc, func, method, template,
