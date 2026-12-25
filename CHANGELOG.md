@@ -17,6 +17,13 @@ events of the Object Inspector.
 - **Parameter hints** count the arguments right when a string or character before the caret has a comma, quote or bracket in it.
 - **Introduce Variable** keeps the spaces around the selection and refuses half an expression (`foo(x)` of `a.foo(x)`); **Extract Proc** refuses to move the declaration of a routine into the new one.
 - **Terminal**: pasted text cannot pretend that the paste is over and run a command.
+- **Enter** opens the selected row of the Messages and Search lists and of the Tests panel, like a double click.
+- **Open Folder**: on Windows and macOS a file can be renamed to the same name in another case (`Utils.nim` to `utils.nim`).
+- **Git** marks beside the line numbers are left out when the difference is too long to read whole; some of them were shown.
+- **Find in Files** is no longer slow in deep folders with a `.gitignore` pattern with many `**`.
+- Pasting controls twice no longer fails, or changes a value, when a control has the name of a setting such as `taRight`.
+- Without a language server, **Rename** accepts variables whose text has an escaped quote.
+- The language server starts also when its log in the temporary folder belongs to another user.
 - On Linux and macOS, other users of the computer can no longer read the unsaved text NimRAD hands to nimsuggest or the language server's log in the temporary folder.
 
 ## 0.13.1 - 2026-12-24
