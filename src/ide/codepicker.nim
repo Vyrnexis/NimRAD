@@ -23,7 +23,7 @@
 ## `TipMaxWidth` and cut after `TipMaxLines`; `closeTip` closes it but not a
 ## parameter hint (a form has one tooltip, so each replaces the other).
 
-import std/[sequtils, strutils]
+import std/[sequtils, strutils, unicode]
 import nimvcl
 import nimvcl/core/popup
 import ./nimsource
@@ -318,7 +318,10 @@ proc wrapTipLines*(text: string, maxWidth: float32, maxLines: int,
           let mid = (lo + hi + 1) div 2
           if width(cur[0 ..< mid]) <= maxWidth: lo = mid else: hi = mid - 1
         var k = lo
-        while k > 1 and (ord(cur[k]) and 0xC0) == 0x80: dec k   # not inside a rune
+        while k > 0 and (ord(cur[k]) and 0xC0) == 0x80: dec k   # not inside a rune
+        if k == 0:                                    # not even the first rune fits
+          k = runeLenAt(cur, 0)
+          if k >= cur.len: break
         lines.add cur[0 ..< k]
         cur = cur[k .. ^1]
       i = j
