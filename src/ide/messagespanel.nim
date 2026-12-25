@@ -846,6 +846,7 @@ proc clearFixes*(p: MessagesPanel, msgIndex: int) =
   p.fixes[msgIndex] = @[]
   let r = p.rowOf(msgIndex)
   if r >= 0: p.list.items[r].caption = p.itemText(msgIndex)
+  if p.selectedMessage == msgIndex: p.updateDetails()     # it names the fixes too
 
 proc select*(p: MessagesPanel, msgIndex: int) =
   ## Selects (and scrolls to) the row of message `msgIndex`.

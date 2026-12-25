@@ -462,6 +462,19 @@ suite "Messages search results":
     check panel.root.activePageIndex == SearchPage
     panel.fixProvider = nil
 
+  test "a fix that was used leaves the details too":
+    panel.clear()
+    panel.setFilterKind(mfAll)
+    panel.fixProvider = proc(m: Message): seq[QuickFix] = @[QuickFix(title: "Add import")]
+    panel.feed "a.nim(3, 5) Error: undeclared identifier: 'x'"
+    panel.finish()
+    panel.fixProvider = nil
+    panel.select 0
+    panel.updateDetails()
+    check "Quick fix" in panel.details.lines.text
+    panel.clearFixes 0
+    check "Quick fix" notin panel.details.lines.text
+
   test "F8 goes through the search hits on the Search page, F8 elsewhere through the build":
     var got: seq[string]
     panel.onJump = proc(file: string, line, col: int) = got.add file.extractFilename & ":" & $line
