@@ -317,7 +317,7 @@ when defined(posix):
       raiseOSError(err)
     if stderrLog.len > 0:
       errFd = posix.open(stderrLog.cstring, O_WRONLY or O_CREAT or O_TRUNC or O_CLOEXEC,
-                         Mode(0o644))
+                         Mode(0o600))
     else:
       errFd = posix.open("/dev/null", O_WRONLY or O_CLOEXEC, Mode(0))
     if errFd < 0:

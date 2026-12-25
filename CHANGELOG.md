@@ -14,6 +14,10 @@ events of the Object Inspector.
 - **Edit > Delete** leaves a picture or files on the clipboard alone and adds nothing to the Clipboard History.
 - **Clipboard History**: the list keeps the width you gave it after the panel was narrow for a while.
 - Hover tips no longer cut a wide character in two.
+- **Parameter hints** count the arguments right when a string or character before the caret has a comma, quote or bracket in it.
+- **Introduce Variable** keeps the spaces around the selection and refuses half an expression (`foo(x)` of `a.foo(x)`); **Extract Proc** refuses to move the declaration of a routine into the new one.
+- **Terminal**: pasted text cannot pretend that the paste is over and run a command.
+- On Linux and macOS, other users of the computer can no longer read the unsaved text NimRAD hands to nimsuggest or the language server's log in the temporary folder.
 
 ## 0.13.1 - 2026-12-24
 

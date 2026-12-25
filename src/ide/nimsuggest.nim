@@ -582,6 +582,8 @@ proc prepare(command, file: string; line, col: int; dirtyText: string;
   let path = suggestDirtyDir() / ($n & "_" & file.extractFilename)
   try:
     createDir(suggestDirtyDir())
+    when defined(posix):       # other users see /tmp; this also fails in a folder of theirs
+      setFilePermissions(suggestDirtyDir(), {fpUserRead, fpUserWrite, fpUserExec})
     writeFile(path, text)
   except CatchableError as e:
     return "could not write the unsaved text: " & e.msg
