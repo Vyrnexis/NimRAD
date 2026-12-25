@@ -648,6 +648,24 @@ proc pValidatorF(u, v: float): bool =
   poly(u, v, [(0.5, 0.08), (0.86, 0.2), (0.86, 0.52), (0.72, 0.76), (0.5, 0.92), (0.28, 0.76),
               (0.14, 0.52), (0.14, 0.2)])
 
+proc pTaskDialogS(u, v: float): bool =  # a dialog with two buttons and a tick
+  box(u, v, 0.06, 0.12, 0.94, 0.88, 0.08) or path(u, v, [(0.18, 0.36), (0.26, 0.44), (0.4, 0.26)]) or
+    ln(u, v, 0.52, 0.34, 0.82, 0.34) or box(u, v, 0.18, 0.6, 0.46, 0.76, 0.04) or
+    box(u, v, 0.56, 0.6, 0.84, 0.76, 0.04)
+proc pTaskDialogF(u, v: float): bool = rrect(u, v, 0.56, 0.6, 0.84, 0.76, 0.04)
+proc pFormStorageS(u, v: float): bool = # a window with an arrow into a tray
+  box(u, v, 0.14, 0.08, 0.86, 0.5, 0.06) or ln(u, v, 0.14, 0.2, 0.86, 0.2) or
+    ln(u, v, 0.5, 0.32, 0.5, 0.74) or path(u, v, [(0.38, 0.62), (0.5, 0.74), (0.62, 0.62)]) or
+    path(u, v, [(0.1, 0.7), (0.1, 0.92), (0.9, 0.92), (0.9, 0.7)])
+proc pFormStorageF(u, v: float): bool = rrect(u, v, 0.14, 0.08, 0.86, 0.2, 0.06)
+proc pNotifierS(u, v: float): bool =    # a bell
+  path(u, v, [(0.14, 0.72), (0.26, 0.58), (0.28, 0.36), (0.38, 0.2), (0.5, 0.15), (0.62, 0.2),
+              (0.72, 0.36), (0.74, 0.58), (0.86, 0.72), (0.14, 0.72)]) or
+    path(u, v, [(0.42, 0.82), (0.5, 0.89), (0.58, 0.82)])
+proc pNotifierF(u, v: float): bool =
+  poly(u, v, [(0.14, 0.72), (0.26, 0.58), (0.28, 0.36), (0.38, 0.2), (0.5, 0.15), (0.62, 0.2),
+              (0.72, 0.36), (0.74, 0.58), (0.86, 0.72)])
+
 proc makePaletteIcons*(size = 16, dark = false): tuple[images: ImageList, index: Table[string, int]] =
   ## One icon per palette class, plus "Form" (the form itself); `index` maps a
   ## class name to its image index (-1 is returned by `iconOf` for unknown names).
@@ -663,6 +681,9 @@ proc makePaletteIcons*(size = 16, dark = false): tuple[images: ImageList, index:
     ("ValueListEditor", def(pValueListS, pValueListF, acViolet)),
     ("DataSource", def(pDataSourceS, pDataSourceF, acIndigo)),
     ("Validator", def(pValidatorS, pValidatorF, acEmerald)),
+    ("TaskDialog", def(pTaskDialogS, pTaskDialogF, acIndigo)),
+    ("FormStorage", def(pFormStorageS, pFormStorageF, acViolet)),
+    ("Notifier", def(pNotifierS, pNotifierF, acIndigo)),
     ("Label", def(pLabelS, pLabelF, acSky)), ("Edit", def(pEditS, fieldF, acSky)),
     ("Memo", def(pMemoS, sheetF, acSky)), ("Button", def(pButtonS, pButtonF, acEmerald)),
     ("CheckBox", def(pCheckS, pCheckF, acEmerald)), ("RadioButton", def(pRadioS, pRadioF, acEmerald)),

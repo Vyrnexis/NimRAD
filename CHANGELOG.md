@@ -6,7 +6,7 @@ Built with the unreleased nimvcl, whose changelog lists the new properties and
 events of the Object Inspector.
 
 - **Object Inspector**: the line between names and values is easier to grab and the mouse pointer shows it. A double click on it fits the longest name, and the width is remembered.
-- **Tool Palette**: `LinkLabel`, `MaskEdit`, `SearchEdit`, `TimeEdit`, `ShortcutEdit`, `RangeSlider`, `ValueListEditor`, `DataSource` and `Validator`.
+- **Tool Palette**: `LinkLabel`, `MaskEdit`, `SearchEdit`, `TimeEdit`, `ShortcutEdit`, `RangeSlider`, `ValueListEditor`, `DataSource`, `Validator`, `TaskDialog`, `FormStorage` and `Notifier`.
 - **Markdown preview**: text can be selected and copied, and Page Up, Page Down, Home and End scroll it.
 - Text fields and the code editor have a right-click menu with Undo, Cut, Copy, Paste and Select All where there was none.
 - **Keyboard shortcuts**: changes can be saved again when the settings folder or `keybindings.json` is a symbolic link (common with dotfile managers); it failed with "file changed during write".

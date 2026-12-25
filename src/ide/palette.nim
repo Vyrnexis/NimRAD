@@ -47,10 +47,10 @@ const paletteTabs*: array[7, PaletteTab] = [
                    "ScrollBox", "Splitter", "StatusBar", "ToolBar", "PageControl",
                    "StringGrid", "DrawGrid", "ValueListEditor", "ColorPicker", "ColorSwatchGrid", "TabControl"]),
   ("Containers", @["FlowPanel", "GridPanel", "Frame", "CollapsiblePanel", "Accordion"]),
-  ("Dialogs", @["OpenDialog", "SaveDialog", "SelectFolderDialog", "ColorDialog", "FontDialog"]),
+  ("Dialogs", @["OpenDialog", "SaveDialog", "SelectFolderDialog", "ColorDialog", "FontDialog", "TaskDialog"]),
   ("Views", @["TreeView", "ListView", "CodeEdit", "RichView", "DiffView", "FindBar", "ObjectInspector"]),
   ("Docking", @["DockSite", "DockPanel"]),
-  ("System", @["Timer", "ImageList", "ActionList", "DataSource", "Validator", "TrayIcon"])]
+  ("System", @["Timer", "ImageList", "ActionList", "DataSource", "Validator", "TrayIcon", "Notifier", "FormStorage"])]
 
 # Words that find a class in the filter besides its name (the hint is the name).
 const classKeywords* = [
@@ -62,6 +62,9 @@ const classKeywords* = [
   ("ValueListEditor", "names values keys properties table"),
   ("DataSource", "data binding database list rows records fields"),
   ("Validator", "check required error email validation"),
+  ("TaskDialog", "message box question own buttons dont ask again details"),
+  ("FormStorage", "settings save restore window size position splitter ini"),
+  ("Notifier", "notification message desktop alert popup"),
   ("Memo", "multiline text box multi line"), ("Button", "push click command"),
   ("CheckBox", "check tick toggle option"), ("RadioButton", "radio option choice"),
   ("ToggleSwitch", "toggle switch pill on off bool"),
