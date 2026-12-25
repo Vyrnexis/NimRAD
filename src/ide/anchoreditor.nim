@@ -202,8 +202,8 @@ proc newAnchorEditorDialog*(owner: Form, c: Control, spec: AnchorEditSpec): Anch
     let gb = newGroupBox(dlg, titles[k], gx, gy, 240, 145)
     let cb = newCheckBox(gb, "Enabled", false, 10, 22, 100, 22)
     result.checks[k] = cb
-    discard newLabel(gb, "Target:", 10, 50, 52, 22)
     let tc = newComboBox(gb, csDropDownList, 66, 48, 162, 24)
+    newLabel(gb, "Target:", 10, 50, 52, 22).focusControl = tc
     result.targetLists[k] = validAnchorTargets(c, k)
     var tItems: seq[string] = @["(None)"]
     for ctrl in result.targetLists[k]:
@@ -211,12 +211,12 @@ proc newAnchorEditorDialog*(owner: Form, c: Control, spec: AnchorEditSpec): Anch
       else: tItems.add(if ctrl.name.len > 0: ctrl.name else: "Control")
     tc.items = tItems
     result.targetCombos[k] = tc
-    discard newLabel(gb, "Side:", 10, 82, 52, 22)
     let sc = newComboBox(gb, csDropDownList, 66, 80, 162, 24)
+    newLabel(gb, "Side:", 10, 82, 52, 22).focusControl = sc
     sc.items = @sideLabels
     result.sideCombos[k] = sc
-    discard newLabel(gb, "Space:", 10, 112, 52, 22)
     let sp = newEdit(gb, "0", 66, 110, 80, 24)
+    newLabel(gb, "Space:", 10, 112, 52, 22).focusControl = sp
     result.spaceEdits[k] = sp
     bindAnchorRowToggle(cb, tc, sc, sp)
 

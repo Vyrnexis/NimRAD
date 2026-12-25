@@ -7,12 +7,12 @@ is left.
 
 ## Decisions to make
 
-These change behaviour, so nothing was done yet.
+These change behaviour, so nothing was done yet. Row 2 (labels tied to their fields)
+was agreed on and done on 26 December 2026.
 
 | # | Now | Recommendation |
 |---|---|---|
 | 1 | The Anchor Editor keeps the old value without a word when **Space** is not a number | Mark the field and keep the window open |
-| 2 | The labels of Project Options, IDE Options, Build Profiles, Find in Files and the Anchor Editor are not tied to their fields, so screen readers do not name the fields | Set `focusControl` on each label; this can also give them `Alt` keys |
 | 3 | Find in Files closes when OK is pressed with an empty text | Keep it open, or disable OK |
 | 4 | A test file is shown as aborted when one test failed and the program printed something after its last test | Look at the exit code only when the output has a failed check outside a test |
 | 5 | `occurrences.nim` and `refactor.nim` each have their own copy of the code that skips strings, characters, numbers and comments | Move it to `nimsource.nim`; a good step before the port |

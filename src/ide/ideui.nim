@@ -125,18 +125,18 @@ proc showProjectOptions*(ide: IdeForm) =
   d.caption = "Project Options"
   d.borderStyle = bsSingle
   d.position = poScreenCenter
-  newLabel(d, "Output folder:", 20, 24, 130)
   let outDir = newEdit(d, o.outputDir, 160, 20, 340)
-  newLabel(d, "Compiler flags:", 20, 66, 130)
+  newLabel(d, "Output folder:", 20, 24, 130).focusControl = outDir
   let flags = newEdit(d, o.flags, 160, 62, 340)
-  newLabel(d, "Conditional defines:", 20, 108, 130)
+  newLabel(d, "Compiler flags:", 20, 66, 130).focusControl = flags
   let defs = newEdit(d, o.defines, 160, 104, 340)
+  newLabel(d, "Conditional defines:", 20, 108, 130).focusControl = defs
   let hint = newLabel(d, ProjectOptionsHint, 20, 142, 480)
   hint.muted = true
-  newLabel(d, "Application title:", 20, 186, 130)
   let title = newEdit(d, o.title, 160, 182, 340)
-  newLabel(d, "Version:", 20, 228, 130)
+  newLabel(d, "Application title:", 20, 186, 130).focusControl = title
   let version = newEdit(d, o.version, 160, 224, 340)
+  newLabel(d, "Version:", 20, 228, 130).focusControl = version
   let autoImp = newCheckBox(d, "Add missing nimvcl imports automatically", o.autoImports, 20, 270, 480)
   let impAll = newCheckBox(d, "Import all of nimvcl (units import `nimvcl`; builds are slower)", o.importAll, 20, 302, 480)
   let ok = newButton(d, "OK", 324, 366, 84, 32)

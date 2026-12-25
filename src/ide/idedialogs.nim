@@ -1152,6 +1152,7 @@ proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil): 
   let ed = pageScroll(newTabSheet(pc, "Editor"), OptionsPageEditor)
   l.familyLbl = newLabel(ed, "Font:", 16, 20, 120)
   d.family = newComboBox(ed, csDropDown, 150, 16, 300)
+  l.familyLbl.focusControl = d.family
   d.family.items.add "(default monospace)"
   var seen: seq[string]
   for fam in systemFontFamilies() & registeredFontFamilies():
@@ -1160,8 +1161,10 @@ proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil): 
       d.family.items.add fam
   l.fontSizeLbl = newLabel(ed, "Font size (6 - 40):", 16, 60, 130)
   d.fontSize = spin(ed, o.fontSize, 6, 40, 150, 56)
+  l.fontSizeLbl.focusControl = d.fontSize.edit
   l.tabWidthLbl = newLabel(ed, "Tab width (1 - 16):", 16, 98, 130)
   d.tabWidth = spin(ed, o.tabWidth, 1, 16, 150, 94)
+  l.tabWidthLbl.focusControl = d.tabWidth.edit
   let box = newGroupBox(ed, "Display", 16, 136, 560, 186)
   l.displayBox = box
   d.insertSpaces = newCheckBox(box, "Insert spaces for Tab", false, 12, 26, 260)
@@ -1179,6 +1182,7 @@ proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil): 
   let sc = pageScroll(newTabSheet(pc, "Syntax Colors"), OptionsPageColors)
   l.schemeLbl = newLabel(sc, "Color scheme:", 16, 18, 110)
   d.scheme = newComboBox(sc, csDropDownList, 130, 14, 260)
+  l.schemeLbl.focusControl = d.scheme
   for s in builtinSchemes():
     d.schemeIds.add s.id
     d.scheme.items.add s.name
@@ -1187,6 +1191,7 @@ proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil): 
   d.tokens.itemIndex = 0
   l.colorLbl = newLabel(sc, "Color:", 212, 54, 60)
   d.tokenColor = newEdit(sc, "", 272, 50, 110)
+  l.colorLbl.focusControl = d.tokenColor
   d.swatch = newPanel(sc, "", 390, 50, 28, 24)
   d.tokenBold = newCheckBox(sc, "Bold", false, 212, 86, 90)
   d.tokenItalic = newCheckBox(sc, "Italic", false, 308, 86, 90)
@@ -1206,14 +1211,17 @@ proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil): 
                                false, 16, 16, 540)
   l.acDelayLbl = newLabel(ci, "Delay (ms, 0 - 2000):", 36, 54, 200)
   d.acDelay = spin(ci, o.autoCompleteDelayMs, MinAutoCompleteDelayMs, MaxAutoCompleteDelayMs, 250, 50)
+  l.acDelayLbl.focusControl = d.acDelay.edit
   l.acMinCharsLbl = newLabel(ci, "Characters typed first (1 - 8):", 36, 92, 200)
   d.acMinChars = spin(ci, o.autoCompleteMinChars, MinAutoCompleteMinChars, MaxAutoCompleteMinChars, 250, 88)
+  l.acMinCharsLbl.focusControl = d.acMinChars.edit
   let lsp = newGroupBox(ci, "Language server", 16, 134, 560, 176)
   l.lspBox = lsp
   d.lspEnabled = newCheckBox(lsp, "Use nimlangserver (diagnostics, hover, Go to Definition)",
                              false, 12, 26, 530)
   l.lspPathLbl = newLabel(lsp, "Path:", 12, 64, 100)
   d.lspPath = newEdit(lsp, "", 120, 60, 420)
+  l.lspPathLbl.focusControl = d.lspPath
   let lspNote = newLabel(lsp, "Empty: nimlangserver is looked for in PATH and ~/.nimble/bin.",
                          120, 90, 420)
   lspNote.wordWrap = true
@@ -1221,11 +1229,13 @@ proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil): 
   l.lspNote = lspNote
   l.lspTimeoutLbl = newLabel(lsp, "Timeout (ms):", 12, 122, 100)
   d.lspTimeout = spin(lsp, o.lspTimeoutMs, MinLspTimeoutMs, MaxLspTimeoutMs, 120, 118, 110)
+  l.lspTimeoutLbl.focusControl = d.lspTimeout.edit
 
   # ------------------------------------------------- Toolchain & Lint
   let tc = pageScroll(newTabSheet(pc, "Toolchain && Lint"), OptionsPageToolchain)
   l.nimLbl = newLabel(tc, "Nim compiler:", 16, 20, 120)
   d.nimPath = newEdit(tc, "", 140, 16, 430)
+  l.nimLbl.focusControl = d.nimPath
   let nimNote = newLabel(tc, "\"nim\" runs the compiler found in PATH.", 140, 46, 430)
   nimNote.wordWrap = true
   nimNote.muted = true
@@ -1234,6 +1244,7 @@ proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil): 
   d.checkOnSave = newCheckBox(tc, "Syntax check on save (when LSP off)", false, 16, 114, 540)
   l.fmtLbl = newLabel(tc, "Formatter:", 16, 158, 120)
   d.formatter = newComboBox(tc, csDropDownList, 140, 154, 180)
+  l.fmtLbl.focusControl = d.formatter
   for n in ["nimpretty", "nph", "None"]: d.formatter.items.add n
   d.formatOnSave = newCheckBox(tc, "Format unit on save", false, 16, 192, 540)
   let fmtNote = newLabel(tc, "Edit > Format Unit formats the current unit at any time.",
@@ -1251,6 +1262,7 @@ proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil): 
   l.clipLimitLbl = newLabel(pv, "Largest clipboard text kept (KiB):", 36, 86, 250)
   d.clipLimit = spin(pv, max(o.clipboardMaxBytes div 1024, 1), MinClipboardMaxBytes div 1024,
                      MaxClipboardMaxBytes div 1024, 300, 82, 110)
+  l.clipLimitLbl.focusControl = d.clipLimit.edit
   let pvNote = newLabel(pv, "Hiding a list does not stop recording. Clear the checkbox to stop saving new entries. Texts larger than the limit are skipped.",
                         16, 124, 540)
   pvNote.wordWrap = true
@@ -1264,10 +1276,13 @@ proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil): 
   d.history = newCheckBox(rh, "Keep a local history of saved versions", false, 16, 48, 540)
   l.histVerLbl = newLabel(rh, "Versions kept per file:", 36, 86, 250)
   d.historyVersions = spin(rh, o.historyMaxVersions, MinHistoryMaxVersions, MaxHistoryMaxVersions, 300, 82, 110)
+  l.histVerLbl.focusControl = d.historyVersions.edit
   l.histDaysLbl = newLabel(rh, "Delete versions older than (days):", 36, 120, 250)
   d.historyDays = spin(rh, o.historyMaxDays, MinHistoryMaxDays, MaxHistoryMaxDays, 300, 116, 110)
+  l.histDaysLbl.focusControl = d.historyDays.edit
   l.histMBLbl = newLabel(rh, "Largest history per project (MB):", 36, 154, 250)
   d.historyMB = spin(rh, o.historyMaxMB, MinHistoryMaxMB, MaxHistoryMaxMB, 300, 150, 110)
+  l.histMBLbl.focusControl = d.historyMB.edit
   d.onClearHistory = onClearHistory
   d.clearHistory = newButton(rh, "C&lear History for This Project", 16, 196, 240, 30)
   d.clearHistory.enabled = onClearHistory != nil
@@ -1396,12 +1411,14 @@ proc askProjectSearch(o: var FindOptions, replacement: var string, replacing: bo
   d.caption = if replacing: "Replace in Files" else: "Find in Files"
   d.borderStyle = bsSingle
   d.position = poScreenCenter
-  newLabel(d, "Text to find:", 20, 24, 100)
+  let textLbl = newLabel(d, "Text to find:", 20, 24, 100)
   let text = newEdit(d, o.text, 130, 20, 310)
+  textLbl.focusControl = text
   var repl: Edit
   if replacing:
-    newLabel(d, "Replace with:", 20, 66, 108)
+    let replLbl = newLabel(d, "Replace with:", 20, 66, 108)
     repl = newEdit(d, replacement, 130, 62, 310)
+    replLbl.focusControl = repl
   let cs = newCheckBox(d, "Case sensitive", o.caseSensitive, 20, 62 + extra, 200)
   let ww = newCheckBox(d, "Whole words only", o.wholeWord, 20, 92 + extra, 200)
   let rx = newCheckBox(d, "Regular expression", o.regex, 20, 122 + extra, 200)
@@ -1789,8 +1806,9 @@ proc askRenameDefault*(oldName: string, newName: var string): bool =
   d.caption = "Rename Symbol"
   d.borderStyle = bsSingle
   d.position = poScreenCenter
-  newLabel(d, "New name for '" & oldName & "':", 16, 16, 388)
+  let lbl = newLabel(d, "New name for '" & oldName & "':", 16, 16, 388)
   let edit = newEdit(d, newName, 16, 44, 388, 28)
+  lbl.focusControl = edit
   addOkCancel(d, 228, 96)
   d.onShow = proc(s: Control) =
     d.activeControl = edit
@@ -2415,8 +2433,8 @@ proc newBuildProfilesDialog*(project: Project, profiles: seq[BuildProfile],
   f.position = poScreenCenter
 
   # Left column: profile list + actions
-  newLabel(f, "Profiles (* = favourite):", 16, 14, 230)
   d.list = newListBox(f, 16, 38, 236, 360)
+  newLabel(f, "Profiles (* = favourite):", 16, 14, 230).focusControl = d.list
   d.addBtn = newButton(f, "&Add", 16, 408, 74, 30)
   d.dupBtn = newButton(f, "D&uplicate", 96, 408, 82, 30)
   d.delBtn = newButton(f, "&Delete", 184, 408, 68, 30)
@@ -2429,41 +2447,41 @@ proc newBuildProfilesDialog*(project: Project, profiles: seq[BuildProfile],
   d.idLabel = newLabel(f, "", rx, 14, 488)
   d.idLabel.muted = true
 
-  newLabel(f, "Name:", rx, 44, 130)
   d.nameEdit = newEdit(f, "", fx, 40, fw)
+  newLabel(f, "Name:", rx, 44, 130).focusControl = d.nameEdit
 
-  newLabel(f, "Build mode:", rx, 82, 130)
   d.modeCombo = newComboBox(f, csDropDownList, fx, 78, 170)
+  newLabel(f, "Build mode:", rx, 82, 130).focusControl = d.modeCombo
   for m in BuildModeChoices: d.modeCombo.items.add buildModeLabel(m)
 
   d.favCheck = newCheckBox(f, "Pin as favourite", false, fx + 186, 82, 166)
 
-  newLabel(f, "Output folder:", rx, 122, 130)
   d.outputDirEdit = newEdit(f, "", fx, 118, fw)
+  newLabel(f, "Output folder:", rx, 122, 130).focusControl = d.outputDirEdit
   d.outputDirEdit.placeholder = "Auto (" & project.outputDir & "/<id>)"
 
-  newLabel(f, "Nimcache folder:", rx, 162, 130)
   d.nimcacheDirEdit = newEdit(f, "", fx, 158, fw)
+  newLabel(f, "Nimcache folder:", rx, 162, 130).focusControl = d.nimcacheDirEdit
   d.nimcacheDirEdit.placeholder = "Auto (<outputDir>/nimcache)"
 
-  newLabel(f, "Compiler args:", rx, 202, 130)
   d.compilerArgsEdit = newEdit(f, "", fx, 198, fw)
+  newLabel(f, "Compiler args:", rx, 202, 130).focusControl = d.compilerArgsEdit
   d.compilerArgsEdit.placeholder = "e.g. --opt:speed -d:myFlag"
 
   let compHint = newLabel(f, "Structured flags passed directly to nim (no shell). Quote args with spaces.",
                           fx, 228, fw)
   compHint.muted = true
 
-  newLabel(f, "Run args:", rx, 260, 130)
   d.runArgsEdit = newEdit(f, "", fx, 256, fw)
+  newLabel(f, "Run args:", rx, 260, 130).focusControl = d.runArgsEdit
   d.runArgsEdit.placeholder = "e.g. --port 8080 \"data file.txt\""
 
   let runHint = newLabel(f, "Structured program arguments passed directly without a shell.",
                          fx, 286, fw)
   runHint.muted = true
 
-  newLabel(f, "Working dir:", rx, 318, 130)
   d.workingDirEdit = newEdit(f, "", fx, 314, fw)
+  newLabel(f, "Working dir:", rx, 318, 130).focusControl = d.workingDirEdit
   d.workingDirEdit.placeholder = "Project folder (default)"
 
   d.targetPreviewLabel = newLabel(f, "", rx, 362, 488)
