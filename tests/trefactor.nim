@@ -282,3 +282,20 @@ suite "planExtractProc":
       "    x in string\r\n" &
       "\"\"\"\r\n" &
       "  dumpVal(x, s)\r\n"
+
+suite "refactorings that would break the code":
+  test "Introduce Variable keeps the spaces around the selection":
+    let src = "let y = a + b"
+    let p = planIntroduceVariable(src, 0, 7, 0, 13, "val")
+    check p.ok
+    check applyTextEdits(src, p.edits) == "let val = a + b\nlet y = val"
+
+  test "Introduce Variable refuses half an expression":
+    check not planIntroduceVariable("a.foo(x + 1)", 0, 2, 0, 12, "val").ok
+    check not planIntroduceVariable("echo counter + 1", 0, 7, 0, 16, "val").ok
+    check planIntroduceVariable("a.foo(x + 1)", 0, 6, 0, 11, "val").ok
+
+  test "Extract Proc refuses a routine":
+    let src = "proc foo(x: int) =\n  echo x\n\nfoo(1)\n"
+    check not planExtractProc(src, 0, 0, 1, 8, "bar").ok
+    check planExtractProc(src, 1, 0, 1, 8, "bar").ok
