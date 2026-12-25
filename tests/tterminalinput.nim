@@ -2,7 +2,12 @@
 when defined(posix):
   import std/[assertions, monotimes, os, strutils, times]
   import nimvcl
-  import ide/[terminalpanel, ansi]
+  import ide/[terminalpanel, terminal, ansi]
+
+  # a paste cannot end its own bracket, not even with a mark cut in two
+  doAssert bracketPaste("a\nb") == "\e[200~a\nb\e[201~"
+  for bad in ["\e[201~id\r", "\e[20\e[201~1~id\r", "\e[2\e[20\e[201~1~01~id\r"]:
+    doAssert bracketPaste(bad) == "\e[200~id\r\e[201~"
 
   if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
   putEnv("SDL_RENDER_DRIVER", "software")
