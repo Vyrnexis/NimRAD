@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Built with the unreleased nimvcl, whose changelog lists the new properties and
+events of the Object Inspector.
+
+- Text fields and the code editor have a right-click menu with Undo, Cut, Copy, Paste and Select All where there was none.
 - **Keyboard shortcuts**: changes can be saved again when the settings folder or `keybindings.json` is a symbolic link (common with dotfile managers); it failed with "file changed during write".
 
 ## 0.13.1 - 2026-12-24
