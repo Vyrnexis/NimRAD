@@ -55,6 +55,10 @@ suite "startChildPiped":
         check readAllOut(c) == "fine\n"
         check c.waitChild() == 0
       check readFile(victim) == "keep me"
+      setFilePermissions(victim, {fpUserRead, fpUserWrite, fpOthersRead})     # an old log
+      var c = startChildPiped("/bin/sh", @["-c", "echo oops >&2"], "", stderrLog = victim)
+      check c.waitChild() == 0
+      check getFilePermissions(victim) == {fpUserRead, fpUserWrite}
 
     test "LSP framed payload passes cleanly through stdin/stdout":
       let body = """{"jsonrpc":"2.0","id":1,"method":"initialize"}"""

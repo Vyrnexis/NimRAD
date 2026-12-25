@@ -320,6 +320,7 @@ when defined(posix):
     if stderrLog.len > 0:
       errFd = posix.open(stderrLog.cstring, O_WRONLY or O_CREAT or O_TRUNC or O_CLOEXEC or
                                             O_NOFOLLOW, Mode(0o600))
+      if errFd >= 0: discard fchmod(errFd, Mode(0o600))     # one from an older version
     if errFd < 0:      # no log wanted, or none possible (another user's file): the child runs without
       errFd = posix.open("/dev/null", O_WRONLY or O_CLOEXEC, Mode(0))
     if errFd < 0:
@@ -784,7 +785,7 @@ elif defined(windows):
           let wlog = newWideCString(stderrLog)
           childErrWr = createFileW(wlog, GENERIC_WRITE, FILE_SHARE_READ or FILE_SHARE_WRITE,
                                    addr sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0)
-        else:
+        if childErrWr == INVALID_HANDLE_VALUE:      # no log wanted, or none possible
           let wnul = newWideCString("NUL")
           childErrWr = createFileW(wnul, GENERIC_WRITE, FILE_SHARE_READ or FILE_SHARE_WRITE,
                                    addr sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0)
