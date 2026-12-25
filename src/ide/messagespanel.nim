@@ -589,6 +589,12 @@ proc newMessagesPanel*(parent: Container, images: ImageList): MessagesPanel =
   p.searchList.onItemDblClick = proc(sender: Control, index, column: int) =
     if index < 0 or index >= p.searchList.items.count: return
     p.jumpSearch p.searchList.items[index].tag
+  for list in [p.list, p.searchList]:          # Enter does what a double click does
+    list.onKeyDown = proc(sender: Control, key: var Key, shift: ShiftState) =
+      let l = ListView(sender)
+      if key == keyEnter and shift == {} and l.itemIndex >= 0:
+        l.onItemDblClick(l, l.itemIndex, 0)
+        key = Key(0)
 
   p.output = newMemo(t2)
   p.output.align = alClient

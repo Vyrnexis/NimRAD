@@ -409,6 +409,13 @@ suite "Messages filter bar":
     panel.list.onItemDblClick(panel.list, 0, 0)
     check got == @["other.nim:6"]
     check panel.cursor == 3
+    var key = keyEnter                          # Enter does the same
+    panel.list.doKeyDown(key, {})
+    check key == Key(0) and got == @["other.nim:6", "other.nim:6"]
+    panel.list.itemIndex = -1
+    key = keyEnter
+    panel.list.doKeyDown(key, {})
+    check got.len == 2
 
   test "the matches of Find in Files have their own filter":
     discard panel.beginSearch()
