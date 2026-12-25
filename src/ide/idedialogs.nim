@@ -4,7 +4,7 @@
 import std/[os, sequtils, strutils, tables, atomics, monotimes, times, math]
 import nimvcl
 import ./[actions, keybindings, cmdargs, project, ideform, findinfiles, ideconfig, colorschemes, quickopen,
-          quickpreview, quickpreviewview, icons, healthcheck]
+          quickpreview, quickpreviewview, icons, healthcheck, fileio]
 
 proc addOkCancel(d: Form, x, y: float32, w = 84'f32, gap = 8'f32) =
   let ok = newButton(d, "OK", x, y, w, 32)
@@ -2158,7 +2158,7 @@ proc runHealthCheckDialog(owner: Form, initial: HealthReport, icons: ImageList,
     dlg.filters = @[("Markdown", "md"), ("Text files", "txt"), ("All files", "*")]
     if dlg.executeModal() and dlg.fileName.len > 0:
       try:
-        writeFile(dlg.fileName, text)
+        writeFileAtomic(dlg.fileName, text)
         detailLbl.caption = "Saved redacted report to " & extractFilename(dlg.fileName)
       except CatchableError as e:
         detailLbl.caption = "Could not save report: " & e.msg
