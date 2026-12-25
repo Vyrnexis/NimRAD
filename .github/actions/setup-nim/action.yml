@@ -1,0 +1,48 @@
+name: Set up Nim
+description: >-
+  Gets Nim and nimble's package list from GitHub alone, so that CI still runs when
+  nim-lang.org is down.
+inputs:
+  compiler:
+    description: Set to "false" where the system's packages supply Nim (Arch Linux, Homebrew)
+    default: "true"
+runs:
+  using: composite
+  steps:
+    # The build that became the release: the tag ends in the commit of v2.4.4. For a
+    # new version take the build of its release commit, with the sums GitHub shows,
+    # and update scripts/check_warnings.py.
+    - name: Install Nim
+      if: inputs.compiler == 'true'
+      shell: bash
+      env:
+        VERSION: 2.4.4
+        BUILD: 2026-12-14-version-2-4-fb70e19b9ad56e973408e95ddbf90eced9c41ce9
+        LINUX_SHA256: 8b6b8f7c633d2dd90051dbf22ab3b7cbac24a59d33dcf9a6426dceac2ac4ecd2
+        WINDOWS_SHA256: 72e44ea4d7e8f93211aa5e4e3f339eda1404f0d557691cf1934aac89e99909ea
+      run: |
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64) file="nim-$VERSION-linux_x64.tar.xz" sum="$LINUX_SHA256" tar=tar ;;
+          # Git's tar cannot read a zip; the one of Windows can
+          Windows-X64) file="nim-$VERSION-windows_x64.zip" sum="$WINDOWS_SHA256" tar="$(cygpath -S)/tar.exe" ;;
+          *) echo "::error::no Nim build is set for $RUNNER_OS $RUNNER_ARCH"; exit 1 ;;
+        esac
+        cd "$RUNNER_TEMP"
+        curl -fsSL --retry 3 --connect-timeout 10 --max-time 180 -o "$file" \
+          "https://github.com/nim-lang/nightlies/releases/download/$BUILD/$file"
+        echo "$sum  $file" | sha256sum -c -
+        "$tar" -xf "$file"
+        bin="$PWD/nim-$VERSION/bin"
+        if [ "$RUNNER_OS" = Windows ]; then bin="$(cygpath -w "$bin")"; fi
+        echo "$bin" >> "$GITHUB_PATH"
+
+    # By default nimble tries mirrors on nim-lang.org as well, and gives up when one
+    # answers with something other than the list.
+    - name: Get the package list from GitHub
+      shell: bash
+      run: |
+        dir="${XDG_CONFIG_HOME:-$HOME/.config}/nimble"
+        if [ "$RUNNER_OS" = Windows ]; then dir="$(cygpath -u "$APPDATA")/nimble"; fi
+        mkdir -p "$dir"
+        printf '%s\n' '[PackageList]' 'name = "Official"' \
+          'url = "https://raw.githubusercontent.com/nim-lang/packages/master/packages.json"' > "$dir/nimble.ini"
