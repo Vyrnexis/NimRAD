@@ -303,6 +303,22 @@ suite "opening a folder":
       check not ide.programsAllowed and ide.changeTrust()
       check sameFile(asked[1].dir, root / "projects/one") and ide.programsAllowed
 
+    test "Folder Trust reaches the project when another folder stays refused":
+      let dir = trap("five-main")
+      createDir dir / "src"
+      moveFile(dir / "main.nim", dir / "src/main.nim")
+      ide.trustFolder(dir)
+      ide.trustFolder(dir / "src", trusted = false)
+      check ide.openFolder(dir)
+      check ide.openWorkspaceFile(dir / "src/main.nim") != nil
+      ide.refreshMainTarget()
+      check ide.gitTrusted and not ide.programsAllowed
+      forget()
+      answer = taBrowseOnly
+      check not ide.changeTrust()
+      check asked.len == 2 and sameFile(asked[0].dir, dir / "src") and sameFile(asked[1].dir, dir)
+      check ide.settings.trustOf(dir) == tsRestricted and not ide.gitTrusted
+
     test "a build follows a refusal in another window":
       let dir = trap("six")
       ide.trustFolder(dir)

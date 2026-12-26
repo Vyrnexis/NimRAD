@@ -111,7 +111,9 @@ proc changeTrust*(ide: IdeForm): bool =
       dir = p.mainPath.folderAbove
       if ide.folderTrusted(dir): dir = resolveDestination(p.mainPath).folderAbove
     elif not ide.gitTrusted: dir = ide.refusedGitDir(p.dir)
-  discard ide.askAboutTrust(p.name, dir)
+  # when that folder stays off, the project's own answer can still be taken back
+  if not ide.askAboutTrust(p.name, dir) and dir != p.dir:
+    discard ide.askAboutTrust(p.name, p.dir)
   result = ide.programsAllowed
   if result != before or ide.gitTrusted != gitBefore: ide.applyTrust()
   ide.say (if result: "This folder is trusted" else: "This folder is not trusted")
