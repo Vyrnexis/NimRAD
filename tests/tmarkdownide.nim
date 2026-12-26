@@ -105,7 +105,18 @@ echo "hello"
     check ide.acts[aNextPanel].execute()
     check ide.acts[aPreviousPanel].execute()
     check ide.activeControl == opened.markdownFocusTarget()
-    check ide.activeControl of Button
+    check ide.activeControl == opened.previewView
+    # Edit > Select All and Copy work on the rendered text, not the hidden source
+    let old = editClipboardSet
+    var clip = ""
+    editClipboardSet = proc(s: string) = clip = s
+    ide.editSelectAll()
+    ide.editCopy()
+    editClipboardSet = old
+    check clip == "Project"
+    writeFile(projDir / "README.md", "")
+    check opened.reloadFromDisk()
+    check opened.markdownFocusTarget() of Button
     writeFile(projDir / "README.md", "[Guide](guide.md)")
     check opened.reloadFromDisk()
     check ide.acts[aNextPanel].execute()

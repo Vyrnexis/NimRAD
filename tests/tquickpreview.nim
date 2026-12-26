@@ -6,7 +6,7 @@
 ##   contents, commands/narrow compact layouts, keyboard navigation, and Esc
 ##   leaving tabs, navigation history, MRU, and caret unchanged).
 
-import std/[importutils, unittest, os, strutils, sequtils, atomics, locks, monotimes, times]
+import std/[importutils, math, unittest, os, strutils, sequtils, atomics, locks, monotimes, times]
 import ./waits
 import nimvcl
 import ide/[mainform, session, project, idedialogs, quickopen, quickpreview, quickpreviewview,
@@ -426,6 +426,33 @@ suite "Quick Open preview dialog (headless UI)":
     check betaScrolled
     check binEx.status == psBinary
     check bigEx.status == psTooLarge
+
+  test "the keyboard moves the line between list and preview":
+    let prevLoop = modalLoopProc
+    defer: modalLoopProc = prevLoop
+    var seen: seq[string]
+    modalLoopProc = proc(f: Form) =
+      f.syncMetrics()
+      let w = findQuickOpenWidgets(f)
+      proc tap(k: Key) =
+        for kind in [ekKeyDown, ekKeyUp]:
+          Application.dispatch(PlatformEvent(kind: kind, windowId: f.win.id, key: k))
+      discard f.paintIfDirty()                    # lays the dialog out
+      f.activeControl = w.lb
+      tap(keyTab)
+      if f.activeControl != Control(w.splitter): seen.add "Tab does not reach it"
+      let width = w.lb.width
+      if width != round((f.width - 24) * QuickOpenListRatio): seen.add "opens at " & $width
+      tap(keyRight)
+      if w.lb.width != width + SplitterKeyStep: seen.add "Right does not move it"
+      tap(keyEscape)
+      if w.lb.width != width or f.modalResult != mrNone: seen.add "Escape does not go back"
+      tap(keyEscape)
+      if f.modalResult != mrCancel: seen.add "Escape does not close"
+      f.modalResult = mrCancel
+    discard askQuickOpenWithPreview("", testSearch,
+      QuickPreviewOptions(projectDir: root, hostWidth: 1200, hostHeight: 800, delayMs: 30))
+    check seen == newSeq[string]()
 
   test "commands and narrow layouts stay compact and resize cleanly":
     let prevLoop = modalLoopProc

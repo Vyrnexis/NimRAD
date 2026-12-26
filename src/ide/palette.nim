@@ -36,25 +36,38 @@ type
     building: bool                       ## the tree is being rebuilt: its events are ignored
 
 const paletteTabs*: array[7, PaletteTab] = [
-  ("Standard", @["Label", "Edit", "Memo", "Button", "CheckBox", "RadioButton",
+  ("Standard", @["Label", "LinkLabel", "Edit", "MaskEdit", "SearchEdit", "Memo", "Button", "CheckBox", "RadioButton",
                  "ToggleSwitch", "SegmentedControl", "ListBox", "CheckListBox",
                  "ComboBox", "ScrollBar", "GroupBox", "RadioGroup", "CheckGroup",
                  "Panel", "MainMenu", "PopupMenu"]),
   ("Additional", @["Bevel", "Shape", "SimpleChart", "Image", "PaintBox",
-                   "SpinEdit", "FloatSpinEdit", "DateEdit", "CalendarView",
-                   "FileNameEdit", "DirectoryEdit", "TrackBar", "ProgressBar",
+                   "SpinEdit", "FloatSpinEdit", "DateEdit", "TimeEdit", "CalendarView",
+                   "FileNameEdit", "DirectoryEdit", "ShortcutEdit", "TrackBar", "RangeSlider", "ProgressBar",
                    "BusyIndicator", "Toast",
                    "ScrollBox", "Splitter", "StatusBar", "ToolBar", "PageControl",
-                   "StringGrid", "DrawGrid", "ColorPicker", "ColorSwatchGrid", "TabControl"]),
+                   "StringGrid", "DrawGrid", "ValueListEditor", "ColorPicker", "ColorSwatchGrid", "TabControl"]),
   ("Containers", @["FlowPanel", "GridPanel", "Frame", "CollapsiblePanel", "Accordion"]),
-  ("Dialogs", @["OpenDialog", "SaveDialog", "SelectFolderDialog", "ColorDialog", "FontDialog"]),
-  ("Views", @["TreeView", "ListView", "CodeEdit", "RichView", "DiffView", "FindBar", "ObjectInspector"]),
+  ("Dialogs", @["OpenDialog", "SaveDialog", "SelectFolderDialog", "ColorDialog", "FontDialog", "TaskDialog", "PrintDialog"]),
+  ("Views", @["TreeView", "ListView", "ShellTreeView", "ShellListView", "CodeEdit", "RichView", "DiffView", "FindBar", "ObjectInspector"]),
   ("Docking", @["DockSite", "DockPanel"]),
-  ("System", @["Timer", "ImageList", "ActionList", "TrayIcon"])]
+  ("System", @["Timer", "ImageList", "ActionList", "DataSource", "Validator", "TrayIcon", "Notifier", "FormStorage"])]
 
 # Words that find a class in the filter besides its name (the hint is the name).
 const classKeywords* = [
+  ("LinkLabel", "link url hyperlink web address text"),
   ("Label", "text caption static"), ("Edit", "text box input field single line"),
+  ("MaskEdit", "mask format phone pattern input"), ("SearchEdit", "search find filter query"),
+  ("ShortcutEdit", "hotkey key combination accelerator"), ("TimeEdit", "time clock hour minute"),
+  ("RangeSlider", "slider range from to two thumbs"),
+  ("ValueListEditor", "names values keys properties table"),
+  ("DataSource", "data binding database list rows records fields"),
+  ("Validator", "check required error email validation"),
+  ("TaskDialog", "message box question dont ask again details"),
+  ("PrintDialog", "printer paper copies pages pdf"),
+  ("ShellTreeView", "folder tree directories drives explorer browser"),
+  ("ShellListView", "file list folder directory explorer browser"),
+  ("FormStorage", "settings save restore window size position splitter ini"),
+  ("Notifier", "notification message desktop alert popup"),
   ("Memo", "multiline text box multi line"), ("Button", "push click command"),
   ("CheckBox", "check tick toggle option"), ("RadioButton", "radio option choice"),
   ("ToggleSwitch", "toggle switch pill on off bool"),
@@ -69,7 +82,7 @@ const classKeywords* = [
   ("BusyIndicator", "busy spinner loading activity progress"),
   ("Toast", "toast notification banner alert status"),
   ("Shape", "shape rectangle circle ellipse roundrect geometry"),
-  ("SimpleChart", "chart bar line plot graph data"),
+  ("SimpleChart", "chart bar line pie plot graph data"),
   ("ComboBox", "combo dropdown drop down list choice"),
   ("ScrollBar", "scroll slider"), ("GroupBox", "group frame container caption"),
   ("Panel", "container group box"), ("MainMenu", "menu bar"),
@@ -80,7 +93,7 @@ const classKeywords* = [
   ("Splitter", "resize divider"), ("StatusBar", "status panels bottom"),
   ("ToolBar", "tool strip icons"), ("PageControl", "tabs pages notebook tab sheet"),
   ("StringGrid", "table grid cells rows columns"), ("DrawGrid", "table grid custom cells"),
-  ("TreeView", "tree nodes hierarchy"), ("ListView", "list report icons columns"),
+  ("TreeView", "tree nodes hierarchy columns"), ("ListView", "list report icons columns"),
   ("CodeEdit", "code editor source syntax"),
   ("RichView", "rich document markdown text links viewer"),
   ("Timer", "interval tick"), ("ImageList", "images icons pictures"),
@@ -226,7 +239,7 @@ proc rebuild(p: ComponentPalette) =
       p.addCategory(g.name, classes)
   p.clearSearch.visible = q.len > 0 and p.nodes.len == 0
   if p.clearSearch.visible:
-    discard p.tree.items.addChild(nil, "No matches")
+    p.tree.items.addChild(nil, "No matches").tag = 1     # not a class
   p.tree.endUpdate()
   p.building = false
 

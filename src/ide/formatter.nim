@@ -89,7 +89,7 @@ proc formatNimSource*(source: string, kind: FormatterKind, indent = 2,
   if kind == fkNone:
     return FormatResult(ok: false, text: source, error: "No formatter configured")
 
-  let exe = resolveFormatterExe(kind, exeOverride, cachedLookup)
+  let exe = resolveFormatterExe(kind, exeOverride, cachedLookup, cancel)
   if exe.len == 0:
     let msg =
       if exeOverride.len > 0:

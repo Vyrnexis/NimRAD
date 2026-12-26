@@ -185,6 +185,17 @@ suite "planRenameFallback and applyTextEdits":
       "  let count = 2\n" &
       "  count * 2\n"
 
+  test "an escaped quote does not end the string of an initializer":
+    let src =
+      "proc alpha() =\n" &
+      "  let x = \"a\\\" + # \"\n" &
+      "  if true:\n" &
+      "    echo x\n"
+    let p = planRenameFallback("a.nim", src, 1, 6, "text")
+    check p.ok and p.plans[0].edits.len == 2
+    let nested = "proc alpha() =\n  let x = \"a\\\" + # \"\n    echo x\n"
+    check planRenameFallback("a.nim", nested, 1, 6, "text").ok
+
   test "a destination name already used in the routine is never captured":
     let src =
       "proc alpha(): int =\n" &

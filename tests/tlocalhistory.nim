@@ -64,6 +64,8 @@ suite "history store":
     for i in 0 ..< 10:
       discard addVersion(r, "a", ".nim", "v" & $i & "\n", now - (10 - i).hours)
     discard addVersion(r, "a", ".nif", "form\n", now - 1.hours)
+    discard addVersion(r, "none", ".nim", "v\n", now - 1.hours)
+    check pruneUnit(r, "none", ".nim", 0) == 1
     check pruneUnit(r, "a", ".nim", 4) == 6
     check listVersions(r, "a", ".nim").len == 4
     check readFile(listVersions(r, "a", ".nim")[0].path) == "v9\n"

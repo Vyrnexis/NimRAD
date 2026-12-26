@@ -8,7 +8,7 @@ import ide/[fileio, project, builder, mainform, ideform, ideeditors, projectcomm
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
-Application.reraiseDefects = true
+Application.reraiseErrors = true
 
 let root = canonicalPath(getTempDir()) / ("nimrad-testexplorer-" & $getCurrentProcessId())
 removeDir root

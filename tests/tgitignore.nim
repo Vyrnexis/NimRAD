@@ -1,4 +1,4 @@
-import std/[os, unittest, algorithm, sequtils, strutils]
+import std/[os, unittest, algorithm, sequtils, strutils, times]
 import ide/[gitignore, project, findinfiles]
 
 proc ignored(patterns, key: string; isDir = false): bool =
@@ -30,6 +30,17 @@ suite "gitignore patterns":
     check ignored("doc/*.txt", "doc/a.txt")
     check not ignored("doc/*.txt", "doc/sub/a.txt")
     check not ignored("doc/*.txt", "x/doc/a.txt")
+
+  test "many `**` in one pattern take no time":
+    let deep = repeat("a/", 60) & "y"
+    let t = epochTime()
+    check not ignored(repeat("**/a/", 12) & "x", deep)
+    check ignored(repeat("**/a/", 12) & "y", deep)
+    check ignored("a/**/b/**/c", "a/b/x/b/z/c")
+    check not ignored("a/**/b/**/c", "a/x/z/c")
+    check ignored("a/**/b/**", "a/b/c")
+    check not ignored("a/**/b/**", "a/b")
+    check epochTime() - t < 2
 
   test "trailing slash matches directories only":
     check ignored("out/", "out", isDir = true)

@@ -46,6 +46,20 @@ suite "startChildPiped":
       check c.readSome(buf) == 0
       check c.waitChild() == 0
 
+    test "a log that cannot be opened, or is a link, does not stop the child":
+      let victim = dir / "victim.txt"
+      writeFile(victim, "keep me")
+      createSymlink(victim, dir / "log-link")
+      for log in [dir / "log-link", dir / "no-such-folder" / "log"]:
+        var c = startChildPiped("/bin/sh", @["-c", "echo oops >&2; echo fine"], "", stderrLog = log)
+        check readAllOut(c) == "fine\n"
+        check c.waitChild() == 0
+      check readFile(victim) == "keep me"
+      setFilePermissions(victim, {fpUserRead, fpUserWrite, fpOthersRead})     # an old log
+      var c = startChildPiped("/bin/sh", @["-c", "echo oops >&2"], "", stderrLog = victim)
+      check c.waitChild() == 0
+      check getFilePermissions(victim) == {fpUserRead, fpUserWrite}
+
     test "LSP framed payload passes cleanly through stdin/stdout":
       let body = """{"jsonrpc":"2.0","id":1,"method":"initialize"}"""
       let frame = "Content-Length: " & $body.len & "\r\n\r\n" & body

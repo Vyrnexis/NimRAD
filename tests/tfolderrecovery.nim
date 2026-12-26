@@ -163,6 +163,69 @@ suite "folder recovery and history identities":
     check listVersions(hroot, "src_a.nim", ".nim", true).len == 0
     check listVersions(hroot, "src/b.nim", ".nim", true).len == 1
 
+  test "storage names leave room for the 260 characters of a Windows path":
+    # the longest path of the store: settings folder of a 20 character user,
+    # project key, retired folder, version and temporary name
+    let id = storageUnitId(("nested/").repeat(60) & "a.nim", true)
+    let base = r"C:\Users\" & "u".repeat(20) & r"\AppData\Roaming\nimrad\history\"
+    let suffix = ".20250615T150640000Z"
+    check (base & "k".repeat(40) & r"\" & id & ".retired-" & suffix & r"\" &
+           suffix & ".nim.4294967295-99999.tmp").len < 260
+
+  test "copies and history under the longer names of NimRAD 0.13 are still found":
+    # 60 to 120 characters: long enough for another name, short enough for Windows
+    let rel = ("old_dir/").repeat(8) & "module.nim"
+    let short = storageUnitId(rel, true)
+    let long = legacyStorageUnitId(rel, true)
+    check short != long
+    check legacyStorageUnitId("src/a.nim", true) == storageUnitId("src/a.nim", true)
+
+    let rdir = recoveryDir(tmpRoot / "c", tmpRoot / "old")
+    let session = newSessionId()
+    startSession(rdir, session)
+    var m = RecoveryManifest(
+      session: session, unit: rel, relPath: rel, isFolder: true, gen: 1,
+      nimFile: tmpRoot / "old" / rel, time: epochTime(), code: Payload(present: true))
+    writeRecovery(rdir, m, "let old = 1\n", "")
+    # as 0.13 wrote it: the long name on both files and in the manifest
+    let mp = manifestPath(rdir, session, rel, true)
+    let text = readFile(mp).replace(short, long)
+    moveFile(rdir / m.code.file, rdir / m.code.file.replace(short, long))
+    removeFile mp
+    let oldManifest = rdir / session & "." & long & ".json"
+    writeFile(oldManifest, text)
+    endSession(rdir, session)
+    discard sweepDeadSessions(rdir)               # must not put it aside
+    var listed = listRecovery(rdir)
+    require listed.len == 1
+    var code: string
+    check readPayload(rdir, listed[0].code, code) == "" and code == "let old = 1\n"
+    let adopter = newSessionId()
+    markAdopted(rdir, session, rel, adopter, true)
+    check fileExists(rdir / session & "." & long & ".adopted")   # where 0.13 looks
+    check listRecovery(rdir).len == 0
+    releaseAdopter(adopter)
+    check removeRecovery(rdir, listed[0])
+    check not dirExists(rdir)                     # payload and mark went too
+
+    let hroot = historyRoot(tmpRoot / "c", tmpRoot / "old")
+    let t0 = fromUnix(1_750_000_000)
+    discard addVersion(hroot, rel, ".nim", "one\n", t0, isFolder = true)
+    moveDir(hroot / short, hroot / long)
+    check listVersions(hroot, rel, ".nim", true).len == 1
+    check addVersion(hroot, rel, ".nim", "one\n", t0, isFolder = true) == ""
+    check addVersion(hroot, rel, ".nim", "two\n", t0, isFolder = true).parentDir == hroot / long
+    check listVersions(hroot, rel, ".nim", true).len == 2
+    # renamed onto a unit that has an old history of its own: never mixed
+    let other = ("old_dir/").repeat(8) & "other.nim"
+    discard addVersion(hroot, other, ".nim", "other\n", t0, isFolder = true)
+    moveDir(hroot / storageUnitId(other, true), hroot / legacyStorageUnitId(other, true))
+    check renameUnitHistory(hroot, rel, other, t0, isFolder = true)
+    check dirExists(hroot / storageUnitId(other, true))
+    check not dirExists(hroot / legacyStorageUnitId(other, true))
+    check listVersions(hroot, other, ".nim", true).len == 2
+    check listVersions(hroot, rel, ".nim", true).len == 0
+
 suite "end-to-end folder recovery restoration":
   test "restores nested duplicate basenames independently and blocks missing/escaped paths":
     if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")

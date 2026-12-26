@@ -419,6 +419,11 @@ proc newTestPanel*(parent: Container, images: ImageList): TestPanel =
   p.tree.onDblClick = proc(s: Control) =
     let (id, failure) = p.identify()
     p.activate(id, failure)
+  p.tree.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
+    if key == keyEnter and shift == {}:
+      let (id, failure) = p.identify()
+      p.activate(id, failure)
+      key = Key(0)
   p.bar.onResize = proc(s: Control) =
     p.layoutToolbar()
   p.root.onResize = proc(s: Control) =

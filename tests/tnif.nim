@@ -179,6 +179,18 @@ suite "the designer clipboard":
     check not c2.pasteText("object nvclipboard: Panel\n  object Button1: Button\n  end\nend\n")
     check c2.find("Button1") == nil
 
+  test "a copy that gets a new name takes object references along, not enum values":
+    let u = newUnitEditor(newProject2(root / "clip4"), "unit1", host)
+    let clip = "(.nif27)\n(form :nvclipboard Panel\n" &
+      "  (object :taRight Label (alignment taRight))\n" &
+      "  (object :Label9 Label (focusControl taRight))\n)\n"
+    check u.pasteText(clip)
+    check u.pasteText(clip)
+    let (copy, other) = (u.find("Label1"), u.find("Label2"))     # the new names
+    require copy != nil and other != nil
+    check Label(copy).alignment == taRight
+    check Label(other).focusControl == Control(copy)
+
 suite "the IDE":
   test "new application, New Form and New Inherited Form create .nif":
     let ide = newIdeForm(settingsFile = root / "settings-a.json")

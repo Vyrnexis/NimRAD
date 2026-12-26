@@ -452,14 +452,16 @@ func declInitEndLine(lines: openArray[string], sym: FastSym): int =
     let cur = lines[ln]
     var stop = cur.len
     var inStr = false
-    for k in 0 ..< cur.len:
+    var k = 0
+    while k < cur.len:
       if inStr:
-        if cur[k] == '\\': continue
+        if cur[k] == '\\': inc k          # and what it escapes
         elif cur[k] == '"': inStr = false
       elif cur[k] == '"': inStr = true
       elif cur[k] == '#':
         stop = k
         break
+      inc k
     let trimmed = cur[0 ..< stop].strip(leading = false)
     if trimmed.len == 0 or trimmed[^1] notin {'=', ',', '+', '-', '*', '/', '&'}:
       break

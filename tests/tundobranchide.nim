@@ -15,7 +15,7 @@ removeDir root
 createDir root
 
 Application.init()
-Application.reraiseDefects = true
+Application.reraiseErrors = true
 let ide = newIdeForm(settingsFile = root / "settings.json", diskCheckDelay = 0.0)
 ide.showWindow(1000, 700)
 var errors: seq[string]

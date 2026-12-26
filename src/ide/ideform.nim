@@ -22,7 +22,8 @@ from ./testparse import UnittestParser
 from ./quickopen import QuickOpenItem
 from ./navhistory import NavHistory
 from ./recentfiles import RecentFiles
-from ./gitdiff import GitLineKind
+from ./gitdiff import GitLineKind, gitConfigDirs
+from ./fileio import folderAbove, resolveDestination
 from ./gitchangespanel import GitChangesPanel
 from ./occurrences import TextEditSpan
 
@@ -84,6 +85,8 @@ type
     anchorId*: int
 
   SaveChoice* = enum scSave, scDiscard, scCancel
+  TrustAnswer* = enum taLater, taBrowseOnly, taTrust, taTrustParent
+    ## `taLater`: not trusted now, and nothing is remembered.
   MissingChoice* = enum mcRecreate, mcLocate, mcClose, mcCancel
     ## What to do with a loaded unit whose files were removed outside the IDE.
 
@@ -261,6 +264,7 @@ type
 
   IdeForm* = ref object of Form
     settings*: Settings
+    trustUnknown*: bool        ## folders without an answer count as trusted (only in test builds)
     settingsFile*: string
     project*: Project
     projectLock*: ProjectLock
@@ -446,6 +450,11 @@ type
                             approveOutside: proc(profiles: seq[BuildProfile]): bool): bool
       ## The Manage Build Profiles dialog; false when cancelled. `approveOutside`
       ## lets OK offer the folders outside the project for approval.
+    askTrust*: proc(name, dir, parent, above, action: string): TrustAnswer
+      ## "Do you trust <dir>?" `parent` is the folder around it that can be trusted
+      ## instead ("": none); `above` one that is not trusted and whose
+      ## configuration counts in `dir` too ("": none); `action` is what the user wanted to do ("": open it).
+      ## Without a hook nothing is trusted.
     askOutsideFolders*: proc(projectName: string, folders: seq[string]): bool
       ## "<project> builds into folders outside its project folder: allow them?"
       ## One line per folder. Without a hook the answer is no.
@@ -610,6 +619,45 @@ proc persistProfileState*(ide: IdeForm, modal = true): bool =
   stderr.writeLine "nimrad: " & text
   if modal: ide.showError text
   false
+
+proc folderTrusted*(ide: IdeForm, dir: string): bool =
+  ## Whether NimRAD may start programs that read the configuration of `dir`: Git
+  ## and the Nim tools run what that configuration names.
+  case ide.settings.trustOf(dir)
+  of tsTrusted: true
+  of tsRestricted: false
+  of tsUnknown: ide.trustUnknown
+
+proc fileTrusted*(ide: IdeForm, file: string): bool =
+  ## `folderTrusted` for the folder of `file` and, when `file` is a link, for that
+  ## of the real file: Nim reads the configuration beside that one.
+  ide.folderTrusted(file.folderAbove) and ide.folderTrusted(resolveDestination(file).folderAbove)
+
+proc refusedGitDir*(ide: IdeForm, dir: string): string =
+  ## The repository outside `dir` that a `.git` file or link there leads to, when
+  ## the user refused it; else "".
+  result = ""
+  for d in gitConfigDirs(dir):         # the shared repository of a worktree comes last
+    if ide.settings.trustOf(d) == tsRestricted:
+      result = if d.extractFilename == ".git": d.folderAbove else: d
+
+proc gitAllowed*(ide: IdeForm, dir: string): bool =
+  ## Whether Git may run in `dir`.
+  ide.folderTrusted(dir) and ide.refusedGitDir(dir).len == 0
+
+proc fileRefused*(ide: IdeForm, file: string): bool =
+  ## Whether the user refused the folder of `file`. The language server and
+  ## nimsuggest leave such a file alone even in a trusted project. A folder
+  ## without an answer is fine for them: the packages the project uses have none.
+  file.len > 0 and (ide.settings.trustOf(file.folderAbove) == tsRestricted or
+    ide.settings.trustOf(resolveDestination(file).folderAbove) == tsRestricted)
+
+proc programsAllowed*(ide: IdeForm): bool =
+  ## Whether the language server, nimsuggest and builds may start for the open
+  ## project: its folder is trusted, and that of its main file (which can have
+  ## an answer of its own, or lie behind a link).
+  ide.project != nil and ide.folderTrusted(ide.project.dir) and
+    (not ide.project.hasMainFile() or ide.fileTrusted(ide.project.mainPath))
 
 proc offerOutsideFolders*(ide: IdeForm, list: openArray[BuildProfile]): bool =
   ## When the only thing wrong with the profiles `list` is that they build into

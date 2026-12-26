@@ -1,6 +1,6 @@
 # NimRAD Examples
 
-Self-contained `.nimproj` + `.nif` projects that you can open directly in NimRAD (**File > Open Project...**) to explore the Form Designer, Object Inspector and the `.nif` form format.
+Self-contained `.nimproj` + `.nif` projects that you can open directly in NimRAD (**File > Open...**) to explore the Form Designer, Object Inspector and the `.nif` form format.
 
 | Example | Highlights |
 |---|---|
@@ -10,7 +10,7 @@ Self-contained `.nimproj` + `.nif` projects that you can open directly in NimRAD
 
 ## Running from the command line
 
-Each example has a `nim.cfg` pointing at the sibling `../nimvcl/src` checkout:
+Each example has a `nim.cfg` pointing at the `nimvcl/src` checkout next to the NimRAD folder:
 
 ```sh
 nim c -r examples/theme-studio/theme_studio.nim

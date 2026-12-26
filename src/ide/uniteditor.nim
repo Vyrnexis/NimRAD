@@ -621,7 +621,7 @@ func hasMarkdownPreview*(e: UnitEditor): bool = e.fPreview != nil
 func markdownPreviewVisible*(e: UnitEditor): bool = e.fPreview != nil and e.fPreviewVisible
 
 proc markdownFocusTarget*(e: UnitEditor): Control =
-  ## RichView accepts keyboard focus only when its document contains links.
+  ## An empty RichView does not take the keyboard focus.
   result = if e.fPreview.canTakeFocus(): Control(e.fPreview) else: Control(e.fPreviewBtn)
 
 proc showMarkdownPreview*(e: UnitEditor, show: bool) =
@@ -942,7 +942,9 @@ proc installDesigner(e: UnitEditor) =
     if ci == nil or ci.abstract or not ci.isControlClass: return nil
     try:
       let o = ci.createObject(nil, nil)
-      if o != nil and o of Control: Control(o) else: nil
+      if o == nil or not (o of Control): return nil
+      Control(o).prepareForDesign()
+      Control(o)
     except CatchableError: nil
   d.nameControl = proc(f: FormDesigner, c: Control, className: string): string =
     e.freshName(className)
@@ -1202,7 +1204,7 @@ proc stopCopyServices(o: Obj) =
   proc stop(x: Obj) =
     if x == nil or seen.containsOrIncl(x): return
     if x of Timer: Timer(x).enabled = false
-    if x of TrayIcon: TrayIcon(x).prepareForDesign()
+    elif x of Component: Component(x).prepareForDesign()
     for k in kidsOf(x): stop(k)
     if x of Component:
       for c in Component(x).components: stop(Obj(c))
@@ -1453,7 +1455,7 @@ proc itemAdded(e: UnitEditor, parent, item: Obj) =
     if ci != nil and ci.name in ["MenuItem", "TabSheet", "Action"]:
       let p = ci.findProp("caption")
       if p != nil: p.set(item, pvString(c.name))
-  elif ci != nil and ci.name == "ListColumn":
+  elif ci != nil and ci.name in ["ListColumn", "TreeColumn"]:
     let p = ci.findProp("caption")
     if p != nil: p.set(item, pvString("Column" & $(kidsOf(parent).len)))
   e.syncNames()
@@ -1653,8 +1655,7 @@ proc beginCreate*(e: UnitEditor, className: string) =
     let c = Component(o)
     if c.owner == nil: Component(e.fForm).insertComponent(c)
     c.name = e.freshName(className)
-    if c of Timer: Timer(c).prepareForDesign()
-    if c of TrayIcon: TrayIcon(c).prepareForDesign()
+    c.prepareForDesign()
     if c of MainMenu and e.fForm of Form and Form(e.fForm).menu == nil:
       Form(e.fForm).menu = MainMenu(c)
       Form(e.fForm).removeControl(Control(c))
@@ -1786,10 +1787,12 @@ proc pasteText*(e: UnitEditor, clip: string): bool {.discardable.} =
         n.props = kept
         for ov in n.overrides:
           stripOverrideEvents(ov)
+      let ci = classByName(n.className)
       for p in n.props.mitems:
-        if p.value.kind == nvIdent and not isEvent(n.className, p.name) and
-           p.value.text in renamed:
-          p.value.text = renamed[p.value.text]
+        if p.value.kind == nvIdent and p.value.text in renamed:
+          let info = if ci == nil: nil else: ci.findProp(p.name)
+          if info != nil and info.kind == pkObject:     # not an enum value of that name
+            p.value.text = renamed[p.value.text]
     if e.fForm != nil and e.fForm.name.len > 0:
       for p in top.props.mitems:
         if p.value.kind == nvIdent and p.name in AnchorControlProps and

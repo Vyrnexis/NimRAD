@@ -409,6 +409,13 @@ suite "Messages filter bar":
     panel.list.onItemDblClick(panel.list, 0, 0)
     check got == @["other.nim:6"]
     check panel.cursor == 3
+    var key = keyEnter                          # Enter does the same
+    panel.list.doKeyDown(key, {})
+    check key == Key(0) and got == @["other.nim:6", "other.nim:6"]
+    panel.list.itemIndex = -1
+    key = keyEnter
+    panel.list.doKeyDown(key, {})
+    check got.len == 2
 
   test "the matches of Find in Files have their own filter":
     discard panel.beginSearch()
@@ -461,6 +468,19 @@ suite "Messages search results":
     check panel.searchList.items.count == 3          # note + 2 hits, whatever the filter
     check panel.root.activePageIndex == SearchPage
     panel.fixProvider = nil
+
+  test "a fix that was used leaves the details too":
+    panel.clear()
+    panel.setFilterKind(mfAll)
+    panel.fixProvider = proc(m: Message): seq[QuickFix] = @[QuickFix(title: "Add import")]
+    panel.feed "a.nim(3, 5) Error: undeclared identifier: 'x'"
+    panel.finish()
+    panel.fixProvider = nil
+    panel.select 0
+    panel.updateDetails()
+    check "Quick fix" in panel.details.lines.text
+    panel.clearFixes 0
+    check "Quick fix" notin panel.details.lines.text
 
   test "F8 goes through the search hits on the Search page, F8 elsewhere through the build":
     var got: seq[string]

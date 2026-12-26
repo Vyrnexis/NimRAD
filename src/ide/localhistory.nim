@@ -59,7 +59,14 @@ proc historyRoot*(base, projectFile: string): string =
   base / "history" / projectKey(projectFile)
 
 proc unitDir*(root, unit: string, isFolder = false): string =
-  root / storageUnitId(unit, isFolder)
+  ## The folder with the versions of `unit`. One NimRAD 0.13 made under a longer
+  ## name (`legacyStorageUnitId`) stays in use while it has versions.
+  let id = storageUnitId(unit, isFolder)
+  let legacy = legacyStorageUnitId(unit, isFolder)
+  if legacy != id:
+    for kind, path in walkDir(root / legacy):
+      if kind == pcFile and path.splitFile.ext in VersionExts: return root / legacy
+  root / id
 
 proc stampName(t: Time): string = t.utc.format(StampFormat)
 
@@ -212,7 +219,7 @@ proc pruneUnit*(root, unit, ext: string, maxVersions: int, isFolder = false): in
   withLock historyLock:
     let dir = unitDir(root, unit, isFolder)
     for c in newestOf(dir).count:
-      if c[0] == ext and c[1] <= max(maxVersions, 1): return   # nothing to list
+      if c[0] == ext and c[1] <= max(maxVersions, 0): return   # nothing to list
     let vs = listVersions(root, unit, ext, isFolder)
     for i in max(maxVersions, 0) ..< vs.len:
       if removeQuietly(vs[i].path): inc result
@@ -337,11 +344,14 @@ proc renameUnitHistory*(root, oldUnit, newUnit: string, now = getTime(), isFolde
     if sameDir:                         # one folder: rename it in two steps
       let tmp = src & ".renaming-" & stampName(now)
       moveDir(src, tmp)
-      moveDir(tmp, dst)
+      try: moveDir(tmp, dst)
+      except CatchableError:
+        moveDir(tmp, src)               # under a name nobody looks for it would be lost
+        raise
       return true
-    discard retireLocked(root, newUnit, now, isFolder)
+    while retireLocked(root, newUnit, now, isFolder): discard   # twice when 0.13's folder is there too
     if not hasSrc: return false
-    moveDir(src, dst)
+    moveDir(src, root / newId)          # not `dst`: that may be a longer name of before
     result = true
 
 proc mergeUnitHistory*(srcRoot, srcUnit, dstRoot, dstUnit: string, isFolder = false): int =

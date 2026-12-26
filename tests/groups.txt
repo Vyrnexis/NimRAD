@@ -6,6 +6,6 @@ ide_shell: tpanelkeys tframerefresh tworkspacelayout tfirststart tviewmodes tter
 ide_editing: tclippanel tcodemarks tnavigationide trefactoride trenameide ttypingide tquickfix tformtext tundobranchide twordindex
 ide_opening: tquickopen tquickpreview tfonts tkeybindings toptions tmarkdownide
 ide_designer: tanchoreditoride tdatamoduleide tdesignermenu tframeproject tlinkedframeside tpalette tswapsplit ttreereorder tdesignerpreviewide
-ide_folders: tfolderide tfolderlayout tfoldersafety tfolderbuild tfolderrecovery
+ide_folders: tfoldertrust tfolderide tfolderlayout tfoldersafety tfolderbuild tfolderrecovery
 ide_files: tfindinfiles treplaceinfiles tfilewatch tdiskreload texternal tsaveguard tsavesafety tlocalhistory ttrash
 ide_projects: tproject tmainfile ttestexplorer tgitchanges tgitchangesworker tcompare treviewchanges

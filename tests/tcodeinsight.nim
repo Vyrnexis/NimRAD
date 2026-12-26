@@ -242,6 +242,18 @@ suite "parameter lists":
 suite "parameter hints":
   test "the call at the caret":
     check callAt("foo(a, b", 8) == ("foo", 1)
+    check callAt("foo(#[note, (]# a, b", 20) == ("foo", 1)
+    check callAt("foo(##[a #[b]# ,]## a, b", 24) == ("foo", 1)
+    check callAt("foo(a, #[ b, ", 13) == ("", 0)
+    check callAt("foo(a, # b, ", 12) == ("", 0)
+    check callAt("foo(\"a,b\", ", 11) == ("foo", 1)            # a comma in a string
+    check callAt("foo(\"a\\\"b\", ", 12) == ("foo", 1)          # an escaped quote
+    check callAt("echo '\"'; foo(a, ", 18) == ("foo", 1)
+    check callAt("foo('(', '\\'', ", 15) == ("foo", 2)
+    check callAt("foo(1'i32, ", 11) == ("foo", 1)
+    check callAt("foo(r\"c:\\\", ", 12) == ("foo", 1)            # raw: the backslash is one
+    check callAt("foo(\"\"\"a\"b, \"\"\", ", 18) == ("foo", 1)
+    check callAt("foo(a) # bar(", 13).name == ""
     check callAt("foo(", 4) == ("foo", 0)
     check callAt("x.foo(bar(1, 2), ", 17) == ("foo", 1)
     check callAt("foo(bar(1, ", 11) == ("bar", 1)

@@ -29,7 +29,7 @@ nimflags=(); names=()
 for a in "$@"; do
   case "$a" in -*) nimflags+=("$a");; *) names+=("$(basename "$a" .nim)");; esac
 done
-base_flags=(--hints:off --warnings:off ${nimflags[@]+"${nimflags[@]}"} --outdir:"$out")
+base_flags=(--hints:off --warnings:off -d:nimradTrustAll ${nimflags[@]+"${nimflags[@]}"} --outdir:"$out")
 
 pids=()
 interrupted=0

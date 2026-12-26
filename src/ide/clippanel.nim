@@ -33,6 +33,7 @@ type
     previewText: string              ## what `preview` shows (avoids resetting its scroll)
     nimHl: Highlighter
     sized: bool                      ## the list width was set from the first real width
+    listWidth: float32               ## the width to go back to after a narrow panel
     entries*: seq[string]            ## full texts, newest first
     maxBytes*: int                   ## a text longer than this is not recorded
     recording*: bool                 ## new texts are remembered (the window may be hidden)
@@ -211,8 +212,10 @@ proc newClipPanel*(parent: Container): ClipPanel =
       if not p.sized:
         p.sized = true
         p.list.width = max(w * 0.4'f32, 120'f32)
-      if p.list.align != alLeft: p.list.align = alLeft
+      elif p.list.align != alLeft: p.list.width = p.listWidth
+      p.list.align = alLeft
     elif p.list.align != alClient:
+      if p.sized: p.listWidth = p.list.width   # to go back to when there is room again
       p.list.align = alClient
     if p.preview.visible != wide:
       p.preview.visible = wide

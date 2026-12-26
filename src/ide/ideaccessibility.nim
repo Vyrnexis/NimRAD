@@ -1,6 +1,7 @@
 ## Optional Linux accessibility publishing. Each session has its own ID table.
 import nimvcl
-import ./[ideform, palette, projecttree, messagespanel, terminalpanel, clippanel]
+import ./[ideform, palette, projecttree, messagespanel, terminalpanel, clippanel,
+          todopanel, gitchangespanel, codeexplorer]
 
 proc ideAccessibilityBuilder*(ide: IdeForm): A11yBuilder =
   ## Label the workspace and keep terminal input and saved histories private.
@@ -16,6 +17,9 @@ proc ideAccessibilityBuilder*(ide: IdeForm): A11yBuilder =
   label(ide.messages.output, "Program output")
   label(ide.messages.tests.tree, "Tests")
   label(ide.messages.searchList, "Search results")
+  label(ide.todo.list, "To-Do List")
+  label(ide.gitChanges.tree, "Git Changes")
+  label(ide.explorer.tree, "Code Explorer")
   result.setA11yMeta(ide.terminal.cmdEdit,
     A11yOverride(name: some("Terminal command"), value: some("")))
   result.setA11yMeta(ide.terminal.historyList, A11yOverride(hidden: true))

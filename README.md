@@ -197,6 +197,8 @@ Each group is covered in the [user guide](docs/user-guide.md).
 
 ### Safety nets
 
+- **Folder trust**: opening somebody else's folder runs nothing in it until you say that
+  you trust it. See [Folder trust](docs/user-guide.md#folder-trust).
 - **Recovery of unsaved work**: unsaved units are copied outside the project; after
   a crash, **Recover Unsaved Changes** offers Restore, Save as Copy or Discard.
 - **Local history** (**File > Local History...**): every save keeps a version to

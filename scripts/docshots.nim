@@ -45,6 +45,7 @@ proc main() =
   let work = getTempDir() / ("nimrad-docshots-" & $getCurrentProcessId())
   removeDir work
   createDir work
+  putEnv("XDG_CONFIG_HOME", work)       # locks and histories: not among the user's own
   Application.init()
   let ide = newIdeForm(settingsFile = work / "settings.json")
   ide.showWindow(1360, 860)

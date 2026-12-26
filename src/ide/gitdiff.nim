@@ -9,7 +9,7 @@
 ##   `deliverGitBranch`, `resetGitDiff`, and `shutdownGitDiff` from the UI thread.
 
 import std/[os, strutils, tables, locks, atomics]
-import ./proctree
+import ./[fileio, proctree]
 
 type
   GitLineKind* = enum
@@ -37,6 +37,33 @@ type
   GitBranchPoster* = proc(r: sink GitBranchReply) {.nimcall, gcsafe.}
   GitDiffCallback* = proc(file: string, inRepo: bool, diffs: Table[int, GitLineKind])
   GitBranchCallback* = proc(dir: string, inRepo: bool, branch: string)
+
+proc gitConfigDirs*(dir: string): seq[string] =
+  ## Where the Git configuration for `dir` lies when that is not the `.git` folder
+  ## it sees: a worktree or submodule has a `.git` file that names another folder,
+  ## and `.git` can be a link. Empty for an ordinary repository, or without one.
+  result = @[]
+  proc firstLine(file: string): string =
+    try:
+      if isRegularFile(file) and getFileSize(file) <= 65536: readFile(file).splitLines()[0].strip else: ""
+    except CatchableError: ""
+  proc at(base, path: string): string = resolveDestination(if path.isAbsolute: path else: base / path)
+  var cur = resolveDestination(dir)
+  while cur.len > 0:
+    let dotGit = cur / ".git"
+    if symlinkExists(dotGit) or fileExists(dotGit) or dirExists(dotGit):
+      var gitDir = resolveDestination(dotGit)
+      if not dirExists(gitDir):
+        let line = firstLine(gitDir)
+        if not line.startsWith("gitdir:"): return
+        gitDir = at(cur, line["gitdir:".len .. ^1].strip)
+      if not sameDestination(gitDir, dotGit): result.add gitDir
+      let common = firstLine(gitDir / "commondir")
+      if common.len > 0: result.add at(gitDir, common)
+      return
+    let up = folderAbove(cur)
+    if up == cur: return
+    cur = up
 
 # ----------------------------------------------------------------- pure parser
 
@@ -119,7 +146,7 @@ proc hasGitDir*(startDir: string): bool =
     let dotGit = cur / ".git"
     if dirExists(dotGit) or fileExists(dotGit):
       return true
-    let parent = parentDir(cur)
+    let parent = folderAbove(cur)
     if parent == cur or parent.len == 0: break
     cur = parent
   false
@@ -156,6 +183,8 @@ proc queryGitBranchSync*(dir: string, timeoutMs = 2000): tuple[inRepo: bool, bra
   except CatchableError:
     discard
 
+const MaxDiffBytes = 512 * 1024      # a longer diff gives no marks
+
 proc queryGitDiffSync*(file: string, timeoutMs = 3000): tuple[inRepo: bool, diffs: Table[int, GitLineKind]] =
   ## Queries working-tree line diffs for `file` against `HEAD`/index.
   ## Never raises.
@@ -166,12 +195,13 @@ proc queryGitDiffSync*(file: string, timeoutMs = 3000): tuple[inRepo: bool, diff
     let dir = parentDir(file)
     let name = extractFilename(file)
     var r = runGit(["diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "HEAD", "--", name],
-                   dir, timeoutMs = timeoutMs, maxBytes = 512 * 1024)
+                   dir, timeoutMs = timeoutMs, maxBytes = MaxDiffBytes + 1)
     if not (r.ok and r.exitCode == 0):
       # Unborn branch (no HEAD commit yet): fall back to index diff
       r = runGit(["diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "--", name],
-                 dir, timeoutMs = timeoutMs, maxBytes = 512 * 1024)
+                 dir, timeoutMs = timeoutMs, maxBytes = MaxDiffBytes + 1)
     if r.ok and r.exitCode == 0:
+      if r.output.len > MaxDiffBytes: return (true, initTable[int, GitLineKind]())   # cut off
       return (true, parseUnifiedZeroDiff(r.output))
   except CatchableError:
     discard

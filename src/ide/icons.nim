@@ -459,6 +459,9 @@ proc pPopupS(u, v: float): bool =
   box(u, v, 0.2, 0.08, 0.8, 0.92, 0.1) or ln(u, v, 0.34, 0.28, 0.66, 0.28) or
     ln(u, v, 0.34, 0.5, 0.66, 0.5) or ln(u, v, 0.34, 0.72, 0.56, 0.72)
 proc pPopupF(u, v: float): bool = rrect(u, v, 0.2, 0.08, 0.8, 0.92, 0.1)
+proc pLinkLabelS(u, v: float): bool =   # the label's A, underlined
+  pLabelS(u, v * 1.25) or ln(u, v, 0.1, 0.9, 0.9, 0.9)
+proc pLinkLabelF(u, v: float): bool = pLabelF(u, v * 1.25)
 proc pBevelS(u, v: float): bool = ln(u, v, 0.08, 0.36, 0.92, 0.36) or ln(u, v, 0.08, 0.64, 0.92, 0.64)
 proc pBevelF(u, v: float): bool = rc(u, v, 0.08, 0.36, 0.92, 0.64)
 proc pImageS(u, v: float): bool =
@@ -606,12 +609,99 @@ proc pChartF(u, v: float): bool =
   rc(u, v, 0.24, 0.58, 0.38, 0.86) or rc(u, v, 0.48, 0.38, 0.62, 0.86) or
     rc(u, v, 0.72, 0.2, 0.86, 0.86)
 
+proc pMaskS(u, v: float): bool =        # a field with blanks to fill in
+  box(u, v, 0.06, 0.26, 0.94, 0.74, 0.1) or ln(u, v, 0.18, 0.6, 0.32, 0.6) or
+    ln(u, v, 0.43, 0.6, 0.57, 0.6) or ln(u, v, 0.68, 0.6, 0.82, 0.6)
+proc pMaskF(u, v: float): bool = rrect(u, v, 0.06, 0.26, 0.94, 0.74, 0.1)
+proc pSearchEditS(u, v: float): bool =
+  box(u, v, 0.06, 0.24, 0.94, 0.76, 0.1) or circ(u, v, 0.27, 0.46, 0.09) or
+    ln(u, v, 0.34, 0.53, 0.41, 0.61) or ln(u, v, 0.56, 0.5, 0.82, 0.5)
+proc pSearchEditF(u, v: float): bool = disc(u, v, 0.27, 0.46, 0.09)
+proc pShortcutS(u, v: float): bool =    # two keys, one behind the other
+  box(u, v, 0.08, 0.36, 0.56, 0.84, 0.08) or path(u, v, [(0.24, 0.62), (0.32, 0.54), (0.4, 0.62)]) or
+    path(u, v, [(0.36, 0.24), (0.42, 0.16), (0.86, 0.16), (0.92, 0.22), (0.92, 0.58),
+                (0.86, 0.66), (0.7, 0.66)])
+proc pShortcutF(u, v: float): bool = rrect(u, v, 0.08, 0.36, 0.56, 0.84, 0.08)
+proc pTimeEditS(u, v: float): bool =
+  box(u, v, 0.06, 0.24, 0.94, 0.76, 0.1) or circ(u, v, 0.68, 0.5, 0.15) or
+    path(u, v, [(0.68, 0.41), (0.68, 0.5), (0.75, 0.53)]) or ln(u, v, 0.18, 0.5, 0.38, 0.5)
+proc pTimeEditF(u, v: float): bool = disc(u, v, 0.68, 0.5, 0.15)
+proc pRangeS(u, v: float): bool =
+  ln(u, v, 0.06, 0.5, 0.2, 0.5) or circ(u, v, 0.32, 0.5, 0.12) or
+    ln(u, v, 0.44, 0.5, 0.56, 0.5) or circ(u, v, 0.68, 0.5, 0.12) or ln(u, v, 0.8, 0.5, 0.94, 0.5)
+proc pRangeF(u, v: float): bool = disc(u, v, 0.32, 0.5, 0.12) or disc(u, v, 0.68, 0.5, 0.12)
+proc pValueListS(u, v: float): bool =
+  box(u, v, 0.08, 0.12, 0.92, 0.88, 0.08) or ln(u, v, 0.42, 0.12, 0.42, 0.88) or
+    ln(u, v, 0.54, 0.32, 0.8, 0.32) or ln(u, v, 0.54, 0.5, 0.7, 0.5) or
+    ln(u, v, 0.54, 0.68, 0.8, 0.68)
+proc pValueListF(u, v: float): bool = rrect(u, v, 0.08, 0.12, 0.92, 0.88, 0.08) and u <= 0.42
+proc pDataSourceS(u, v: float): bool =  # stacked records with an arrow out
+  box(u, v, 0.08, 0.12, 0.62, 0.3, 0.05) or box(u, v, 0.08, 0.41, 0.62, 0.59, 0.05) or
+    box(u, v, 0.08, 0.7, 0.62, 0.88, 0.05) or ln(u, v, 0.7, 0.5, 0.94, 0.5) or
+    path(u, v, [(0.84, 0.4), (0.94, 0.5), (0.84, 0.6)])
+proc pDataSourceF(u, v: float): bool = rrect(u, v, 0.08, 0.41, 0.62, 0.59, 0.05)
+proc pValidatorS(u, v: float): bool =   # a shield with a tick
+  path(u, v, [(0.5, 0.08), (0.86, 0.2), (0.86, 0.52), (0.72, 0.76), (0.5, 0.92), (0.28, 0.76),
+              (0.14, 0.52), (0.14, 0.2), (0.5, 0.08)]) or
+    path(u, v, [(0.34, 0.48), (0.46, 0.6), (0.67, 0.36)])
+proc pValidatorF(u, v: float): bool =
+  poly(u, v, [(0.5, 0.08), (0.86, 0.2), (0.86, 0.52), (0.72, 0.76), (0.5, 0.92), (0.28, 0.76),
+              (0.14, 0.52), (0.14, 0.2)])
+
+proc pTaskDialogS(u, v: float): bool =  # a dialog with two buttons and a tick
+  box(u, v, 0.06, 0.12, 0.94, 0.88, 0.08) or path(u, v, [(0.18, 0.36), (0.26, 0.44), (0.4, 0.26)]) or
+    ln(u, v, 0.52, 0.34, 0.82, 0.34) or box(u, v, 0.18, 0.6, 0.46, 0.76, 0.04) or
+    box(u, v, 0.56, 0.6, 0.84, 0.76, 0.04)
+proc pTaskDialogF(u, v: float): bool = rrect(u, v, 0.56, 0.6, 0.84, 0.76, 0.04)
+proc pFormStorageS(u, v: float): bool = # a window with an arrow into a tray
+  box(u, v, 0.14, 0.08, 0.86, 0.5, 0.06) or ln(u, v, 0.14, 0.2, 0.86, 0.2) or
+    ln(u, v, 0.5, 0.32, 0.5, 0.74) or path(u, v, [(0.38, 0.62), (0.5, 0.74), (0.62, 0.62)]) or
+    path(u, v, [(0.1, 0.7), (0.1, 0.92), (0.9, 0.92), (0.9, 0.7)])
+proc pFormStorageF(u, v: float): bool = rrect(u, v, 0.14, 0.08, 0.86, 0.2, 0.06)
+proc pNotifierS(u, v: float): bool =    # a bell
+  path(u, v, [(0.14, 0.72), (0.26, 0.58), (0.28, 0.36), (0.38, 0.2), (0.5, 0.15), (0.62, 0.2),
+              (0.72, 0.36), (0.74, 0.58), (0.86, 0.72), (0.14, 0.72)]) or
+    path(u, v, [(0.42, 0.82), (0.5, 0.89), (0.58, 0.82)])
+proc pNotifierF(u, v: float): bool =
+  poly(u, v, [(0.14, 0.72), (0.26, 0.58), (0.28, 0.36), (0.38, 0.2), (0.5, 0.15), (0.62, 0.2),
+              (0.72, 0.36), (0.74, 0.58), (0.86, 0.72)])
+proc pPrintDialogS(u, v: float): bool = # a printer
+  path(u, v, [(0.28, 0.4), (0.28, 0.1), (0.72, 0.1), (0.72, 0.4)]) or
+    path(u, v, [(0.28, 0.72), (0.08, 0.72), (0.08, 0.4), (0.92, 0.4), (0.92, 0.72), (0.72, 0.72)]) or
+    box(u, v, 0.28, 0.58, 0.72, 0.9, 0.04)
+proc pPrintDialogF(u, v: float): bool = rrect(u, v, 0.08, 0.4, 0.92, 0.58, 0.04)
+proc pShellTreeS(u, v: float): bool =  # a folder with two more below it
+  scaled(folderS, u, v, 0.02, 0.0, 0.46) or scaled(folderS, u, v, 0.52, 0.3, 0.4) or
+    scaled(folderS, u, v, 0.52, 0.62, 0.4) or
+    path(u, v, [(0.22, 0.46), (0.22, 0.84), (0.46, 0.84)]) or ln(u, v, 0.22, 0.54, 0.46, 0.54)
+proc pShellTreeF(u, v: float): bool = rrect(u, v, 0.08, 0.14, 0.42, 0.38, 0.04)
+proc pShellListS(u, v: float): bool =  # a folder over the lines of a list
+  scaled(folderS, u, v, 0.02, 0.02, 0.5) or ln(u, v, 0.62, 0.22, 0.92, 0.22) or
+    ln(u, v, 0.62, 0.4, 0.92, 0.4) or ln(u, v, 0.1, 0.64, 0.92, 0.64) or
+    ln(u, v, 0.1, 0.86, 0.92, 0.86)
+proc pShellListF(u, v: float): bool = rrect(u, v, 0.08, 0.16, 0.46, 0.42, 0.04)
+
 proc makePaletteIcons*(size = 16, dark = false): tuple[images: ImageList, index: Table[string, int]] =
   ## One icon per palette class, plus "Form" (the form itself); `index` maps a
   ## class name to its image index (-1 is returned by `iconOf` for unknown names).
   gW = StrokePx / size.float
   result.images = newImageList(size.float32, size.float32)
   let defs: seq[(string, IconDef)] = @[
+    ("LinkLabel", def(pLinkLabelS, pLinkLabelF, acSky)),
+    ("MaskEdit", def(pMaskS, pMaskF, acSky)),
+    ("SearchEdit", def(pSearchEditS, pSearchEditF, acSky)),
+    ("ShortcutEdit", def(pShortcutS, pShortcutF, acNeutral)),
+    ("TimeEdit", def(pTimeEditS, pTimeEditF, acSky)),
+    ("RangeSlider", def(pRangeS, pRangeF, acEmerald)),
+    ("ValueListEditor", def(pValueListS, pValueListF, acViolet)),
+    ("DataSource", def(pDataSourceS, pDataSourceF, acIndigo)),
+    ("Validator", def(pValidatorS, pValidatorF, acEmerald)),
+    ("TaskDialog", def(pTaskDialogS, pTaskDialogF, acIndigo)),
+    ("PrintDialog", def(pPrintDialogS, pPrintDialogF, acIndigo)),
+    ("ShellTreeView", def(pShellTreeS, pShellTreeF, acAmber)),
+    ("ShellListView", def(pShellListS, pShellListF, acAmber)),
+    ("FormStorage", def(pFormStorageS, pFormStorageF, acViolet)),
+    ("Notifier", def(pNotifierS, pNotifierF, acIndigo)),
     ("Label", def(pLabelS, pLabelF, acSky)), ("Edit", def(pEditS, fieldF, acSky)),
     ("Memo", def(pMemoS, sheetF, acSky)), ("Button", def(pButtonS, pButtonF, acEmerald)),
     ("CheckBox", def(pCheckS, pCheckF, acEmerald)), ("RadioButton", def(pRadioS, pRadioF, acEmerald)),

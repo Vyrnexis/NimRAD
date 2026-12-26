@@ -179,6 +179,13 @@ suite "TestPanel compact layout":
     check tp.details.visible
     check tp.splitter.visible
     check "/p/tests/ta.nim(6, 4)" in tp.details.text
+    let before = tp.onActivate                # Enter does what a double click does
+    var opened: seq[(int, int)]
+    tp.onActivate = proc(id, failure: int) = opened.add (id, failure)
+    var key = keyEnter
+    tp.tree.doKeyDown(key, {})
+    check key == Key(0) and opened == @[(s.failedId, 0)]
+    tp.onActivate = before
 
     # Switching back to empty selection collapses again.
     tp.select(s.passedId)

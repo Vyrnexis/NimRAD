@@ -54,7 +54,7 @@ suite "tool palette":
 
   test "every standalone registered component is offered and importable":
     for ci in allClasses():
-      if ci.abstract or ci.name in ["Form", "DataModule", "ListColumn", "StatusPanel", "MenuItem",
+      if ci.abstract or ci.name in ["Form", "DataModule", "ListColumn", "TreeColumn", "StatusPanel", "MenuItem",
                                     "TabSheet", "ToolButton", "Action"]: continue
       let name = if ci.name == "ImageControl": "Image" else: ci.name
       checkpoint name
@@ -102,11 +102,23 @@ suite "tool palette":
     check pal.matches == @["Edit", "Memo"]
     pal.clearFilter()
 
+  test "No matches is not a class":
+    filterWith "zzzz"
+    var dropped: seq[string]
+    let prev = pal.onDrop
+    pal.onDrop = proc(cls: string) = dropped.add cls
+    pal.tree.selected = pal.tree.items.top(0)
+    var key = keyEnter
+    pal.filter.onKeyDown(pal.filter, key, {})
+    pal.onDrop = prev
+    check pal.highlighted == "" and dropped.len == 0
+    pal.clearFilter()
+
   test "camel-hump queries match component classes and rank cleanly":
     filterWith "sg"
     check pal.matches == @["StringGrid", "ColorSwatchGrid"]
     filterWith "lv"
-    check pal.matches == @["ListView"]
+    check pal.matches == @["ListView", "ShellListView"]
     filterWith "cb"
     check pal.matches == @["CheckBox", "ComboBox", "CheckListBox"]
     filterWith "box"
@@ -115,7 +127,7 @@ suite "tool palette":
 
   test "clearing brings the whole tree back":
     filterWith "label"
-    check pal.matches == @["Label"]
+    check pal.matches == @["Label", "LinkLabel"]
     check topNames() == @["Standard"]
     pal.clearFilter()
     ide.settle

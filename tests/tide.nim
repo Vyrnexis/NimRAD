@@ -359,6 +359,16 @@ suite "layout":
     writeFile(f, """{"window": {"x": 30, "y": 40, "w": 900, "h": 700, "maximized": true}}""")
     check newIdeForm(settingsFile = f).windowState == wsMaximized
 
+  test "the width of the inspector's name column is remembered":
+    ide.inspector.splitX = 170
+    ide.rememberWindow()
+    let f = root / "names.json"
+    check saveSettings(ide.settings, f)
+    let other = newIdeForm(settingsFile = f)
+    other.show()
+    check other.inspector.splitX == 170
+    other.freeWindow()
+
   test "the docking layout is saved and restored":
     check ide.openProject(projectFile)
     ide.pnlProject.hide()

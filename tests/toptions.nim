@@ -4,7 +4,8 @@
 import std/[unittest, os, strutils, tables, times, sequtils]
 import nimvcl
 import ide/[mainform, session, project, ideconfig, uniteditor, actions, colorschemes,
-            formatter, formatjob, builder, messagespanel, messages, lspclient]
+            formatter, formatjob, builder, messagespanel, messages, lspclient,
+            anchoreditor, findinfiles, idedialogs, ideui]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -499,6 +500,54 @@ suite "options":
       true
     check ide.editorOptions()
     check ide.settings.recoveryEnabled and ide.settings.historyEnabled
+
+  test "every field of the dialogs has a label that names it":
+    proc unnamed(f: Form): seq[string] =
+      ## The text fields and combo boxes no label points at.
+      var named: seq[Control]
+      proc walk(c: Control, visit: proc(c: Control)) =
+        visit(c)
+        if c of Container and not (c of ComboBox):
+          for ch in Container(c).children: walk(ch, visit)
+      walk(f, proc(c: Control) =
+        if c of Label and Label(c).focusControl != nil: named.add Label(c).focusControl)
+      var missing: seq[string]
+      walk(f, proc(c: Control) =
+        if (c of Edit or c of ComboBox) and c notin named:
+          missing.add f.caption & " at " & $c.left & ", " & $c.top)
+      if named.len == 0: missing.add f.caption & ": no labels"
+      missing
+    let d = newOptionsDialog(ide.currentEditorOptions())
+    check unnamed(d.form) == newSeq[string]()
+    d.form.free()
+    let b = newBuildProfilesDialog(ide.project, ide.project.profiles,
+                                   ide.project.activeProfileId)
+    check unnamed(b.form) == newSeq[string]()
+    b.form.free()
+    let host = newForm()
+    let anchors = newAnchorEditorDialog(host, newButton(host, "B"), defaultAnchorSpec())
+    check unnamed(anchors.form) == newSeq[string]()
+    anchors.form.free()
+    host.free()
+    # these are built when they are shown
+    var shown = 0
+    var missing: seq[string]
+    proc whileShown(run: proc()) =
+      Application.queue(proc() {.closure, gcsafe.} =
+        {.cast(gcsafe).}:
+          let f = modalForm()
+          if f != nil:
+            inc shown
+            missing.add unnamed(f)
+            f.modalResult = mrCancel)
+      run()
+    var o = FindOptions()
+    var text = "x"
+    whileShown(proc() = discard askFindInFilesDefault(o))
+    whileShown(proc() = discard askReplaceInFilesDefault(o, text))
+    whileShown(proc() = discard askRenameDefault("old", text))
+    whileShown(proc() = ide.showProjectOptions())
+    check shown == 4 and missing == newSeq[string]()
 
   test "styleCheck goes into the build options":
     ide.settings.styleCheck = true

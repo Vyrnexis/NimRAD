@@ -115,10 +115,12 @@ proc findLaunchExe*(exe: string): string {.gcsafe.} =
         when defined(windows):
           return cand
         else:
-          if fpUserExec in getFilePermissions(cand): return cand
+          if access(cand.cstring, X_OK) == 0: return cand    # by this user, not by the owner
   ""
 
 when defined(posix):
+  let O_NOFOLLOW {.importc, header: "<fcntl.h>".}: cint     # not in std/posix
+
   when defined(macosx):
     # macOS declares no `environ` for programs linked as a whole; ask libSystem
     proc nsGetEnviron(): ptr cstringArray {.importc: "_NSGetEnviron", header: "<crt_externs.h>".}
@@ -316,9 +318,10 @@ when defined(posix):
       closeOpened()
       raiseOSError(err)
     if stderrLog.len > 0:
-      errFd = posix.open(stderrLog.cstring, O_WRONLY or O_CREAT or O_TRUNC or O_CLOEXEC,
-                         Mode(0o644))
-    else:
+      errFd = posix.open(stderrLog.cstring, O_WRONLY or O_CREAT or O_TRUNC or O_CLOEXEC or
+                                            O_NOFOLLOW, Mode(0o600))
+      if errFd >= 0: discard fchmod(errFd, Mode(0o600))     # one from an older version
+    if errFd < 0:      # no log wanted, or none possible (another user's file): the child runs without
       errFd = posix.open("/dev/null", O_WRONLY or O_CLOEXEC, Mode(0))
     if errFd < 0:
       let err = osLastError()
@@ -782,7 +785,7 @@ elif defined(windows):
           let wlog = newWideCString(stderrLog)
           childErrWr = createFileW(wlog, GENERIC_WRITE, FILE_SHARE_READ or FILE_SHARE_WRITE,
                                    addr sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0)
-        else:
+        if childErrWr == INVALID_HANDLE_VALUE:      # no log wanted, or none possible
           let wnul = newWideCString("NUL")
           childErrWr = createFileW(wnul, GENERIC_WRITE, FILE_SHARE_READ or FILE_SHARE_WRITE,
                                    addr sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0)
