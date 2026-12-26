@@ -123,6 +123,53 @@ proc askForgetStepDefault*(text, choice: string): bool =
   withModal(d):
     result = dlgResult == mrYes
 
+proc askTrustDefault*(name, dir, parent, action: string): TrustAnswer =
+  let text = (if action.len > 0: "To " & action & ", NimRAD has to start programs in this folder.\n\n" else: "") &
+    "Do you trust the files in " & dir & "?\n\n" &
+    "NimRAD starts the Nim tools and Git there, and files in the folder can make those run any command. " &
+    "Trust your own work and sources you know.\n\n" &
+    "Browse Only is for reading and editing: no language server, Git or builds. " &
+    "Not Now is the same, but NimRAD asks again next time." &
+    (if parent.len > 0: "\n\nTrust Parent covers everything in " & parent & "." else: "") &
+    "\n\nYou can change the answer with Project > Folder Trust."
+  let d = newForm(nil, 580, 320)
+  d.caption = "Folder Trust - " & name
+  d.borderStyle = bsSingle
+  d.position = poScreenCenter
+  let msg = newLabel(d, text, 24, 24, 532, 20)
+  msg.wordWrap = true
+  var buttons: seq[Button]
+  proc add(caption: string, w: float32, answer: ModalResult) =
+    let b = newButton(d, caption, 0, 0, w, 32)
+    b.modalResult = answer
+    buttons.add b
+  add("&Trust Folder", 128, mrYes)
+  if parent.len > 0: add("Trust &Parent", 128, mrOk)
+  add("&Browse Only", 128, mrNo)
+  add("Not Now", 100, mrCancel)
+  let later = buttons[^1]
+  later.isCancel = true
+  later.isDefault = true      # Enter by habit must not trust anything
+  d.onShow = proc(s: Control) =
+    let h = max(20'f32, ceil(msg.measure(text, msg.font, msg.width).h))
+    msg.height = h
+    let by = msg.top + h + 24
+    var x = 556'f32
+    for i in countdown(buttons.high, 0):
+      x -= buttons[i].width
+      buttons[i].left = x
+      buttons[i].top = by
+      x -= 8
+    d.setBounds(d.left, d.top, d.width, by + 32 + 20)
+    d.activeControl = later
+  result = taLater
+  withModal(d):
+    result = case dlgResult
+             of mrYes: taTrust
+             of mrOk: taTrustParent
+             of mrNo: taBrowseOnly
+             else: taLater
+
 proc askClearAllHistoryDefault*(): bool =
   messageDlg("Forget the Terminal commands of every project and delete their saved files?",
              mtWarning, {mbYes, mbCancel}, mbCancel, "Clear Terminal History") == mrYes

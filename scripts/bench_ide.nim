@@ -300,6 +300,7 @@ proc main() =
   var ms5 = 0.0
   putEnv("XDG_CONFIG_HOME", qoRoot)      # locks and histories: not among the user's own
   let ide = newIdeForm(settingsFile = qoRoot / "settings.json")
+  ide.trustUnknown = true            # the project is made here: no question
   try:
     ide.lsp.autoStart = false
     ide.show()

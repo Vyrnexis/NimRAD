@@ -84,6 +84,8 @@ type
     anchorId*: int
 
   SaveChoice* = enum scSave, scDiscard, scCancel
+  TrustAnswer* = enum taLater, taBrowseOnly, taTrust, taTrustParent
+    ## `taLater`: not trusted now, and nothing is remembered.
   MissingChoice* = enum mcRecreate, mcLocate, mcClose, mcCancel
     ## What to do with a loaded unit whose files were removed outside the IDE.
 
@@ -261,6 +263,7 @@ type
 
   IdeForm* = ref object of Form
     settings*: Settings
+    trustUnknown*: bool        ## folders without an answer count as trusted (only in test builds)
     settingsFile*: string
     project*: Project
     projectLock*: ProjectLock
@@ -446,6 +449,10 @@ type
                             approveOutside: proc(profiles: seq[BuildProfile]): bool): bool
       ## The Manage Build Profiles dialog; false when cancelled. `approveOutside`
       ## lets OK offer the folders outside the project for approval.
+    askTrust*: proc(name, dir, parent, action: string): TrustAnswer
+      ## "Do you trust <dir>?" `parent` is the folder around it that can be trusted
+      ## instead ("": none); `action` is what the user wanted to do ("": open it).
+      ## Without a hook nothing is trusted.
     askOutsideFolders*: proc(projectName: string, folders: seq[string]): bool
       ## "<project> builds into folders outside its project folder: allow them?"
       ## One line per folder. Without a hook the answer is no.
@@ -610,6 +617,25 @@ proc persistProfileState*(ide: IdeForm, modal = true): bool =
   stderr.writeLine "nimrad: " & text
   if modal: ide.showError text
   false
+
+proc folderTrusted*(ide: IdeForm, dir: string): bool =
+  ## Whether NimRAD may start programs that read the configuration of `dir`: Git
+  ## and the Nim tools run what that configuration names.
+  case ide.settings.trustOf(dir)
+  of tsTrusted: true
+  of tsRestricted: false
+  of tsUnknown: ide.trustUnknown
+
+proc fileTrusted*(ide: IdeForm, file: string): bool =
+  ## `folderTrusted` for the folder of `file`.
+  ide.folderTrusted(file.parentDir)
+
+proc programsAllowed*(ide: IdeForm): bool =
+  ## Whether the language server, nimsuggest and builds may start for the open
+  ## project: its folder is trusted, and that of its main file (which can have
+  ## an answer of its own, or lie behind a link).
+  ide.project != nil and ide.folderTrusted(ide.project.dir) and
+    (not ide.project.hasMainFile() or ide.fileTrusted(ide.project.mainPath))
 
 proc offerOutsideFolders*(ide: IdeForm, list: openArray[BuildProfile]): bool =
   ## When the only thing wrong with the profiles `list` is that they build into

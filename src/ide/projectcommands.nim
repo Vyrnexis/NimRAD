@@ -7,7 +7,7 @@ import std/[options, os, strutils, sequtils]
 when defined(posix): import std/posix
 import ./[testmodel, buildcheck, cmdargs, terminalpanel, project, projecttree, folderproject, formfile, icons, ideconfig, messagespanel, uniteditor, mainfile,
           ideform, ideeditors, lspcmds, codecmds, projlock, nimsuggest, osshell, navhistory, recentfiles,
-          recoverycmds, restorecmds, fileio, findinfiles]
+          recoverycmds, restorecmds, fileio, findinfiles, trustcmds]
 
 proc pathDefinitelyMissing*(path: string): bool =
   ## True only when `path` genuinely does not exist; returns false when it
@@ -233,6 +233,8 @@ proc installWorkspace(ide: IdeForm, p: Project): bool =
       let pid = lockOwnerPid(keyPath, ldir)
       if ide.askLocked == nil or not ide.askLocked(p.name, pid):
         return false
+  if ide.settings.trustOf(p.dir) == tsUnknown and not ide.trustUnknown:
+    discard ide.askAboutTrust(p.name, p.dir)       # before anything starts in it
   if not ide.closeProject():
     newLock.release()
     return false
@@ -264,6 +266,7 @@ proc installWorkspace(ide: IdeForm, p: Project): bool =
     p.registerFonts()
 
   ide.activateProject()
+  if not ide.programsAllowed: ide.messages.addNote(NotTrustedNote, icInfo)
 
   if p.isFolder() and mainRes.warning.len > 0:
     ide.messages.addNote(mainRes.warning, icWarning)
@@ -386,6 +389,7 @@ proc newApplication*(ide: IdeForm, dir = "", name = ""): bool =
   else:
     d = normalizedPath(d)             # a trailing separator would leave no name
     if n.len == 0: n = d.extractFilename
+  let ownFolder = (not dirExists(d) or toSeq(walkDir(d)).len == 0) and not ide.configAbove(d)
   try:
     ide.project = newApplicationProject(d, n)   # removes what it made when it fails
   except CatchableError as e:
@@ -393,6 +397,11 @@ proc newApplication*(ide: IdeForm, dir = "", name = ""): bool =
     ide.fail "Cannot create the project: " & e.msg
     return false
   ide.acquireLock(ide.project.projectKeyPath(), ide.projectLock)
+  if not ide.folderTrusted(ide.project.dir):
+    # everything in it was just written here, unless the folder had files already
+    # or one above it, which the tools read too, has a configuration
+    if ownFolder: ide.trustFolder(ide.project.dir)
+    else: discard ide.askAboutTrust(ide.project.name, ide.project.dir)
   ide.activateProject()
   ide.say "Created project " & ide.project.name & " in " & ide.project.dir
   true

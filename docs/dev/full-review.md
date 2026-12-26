@@ -7,8 +7,8 @@ is left.
 
 ## Decisions to make
 
-These change behaviour, so nothing was done yet. Row 2 (labels tied to their fields)
-was agreed on and done on 26 December 2026.
+These change behaviour, so nothing was done yet. Rows 2 (labels tied to their
+fields) and 6 (folder trust) were agreed on and done on 26 December 2026.
 
 | # | Now | Recommendation |
 |---|---|---|
@@ -16,7 +16,6 @@ was agreed on and done on 26 December 2026.
 | 3 | Find in Files closes when OK is pressed with an empty text | Keep it open, or disable OK |
 | 4 | A test file is shown as aborted when one test failed and the program printed something after its last test | Look at the exit code only when the output has a failed check outside a test |
 | 5 | `occurrences.nim` and `refactor.nim` each have their own copy of the code that skips strings, characters, numbers and comments | Move it to `nimsource.nim`; a good step before the port |
-| 6 | Opening a folder can run programs it names: Git runs the `clean` filters of the repository's own configuration, and the language server runs `config.nims`. This matters for unpacked archives; a clone brings no Git configuration | Ask once per folder whether it is trusted, and start neither before that. Just turning the filters off would show every file of a git-crypt repository as changed |
 | 7 | Project Options accepts compiler flags with a stray word (`-d release`), which Build Profiles refuses | Refuse it there too |
 | 8 | On Windows and macOS, the paths the language server sends are compared letter by letter, so another case of a drive or folder name would hide its messages. Read in the code only, not seen | Compare with `fileKey` |
 

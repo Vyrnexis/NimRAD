@@ -11,7 +11,7 @@
 import nimvcl
 import std/[os, sets, strutils, times]
 import ./[nimvclpath, project, folderproject, builder, messages, ideconfig, icons, configscan,
-          messagespanel, uniteditor, ideform, ideeditors, quickfixes]
+          messagespanel, uniteditor, ideform, ideeditors, quickfixes, trustcmds]
 from ./lspclient import lspReady
 
 proc buildOptions(ide: IdeForm): BuildOptions =
@@ -157,6 +157,7 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
       ide.say NoMainFileMsg
       ide.refreshActions()
     return false
+  if not ide.offerTrust(if phase == bpChecking: "check the project" else: "compile"): return false
   # the automatic import retry belongs to the build that failed: it keeps that
   # build's profile snapshot and launch configuration, whatever was edited since
   let resolved =
@@ -304,6 +305,7 @@ proc runCheckOnSave*(ide: IdeForm): bool {.discardable.} =
   if ide.project.isFolder():
     ide.refreshMainTarget()
     if not ide.project.hasMainFile(): return false
+  if not ide.programsAllowed: return false       # a save is no moment to ask
   ide.startBuild(bpChecking, saveFirst = false)
 
 proc runProfile*(ide: IdeForm, profileId = "", notes: seq[string] = @[]): bool =
@@ -322,6 +324,7 @@ proc runProfile*(ide: IdeForm, profileId = "", notes: seq[string] = @[]): bool =
   if not ide.project.hasMainFile():
     ide.reportNoMainFile()
     return false
+  if not ide.offerTrust("run the program"): return false
   let prof = resolved.prof
   let opts = ide.buildOptions
   let exe = ide.project.profileExePath(prof)

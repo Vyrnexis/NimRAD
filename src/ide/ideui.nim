@@ -8,7 +8,7 @@ import ./[bookmarks, project, folderproject, messages, ideconfig, icons, actions
           projecttree, messagespanel, todopanel, terminalpanel, clippanel, codeexplorer, uniteditor, quickfix,
           ideform, idedialogs, ideeditors, designcmds, treereorder, projectcommands, buildcontroller,
           quickfixes, findcmds, codecmds, outlinecmds, lspcmds, navhistory, healthcheck, restorecmds, comparecmds, branchcmds,
-          gitchanges, gitchangespanel, gitchangescmds, testcmds]
+          gitchanges, gitchangespanel, gitchangescmds, testcmds, trustcmds]
 
 proc setDark*(ide: IdeForm, dark: bool) =
   ide.settings.theme = if dark: "dark" else: "light"
@@ -350,6 +350,7 @@ proc connectActions*(ide: IdeForm) =
   on aViewSource: discard ide.openMain()
   on aConvertForms: discard ide.convertFormsToNif()
   on aProjectOptions: ide.showProjectOptions()
+  on aFolderTrust: discard ide.changeTrust()
   on aBuildProfiles: discard ide.manageBuildProfiles()
   on aSwitchProfile: discard ide.switchBuildProfile()
   on aToggleProfileFav: discard ide.toggleActiveProfileFavourite()
@@ -509,6 +510,7 @@ proc buildMenu*(ide: IdeForm) =
   proj.addSeparator()
   proj.addAct a[aProjectOptions]
   proj.addAct a[aBuildProfiles]
+  proj.addAct a[aFolderTrust]
   proj.addSeparator()
   proj.addAct a[aBuild]
   proj.addAct a[aSyntaxCheck]

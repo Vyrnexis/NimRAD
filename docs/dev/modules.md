@@ -13,7 +13,7 @@ that makes the documentation pictures (`src/ide/session.nim`, used by
 `mainform` builds the window and re-exports the parts. Everything the user can
 do is a proc on `IdeForm`, so the menu, the scripted session and the tests drive
 the same code. The modal dialogs are hooks in `ideform` (`askSave`, `askOverwrite`, `askLocked`, `showError`,
-`askText`, `pickFile`, `pickFolder`, `pickItem`, `askAlign`, `askSize`, `askOrder`, `askEditorOptions`, `askFindInFiles`, `askQuickOpen`, `askRename`, `askColor`, `askMissing`, `askTrash`, `askClearAllHistory`, `askForgetStep`, `askConvertForms`, `askBuildProfiles`, `askOutsideFolders`, `askReplaceInFiles`, `reviewChanges`, `askAnchors`, `askRecover`, `pickSavePath`) that tests replace; `revealPath` is the hook for opening the OS file manager.
+`askText`, `pickFile`, `pickFolder`, `pickItem`, `askAlign`, `askSize`, `askOrder`, `askEditorOptions`, `askFindInFiles`, `askQuickOpen`, `askRename`, `askColor`, `askMissing`, `askTrash`, `askClearAllHistory`, `askForgetStep`, `askConvertForms`, `askBuildProfiles`, `askOutsideFolders`, `askTrust`, `askReplaceInFiles`, `reviewChanges`, `askAnchors`, `askRecover`, `pickSavePath`) that tests replace; `revealPath` is the hook for opening the OS file manager.
 
 | Module | Holds |
 |---|---|
@@ -24,6 +24,7 @@ the same code. The modal dialogs are hooks in `ideform` (`askSave`, `askOverwrit
 | `anchoreditor` | Visual Anchor Editor (Lazarus-style `AnchorSides`): pure logic (`readAnchorSpec`, `defaultAnchorSpec`, `validAnchorTargets`, `applyAnchorSpec` as one undoable group) and the modal dialog (`showAnchorEditorDialog`) |
 | `projectcommands` | Opening, creating and changing projects and units; single-instance project locking (`projlock`); fonts; options; rename |
 | `buildcontroller` | Compile, Run and Stop as one state machine (`BuildPhase`: idle, compiling, compiling for run, retrying after an automatic import, checking, running; Build is a compile with `buildForce`) |
+| `trustcmds` | Folder trust: asking (`askAboutTrust`, `offerTrust` before a build), Project > Folder Trust, and starting or stopping what depends on it. The answers are in `ideconfig` (`trustOf`, `setTrust`). **Anything new that starts a program in the user's folder must check `folderTrusted`, `fileTrusted` or `programsAllowed` (`ideform`) first.** Tests are built with `-d:nimradTrustAll`, which turns the question off |
 | `bookmarks` | The numbered bookmarks of a code editor: slot to line, follow nimvcl's markers (they carry no number): moved with the edits, dropped with a deleted line, carried by Alt+Up/Down, back with an undo |
 | `testcmds`, `testpanel` | Test explorer: the commands (discover, run a file, suite or test, run all, rerun failed, stop) and the Tests page of Messages (a tree that keeps its rows, expansion and selection while results arrive); files compile with `builder.compileFile` and the profile's flags |
 | `testscan`, `testparse`, `testmodel` | Test explorer without UI: finding test files, suites and tests (`tests/`, `test/`), reading `std/unittest` output as events with the failed checks and their places, and the result tree with stable ids, derived states and rerun selectors |

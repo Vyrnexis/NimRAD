@@ -37,13 +37,20 @@ proc main() =
     echo p
   else:
     for problem in commandLineProblems(args): stderr.writeLine "nimrad: " & problem
+    var project = projectArg(args)
+    when defined(windows):
+      # Windows looks for programs in the current folder first: after `nimrad .` a
+      # nim.exe or git.exe in there would run before the question about its trust
+      if project.len > 0: project = absolutePath(project)
+      try: setCurrentDir(getHomeDir())
+      except OSError: discard
     discard migrateLegacySettings()
     warmToolchain()                  # `nim dump` runs in the background, not on first use
     Application.init()
     Application.appId = "org.vyrnexis.nimrad"
     let ide = newIdeForm()
     ide.installErrorHandler()        # an unhandled error is reported, the work stays
-    ide.startup(project = projectArg(args))
+    ide.startup(project = project)
     when defined(linux):
       let bridge = if getEnv("NIMRAD_ATSPI") == "1": ide.publishAccessibility() else: nil
       defer: bridge.close()

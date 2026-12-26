@@ -858,6 +858,7 @@ formatter, the language server and the IDE version.
 | Project > Options... | Output folder, compiler flags, conditional defines, application title, version |
 | Project > Add Font File... | Copies a font into the project and embeds it in the program (see Colours and fonts) |
 | Project > Remove Font... | Takes a font out of the project, the program file and the `fonts/` folder |
+| Project > Folder Trust... | Whether NimRAD may start the Nim tools and Git in the open folder (see [Folder trust](#folder-trust)) |
 
 Closing a unit, closing the project or quitting with unsaved changes asks
 **Save**, **Don't Save** or **Cancel**. Opening a project that is already open
@@ -913,6 +914,31 @@ Nim repository or console application without converting it into a `.nimproj`.
   recognized paired `.nim`/`.nif` form, without overwriting your saved layout.
 - **Only in `.nimproj` projects:** New Form, Frame and Data Module, Add to Project,
   Save Project As, Project Options, and the managed imports and fonts.
+
+### Folder trust
+
+A folder can run commands by itself: the Nim tools run its `config.nims`, and Git
+runs the filters named in the `.git/config` of an unpacked archive. So the first time
+you open a folder or project that you did not create in NimRAD, it asks whether you
+trust the files in it:
+
+| Answer | What it does |
+|---|---|
+| **Trust Folder** | Everything works, in this folder and all folders in it |
+| **Trust Parent** | The same for the folder around it, such as `~/Projects`, so NimRAD asks no more about anything in there. Not offered when that is your home folder, a folder above it or the temporary folder |
+| **Browse Only** | You can read, edit and search. The language server, nimsuggest, everything that uses Git and the check on save stay off |
+| **Not Now** (`Esc`) | Like Browse Only, but NimRAD asks again the next time you open the folder |
+
+The status bar shows **Not trusted** where the Git branch would be; click it, or use
+**Project > Folder Trust...**, to change the answer in either direction. Compile, Run,
+Syntax Check and the tests ask again before they start in a folder that is not trusted.
+
+The nearest answer counts: a folder with **Browse Only** stays that way inside a trusted
+parent. Symbolic links count as the folder they lead to. Projects made with **File > New
+Application** are trusted from the start (unless the folder had files in it, or a folder
+around it that you do not trust has a Nim or Git configuration), and so are the projects and folders that were in
+**File > Reopen** before NimRAD had this question. The Terminal is your own shell: folder
+trust does not limit it.
 
 ### Form files
 
@@ -1484,7 +1510,7 @@ The table below shows the factory shortcuts.
 `~/.config/nimrad/settings.json` (`$XDG_CONFIG_HOME` is honoured) holds the
 recent projects, the theme, the editor options (font, size, tab width, spaces, line numbers), the compiler to run, whether
 hints are shown and the docking layouts (folder workspaces have one of their own). For each folder
-opened without a `.nimproj` it also keeps the main file, build profiles, run arguments and open tabs. Single-instance project lock files live
+opened without a `.nimproj` it also keeps the main file, build profiles, run arguments and open tabs. `folderTrust` holds your answers to the question whether you trust a folder. Single-instance project lock files live
 under `~/.config/nimrad/locks/` (hashed by project path, so project folders stay
 clean). (Before the rename to NimRAD, version
 0.2.0, the program was called nimvcl-ide and its folder was `nimvcl-ide`; the

@@ -156,9 +156,10 @@ proc suggestOptions(ide: IdeForm): SuggestOptions =
     if src.len > 0: result.args.add "--path:" & src
 
 proc suggestFallback(ide: IdeForm): bool =
-  ## nimsuggest stands in for the language server: it is not ready, a project
-  ## is open with a resolved main file, and nimsuggest is available.
-  not lspReady() and ide.project != nil and ide.project.hasMainFile() and suggestAvailable()
+  ## nimsuggest stands in for the language server: it is not ready, a trusted
+  ## project is open with a resolved main file, and nimsuggest is available.
+  not lspReady() and ide.project != nil and ide.project.hasMainFile() and suggestAvailable() and
+    ide.programsAllowed
 
 proc dirtyTextOf(ed: UnitEditor): string =
   ## The unsaved text of the code view ("" when the file on disk is current).
@@ -968,7 +969,7 @@ proc hintsAt(ide: IdeForm, ed: UnitEditor, quiet: bool): bool =
     ide.lspSyncEditorNow(ed)
     lspRequestSignatureHelp(file, pos.line, utf8ColToUtf16(c.lineAt(pos.line), pos.col),
                             onLabels)
-  elif not ide.project.hasMainFile() or not suggestContext(ide.project.mainPath, file, pos.line + 1, pos.col, dirtyTextOf(ed),
+  elif not ide.suggestFallback() or not suggestContext(ide.project.mainPath, file, pos.line + 1, pos.col, dirtyTextOf(ed),
       proc(items: seq[SuggestItem]) = onLabels(items.mapIt(it.heading)),
       ide.suggestOptions):
     return sigs.len > 0

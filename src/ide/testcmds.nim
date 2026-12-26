@@ -15,7 +15,7 @@
 import std/[os, strutils, times]
 import nimvcl
 import ./[project, builder, messages, messagespanel, testpanel, testmodel,
-          testparse, testscan, testworker, fileio, ideform, ideeditors, buildcontroller]
+          testparse, testscan, testworker, fileio, ideform, ideeditors, buildcontroller, trustcmds]
 
 proc syncTests*(ide: IdeForm) =
   ## Brings the Tests page up to date with `testTree`.
@@ -246,6 +246,7 @@ proc startTests*(ide: IdeForm, selectors: seq[RunSelector]): bool =
   if sels.len == 0:
     ide.say "Tests: nothing to run"
     return false
+  if not ide.offerTrust("run the tests"): return false
   if not ide.saveAll(): return false
   ide.testProfile = ide.project.activeBuildProfile
   ide.testQueue = sels

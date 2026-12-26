@@ -70,8 +70,7 @@ proc applyGitStatus(ide: IdeForm, dir: string, snap: sink GitStatusSnapshot,
   # clears the label instead of leaving the previous project's branch behind.
   let branch = if snap.state == grsReady: snap.branch else: ""
   ide.gitChanges.setSnapshot(snap, keepNotice = keepNotice)
-  ide.gitBranch = branch
-  ide.setPart(spGit, if branch.len > 0: "git: " & branch else: "")
+  ide.showGitBranch(branch)
   # Remember the index of the repository Git actually found (it may be a parent
   # of the project folder, outside the folder watcher). The worker took the
   # stamp before running status, so a change made meanwhile is still noticed.
@@ -106,6 +105,10 @@ proc refreshGitChanges*(ide: IdeForm, gitExe = "", keepNotice = false,
   let keepNotice = keepNotice or
     (not manual and ide.gitChanges.noticeIsWarning and ide.gitChanges.noticeText.len > 0)
   let dir = ide.gitChangesDir()
+  if dir.len > 0 and not ide.folderTrusted(dir):
+    ide.applyGitStatus(dir, GitStatusSnapshot(state: grsError,
+      error: "Git is off: this folder is not trusted (Project > Folder Trust)"), keepNotice)
+    return
   let exe = ide.gitExeFor(gitExe)
   let gen = ide.gitChangesGen
   let id = requestGitChangesStatus(dir, proc(reqId: int, d: string, snap: GitStatusSnapshot) =
@@ -188,6 +191,8 @@ proc compareGitChange*(ide: IdeForm, entry: GitChangeEntry,
   ## * Unsaved -> Disk vs Editor
   if ide == nil or ide.gitChanges == nil or ide.gitChangesClosed:
     return (false, "Git Changes panel is unavailable")
+  if entry.group != gcgUnsaved and not ide.folderTrusted(ide.gitChangesDir()):
+    return (false, "Git is off: this folder is not trusted")
   inc ide.compareGeneration
   let compareGen = ide.compareGeneration
   let gen = ide.gitChangesGen

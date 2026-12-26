@@ -185,6 +185,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
                     watchDebounceMs: DefaultWatchDebounceMs,
                     projectLockDir: defaultLockDir())
   ide.lsp.autoStart = defaultLspAutoStart()
+  ide.trustUnknown = defined(nimradTrustAll)   # scripts/test.sh: tests make their own folders
   ide.initRecovery()
   ide.initForm()
   try:
@@ -241,6 +242,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
     askEditorOptionsDefault(o, ide.optionsInitialPage, clear)
   ide.askBuildProfiles = askBuildProfilesDefault
   ide.askOutsideFolders = askOutsideFoldersDefault
+  ide.askTrust = askTrustDefault
   ide.pickFile = pickFileDefault(ide)
   ide.pickFolder = pickFolderDefault(ide)
   Application.theme = if ide.isDark: themeDark() else: themeLight()
@@ -282,7 +284,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
       ide.status.hint = "Click to go to line (Ctrl+G)"
     elif idx == ord(spGit) and ide.status.panels[ord(spGit)].text.len > 0:
       ide.status.cursor = crHand
-      ide.status.hint = "Click to refresh Git branch"
+      ide.status.hint = if ide.gitTrusted: "Click to refresh Git branch" else: "Click to choose whether this folder is trusted"
     else:
       ide.status.cursor = crDefault
       ide.status.hint = ""
@@ -297,7 +299,8 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
       if ide.acts[aGotoLine] != nil and ide.acts[aGotoLine].enabled:
         ide.acts[aGotoLine].execute()
     elif idx == ord(spGit):
-      ide.refreshGitBranch()
+      if ide.gitTrusted: ide.refreshGitBranch()
+      else: ide.acts[aFolderTrust].execute()
 
   ide.buildDocking()
   ide.palette.onPick = proc(cls: string) =

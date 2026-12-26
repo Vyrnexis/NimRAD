@@ -1,0 +1,94 @@
+## Folder trust: whether NimRAD may start programs in a folder. Git runs the
+## filters of a repository's own configuration, and the Nim tools run its
+## `config.nims`, so opening somebody else's folder could run their commands. A
+## folder is asked about once; the answers are in the settings
+## (`ideconfig.trustOf`). Without trust, reading and editing work; the language
+## server, nimsuggest, Git and builds do not start.
+
+import std/[os, sequtils]
+import nimvcl
+import ./[ideconfig, icons, ideform, ideeditors, lspcmds, nimsuggest, folderproject, fileio, project,
+          messagespanel]
+
+const NotTrustedNote* = "This folder is not trusted: the language server, Git and builds are off. " &
+                        "Project > Folder Trust changes that."
+
+proc trustFolder*(ide: IdeForm, dir: string, trusted = true) =
+  ide.settings.setTrust(dir, trusted)
+  ide.saveSettings()
+
+proc trustableParent(dir: string): string =
+  ## The folder around `dir` (resolved) that can be trusted with one answer; "" when that is
+  ## the home folder or above it, or the temporary folder (anybody writes there).
+  result = dir.parentDir
+  if result.len == 0 or result == dir or isHomeOrAbove(result) or
+      sameDestination(result, resolveDestination(getTempDir())): result = ""
+
+proc configAbove*(ide: IdeForm, dir: string): bool =
+  ## Whether a folder around `dir` that is not trusted has a configuration the Nim
+  ## tools or Git would use for `dir` as well. The home folder is the user's own.
+  result = false
+  var cur = resolveDestination(dir)
+  while true:
+    let up = cur.parentDir
+    if up.len == 0 or up == cur or isHomeOrAbove(up): return
+    cur = up
+    if ide.folderTrusted(cur): continue
+    for name in ["config.nims", "nim.cfg", ".git"]:
+      if fileExists(cur / name) or dirExists(cur / name): return true
+
+proc askAboutTrust*(ide: IdeForm, name, dir: string, action = ""): bool =
+  ## Asks about `dir` and remembers the answer. True when `dir` is trusted now.
+  if ide.askTrust != nil:
+    let dir = resolveDestination(dir)          # the answer is for this folder, not for a link to it
+    let parent = trustableParent(dir)
+    case ide.askTrust(name, dir, parent, action)
+    of taLater: discard
+    of taBrowseOnly: ide.trustFolder(dir, trusted = false)
+    of taTrust: ide.trustFolder(dir)
+    of taTrustParent:
+      if parent.len > 0:
+        # an earlier answer for `dir` alone would win
+        ide.settings.folderTrust.keepItIf(not sameDestination(it.folder, dir))
+        ide.trustFolder(parent)
+  ide.folderTrusted(dir)
+
+proc applyTrust(ide: IdeForm) =
+  ## Starts or stops everything that depends on the trust of the open project.
+  ide.stopProjectLsp()
+  stopSuggest()
+  ide.clearGitState()
+  ide.startProjectLsp()
+  ide.refreshGitBranch()
+  for ed in ide.editors: ide.refreshGitDiff(ed)
+  ide.refreshActions()
+
+proc offerTrust*(ide: IdeForm, action: string): bool =
+  ## Before a command that starts programs for the open project: true when it
+  ## may. Asks when the folder is not trusted (`action`: what for).
+  if ide.project == nil: return false
+  if ide.programsAllowed: return true
+  let p = ide.project
+  var dirs = @[p.dir]
+  if p.hasMainFile(): dirs.add p.mainPath.parentDir
+  for dir in dirs:
+    if not ide.folderTrusted(dir) and not ide.askAboutTrust(p.name, dir, action):
+      ide.messages.showMessages()
+      ide.messages.addNote(NotTrustedNote, icWarning)
+      ide.say "Cannot " & action & ": the folder is not trusted"
+      return false
+  ide.applyTrust()
+  true
+
+proc changeTrust*(ide: IdeForm): bool =
+  ## Project > Folder Trust...: asks again, whatever the answer was. True when
+  ## the project is trusted afterwards.
+  if ide.project == nil or ide.busy: return false
+  let before = ide.programsAllowed
+  let p = ide.project
+  # inside a trusted project the folder of the main file can be the refused one
+  let dir = if ide.folderTrusted(p.dir) and not before: p.mainPath.parentDir else: p.dir
+  discard ide.askAboutTrust(p.name, dir)
+  result = ide.programsAllowed
+  if result != before: ide.applyTrust()
+  ide.say (if result: "This folder is trusted" else: "This folder is not trusted")

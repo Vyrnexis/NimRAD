@@ -25,7 +25,7 @@
 
 import std/[os, tables, sets, monotimes, strutils, algorithm]
 import nimvcl
-import ./[lspclient, lspproto, messages, messagespanel, project, uniteditor, ideform,
+import ./[lspclient, lspproto, ideconfig, messages, messagespanel, project, uniteditor, ideform,
           codepicker, nimsource]
 export lspclient
 
@@ -259,6 +259,9 @@ proc lspOpenEditor*(ide: IdeForm, ed: UnitEditor) =
   if ed == nil or not ed.isNimFile or lspState() notin {lsStarting, lsReady}: return
   let file = lspFileOf(ed)
   if file.len == 0: return
+  # units of packages have no answer, but the project uses them; a folder the
+  # user refused stays out of a trusted project around it
+  if ide.settings.trustOf(file.parentDir) == tsRestricted: return
   let v = ed.code.model.version
   lspDidOpen(file, ed.code.text, v)
   let d = LspDoc(ed: ed, file: file, sent: v, seen: v, changedAt: monoSeconds())
@@ -399,11 +402,12 @@ proc stopProjectLsp*(ide: IdeForm) =
 
 proc startProjectLsp*(ide: IdeForm): bool {.discardable.} =
   ## (Re)starts the server for the current project and opens the editors in
-  ## it. False, quietly, when it is turned off, not installed or not wanted
+  ## it. False, quietly, when it is turned off, not installed, not trusted or not wanted
   ## (`IdeForm.lsp.autoStart`).
   ide.stopProjectLsp()
   if ide.project == nil or not ide.settings.lspEnabled or not ide.lsp.autoStart: return false
   if ide.project.isFolder() and not ide.project.hasMainFile(): return false
+  if not ide.programsAllowed: return false      # it runs the config.nims of the folder
   setLspCallbacks(
     proc(file: string, diags: seq[LspDiag]) = ide.lspDiagnostics(file, diags),
     proc(msg: string) = ide.say msg)
