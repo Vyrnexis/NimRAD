@@ -372,17 +372,22 @@ proc parseTrust(j: JsonNode): seq[FolderTrust] =
                   e["trusted"].getBool)
 
 proc trustOnDisk(s: Settings, path: string): seq[FolderTrust] =
-  ## The answers in the file; those last known when it has none to read.
+  ## The answers in the file; those last known when it has none. Raises when the
+  ## file is there but cannot be read: what it says is not known then.
   result = s.trustBase
+  if not fileExists(path): return
+  let text = readFile(path)
   try:
-    let j = parseJson(readFile(path))
+    let j = parseJson(text)
     if j.kind == JObject and j.hasKey("folderTrust"): result = parseTrust(j["folderTrust"])
   except CatchableError: discard
 
 proc refreshTrust*(s: var Settings, path = settingsPath()) =
   ## Takes over the answers other windows wrote since. Answers of this window
   ## that could not be saved yet stay.
-  let disk = s.trustOnDisk(path)
+  var disk: seq[FolderTrust] = @[]
+  try: disk = s.trustOnDisk(path)
+  except CatchableError: return
   s.folderTrust = mergeTrust(s.folderTrust, s.trustBase, disk)
   s.trustBase = disk
 
@@ -621,18 +626,20 @@ proc loadSettings*(path = settingsPath()): Settings =
         result.window.maximized = w["maximized"].getBool
 
 proc lockSettings(path: string): ProjectLock =
-  ## Keeps other windows from saving between the read and the write of a save. A
-  ## save takes milliseconds, so one that waited this long goes on without the
-  ## lock, as it does on a file system that has none.
+  ## Keeps other windows from saving between the read and the write of a save.
+  ## Raises when another one holds it for long: going on could undo its answer. On
+  ## a file system without locks the save goes on.
   result = default(ProjectLock)
   try:
     for _ in 1 .. 50:
       if tryAcquire(path, result, path.parentDir / "locks"): return
       sleep 10
-  except CatchableError: discard
+  except CatchableError: return
+  raise newException(IOError, "another window is writing " & path)
 
 proc saveSettings*(s: var Settings, path = settingsPath()): bool =
-  ## Returns false when the file cannot be written. The folder trust in the file
+  ## Returns false when the file cannot be written, or not without losing what
+  ## another window wrote. The folder trust in the file
   ## is merged (`mergeTrust`); `s.folderTrust` itself only follows with
   ## `refreshTrust`, where the caller can act on the change.
   try:

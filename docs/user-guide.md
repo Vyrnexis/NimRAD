@@ -933,7 +933,7 @@ The status bar shows **Not trusted** where the Git branch would be; click it, or
 **Project > Folder Trust...**, to change the answer in either direction. Compile, Run,
 Syntax Check and the tests ask again before they start in a folder that is not trusted.
 With several NimRAD windows the last answer counts for all of them; the others follow when
-they open a folder, compile, or show this question. When the project is trusted but the
+you switch to them. When the project is trusted but the
 folder of its main file or its Git repository is not, NimRAD asks about that one first and,
 if it stays off, about the project.
 

@@ -71,25 +71,29 @@ proc applyTrust(ide: IdeForm) =
   for ed in ide.editors: ide.refreshGitDiff(ed)
   ide.refreshActions()
 
+proc followTrust*(ide: IdeForm) =
+  ## `refreshTrust` for the open project too: what runs for it stops, or starts,
+  ## when the answer in another window was about it.
+  let before = ide.programsAllowed
+  let gitBefore = ide.gitTrusted
+  ide.refreshTrust()
+  if ide.programsAllowed != before or ide.gitTrusted != gitBefore: ide.applyTrust()
+
 proc offerTrust*(ide: IdeForm, action: string): bool =
   ## Before a command that starts programs for the open project: true when it
   ## may. Asks when the folder is not trusted (`action`: what for).
   if ide.project == nil: return false
-  let before = ide.programsAllowed
-  let gitBefore = ide.gitTrusted
-  ide.refreshTrust()
-  if ide.programsAllowed:
-    if not before or ide.gitTrusted != gitBefore: ide.applyTrust()
-    return true
+  ide.followTrust()
+  if ide.programsAllowed: return true
   let p = ide.project
   var dirs = @[p.dir]
   if p.hasMainFile(): dirs.add [p.mainPath.folderAbove, resolveDestination(p.mainPath).folderAbove]
+  let gitBefore = ide.gitTrusted
   for dir in dirs:
     if not ide.folderTrusted(dir) and not ide.askAboutTrust(p.name, dir, action):
       ide.messages.showMessages()
       ide.messages.addNote(NotTrustedNote, icWarning)
-      # refused in another window, or one yes of the two: Git may run
-      if before or ide.gitTrusted != gitBefore: ide.applyTrust()
+      if ide.gitTrusted != gitBefore: ide.applyTrust()    # one yes of the two: Git may run
       ide.say "Cannot " & action & ": the folder is not trusted"
       return false
   ide.applyTrust()
@@ -99,18 +103,18 @@ proc changeTrust*(ide: IdeForm): bool =
   ## Project > Folder Trust...: asks again, whatever the answer was. True when
   ## the project is trusted afterwards.
   if ide.project == nil or ide.busy: return false
+  ide.followTrust()
   let before = ide.programsAllowed
   let gitBefore = ide.gitTrusted
-  ide.refreshTrust()
   let p = ide.project
   var dir = p.dir
   if ide.folderTrusted(p.dir):
     # what is off can be off because of another folder: that of the main file (or
     # of the file it links to), or a repository elsewhere
-    if not ide.programsAllowed:
+    if not before:
       dir = p.mainPath.folderAbove
       if ide.folderTrusted(dir): dir = resolveDestination(p.mainPath).folderAbove
-    elif not ide.gitTrusted: dir = ide.refusedGitDir(p.dir)
+    elif not gitBefore: dir = ide.refusedGitDir(p.dir)
   # when that folder stays off, the project's own answer can still be taken back
   if not ide.askAboutTrust(p.name, dir) and dir != p.dir:
     discard ide.askAboutTrust(p.name, p.dir)

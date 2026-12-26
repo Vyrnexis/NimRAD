@@ -4,9 +4,11 @@
 
 import std/[json, os, sequtils, strutils, times, unittest]
 import nimvcl
+when defined(posix):
+  from std/posix import geteuid
 import ide/[actions, buildcontroller, comparecmds, codecmds, fileio, gitchanges, gitchangescmds, gitchangespanel,
             ideconfig, idedialogs, ideeditors, ideform, mainform, messagespanel, proctree,
-            project, projectcommands, session, testcmds, testmodel, trustcmds, uniteditor]
+            projlock, project, projectcommands, session, testcmds, testmodel, trustcmds, uniteditor]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -107,6 +109,31 @@ suite "trust rules":
     check saveSettings(s, path) and loadSettings(path).trustOf(root / "u/bad") == tsRestricted
     s.folderTrust.keepItIf(it.trusted)                   # taken back (Trust Parent)
     check saveSettings(s, path) and loadSettings(path).folderTrust.len == 1
+
+  test "two windows: a save that cannot know the other answers fails":
+    let path = root / "shared3" / "settings.json"
+    var s = defaultSettings()
+    s.setTrust(root / "w", true)
+    check saveSettings(s, path)
+    var other = loadSettings(path)
+    other.setTrust(root / "w", false)
+    check saveSettings(other, path)
+    s.theme = "dark"
+    var lock: ProjectLock
+    check tryAcquire(path, lock, path.parentDir / "locks")   # the other one is in the middle of a save
+    check not saveSettings(s, path)
+    lock.release()
+    when defined(posix):
+      if geteuid() != 0:                                     # root reads everything
+        let perms = getFilePermissions(path)
+        setFilePermissions(path, {})
+        check not saveSettings(s, path)
+        s.refreshTrust(path)
+        check s.trustOf(root / "w") == tsTrusted             # nothing new is known
+        setFilePermissions(path, perms)
+    check loadSettings(path).trustOf(root / "w") == tsRestricted
+    check saveSettings(s, path) and loadSettings(path).trustOf(root / "w") == tsRestricted
+    check loadSettings(path).theme == "dark"
 
 Application.init()
 let ide = newIdeForm(settingsFile = root / "settings.json")
@@ -335,6 +362,27 @@ suite "opening a folder":
       check not ide.compile()
       check asked.len == 1 and not ide.programsAllowed and not ran("six-config")
       check ide.status.panels[ord(spGit)].text == "Not trusted"
+
+    test "a window follows the answer of another one when it becomes active":
+      let dir = trap("seven")
+      ide.trustFolder(dir)
+      check ide.openFolder(dir)
+      ide.refreshGitChanges()
+      pump(20, proc(): bool = ran("seven-filter") and ide.gitChangesIdle)
+      check ran("seven-filter")
+      var other = loadSettings(root / "settings.json")
+      other.setTrust(dir, false)
+      check saveSettings(other, root / "settings.json")
+      ide.windowActivated(true)
+      check not ide.gitTrusted and ide.status.panels[ord(spGit)].text == "Not trusted"
+      forget()
+      ide.refreshGitChanges()
+      pump(0.5)
+      check not ran("seven-filter") and asked.len == 0
+      other.setTrust(dir, true)
+      check saveSettings(other, root / "settings.json")
+      ide.windowActivated(true)
+      check ide.gitTrusted
 
   test "a new project is not asked about":
     forget()

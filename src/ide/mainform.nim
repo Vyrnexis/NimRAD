@@ -22,6 +22,7 @@ import nimvcl/controls/inspector
 from sdl3 import Rect, getDisplayContentScale, getDisplayForRect,
                  getDisplayUsableBounds, getPrimaryDisplay
 import ./[fileio, project, folderproject, ideconfig, icons, actions, keybindings, palette, uniteditor, projlock, osshell]
+from ./trustcmds import followTrust
 from ./builder import shutdownBuilder
 from ./formatjob import shutdownFormatJob
 from ./findjob import shutdownFindJob
@@ -391,6 +392,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
   Application.addIdleHook("ide-sync", proc() = ide.flush())
   Application.addIdleHook("ide-outline", proc() = ide.flushOutline())
   Application.addIdleHook("ide-lsp", proc() = ide.lspFlushChanges())
+  ide.onActivate = proc(s: Control) = ide.followTrust()     # answered in another window meanwhile
   Application.addIdleHook("ide-disk", proc() = ide.pollDiskIdle())
   Application.addIdleHook("ide-autocomplete", proc() = ide.flushAutoComplete())
   Application.addIdleHook("ide-checkonsave", proc() = discard ide.runCheckOnSave())
