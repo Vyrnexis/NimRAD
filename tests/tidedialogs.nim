@@ -139,8 +139,22 @@ suite "idedialogs":
       check apply.enabled == review.canApply
       if review.warning.len > 200:
         check header != nil and header.height > 86'f32
-      key = keyEscape
-      f.onKeyDown(f, key, {})
+      proc tap(k: Key) =
+        for kind in [ekKeyDown, ekKeyUp]:
+          Application.dispatch(PlatformEvent(kind: kind, windowId: f.win.id, key: k))
+      f.activeControl = files
+      tap(keyTab)
+      check f.activeControl == Control(split)
+      let width = files.width
+      tap(keyRight)
+      check files.width == width + SplitterKeyStep
+      tap(keyEscape)                              # takes the move back, stays open
+      check files.width == width and f.modalResult == mrNone
+      tap(keyEscape)
+      check f.modalResult == mrCancel
+      f.modalResult = mrNone
+      f.activeControl = files
+      tap(keyEscape)
       check f.modalResult == mrCancel
       f.modalResult = mrOk
     check reviewChangesDefault(review)

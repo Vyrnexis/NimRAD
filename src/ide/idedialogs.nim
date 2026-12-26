@@ -267,6 +267,16 @@ proc askRecoverDefault*(owner: Form, rows: seq[RecoverRow],
   withModal(r.form):
     discard
 
+proc useKeyboard(split: Splitter, d: Form) =
+  ## Makes `split` a tab stop. It needs Escape for itself after an arrow key, so
+  ## the `onKeyDown` of `d` leaves that key alone while `split` has the focus; what
+  ## `split` does not use closes the dialog here.
+  split.tabStop = true
+  d.ui.addKeyHandler("splitter", proc(key: var Key, shift: ShiftState) =
+    if key == keyEscape and shift == {}:
+      d.modalResult = mrCancel
+      key = Key(0))
+
 proc reviewChangesDefault*(review: ChangeReview): bool =
   ## Only replacements offer checkboxes. Rename remains all-or-nothing.
   let selectable = review.files.len > 0 and review.files[0].rebuild != nil
@@ -344,6 +354,7 @@ proc reviewChangesDefault*(review: ChangeReview): bool =
   navigator.width = if selectable: 320 else: 248
   let split = newSplitter(d, alLeft)
   split.minSize = 140
+  split.useKeyboard(d)
   let view = newDiffView(d)
   view.align = alClient
   var diffs = newSeq[LineDiff](review.files.len)
@@ -420,7 +431,7 @@ proc reviewChangesDefault*(review: ChangeReview): bool =
     syncHeaderHeight()
   d.keyPreview = true
   d.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
-    if key == keyEscape:
+    if key == keyEscape and not split.focused:
       d.modalResult = mrCancel
       key = Key(0)
     elif key == keyF7 and (shift - {ssShift}) == {}:
@@ -1519,6 +1530,7 @@ proc askQuickOpenWithPreview*(initialQuery: string,
   let lb = newListBox(body)
   let splitter = newSplitter(body, alLeft)
   splitter.minSize = QuickOpenMinListW
+  splitter.useKeyboard(d)
   let previewPane = newQuickPreviewPane(body)
   previewPane.align = alClient
   previewPane.applyAppearance(preview.monoFont, preview.hasFont, preview.tabWidth,
@@ -1768,7 +1780,7 @@ proc askQuickOpenWithPreview*(initialQuery: string,
       key = Key(0)
 
   d.onKeyDown = proc(s: Control, key: var Key, shift: ShiftState) =
-    if shift == {} and key == keyEscape:
+    if shift == {} and key == keyEscape and not splitter.focused:
       d.modalResult = mrCancel
       key = Key(0)
   d.onResize = proc(s: Control) =

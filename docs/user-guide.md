@@ -458,7 +458,10 @@ Type a file name or path fragment to jump straight to any project file, add `:li
 
 Pause on a file or symbol in Quick Open to preview the destination without
 opening a tab. The preview uses unsaved editor text when available. Press
-`Esc` to return to your original position or `Enter` to go there.
+`Esc` to return to your original position or `Enter` to go there. Drag the line between
+the list and the preview, or press `Tab` until it is marked and use `Left` and `Right`
+(with `Ctrl` for one pixel at a time); `Esc` then puts it back first. The line in
+**Review Changes** works the same way.
 
 Quick Open highlights JSON, XML, HTML (`.htm` and `.html`), CSS and Markdown
 (`.md` and `.markdown`) in both the preview and read-only tabs. Try
