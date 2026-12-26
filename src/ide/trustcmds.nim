@@ -24,9 +24,9 @@ proc trustableParent(dir: string): string =
       sameDestination(result, resolveDestination(getTempDir())): result = ""
 
 proc configAbove*(ide: IdeForm, dir: string): string =
-  ## The nearest folder around `dir` that is not trusted and has a configuration
-  ## the Nim tools or Git would use for `dir` as well; "" when there is none. The
-  ## home folder is the user's own.
+  ## The folders around `dir` that are not trusted and have a configuration the
+  ## Nim tools or Git would use for `dir` as well; "" when there is none. The home
+  ## folder is the user's own.
   result = ""
   var cur = resolveDestination(dir)
   while true:
@@ -35,7 +35,9 @@ proc configAbove*(ide: IdeForm, dir: string): string =
     cur = up
     if ide.folderTrusted(cur): continue
     for name in ["config.nims", "nim.cfg", ".git"]:
-      if fileExists(cur / name) or dirExists(cur / name): return cur
+      if fileExists(cur / name) or dirExists(cur / name):
+        result.add (if result.len > 0: " and " else: "") & cur
+        break
 
 proc askAboutTrust*(ide: IdeForm, name, dir: string, action = ""): bool =
   ## Asks about `dir` and remembers the answer. True when `dir` is trusted now.
@@ -71,10 +73,12 @@ proc offerTrust*(ide: IdeForm, action: string): bool =
   let p = ide.project
   var dirs = @[p.dir]
   if p.hasMainFile(): dirs.add p.mainPath.parentDir
+  let gitBefore = ide.gitTrusted
   for dir in dirs:
     if not ide.folderTrusted(dir) and not ide.askAboutTrust(p.name, dir, action):
       ide.messages.showMessages()
       ide.messages.addNote(NotTrustedNote, icWarning)
+      if ide.gitTrusted != gitBefore: ide.applyTrust()    # one yes of the two: Git may run
       ide.say "Cannot " & action & ": the folder is not trusted"
       return false
   ide.applyTrust()
@@ -85,10 +89,11 @@ proc changeTrust*(ide: IdeForm): bool =
   ## the project is trusted afterwards.
   if ide.project == nil or ide.busy: return false
   let before = ide.programsAllowed
+  let gitBefore = ide.gitTrusted
   let p = ide.project
   # inside a trusted project the folder of the main file can be the refused one
   let dir = if ide.folderTrusted(p.dir) and not before: p.mainPath.parentDir else: p.dir
   discard ide.askAboutTrust(p.name, dir)
   result = ide.programsAllowed
-  if result != before: ide.applyTrust()
+  if result != before or ide.gitTrusted != gitBefore: ide.applyTrust()
   ide.say (if result: "This folder is trusted" else: "This folder is not trusted")

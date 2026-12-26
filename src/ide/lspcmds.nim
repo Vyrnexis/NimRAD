@@ -259,9 +259,7 @@ proc lspOpenEditor*(ide: IdeForm, ed: UnitEditor) =
   if ed == nil or not ed.isNimFile or lspState() notin {lsStarting, lsReady}: return
   let file = lspFileOf(ed)
   if file.len == 0: return
-  # units of packages have no answer, but the project uses them; a folder the
-  # user refused stays out of a trusted project around it
-  if ide.settings.trustOf(file.parentDir) == tsRestricted: return
+  if ide.fileRefused(file): return
   let v = ed.code.model.version
   lspDidOpen(file, ed.code.text, v)
   let d = LspDoc(ed: ed, file: file, sent: v, seen: v, changedAt: monoSeconds())
@@ -360,7 +358,8 @@ proc lspHover*(ide: IdeForm, ed: UnitEditor, pos: CodePos, area: HoverArea) =
   let code = ed.code
   let diagText = diagTipsAt(ed, pos, area)
   if diagText.len > 0: showMultiLineTip(ide, code, pos, diagText)
-  if area != haText or not ed.isNimFile or not lspReady() or pos.line >= code.lineCount: return
+  if area != haText or not ed.isNimFile or not lspReady() or pos.line >= code.lineCount or
+      ide.fileRefused(lspFileOf(ed)): return
   let line = code.lineAt(pos.line)
   if pos.col < 0 or pos.col >= line.len or not isIdentByte(line[pos.col]): return
   let file = lspFileOf(ed)

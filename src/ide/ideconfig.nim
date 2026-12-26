@@ -68,7 +68,6 @@ const
   MaxSessions* = 20
   MaxProfileStates* = 50
   MaxFolderStates* = 32
-  MaxFolderTrust* = 500
   MaxApprovedFolders* = 16       ## unused approved folders kept per project
   MaxLoadedApprovedFolders* = 512  ## sanity limit when reading; the IDE prunes unused ones itself
   MaxSessionUnits = 200
@@ -339,10 +338,11 @@ proc trustOf*(s: Settings, dir: string): TrustState =
 
 proc setTrust*(s: var Settings, dir: string, trusted: bool) =
   ## Remembers the answer for `dir`, in place of an earlier one for the same folder.
+  ## There is no limit: a dropped refusal could turn into the trust of a parent.
   let folder = resolveDestination(dir)
   var l = @[(folder: folder, trusted: trusted)]
   for e in s.folderTrust:
-    if not sameDestination(e.folder, folder) and l.len < MaxFolderTrust: l.add e
+    if not sameDestination(e.folder, folder): l.add e
   s.folderTrust = l
 
 proc folderStateJson(e: FolderState): JsonNode =
@@ -554,7 +554,7 @@ proc loadSettings*(path = settingsPath()): Settings =
         result.folderStates.add st
   if j.hasKey("folderTrust") and j["folderTrust"].kind == JArray:
     for e in j["folderTrust"]:
-      if result.folderTrust.len < MaxFolderTrust and e.kind == JObject and
+      if e.kind == JObject and
           e.hasKey("folder") and e["folder"].kind == JString and e["folder"].getStr.isAbsolute and
           e.hasKey("trusted") and e["trusted"].kind == JBool:
         result.folderTrust.add (normalizedPath(e["folder"].getStr),   # `trustOf` compares lengths

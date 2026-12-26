@@ -34,6 +34,9 @@ suite "trust rules":
     check s.trustOf("") == tsUnknown
     s.setTrust(root / "work/bad", true)
     check s.folderTrust.len == 2 and s.trustOf(root / "work/bad") == tsTrusted
+    s.setTrust(root / "work/bad", false)
+    for i in 1 .. 600: s.setTrust(root / "many" / $i, true)
+    check s.trustOf(root / "work/bad") == tsRestricted     # an old refusal is never dropped
 
   when defined(posix):
     test "a link in a trusted folder does not make its target trusted":
@@ -228,6 +231,20 @@ suite "opening a folder":
       discard ide.runAllTests()
       pump(30, proc(): bool = ide.testTree.counts.filesFailed > 0 and not ide.testActive)
       check ide.testTree.counts.filesFailed > 0 and not ran("three-config") and asked.len == 0
+
+    test "Git comes on when only the main file's folder stays refused":
+      let dir = trap("four")
+      createDir dir / "src"
+      moveFile(dir / "main.nim", dir / "src/main.nim")
+      ide.settings.setTrust(dir, false)
+      ide.settings.setTrust(dir / "src", false)
+      check ide.openFolder(dir)
+      check ide.openWorkspaceFile(dir / "src/main.nim") != nil
+      check ide.status.panels[ord(spGit)].text == "Not trusted"
+      answer = taTrust
+      check not ide.changeTrust()                          # `src` has its own answer
+      pump(20, proc(): bool = ide.status.panels[ord(spGit)].text.startsWith("git: "))
+      check ide.status.panels[ord(spGit)].text.startsWith("git: ")
 
     test "a refused folder inside a trusted project":
       ide.settings.setTrust(root / "projects", true)

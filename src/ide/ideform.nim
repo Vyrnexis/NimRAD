@@ -631,6 +631,12 @@ proc fileTrusted*(ide: IdeForm, file: string): bool =
   ## `folderTrusted` for the folder of `file`.
   ide.folderTrusted(file.parentDir)
 
+proc fileRefused*(ide: IdeForm, file: string): bool =
+  ## Whether the user refused the folder of `file`. The language server and
+  ## nimsuggest leave such a file alone even in a trusted project. A folder
+  ## without an answer is fine for them: the packages the project uses have none.
+  file.len > 0 and ide.settings.trustOf(file.parentDir) == tsRestricted
+
 proc programsAllowed*(ide: IdeForm): bool =
   ## Whether the language server, nimsuggest and builds may start for the open
   ## project: its folder is trusted, and that of its main file (which can have
