@@ -164,7 +164,8 @@ the text of the form file (see "Form files").
   with the arrow keys (`Shift` resizes, `Ctrl` moves by the grid).
 * Double click a component to create the handler of its default event and jump to it:
   `onChange` for Edit, Memo, ComboBox, TrackBar, ScrollBar, SpinEdit, CheckBox, ListBox and
-  RadioButton, `onTimer` for Timer, `onCreate` for the form, `onClick` for the rest.
+  RadioButton (and the other fields), `onTimer` for Timer, `onIndexChange` for DataSource,
+  `onLinkClick` for LinkLabel, `onCreate` for the form, `onClick` for most others.
 * Saving a form unit removes unchanged event stubs created since the last save
   and clears their bindings. NimRAD keeps handwritten, edited and exported procedures,
   handlers used elsewhere, and handlers of inherited components. If you're editing
@@ -228,6 +229,42 @@ the text of the form file (see "Form files").
 * **View > Units...** (`Ctrl+F12`) and **View > Forms...** (`Shift+F12`) list
   the units (the program file first) or the forms of the project; pick one
   and press Enter (or double click) to open it.
+
+### Data entry forms
+
+Fields, lists and grids can show the objects of a list without code that copies
+values. Drop a **DataSource** on the form, then in the Object Inspector:
+
+1. Set `dataSource` of each field to it and `dataField` to the name of a field of
+   your object, such as `email`. Every control with a value has the two properties;
+   a `Label` shows the value without changing it.
+2. Set `dataSource` of a `ListView` or `StringGrid` to it too, and `dataFields` to
+   the fields to show (empty: all).
+3. Give it the data in the form's `onCreate`:
+
+   ```nim
+   type Person = object
+     name, email: string
+
+   proc FormCreate(self: Form1, sender: Control) =
+     self.DataSource1.data = newDataList(@[Person(name: "Ada", email: "ada@example.com")])
+   ```
+
+`self.DataSource1.next()`, `prior()`, `append()` and `delete()` move through the
+rows and change them. The designer shows no data.
+
+- **Validator**: set `control` to the field, then `required`, `kind` (such as
+  `vkEmail`) or `pattern`, and `message`. The field shows the message when it is
+  left with a wrong value, and the DataSource does not leave that row.
+- **MaskEdit**: `editMask` says what can be typed, such as `(999) 000-0000;1;_`.
+- **FormStorage** needs no code: it remembers the size and position of the window
+  and its splitters.
+- **TaskDialog**: call `execute` and read `buttonIndex`. **Notifier**: call `notify`
+  with a title and a text; it gives 0 when the desktop shows no notifications.
+
+The [contact-book example](../examples/README.md) uses all of these. The
+[nimvcl Component Reference](https://vyrnexis.github.io/nimvcl/) has every property
+and event.
 
 ### Inherited forms
 
@@ -453,6 +490,9 @@ it pins the headers of the fold regions.
 
 ![Code editor with the Catppuccin Mocha syntax color scheme](images/ide-code-catppuccin.png)
 
+**Right-click menu.** Text fields and the code editor have **Undo**, **Redo**, **Cut**,
+**Copy**, **Paste**, **Delete** and **Select All** on a right click.
+
 **Quick Open** (`Ctrl+P`, Search menu), **Go to Symbol in File** (`Shift+Ctrl+O`, Search menu), and **Command Palette** (`Shift+Ctrl+P`, Tools menu).
 Type a file name or path fragment to jump straight to any project file, add `:line` (for example `unit1.nim:42`) to open at a specific line, prefix with `@` to jump to any top-level symbol across project units, prefix with `#` (what `Shift+Ctrl+O` opens with) to jump to symbols in the active file, or prefix with `>` (what `Shift+Ctrl+P` opens with) to search and run any enabled IDE command by caption, hint, or shortcut. `Up`/`Down` move the selection, `Enter` opens or runs the item, and `Esc` closes the dialog.
 
@@ -588,6 +628,12 @@ when idle, past 500 MB RSS, or when the project closes), alongside the built-in 
   or repeat a multi-file rename, including those disk writes. Keep the affected
   tabs open. If a participating tab closes, its history is lost, or another
   file has newer edits, NimRAD can block the operation to protect your work.
+* **Introduce Variable** (`Shift+Ctrl+V`, Edit menu) puts the selected expression in a new
+  `let` above the line. Select the whole expression on one line: half of one, such as
+  `foo(x)` of `a.foo(x)`, is refused.
+* **Extract Proc** (`Shift+Ctrl+M`, Edit menu) moves the selected statements into a new proc
+  and calls it. It refuses a selection that would change what the code does, such as one with
+  the declaration of a routine or of a local that is used later. The status bar says why.
 * **Navigate Back / Forward** (`Alt+Left` / `Alt+Right`, Search menu): steps through your
   recent cursor jump history across Go to Definition, Quick Open, Bookmarks, Messages, Code
   Explorer, and tab switches.
@@ -1515,7 +1561,7 @@ The table below shows the factory shortcuts.
 `~/.config/nimrad/settings.json` (`$XDG_CONFIG_HOME` is honoured) holds the
 recent projects, the theme, the editor options (font, size, tab width, spaces, line numbers), the compiler to run, whether
 hints are shown and the docking layouts (folder workspaces have one of their own). For each folder
-opened without a `.nimproj` it also keeps the main file, build profiles, run arguments and open tabs. `folderTrust` holds your answers to the question whether you trust a folder. Single-instance project lock files live
+opened without a `.nimproj` it also keeps the main file, build profiles, run arguments and open tabs. `folderTrust` holds your answers to the question whether you trust a folder. If the file cannot be read, or another NimRAD window is writing it for long, a save fails with a note in the status bar and is tried again with the next change. Single-instance project lock files live
 under `~/.config/nimrad/locks/` (hashed by project path, so project folders stay
 clean). (Before the rename to NimRAD, version
 0.2.0, the program was called nimvcl-ide and its folder was `nimvcl-ide`; the
