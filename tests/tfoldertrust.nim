@@ -299,6 +299,71 @@ suite "opening a folder":
       check ide.openFolder(root / "alias")
       check asked.len == 1 and asked[0].dir == resolveDestination(root / "real/app")
 
+  test "a new project in a refused folder is":
+    forget()
+    createDir root / "refused"
+    ide.settings.setTrust(root / "refused", false)
+    check ide.newApplication(root / "refused/App", "App")
+    check asked.len == 1 and not ide.programsAllowed
+
+  when defined(posix):
+    test "a linked main file has the trust of the real one":
+      forget()
+      createDir root / "evil"
+      writeFile(root / "evil/main.nim", "echo 1\n")
+      createDir root / "innocent"
+      createSymlink(root / "evil/main.nim", root / "innocent/main.nim")
+      ide.settings.setTrust(root / "innocent", true)
+      check not ide.fileTrusted(root / "innocent/main.nim")
+      check not ide.fileRefused(root / "innocent/main.nim")
+      ide.settings.setTrust(root / "evil", false)
+      check ide.fileRefused(root / "innocent/main.nim")
+
+  if gitThere:
+    test "a worktree of a refused repository does not use Git":
+      let repo = trap("five")
+      ide.settings.setTrust(repo, false)
+      let tree = root / "tree"
+      git(repo, "config", "--unset", "filter.trap.clean")
+      git(repo, "worktree", "add", tree)
+      check ide.gitAllowed(root / "innocentgit") == false            # no answer
+      ide.settings.setTrust(tree, true)
+      check ide.folderTrusted(tree) and not ide.gitAllowed(tree)
+      forget()
+      check ide.openFolder(tree)
+      check ide.status.panels[ord(spGit)].text == "Not trusted"
+      answer = taTrust                                     # the menu asks about the repository
+      check ide.changeTrust() and asked.len == 1 and ide.gitAllowed(tree)
+      ide.settings.setTrust(repo, false)
+      ide.settings.setTrust(repo, true)
+      check ide.gitAllowed(tree)
+
+    test "code services follow the trust of the active file":
+      let dir = root / "tabs"
+      createDir dir / "sub"
+      writeFile(dir / "a.nim", "echo 1\n")
+      writeFile(dir / "sub/b.nim", "echo 1\n")
+      ide.settings.setTrust(dir, true)
+      ide.settings.setTrust(dir / "sub", false)
+      check ide.closeProject()
+      pump(0.5)                                            # a server of the last test is gone
+      forget()
+      check ide.openFolder(dir)
+      check not ide.project.hasMainFile()
+      pump(0.5)
+      check not ran("server")
+      check ide.openWorkspaceFile(dir / "sub/b.nim") != nil
+      ide.refreshMainTarget()
+      check not ide.programsAllowed
+      pump(0.5)
+      check not ran("server")
+      check ide.openWorkspaceFile(dir / "a.nim") != nil
+      ide.refreshMainTarget()
+      check ide.programsAllowed
+      when defined(posix):
+        pump(20, proc(): bool = ran("server"))
+        check ran("server")                                # it was off until now
+
   test "without a hook nothing is trusted":
     let hook = ide.askTrust
     ide.askTrust = nil

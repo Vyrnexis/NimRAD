@@ -19,7 +19,7 @@ proc trustFolder*(ide: IdeForm, dir: string, trusted = true) =
 proc trustableParent(dir: string): string =
   ## The folder around `dir` (resolved) that can be trusted with one answer; "" when that is
   ## the home folder or above it, or the temporary folder (anybody writes there).
-  result = dir.parentDir
+  result = dir.folderAbove
   if result.len == 0 or result == dir or isHomeOrAbove(result) or
       sameDestination(result, resolveDestination(getTempDir())): result = ""
 
@@ -30,7 +30,7 @@ proc configAbove*(ide: IdeForm, dir: string): string =
   result = ""
   var cur = resolveDestination(dir)
   while true:
-    let up = cur.parentDir
+    let up = cur.folderAbove
     if up.len == 0 or up == cur or isHomeOrAbove(up): return
     cur = up
     if ide.folderTrusted(cur): continue
@@ -72,7 +72,7 @@ proc offerTrust*(ide: IdeForm, action: string): bool =
   if ide.programsAllowed: return true
   let p = ide.project
   var dirs = @[p.dir]
-  if p.hasMainFile(): dirs.add p.mainPath.parentDir
+  if p.hasMainFile(): dirs.add [p.mainPath.folderAbove, resolveDestination(p.mainPath).folderAbove]
   let gitBefore = ide.gitTrusted
   for dir in dirs:
     if not ide.folderTrusted(dir) and not ide.askAboutTrust(p.name, dir, action):
@@ -91,8 +91,14 @@ proc changeTrust*(ide: IdeForm): bool =
   let before = ide.programsAllowed
   let gitBefore = ide.gitTrusted
   let p = ide.project
-  # inside a trusted project the folder of the main file can be the refused one
-  let dir = if ide.folderTrusted(p.dir) and not before: p.mainPath.parentDir else: p.dir
+  var dir = p.dir
+  if ide.folderTrusted(p.dir):
+    # what is off can be off because of another folder: that of the main file (or
+    # of the file it links to), or a repository elsewhere
+    if not before:
+      dir = p.mainPath.folderAbove
+      if ide.folderTrusted(dir): dir = resolveDestination(p.mainPath).folderAbove
+    elif not gitBefore: dir = ide.refusedGitDir(p.dir)
   discard ide.askAboutTrust(p.name, dir)
   result = ide.programsAllowed
   if result != before or ide.gitTrusted != gitBefore: ide.applyTrust()

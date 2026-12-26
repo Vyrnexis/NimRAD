@@ -389,7 +389,8 @@ proc newApplication*(ide: IdeForm, dir = "", name = ""): bool =
   else:
     d = normalizedPath(d)             # a trailing separator would leave no name
     if n.len == 0: n = d.extractFilename
-  let ownFolder = (not dirExists(d) or toSeq(walkDir(d)).len == 0) and ide.configAbove(d).len == 0
+  let ownFolder = (not dirExists(d) or toSeq(walkDir(d)).len == 0) and
+    ide.configAbove(d).len == 0 and ide.settings.trustOf(d) != tsRestricted
   try:
     ide.project = newApplicationProject(d, n)   # removes what it made when it fails
   except CatchableError as e:
@@ -398,8 +399,8 @@ proc newApplication*(ide: IdeForm, dir = "", name = ""): bool =
     return false
   ide.acquireLock(ide.project.projectKeyPath(), ide.projectLock)
   if not ide.folderTrusted(ide.project.dir):
-    # everything in it was just written here, unless the folder had files already
-    # or one above it, which the tools read too, has a configuration
+    # everything in it was just written here, unless the folder had files already,
+    # one above it, which the tools read too, has a configuration, or it was refused
     if ownFolder: ide.trustFolder(ide.project.dir)
     else: discard ide.askAboutTrust(ide.project.name, ide.project.dir)
   ide.activateProject()

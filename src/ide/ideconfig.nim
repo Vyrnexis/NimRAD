@@ -563,9 +563,13 @@ proc loadSettings*(path = settingsPath()): Settings =
     # settings from before the question existed: what was open then has run already
     for i in countdown(result.recentProjects.high, 0):
       let p = result.recentProjects[i]
-      let dir = if p.toLowerAscii.endsWith(".nimproj") and not dirExists(p): p.parentDir else: p
-      # never the home folder or one above it: that would be everything
-      if p.isAbsolute and not insideDestination(resolveDestination(getHomeDir()), resolveDestination(dir)):
+      let dir = if p.toLowerAscii.endsWith(".nimproj") and not dirExists(p): p.folderAbove else: p
+      # never a drive, the home folder, one above it or the temporary folder:
+      # that would be everything
+      let real = resolveDestination(dir)
+      if p.isAbsolute and folderAbove(real).len > 0 and folderAbove(real) != real and
+          not insideDestination(resolveDestination(getHomeDir()), real) and
+          not sameDestination(real, resolveDestination(getTempDir())):
         result.setTrust(dir, trusted = true)
   if j.hasKey("window") and j["window"].kind == JObject:
     let w = j["window"]

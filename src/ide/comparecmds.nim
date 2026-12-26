@@ -63,7 +63,7 @@ proc compareHead*(ide: IdeForm, ed: UnitEditor) =
     ide.say "The editor has no file to compare"
     return
   let file = files[ord(form)]
-  if not ide.fileTrusted(file):
+  if not ide.gitAllowed(file.parentDir):
     ide.say "Git is off: this folder is not trusted (Project > Folder Trust)"
     return
   inc ide.compareGeneration

@@ -101,6 +101,16 @@ proc isInside*(path, dir: string): bool =
     if parent.len == 0 or parent == cur: return false
     cur = parent
 
+proc isRegularFile*(path: string): bool =
+  ## Whether `path` (a link is followed) is an ordinary file: not a named pipe,
+  ## socket or device, which a read could wait on forever. Never opens it.
+  when defined(posix):
+    var st = default(Stat)
+    stat(path.cstring, st) == 0 and S_ISREG(st.st_mode)
+  else:
+    try: getFileInfo(path).kind in {pcFile, pcLinkToFile}
+    except OSError: false
+
 # ------------------------------------------------------------ destinations
 # Folders a build writes to are compared after they are resolved to where the
 # system really puts them. The pieces that do not depend on the system the code

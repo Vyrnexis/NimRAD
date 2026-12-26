@@ -781,7 +781,7 @@ proc refreshGitDiff*(ide: IdeForm, ed: UnitEditor) =
   ## Asks git (in the background) for the changed lines of the unit's file.
   if ed == nil: return
   let file = ide.editorFilePath(ed)
-  if file.len == 0 or not fileExists(file) or not ide.fileTrusted(file): return
+  if file.len == 0 or not fileExists(file) or not ide.gitAllowed(file.parentDir): return
   requestGitDiff(file, proc(f: string, inRepo: bool, diffs: Table[int, GitLineKind]) =
     if ide.editors.find(ed) < 0: return          # closed meanwhile
     if inRepo:
@@ -792,7 +792,7 @@ proc refreshGitDiff*(ide: IdeForm, ed: UnitEditor) =
 
 proc gitTrusted*(ide: IdeForm): bool =
   ## Git may run in the project's folder (true without a project).
-  ide.project == nil or ide.folderTrusted(ide.project.dir)
+  ide.project == nil or ide.gitAllowed(ide.project.dir)
 
 proc showGitBranch*(ide: IdeForm, branch: string) =
   ide.gitBranch = branch
@@ -894,12 +894,14 @@ proc refreshMainTarget*(ide: IdeForm): MainFileResolution {.discardable.} =
   if p == nil or not p.isFolder(): return
   let prevMain = p.mainPath
   let followedTab = p.mainFileSource == msActiveEditor
+  let allowed = ide.programsAllowed
   let (changed, res) = ide.syncFolderMainTarget()
   result = res
   if not changed: return
   # From one tab to the next the running server stays: it works from the folder,
-  # and a restart per tab switch would clear its diagnostics each time.
-  if not (followedTab and p.mainFileSource == msActiveEditor):
+  # and a restart per tab switch would clear its diagnostics each time. Unless
+  # the new main file lies in a folder with another answer about its trust.
+  if ide.programsAllowed != allowed or not (followedTab and p.mainFileSource == msActiveEditor):
     ide.syncFolderLanguageServices(prevMain)
   ide.refreshBuildProfiles()
   ide.projectTree.updateMain(p)

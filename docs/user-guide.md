@@ -934,7 +934,8 @@ The status bar shows **Not trusted** where the Git branch would be; click it, or
 Syntax Check and the tests ask again before they start in a folder that is not trusted.
 
 The nearest answer counts: a folder with **Browse Only** stays that way inside a trusted
-parent. Symbolic links count as the folder they lead to. Projects made with **File > New
+parent. Symbolic links count as the folder they lead to, and a
+worktree or submodule does not use Git while the repository it belongs to is refused. Projects made with **File > New
 Application** are trusted from the start (unless the folder had files in it, or a folder
 around it that you do not trust has a Nim or Git configuration), and so are the projects and folders that were in
 **File > Reopen** before NimRAD had this question. The Terminal is your own shell: folder

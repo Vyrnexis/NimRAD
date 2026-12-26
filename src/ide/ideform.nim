@@ -22,7 +22,8 @@ from ./testparse import UnittestParser
 from ./quickopen import QuickOpenItem
 from ./navhistory import NavHistory
 from ./recentfiles import RecentFiles
-from ./gitdiff import GitLineKind
+from ./gitdiff import GitLineKind, gitConfigDirs
+from ./fileio import folderAbove, resolveDestination
 from ./gitchangespanel import GitChangesPanel
 from ./occurrences import TextEditSpan
 
@@ -628,14 +629,28 @@ proc folderTrusted*(ide: IdeForm, dir: string): bool =
   of tsUnknown: ide.trustUnknown
 
 proc fileTrusted*(ide: IdeForm, file: string): bool =
-  ## `folderTrusted` for the folder of `file`.
-  ide.folderTrusted(file.parentDir)
+  ## `folderTrusted` for the folder of `file` and, when `file` is a link, for that
+  ## of the real file: Nim reads the configuration beside that one.
+  ide.folderTrusted(file.folderAbove) and ide.folderTrusted(resolveDestination(file).folderAbove)
+
+proc refusedGitDir*(ide: IdeForm, dir: string): string =
+  ## The repository outside `dir` that a `.git` file or link there leads to, when
+  ## the user refused it; else "".
+  result = ""
+  for d in gitConfigDirs(dir):         # the shared repository of a worktree comes last
+    if ide.settings.trustOf(d) == tsRestricted:
+      result = if d.extractFilename == ".git": d.folderAbove else: d
+
+proc gitAllowed*(ide: IdeForm, dir: string): bool =
+  ## Whether Git may run in `dir`.
+  ide.folderTrusted(dir) and ide.refusedGitDir(dir).len == 0
 
 proc fileRefused*(ide: IdeForm, file: string): bool =
   ## Whether the user refused the folder of `file`. The language server and
   ## nimsuggest leave such a file alone even in a trusted project. A folder
   ## without an answer is fine for them: the packages the project uses have none.
-  file.len > 0 and ide.settings.trustOf(file.parentDir) == tsRestricted
+  file.len > 0 and (ide.settings.trustOf(file.folderAbove) == tsRestricted or
+    ide.settings.trustOf(resolveDestination(file).folderAbove) == tsRestricted)
 
 proc programsAllowed*(ide: IdeForm): bool =
   ## Whether the language server, nimsuggest and builds may start for the open

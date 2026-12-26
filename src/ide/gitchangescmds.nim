@@ -105,7 +105,7 @@ proc refreshGitChanges*(ide: IdeForm, gitExe = "", keepNotice = false,
   let keepNotice = keepNotice or
     (not manual and ide.gitChanges.noticeIsWarning and ide.gitChanges.noticeText.len > 0)
   let dir = ide.gitChangesDir()
-  if dir.len > 0 and not ide.folderTrusted(dir):
+  if dir.len > 0 and not ide.gitAllowed(dir):
     ide.applyGitStatus(dir, GitStatusSnapshot(state: grsError,
       error: "Git is off: this folder is not trusted (Project > Folder Trust)"), keepNotice)
     return
@@ -191,7 +191,7 @@ proc compareGitChange*(ide: IdeForm, entry: GitChangeEntry,
   ## * Unsaved -> Disk vs Editor
   if ide == nil or ide.gitChanges == nil or ide.gitChangesClosed:
     return (false, "Git Changes panel is unavailable")
-  if entry.group != gcgUnsaved and not ide.folderTrusted(ide.gitChangesDir()):
+  if entry.group != gcgUnsaved and not ide.gitAllowed(ide.gitChangesDir()):
     return (false, "Git is off: this folder is not trusted")
   inc ide.compareGeneration
   let compareGen = ide.compareGeneration
