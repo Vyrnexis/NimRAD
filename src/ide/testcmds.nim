@@ -210,7 +210,9 @@ proc nextTestFile(ide: IdeForm) =
         discard ide.testMessages.flush()
         ide.testTree.setCompileResult(fid, ms)
         ide.runBuilt(sel, exe)
-    let source = ide.verifiedTestSource(node.path)
+    var source = ide.verifiedTestSource(node.path)
+    if source.error.len == 0 and not ide.fileTrusted(source.path):
+      source.error = "Not run: " & source.path.parentDir & " is not a trusted folder"
     if source.error.len > 0:
       ide.testTree.failCompile(fid, @[TestFailure(text: source.error)])
       ide.testTree.finishRun(fid, -1, 0, false, (failures: @[], output: @[]), compiled = false)

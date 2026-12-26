@@ -389,7 +389,7 @@ proc newApplication*(ide: IdeForm, dir = "", name = ""): bool =
   else:
     d = normalizedPath(d)             # a trailing separator would leave no name
     if n.len == 0: n = d.extractFilename
-  let ownFolder = (not dirExists(d) or toSeq(walkDir(d)).len == 0) and not ide.configAbove(d)
+  let ownFolder = (not dirExists(d) or toSeq(walkDir(d)).len == 0) and ide.configAbove(d).len == 0
   try:
     ide.project = newApplicationProject(d, n)   # removes what it made when it fails
   except CatchableError as e:

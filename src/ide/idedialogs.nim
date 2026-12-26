@@ -123,9 +123,10 @@ proc askForgetStepDefault*(text, choice: string): bool =
   withModal(d):
     result = dlgResult == mrYes
 
-proc askTrustDefault*(name, dir, parent, action: string): TrustAnswer =
+proc askTrustDefault*(name, dir, parent, above, action: string): TrustAnswer =
   let text = (if action.len > 0: "To " & action & ", NimRAD has to start programs in this folder.\n\n" else: "") &
     "Do you trust the files in " & dir & "?\n\n" &
+    (if above.len > 0: "The Nim or Git configuration in " & above & " counts here too, so a yes includes it.\n\n" else: "") &
     "NimRAD starts the Nim tools and Git there, and files in the folder can make those run any command. " &
     "Trust your own work and sources you know.\n\n" &
     "Browse Only is for reading and editing: no language server, Git or builds. " &

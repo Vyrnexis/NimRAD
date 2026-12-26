@@ -449,9 +449,10 @@ type
                             approveOutside: proc(profiles: seq[BuildProfile]): bool): bool
       ## The Manage Build Profiles dialog; false when cancelled. `approveOutside`
       ## lets OK offer the folders outside the project for approval.
-    askTrust*: proc(name, dir, parent, action: string): TrustAnswer
+    askTrust*: proc(name, dir, parent, above, action: string): TrustAnswer
       ## "Do you trust <dir>?" `parent` is the folder around it that can be trusted
-      ## instead ("": none); `action` is what the user wanted to do ("": open it).
+      ## instead ("": none); `above` one that is not trusted and whose
+      ## configuration counts in `dir` too ("": none); `action` is what the user wanted to do ("": open it).
       ## Without a hook nothing is trusted.
     askOutsideFolders*: proc(projectName: string, folders: seq[string]): bool
       ## "<project> builds into folders outside its project folder: allow them?"

@@ -23,10 +23,11 @@ proc trustableParent(dir: string): string =
   if result.len == 0 or result == dir or isHomeOrAbove(result) or
       sameDestination(result, resolveDestination(getTempDir())): result = ""
 
-proc configAbove*(ide: IdeForm, dir: string): bool =
-  ## Whether a folder around `dir` that is not trusted has a configuration the Nim
-  ## tools or Git would use for `dir` as well. The home folder is the user's own.
-  result = false
+proc configAbove*(ide: IdeForm, dir: string): string =
+  ## The nearest folder around `dir` that is not trusted and has a configuration
+  ## the Nim tools or Git would use for `dir` as well; "" when there is none. The
+  ## home folder is the user's own.
+  result = ""
   var cur = resolveDestination(dir)
   while true:
     let up = cur.parentDir
@@ -34,14 +35,14 @@ proc configAbove*(ide: IdeForm, dir: string): bool =
     cur = up
     if ide.folderTrusted(cur): continue
     for name in ["config.nims", "nim.cfg", ".git"]:
-      if fileExists(cur / name) or dirExists(cur / name): return true
+      if fileExists(cur / name) or dirExists(cur / name): return cur
 
 proc askAboutTrust*(ide: IdeForm, name, dir: string, action = ""): bool =
   ## Asks about `dir` and remembers the answer. True when `dir` is trusted now.
   if ide.askTrust != nil:
     let dir = resolveDestination(dir)          # the answer is for this folder, not for a link to it
     let parent = trustableParent(dir)
-    case ide.askTrust(name, dir, parent, action)
+    case ide.askTrust(name, dir, parent, ide.configAbove(dir), action)
     of taLater: discard
     of taBrowseOnly: ide.trustFolder(dir, trusted = false)
     of taTrust: ide.trustFolder(dir)

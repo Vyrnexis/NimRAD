@@ -78,10 +78,10 @@ ide.askSave = proc(unitName: string): SaveChoice = scDiscard
 ide.showWindow(1360, 860)
 
 var
-  asked: seq[tuple[dir, parent, action: string]]
+  asked: seq[tuple[dir, parent, above, action: string]]
   answer = taLater
-ide.askTrust = proc(name, dir, parent, action: string): TrustAnswer =
-  asked.add (dir, parent, action)
+ide.askTrust = proc(name, dir, parent, above, action: string): TrustAnswer =
+  asked.add (dir, parent, above, action)
   answer
 
 proc ran(what: string): bool = fileExists(marks / what)
@@ -219,6 +219,16 @@ suite "opening a folder":
       check ide.openFolder(root / "projects/two")
       check asked.len == 1 and ide.programsAllowed
 
+    test "a refused tests folder is not run with the project":
+      let dir = trap("three")
+      ide.settings.setTrust(dir, true)
+      ide.settings.setTrust(dir / "tests", false)
+      check ide.openFolder(dir)
+      forget()
+      discard ide.runAllTests()
+      pump(30, proc(): bool = ide.testTree.counts.filesFailed > 0 and not ide.testActive)
+      check ide.testTree.counts.filesFailed > 0 and not ran("three-config") and asked.len == 0
+
     test "a refused folder inside a trusted project":
       ide.settings.setTrust(root / "projects", true)
       ide.settings.setTrust(root / "projects/one", false)
@@ -258,6 +268,7 @@ suite "opening a folder":
     writeFile(root / "archive/config.nims", "")
     check ide.newApplication(root / "archive/Mine", "Mine")
     check asked.len == 1 and not ide.programsAllowed
+    check asked[0].above == resolveDestination(root / "archive")     # the question names it
     ide.settings.setTrust(root / "archive", true)
     check ide.newApplication(root / "archive/Mine2", "Mine2")
     check asked.len == 1 and ide.programsAllowed
@@ -289,7 +300,7 @@ suite "the question":
         discard d.paintIfDirty()
         if existsEnv("TRUST_SHOT"): discard screenshotWithPopups(d, getEnv("TRUST_SHOT"))
         act(d))
-    askTrustDefault("app", "/some/folder/app", "/some/folder", "")
+    askTrustDefault("app", "/some/folder/app", "/some/folder", "/some/folder", "")
 
   proc button(d: Form, caption: string): Button =
     for i in 0 ..< d.controlCount:
