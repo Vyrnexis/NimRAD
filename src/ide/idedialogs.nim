@@ -138,7 +138,7 @@ proc askTrustDefault*(name, dir, parent, action: string): TrustAnswer =
   d.position = poScreenCenter
   let msg = newLabel(d, text, 24, 24, 532, 20)
   msg.wordWrap = true
-  var buttons: seq[Button]
+  var buttons: seq[Button] = @[]
   proc add(caption: string, w: float32, answer: ModalResult) =
     let b = newButton(d, caption, 0, 0, w, 32)
     b.modalResult = answer

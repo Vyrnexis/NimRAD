@@ -6,7 +6,6 @@
 ## server, nimsuggest, Git and builds do not start.
 
 import std/[os, sequtils]
-import nimvcl
 import ./[ideconfig, icons, ideform, ideeditors, lspcmds, nimsuggest, folderproject, fileio, project,
           messagespanel]
 
