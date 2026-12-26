@@ -29,7 +29,7 @@ on:
 # During a feature cycle set it to main so unreleased nimvcl features can be
 # used; at release set it back to the nimvcl tag.
 env:
-  NIMVCL_REF: ${{ github.event_name == 'schedule' && 'main' || 'v0.10.1' }}
+  NIMVCL_REF: ${{ github.event_name == 'schedule' && 'main' || 'v0.11.0' }}
 
 concurrency:
   # by event and platform too: a push to main must not cancel the weekly run,

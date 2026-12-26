@@ -1,9 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.14.0 - 2026-12-26
 
-Built with the unreleased nimvcl, whose changelog lists the new properties and
-events of the Object Inspector.
+Requires nimvcl 0.11.0 or later in the 0.11 series, whose changelog lists the new
+properties and events of the Object Inspector.
 
 - **Object Inspector**: the line between names and values is easier to grab and the mouse pointer shows it. A double click on it fits the longest name, and the width is remembered.
 - **Tool Palette**: `LinkLabel`, `MaskEdit`, `SearchEdit`, `TimeEdit`, `ShortcutEdit`, `RangeSlider`, `ValueListEditor`, `DataSource`, `Validator`, `TaskDialog`, `PrintDialog`, `ShellTreeView`, `ShellListView`, `FormStorage` and `Notifier`. A `TreeView` can have columns, edited like those of a `ListView`.
