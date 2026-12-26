@@ -8,7 +8,7 @@
   <a href="https://github.com/Vyrnexis/NimRAD/actions/workflows/ci.yml"><img src="https://github.com/Vyrnexis/NimRAD/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/Vyrnexis/NimRAD/tags"><img src="https://img.shields.io/github/v/tag/Vyrnexis/NimRAD?label=version&color=F5B800" alt="Version"></a>
   <a href="https://nim-lang.org/"><img src="https://img.shields.io/badge/Nim-%3E%3D%202.4.0-FFE953?logo=nim&logoColor=181C24" alt="Nim >= 2.4.0"></a>
-  <a href="https://github.com/Vyrnexis/nimvcl"><img src="https://img.shields.io/badge/nimvcl-0.10.1-1E2638" alt="nimvcl 0.10.1"></a>
+  <a href="https://github.com/Vyrnexis/nimvcl"><img src="https://img.shields.io/badge/nimvcl-0.11.0-1E2638" alt="nimvcl 0.11.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License"></a>
 </p>
 
@@ -37,8 +37,8 @@ runtime. (NimRAD was called nimvcl-ide before 0.2.0; see
 <img src="docs/images/ide-code-onedark.png" width="32%" alt="Code editor with One Dark syntax theme">
 </p>
 
-**Status:** version 0.13.1, built on nimvcl 0.10.1 (`nimrad.nimble` requires
-`>= 0.10.1 & < 0.11.0`), with optional `nimlangserver` LSP integration (and on-demand `nimsuggest` fallback). Linux is the supported platform; Windows and macOS are
+**Status:** version 0.14.0, built on nimvcl 0.11.0 (`nimrad.nimble` requires
+`>= 0.11.0 & < 0.12.0`), with optional `nimlangserver` LSP integration (and on-demand `nimsuggest` fallback). Linux is the supported platform; Windows and macOS are
 experimental. New to it? Start with the [tutorial](docs/tutorial.md); the
 [user guide](docs/user-guide.md) covers the rest, and the online
 [nimvcl Component Reference](https://vyrnexis.github.io/nimvcl/) documents every
@@ -58,6 +58,10 @@ Each group is covered in the [user guide](docs/user-guide.md).
   Revert to Inherited and View Code. Forms are saved as `.nif` (NIF) files; a
   project with older Delphi-style `.nfm` forms is offered a conversion when it
   opens (also **Project > Convert Forms to NIF...**).
+- **Data entry without glue code**: link fields, lists and grids to a `DataSource`
+  in the Object Inspector, check input with `Validator` and `MaskEdit`, and let
+  `FormStorage` remember the window. The [contact-book](examples/README.md) example
+  shows them together.
 - **Tool Palette search** (`Ctrl+Alt+C`): filter by prefix, substring, camel-hump
   initials (`SG` for `StringGrid`) or keyword alias; `Enter` drops the match.
 - **Inherited forms & live-linked Frames** (**File > New Inherited Form**,
@@ -197,6 +201,8 @@ Each group is covered in the [user guide](docs/user-guide.md).
 
 ### Safety nets
 
+- **Folder trust**: opening somebody else's folder runs nothing in it until you say that
+  you trust it, and all NimRAD windows follow the last answer. See [Folder trust](docs/user-guide.md#folder-trust).
 - **Recovery of unsaved work**: unsaved units are copied outside the project; after
   a crash, **Recover Unsaved Changes** offers Restore, Save as Copy or Discard.
 - **Local history** (**File > Local History...**): every save keeps a version to
@@ -358,6 +364,7 @@ scripts/test.sh                          # the test suite (add -d:release for a 
 
 - [Tutorial: your first application](docs/tutorial.md)
 - [User guide](docs/user-guide.md)
+- [Examples](examples/README.md): small projects to open in NimRAD
 - [Module layout](docs/dev/modules.md) and [roadmap](docs/dev/roadmap.md) (developer notes)
 
 ## License

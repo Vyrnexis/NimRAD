@@ -14,8 +14,6 @@ Items marked **↔** depend on companion work in `nimvcl` (see `../nimvcl/docs/d
 |---|---|---|---|
 | Next | Custom controls in the designer | Render forms that use user-defined component subclasses via their `nimvcl` base class or a typed placeholder box instead of forcing the whole form into code-only view, keeping property editing for inherited properties. | Medium |
 | Next | Designer polish | **Lock Controls** toggle (prevent accidental drags/resizes) and an **on-form Tab Order overlay** (clickable `0, 1, 2...` badges directly on the form). | Small–medium |
-| Later | `Form.keyPreview` in the designer **↔** | Make it settable in the Object Inspector and saved in the form file; today it can only be set in code. | Small |
-| Ongoing | Palette wiring for remaining wishlist `nimvcl` controls | Add remaining wishlist controls (`MaskEdit`, `RangeSlider`, pie series on `SimpleChart`) to the Tool Palette, icons, and property editors as they land in `nimvcl`. | Small per control |
 
 ## Editor, Terminal & Workbench Polish
 

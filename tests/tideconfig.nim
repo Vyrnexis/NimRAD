@@ -100,7 +100,7 @@ suite "settings":
 
   test "a saved newFormFormat (a retired setting) is ignored and not written again":
     writeFile(path, """{"newFormFormat": "nfm", "styleCheck": true}""")
-    let s = loadSettings(path)
+    var s = loadSettings(path)
     check s.styleCheck
     check saveSettings(s, path)
     check "newFormFormat" notin readFile(path)
@@ -351,7 +351,8 @@ suite "settings":
     writeFile(path, broken)
     check loadSettings(path) == defaultSettings()
     check not fileExists(path) and readFile(path & ".bak") == broken
-    check saveSettings(defaultSettings(), path)
+    var fresh = defaultSettings()
+    check saveSettings(fresh, path)
     check readFile(path & ".bak") == broken          # saving the defaults keeps the backup
     writeFile(path, "null")                           # a second bad file does not replace it
     check loadSettings(path) == defaultSettings()
@@ -468,7 +469,8 @@ suite "settings":
     # a plain file where the settings folder should be: createDir cannot succeed
     let blocker = dir / "blocker"
     writeFile(blocker, "x")
-    check not saveSettings(defaultSettings(), blocker / "nope" / "settings.json")
+    var s = defaultSettings()
+    check not saveSettings(s, blocker / "nope" / "settings.json")
 
 removeDir dir
 

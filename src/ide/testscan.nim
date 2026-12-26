@@ -180,16 +180,6 @@ proc scanSource*(src: string): TestFile =
       result.tests.add DeclaredTest(suite: if indent > suiteIndent and suiteIndent >= 0: suiteName else: "",
                                     name: name, line: ln)
 
-proc isRegularFile*(path: string): bool =
-  ## Whether `path` (a link is followed) is an ordinary file: not a named pipe,
-  ## socket or device, which a read could wait on forever. Never opens it.
-  when defined(posix):
-    var st: Stat
-    stat(path.cstring, st) == 0 and S_ISREG(st.st_mode)
-  else:
-    try: getFileInfo(path).kind in {pcFile, pcLinkToFile}
-    except OSError: false
-
 proc readRegularBounded*(path: string, maxBytes: int, content: var string): bool =
   ## Reads a regular file of at most `maxBytes` bytes into `content`. False for
   ## anything else, a file that grew past the limit while being read included.

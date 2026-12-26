@@ -1,7 +1,7 @@
 ## Single-instance project lock for NimRAD.
 ##
 ## Holds an OS-level advisory/sharing lock on a per-project lock file stored
-## under NimRAD's user config directory (`<configDir>/nimrad/locks/<sha1>.lock`)
+## under NimRAD's user config directory (`<configDir>/nimrad/locks/<hash of the path>.lock`)
 ## so project directories are never polluted with `.lock` files.
 ##
 ## - Windows: `CreateFileW` without `FILE_SHARE_WRITE` (sharing violation 32

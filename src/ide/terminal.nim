@@ -205,6 +205,18 @@ proc send(v: TerminalView, data: string) =
     v.session.writeInput(data)
     v.changed()
 
+func bracketPaste*(data: string): string =
+  ## `data` between the marks of a bracketed paste. An end mark in it must not
+  ## survive (what follows would run as if typed), also not one that appears
+  ## when another is cut out: `ESC[20` `ESC[201~` `1~`.
+  const (first, last) = ("\e[200~", "\e[201~")
+  result = newStringOfCap(data.len + first.len + last.len)
+  result.add first
+  for c in data:
+    result.add c
+    if c == '~' and result.endsWith(last): result.setLen(result.len - last.len)
+  result.add last
+
 method doKeyDown*(v: TerminalView, k: var Key, shift: ShiftState) =
   if not v.active and shift == {ssCtrl} and k == key('a'):
     v.select(0, v.text.len)
@@ -221,7 +233,7 @@ method doKeyDown*(v: TerminalView, k: var Key, shift: ShiftState) =
        (shift == {ssShift} and k == keyInsert) or (shift == {ssSuper} and k == key('v')):
     let data = Application.clipboard.replace("\r\n", "\n")
     if v.screen.bracketedPaste:
-      v.send("\e[200~" & data.replace("\e[201~", "") & "\e[201~")
+      v.send(bracketPaste(data))
     else: v.send(data.replace('\n', '\r'))
   else:
     let data = keyBytes(k, shift, v.screen.appCursor)

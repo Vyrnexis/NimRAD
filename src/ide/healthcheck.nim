@@ -124,7 +124,7 @@ proc parseNimbleVersion*(content: string): string =
       let lhs = l[0 ..< eq].strip
       if lhs != "version": continue
       let q1 = l.find('"', eq)
-      let q2 = l.rfind('"')
+      let q2 = l.find('"', q1 + 1)         # a comment after it may have quotes too
       if q1 >= 0 and q2 > q1:
         return l[q1 + 1 ..< q2].strip
 
@@ -497,6 +497,7 @@ type SplitPath = tuple[root: string, parts: seq[string]]
 proc splitParts(path: string): SplitPath =
   ## `path` as its root ("" when relative) and components, `.` and `..`
   ## resolved; `/` and `\` both separate.
+  result = ("", newSeq[string]())
   var p = path.strip.replace('\\', '/')
   if p.startsWith("//"): result.root = "//"
   elif p.startsWith("/"): result.root = "/"
@@ -505,8 +506,9 @@ proc splitParts(path: string): SplitPath =
     p = p[2 .. ^1]
   for part in p.split('/'):
     if part.len == 0 or part == ".": continue
-    if part == ".." and result.parts.len > 0: discard result.parts.pop()
-    else: result.parts.add part
+    if part != "..": result.parts.add part
+    elif result.parts.len > 0 and result.parts[^1] != "..": discard result.parts.pop()
+    elif result.root.len == 0: result.parts.add part     # nothing is above a root
 
 proc isWithin(path, dir: SplitPath): bool =
   ## Whether `path` is `dir` or lies under it.

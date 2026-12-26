@@ -562,9 +562,18 @@ proc planIntroduceVariable*(src: string, startLine, startCol, endLine, endCol: i
   if startCol < 0 or endCol > lineText.len or endCol <= startCol:
     return RefactorPlan(ok: false, err: "Selection is empty or out of range")
 
-  let expr = lineText[startCol ..< endCol].strip()
+  # spaces at the ends of the selection stay in the line
+  var (startCol, endCol) = (startCol, endCol)
+  while startCol < endCol and lineText[startCol] in {' ', '\t'}: inc startCol
+  while endCol > startCol and lineText[endCol - 1] in {' ', '\t'}: dec endCol
+  let expr = lineText[startCol ..< endCol]
   if expr.len == 0:
     return RefactorPlan(ok: false, err: "Selection is empty")
+  if isPrecededByDot(lineText, startCol):
+    return RefactorPlan(ok: false, err: "Select the whole expression, with what stands before the dot")
+  if (startCol > 0 and isIdentByte(lineText[startCol - 1]) and isIdentByte(expr[0])) or
+      (endCol < lineText.len and isIdentByte(lineText[endCol]) and isIdentByte(expr[^1])):
+    return RefactorPlan(ok: false, err: "Select whole words")
   if not isBalancedExpr(expr):
     return RefactorPlan(ok: false, err: "Selection is not a balanced expression")
 
@@ -644,6 +653,10 @@ proc planExtractProc*(src: string, startLine, startCol, endLine, endCol: int,
   let (hasEnclosing, enclosing) = findEnclosingRoutine(fs, firstLine)
   if not hasEnclosing and baseIndent.len > 0:
     return RefactorPlan(ok: false, err: "Cannot extract indented statements outside a routine")
+  # a routine inside the new proc could not be called by the rest any more
+  for s in fs.syms:
+    if s.kind.isRoutine and s.line in firstLine .. lastLine:
+      return RefactorPlan(ok: false, err: "Cannot extract the declaration of '" & s.name & "'")
 
   # Reject control-flow words (`return`, `break`, `continue`, `yield`, `result`)
   # inside the selection (outside comments and strings).

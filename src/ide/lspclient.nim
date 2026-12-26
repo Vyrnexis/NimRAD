@@ -376,10 +376,11 @@ proc serverEnded() =
     status("nimlangserver stopped unexpectedly " & $crashTimes.len & " times; giving up")
   else:
     gState = lsStarting
+    let gen = curGen
     if gCfg.onReset != nil: gCfg.onReset()
     for p in drained: invokeEmpty(p, "language server stopped unexpectedly")
     status("nimlangserver stopped unexpectedly; restarting")
-    if gState == lsStarting:
+    if gState == lsStarting and curGen == gen:     # a callback may have started one itself
       discard launch()
 
 # ---------------------------------------------------------------- messages

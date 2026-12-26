@@ -18,6 +18,7 @@
 ## relative to the repository root (or the workspace root when there is none).
 
 import std/[os, strutils]
+import ./fileio
 
 const
   MaxIgnoreFileSize* = 1024 * 1024
@@ -115,16 +116,31 @@ proc wildMatch(p: string, s: openArray[char]): bool =
   while pi < p.len and p[pi] == '*': inc pi
   pi == p.len
 
-proc matchSegs(p: seq[string]; pi: int; s: openArray[string]; si: int): bool =
-  ## Matches a path against an anchored pattern segment by segment.
+proc matchSegs(p, s: openArray[string]): bool =
+  ## Matches the path `s` against an anchored pattern segment by segment.
   ## Trailing `**` requires at least one remaining segment ("inside", not the dir itself).
-  if pi == p.len: return si == s.len
-  if p[pi] == "**":
-    if pi == p.high: return si < s.len
-    for k in si .. s.len:
-      if matchSegs(p, pi + 1, s, k): return true
-    return false
-  si < s.len and wildMatch(p[pi], s[si]) and matchSegs(p, pi + 1, s, si + 1)
+  # As in `wildMatch`: only the last `**` met can need another try, so the time
+  # is the product of the lengths, whatever the pattern.
+  result = false
+  var pi = 0
+  var si = 0
+  var starP = -1
+  var starS = 0
+  while true:
+    if pi < p.len and p[pi] == "**":
+      if pi == p.high: return si < s.len
+      inc pi
+      starP = pi
+      starS = si
+    elif pi < p.len and si < s.len and wildMatch(p[pi], s[si]):
+      inc pi
+      inc si
+    elif pi == p.len and si == s.len: return true
+    elif starP < 0 or starS >= s.len: return false
+    else:
+      inc starS
+      si = starS
+      pi = starP
 
 proc isIgnored*(ign: Ignores; key: string; isDir: bool): bool =
   ## Returns whether the file or folder at `key` is ignored.
@@ -146,7 +162,7 @@ proc isIgnored*(ign: Ignores; key: string; isDir: bool): bool =
       let hit =
         if r.anchored:
           if parts.len == 0: parts = k.split('/')
-          matchSegs(r.segs, 0, parts.toOpenArray(skipSegs, parts.high), 0)
+          matchSegs(r.segs, parts.toOpenArray(skipSegs, parts.high))
         else: wildMatch(r.segs[0], k.toOpenArray(nameStart, k.high))
       if hit: return not r.negated
   false
@@ -229,7 +245,7 @@ proc workspaceIgnores*(top: string): tuple[ign: Ignores, lead: string] =
   if isRepoTop(p): return (repoIgnores(p, ""), "")
   var chain: seq[string]          # folder names from repo root down to `top`
   while true:
-    let parent = p.parentDir
+    let parent = p.folderAbove
     if parent.len == 0 or parent == p: return
     chain.insert(p.extractFilename, 0)
     p = parent

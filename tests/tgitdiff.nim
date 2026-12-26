@@ -252,6 +252,21 @@ suite "gitdiff live queries":
         runGit(repoDir, ["config", "--unset", "core.fsmonitor"])
         removeFile(hook)
 
+    test "a diff too long to read whole gives no marks, not some of them":
+      let big = repoDir / "big.txt"
+      var a, b = ""
+      for i in 0 ..< 7500:
+        let line = "line " & $i & " " & repeat('x', 50) & "\n"
+        a.add line & line
+        b.add line & "changed " & line
+      writeFile(big, a)
+      runGit(repoDir, ["add", "big.txt"])
+      runGit(repoDir, ["commit", "-qm", "big"])
+      writeFile(big, b)
+      let r = queryGitDiffSync(big, timeoutMs = 20_000)
+      check r.inRepo and r.diffs.len == 0
+      runGit(repoDir, ["checkout", "--", "big.txt"])
+
     test "detached HEAD reports @shortsha":
       let headSha = runChildCapture("git", ["rev-parse", "--short", "HEAD"], repoDir).output.strip()
       runGit(repoDir, ["checkout", "--detach", "HEAD"])

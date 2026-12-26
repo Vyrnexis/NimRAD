@@ -155,10 +155,15 @@ proc suggestOptions(ide: IdeForm): SuggestOptions =
     let src = p.nimvclSrc
     if src.len > 0: result.args.add "--path:" & src
 
-proc suggestFallback(ide: IdeForm): bool =
-  ## nimsuggest stands in for the language server: it is not ready, a project
-  ## is open with a resolved main file, and nimsuggest is available.
-  not lspReady() and ide.project != nil and ide.project.hasMainFile() and suggestAvailable()
+proc lspFor(ide: IdeForm, ed: UnitEditor): bool =
+  ## The language server is ready and may be asked about the unit of `ed`.
+  lspReady() and not ide.fileRefused(lspFileOf(ed))
+
+proc suggestFallback(ide: IdeForm, ed: UnitEditor): bool =
+  ## nimsuggest stands in for the language server: it is not ready, a trusted
+  ## project is open with a resolved main file, and nimsuggest is available.
+  not lspReady() and ide.project != nil and ide.project.hasMainFile() and suggestAvailable() and
+    ide.programsAllowed and not ide.fileRefused(lspFileOf(ed))
 
 proc dirtyTextOf(ed: UnitEditor): string =
   ## The unsaved text of the code view ("" when the file on disk is current).
@@ -284,8 +289,8 @@ proc openCompletion(ide: IdeForm, ed: UnitEditor, auto: bool): bool =
              else: candidatePoolAt(withoutRange(c, start, pos), pos.line, w, infos, others)
   var cands = rank(pool, w.prefix)
   shownFor = (ed, start.line, start.col)        # whatever happens, not again by itself
-  let hasLsp = lspReady()
-  let viaSuggest = not auto and ide.suggestFallback()
+  let hasLsp = ide.lspFor(ed)
+  let viaSuggest = not auto and ide.suggestFallback(ed)
   let excludeWord = wordAtCaret(c.lineAt(pos.line), pos.col)
   var useWordFallback = not hasLsp and not viaSuggest
   if useWordFallback:
@@ -478,14 +483,14 @@ proc gotoDefinition*(ide: IdeForm): bool {.discardable.} =
   if ed == nil: return false
   let c = ed.code
   let pos = c.caretPos
-  if lspReady():
+  if ide.lspFor(ed):
     ide.lspSyncEditorNow(ed)
     result = lspRequestDefinition(lspFileOf(ed), pos.line,
       utf8ColToUtf16(c.lineAt(pos.line), pos.col),
       proc(locs: seq[LspLocation]) =
         if locs.len == 0: ide.say "No declaration found"
         else: ide.jumpToLocation(locs[0]))
-  elif ide.suggestFallback():
+  elif ide.suggestFallback(ed):
     let file = lspFileOf(ed)
     if file.len > 0 and ide.project.hasMainFile():
       result = suggestDefinition(ide.project.mainPath, file, pos.line + 1, pos.col,
@@ -630,7 +635,7 @@ proc findUsages*(ide: IdeForm): bool {.discardable.} =
   proc local(label: string) =
     ide.showUsagesInMessages(gen, name, findProjectReferences(ide.collectProjectFiles(), name), label)
 
-  if lspReady() and file.len > 0:
+  if ide.lspFor(ed) and file.len > 0:
     ide.lspSyncEditorNow(ed)
     lspRequestReferences(file, pos.line, utf8ColToUtf16(c.lineAt(pos.line), pos.col), true,
       proc(locs: seq[LspLocation]) =
@@ -638,7 +643,7 @@ proc findUsages*(ide: IdeForm): bool {.discardable.} =
         else: local("local"))
     ide.say "Finding usages of '" & name & "'..."
     return true
-  if ide.suggestFallback() and file.len > 0 and ide.project.hasMainFile():
+  if ide.suggestFallback(ed) and file.len > 0 and ide.project.hasMainFile():
     let asked = suggestUsages(ide.project.mainPath, file, pos.line + 1, pos.col, dirtyTextOf(ed),
       proc(items: seq[SuggestItem]) =
         if items.len > 0: ide.showUsagesInMessages(gen, name, ide.hitsOfSuggestions(items, name), "nimsuggest")
@@ -750,7 +755,7 @@ proc renameSymbol*(ide: IdeForm, request: RenameRequest = nil): bool {.discardab
       return false
     ide.applyRenamePlans(local.plans, oldName, newName).edits > 0
 
-  if request == nil and not lspReady(): return fallback()
+  if request == nil and not ide.lspFor(ed): return fallback()
   if request == nil:
     for tab in ide.editors:
       if not tab.isExternal: ide.lspSyncEditorNow(tab)
@@ -938,7 +943,7 @@ proc hintsAt(ide: IdeForm, ed: UnitEditor, quiet: bool): bool =
     ide.say "No call at the caret"
     return false
   let sigs = signaturesOfAt(c.text, name, ed.codeSymbols, ide.otherUnitSyms(ed).symsOnly).mapIt(it.text)
-  let remote = lspReady() or (not quiet and ide.suggestFallback())
+  let remote = ide.lspFor(ed) or (not quiet and ide.suggestFallback(ed))
   if sigs.len > 0:
     ide.showSignatures(c, pos, sigs, name)
   else:
@@ -964,11 +969,11 @@ proc hintsAt(ide: IdeForm, ed: UnitEditor, quiet: bool): bool =
     for l in labels:
       if l notin uniq: uniq.add l
     ide.showSignatures(c, pos, uniq, name)
-  if lspReady():
+  if ide.lspFor(ed):
     ide.lspSyncEditorNow(ed)
     lspRequestSignatureHelp(file, pos.line, utf8ColToUtf16(c.lineAt(pos.line), pos.col),
                             onLabels)
-  elif not ide.project.hasMainFile() or not suggestContext(ide.project.mainPath, file, pos.line + 1, pos.col, dirtyTextOf(ed),
+  elif not ide.suggestFallback(ed) or not suggestContext(ide.project.mainPath, file, pos.line + 1, pos.col, dirtyTextOf(ed),
       proc(items: seq[SuggestItem]) = onLabels(items.mapIt(it.heading)),
       ide.suggestOptions):
     return sigs.len > 0

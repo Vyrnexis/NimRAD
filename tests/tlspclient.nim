@@ -584,6 +584,22 @@ suite "lspclient":
     stopLsp()
     check lspState() == lsOff
 
+  test "a server started while the crash is told is the only one":
+    var entered = false
+    var pid = 0
+    var cfg = mockCfg("crash")
+    cfg.onReset = proc() =
+      if entered: return
+      entered = true
+      check startLsp(mockCfg("normal"))
+      pid = lspPid()
+    check startLsp(cfg)
+    check pumpUntil(() => pid != 0)
+    check lspPid() == pid
+    check pumpUntil(() => lspReady())
+    check lspPid() == pid
+    stopLsp()
+
   test "a server that keeps crashing ends in lsFailed":
     check startLsp(mockCfg("crash"))
     check pumpUntil(() => lspState() == lsFailed, waitSeconds * MaxCrashes.float)

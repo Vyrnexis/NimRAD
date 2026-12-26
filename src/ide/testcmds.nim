@@ -15,7 +15,7 @@
 import std/[os, strutils, times]
 import nimvcl
 import ./[project, builder, messages, messagespanel, testpanel, testmodel,
-          testparse, testscan, testworker, fileio, ideform, ideeditors, buildcontroller]
+          testparse, testscan, testworker, fileio, ideform, ideeditors, buildcontroller, trustcmds]
 
 proc syncTests*(ide: IdeForm) =
   ## Brings the Tests page up to date with `testTree`.
@@ -210,7 +210,9 @@ proc nextTestFile(ide: IdeForm) =
         discard ide.testMessages.flush()
         ide.testTree.setCompileResult(fid, ms)
         ide.runBuilt(sel, exe)
-    let source = ide.verifiedTestSource(node.path)
+    var source = ide.verifiedTestSource(node.path)
+    if source.error.len == 0 and not ide.fileTrusted(source.path):
+      source.error = "Not run: " & source.path.parentDir & " is not a trusted folder"
     if source.error.len > 0:
       ide.testTree.failCompile(fid, @[TestFailure(text: source.error)])
       ide.testTree.finishRun(fid, -1, 0, false, (failures: @[], output: @[]), compiled = false)
@@ -246,6 +248,7 @@ proc startTests*(ide: IdeForm, selectors: seq[RunSelector]): bool =
   if sels.len == 0:
     ide.say "Tests: nothing to run"
     return false
+  if not ide.offerTrust("run the tests"): return false
   if not ide.saveAll(): return false
   ide.testProfile = ide.project.activeBuildProfile
   ide.testQueue = sels

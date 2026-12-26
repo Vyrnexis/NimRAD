@@ -2248,6 +2248,7 @@ proc syncNimCfg*(p: Project): bool =
   if p.isFolder(): return false
   let desired = p.nimvclSrc
   if desired.len == 0 or not isNimvclSrc(desired): return false
+  if desired.contains({'"', '\0'..'\x1F'}): return false    # would end the quoted entry
   let cfgFile = p.dir / "nim.cfg"
   if not fileExists(cfgFile): return false
 

@@ -2,7 +2,8 @@
 import std/[os, unittest]
 import nimvcl
 import ide/[ideaccessibility, terminalpanel]
-import ide/[mainform, session, uniteditor, ideui, messagespanel, palette, projecttree]
+import ide/[mainform, session, uniteditor, ideui, messagespanel, palette, projecttree,
+            ideform, todopanel, gitchangespanel, codeexplorer, clippanel]
 
 let root = getTempDir() / ("nimrad-keys-" & $getCurrentProcessId())
 createDir(root)
@@ -42,6 +43,27 @@ suite "keyboard panel navigation":
     check ide.activeControl == ide.messages.output
     ide.pressKey(keyF6)
     check ide.activeControl == ed.code
+
+  test "F6 reaches every panel that is shown":
+    ed.showCode()
+    let extra = [(ide.pnlTerminal, Control(ide.terminal.cmdEdit)), (ide.pnlTodo, Control(ide.todo.list)),
+                 (ide.pnlGitChanges, Control(ide.gitChanges.tree)), (ide.pnlExplorer, Control(ide.explorer.tree)),
+                 (ide.pnlClipboard, Control(ide.clipboard.list))]
+    for (panel, target) in extra:
+      panel.show()
+      panel.activate()
+      ide.settle()
+      ide.activeControl = ed.code
+      var reached = false
+      for i in 0 ..< 11:
+        ide.pressKey(keyF6)
+        if ide.activeControl == target: reached = true
+        if ide.activeControl == ed.code: break
+      checkpoint panel.caption
+      check reached
+      check ide.activeControl == ed.code
+      panel.hide()
+      ide.settle()
 
   test "return to the designer without toggling its view":
     ed.showDesigner()

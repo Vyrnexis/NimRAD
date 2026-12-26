@@ -284,6 +284,18 @@ suite "nimsuggest process":
     check not dirExists(suggestDirtyDir())
     check askSuggestSync("def", mainNim, mainNim, 1, 0, opts = fake()).status == ssDone
 
+  when defined(posix):
+    test "unsaved text is not written through a link":
+      stopSuggest()
+      let victim = root / "victim-dir"
+      createDir victim
+      createSymlink(victim, suggestDirtyDir())
+      check askSuggestSync("def", mainNim, mainNim, 1, 0, dirtyText = "secret", opts = fake()).status == ssError
+      removeFile suggestDirtyDir()
+      var n = 0
+      for _ in walkDir(victim): inc n
+      check n == 0
+
 # ------------------------------------------------------- the IDE commands
 
 Application.init()

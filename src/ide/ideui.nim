@@ -8,7 +8,7 @@ import ./[bookmarks, project, folderproject, messages, ideconfig, icons, actions
           projecttree, messagespanel, todopanel, terminalpanel, clippanel, codeexplorer, uniteditor, quickfix,
           ideform, idedialogs, ideeditors, designcmds, treereorder, projectcommands, buildcontroller,
           quickfixes, findcmds, codecmds, outlinecmds, lspcmds, navhistory, healthcheck, restorecmds, comparecmds, branchcmds,
-          gitchanges, gitchangespanel, gitchangescmds, testcmds]
+          gitchanges, gitchangespanel, gitchangescmds, testcmds, trustcmds]
 
 proc setDark*(ide: IdeForm, dark: bool) =
   ide.settings.theme = if dark: "dark" else: "light"
@@ -125,18 +125,18 @@ proc showProjectOptions*(ide: IdeForm) =
   d.caption = "Project Options"
   d.borderStyle = bsSingle
   d.position = poScreenCenter
-  newLabel(d, "Output folder:", 20, 24, 130)
   let outDir = newEdit(d, o.outputDir, 160, 20, 340)
-  newLabel(d, "Compiler flags:", 20, 66, 130)
+  newLabel(d, "Output folder:", 20, 24, 130).focusControl = outDir
   let flags = newEdit(d, o.flags, 160, 62, 340)
-  newLabel(d, "Conditional defines:", 20, 108, 130)
+  newLabel(d, "Compiler flags:", 20, 66, 130).focusControl = flags
   let defs = newEdit(d, o.defines, 160, 104, 340)
+  newLabel(d, "Conditional defines:", 20, 108, 130).focusControl = defs
   let hint = newLabel(d, ProjectOptionsHint, 20, 142, 480)
   hint.muted = true
-  newLabel(d, "Application title:", 20, 186, 130)
   let title = newEdit(d, o.title, 160, 182, 340)
-  newLabel(d, "Version:", 20, 228, 130)
+  newLabel(d, "Application title:", 20, 186, 130).focusControl = title
   let version = newEdit(d, o.version, 160, 224, 340)
+  newLabel(d, "Version:", 20, 228, 130).focusControl = version
   let autoImp = newCheckBox(d, "Add missing nimvcl imports automatically", o.autoImports, 20, 270, 480)
   let impAll = newCheckBox(d, "Import all of nimvcl (units import `nimvcl`; builds are slower)", o.importAll, 20, 302, 480)
   let ok = newButton(d, "OK", 324, 366, 84, 32)
@@ -197,7 +197,8 @@ proc connectClipPaste(ide: IdeForm, row: int) =
 proc cyclePanel(ide: IdeForm, step: int) =
   ## Visit visible workspace panels without changing docking or tab selection.
   let panels = [ide.pnlEditors, ide.pnlTree, ide.pnlInspector, ide.pnlProject,
-                ide.pnlPalette, ide.pnlMessages]
+                ide.pnlPalette, ide.pnlMessages, ide.pnlTerminal, ide.pnlTodo,
+                ide.pnlGitChanges, ide.pnlExplorer, ide.pnlClipboard]
   let current = ide.activeControl
   var start = if step > 0: panels.high else: 0
   for i, panel in panels:
@@ -218,6 +219,11 @@ proc cyclePanel(ide: IdeForm, step: int) =
     elif panel == ide.pnlInspector: target = ide.inspector
     elif panel == ide.pnlProject: target = ide.projectTree.tree
     elif panel == ide.pnlPalette: target = ide.palette.filter
+    elif panel == ide.pnlTerminal: target = ide.terminal.inputControl
+    elif panel == ide.pnlTodo: target = ide.todo.list
+    elif panel == ide.pnlGitChanges: target = ide.gitChanges.tree
+    elif panel == ide.pnlExplorer: target = ide.explorer.tree
+    elif panel == ide.pnlClipboard: target = ide.clipboard.list
     else:
       let m = ide.messages
       case m.root.activePageIndex
@@ -344,6 +350,7 @@ proc connectActions*(ide: IdeForm) =
   on aViewSource: discard ide.openMain()
   on aConvertForms: discard ide.convertFormsToNif()
   on aProjectOptions: ide.showProjectOptions()
+  on aFolderTrust: discard ide.changeTrust()
   on aBuildProfiles: discard ide.manageBuildProfiles()
   on aSwitchProfile: discard ide.switchBuildProfile()
   on aToggleProfileFav: discard ide.toggleActiveProfileFavourite()
@@ -503,6 +510,7 @@ proc buildMenu*(ide: IdeForm) =
   proj.addSeparator()
   proj.addAct a[aProjectOptions]
   proj.addAct a[aBuildProfiles]
+  proj.addAct a[aFolderTrust]
   proj.addSeparator()
   proj.addAct a[aBuild]
   proj.addAct a[aSyntaxCheck]
@@ -755,6 +763,8 @@ proc buildDocking*(ide: IdeForm) =
       discard ide.reorderTreeSelection(delta)
       key = Key(0)
   ide.inspector = newObjectInspector(nil)
+  if ide.settings.inspectorNameWidth > 0:
+    ide.inspector.splitX = float32(ide.settings.inspectorNameWidth)
   ide.inspector.onGetFontFamilies = proc(s: Control, t: Obj): seq[string] =
     if ide.project != nil: ide.project.fontFamilies else: @[]
   # the inspector's context menu: put an inherited property or component back

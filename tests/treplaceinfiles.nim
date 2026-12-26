@@ -215,7 +215,7 @@ block limits:
   doAssert "gave up on 1 file" in refused.review.notice
 
 Application.init()
-Application.reraiseDefects = true  # an assertion in a callback must fail the test
+Application.reraiseErrors = true  # an assertion in a callback must fail the test
 let ide = newIdeForm(settingsFile = root / "settings.json")
 ide.showWindow(1200, 760)
 var errors: seq[string]

@@ -300,8 +300,10 @@ proc runCompiler(nimExe: string, args: seq[string], dir, target: string,
         else: moveFile(backup, target)
         removeDir(backup.parentDir)
       except OSError as e:
-        emit @["Note: the previous executable could not be removed (" & backup &
-               "): " & e.msg & ". Delete that folder when the program is closed."]
+        emit @[if built: "Note: the previous executable could not be removed (" & backup &
+                 "): " & e.msg & ". Delete that folder when the program is closed."
+               else: "Note: the previous executable could not be put back: " & e.msg &
+                 ". It is kept as " & backup & "."]
 
 # --------------------------------------------------------------- sync variants
 

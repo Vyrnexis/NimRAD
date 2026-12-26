@@ -1,8 +1,36 @@
 # Changelog
 
-## Unreleased
+## 0.14.0 - 2026-12-26
 
+Requires nimvcl 0.11.0 or later in the 0.11 series, whose changelog lists the new
+properties and events of the Object Inspector.
+
+- **Object Inspector**: the line between names and values is easier to grab and the mouse pointer shows it. A double click on it fits the longest name, and the width is remembered.
+- **Tool Palette**: `LinkLabel`, `MaskEdit`, `SearchEdit`, `TimeEdit`, `ShortcutEdit`, `RangeSlider`, `ValueListEditor`, `DataSource`, `Validator`, `TaskDialog`, `PrintDialog`, `ShellTreeView`, `ShellListView`, `FormStorage` and `Notifier`. A `TreeView` can have columns, edited like those of a `ListView`.
+- **Examples**: `contact-book` shows data binding, validation and the other new components in one small project.
+- **Markdown preview**: text can be selected and copied, and Page Up, Page Down, Home and End scroll it.
+- Text fields and the code editor have a right-click menu with Undo, Cut, Copy, Paste and Select All where there was none.
 - **Keyboard shortcuts**: changes can be saved again when the settings folder or `keybindings.json` is a symbolic link (common with dotfile managers); it failed with "file changed during write".
+- **F6 / Shift+F6** also reach the Terminal, To-Do List, Git Changes, Code Explorer and Clipboard History.
+- **Edit > Delete** leaves a picture or files on the clipboard alone and adds nothing to the Clipboard History.
+- **Clipboard History**: the list keeps the width you gave it after the panel was narrow for a while.
+- Hover tips no longer cut a wide character in two.
+- **Parameter hints** count the arguments right when a string or character before the caret has a comma, quote or bracket in it.
+- **Introduce Variable** keeps the spaces around the selection and refuses half an expression (`foo(x)` of `a.foo(x)`); **Extract Proc** refuses to move the declaration of a routine into the new one.
+- **Dialogs**: screen readers name the fields of Options, Project Options, Build Profiles, Find and Replace in Files, Rename and the Anchor Editor, and a click on a label goes to its field.
+- **Quick Open** and **Review Changes**: the line between the list and the preview can be moved with the keyboard: `Tab` to it, then `Left` and `Right`.
+- **Quick Open**: the list opens at 42% of the dialog, as intended, instead of its smallest width.
+- **Folder trust**: NimRAD asks once whether you trust a folder that it did not create, because its `config.nims` or Git configuration can run commands. Until you do, reading and editing work, but the language server, Git and builds do not start. One answer can cover a parent folder; **Project > Folder Trust...** changes it. What was in **File > Reopen** already counts as trusted, and with several NimRAD windows the last answer counts for all.
+- **Terminal**: pasted text cannot pretend that the paste is over and run a command.
+- **Enter** opens the selected row of the Messages and Search lists and of the Tests panel, like a double click.
+- **Open Folder**: on Windows and macOS a file can be renamed to the same name in another case (`Utils.nim` to `utils.nim`).
+- **Git** marks beside the line numbers are left out when the difference is too long to read whole; some of them were shown.
+- **Find in Files** is no longer slow in deep folders with a `.gitignore` pattern with many `**`.
+- Pasting controls twice no longer fails, or changes a value, when a control has the name of a setting such as `taRight`.
+- Without a language server, **Rename** accepts variables whose text has an escaped quote.
+- The language server starts also when its log in the temporary folder belongs to another user.
+- On Linux and macOS, other users of the computer can no longer read the unsaved text NimRAD hands to nimsuggest or the language server's log in the temporary folder.
+- **Recovery copies and local history on Windows**: files in deeply nested folders of a folder project got none when the path became longer than Windows allows. The names are shorter now; copies and versions kept by earlier releases are still found.
 
 ## 0.13.1 - 2026-12-24
 

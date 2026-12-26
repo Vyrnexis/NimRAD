@@ -132,7 +132,9 @@ proc editCut*(ide: IdeForm) =
 proc editCopy*(ide: IdeForm) =
   let ed = ide.activeEditor
   if ed == nil: return
-  if ide.routeToDesigner: ed.copySelection() else: ed.activeCode.copyToClipboard()
+  if ide.routeToDesigner: ed.copySelection()
+  elif ed.markdownPreviewVisible: ed.previewView.copyToClipboard()
+  else: ed.activeCode.copyToClipboard()
 
 proc editPaste*(ide: IdeForm) =
   let ed = ide.activeEditor
@@ -148,21 +150,14 @@ proc pasteText*(ide: IdeForm, text: string) =
     ed.pasteText(text)
     ed.focusDesigner()
   else:
-    # the code editor pastes what `editClipboardGet` returns
-    let prev = editClipboardGet
-    editClipboardGet = proc(): string = text
-    try: ed.activeCode.pasteFromClipboard()
-    finally: editClipboardGet = prev
+    ed.activeCode.pasteText(text)
     ed.activeCode.setFocus()
 
 proc editDelete*(ide: IdeForm) =
   let ed = ide.activeEditor
   if ed == nil: return
   if ide.routeToDesigner: ed.deleteSelection()
-  elif ed.activeCode.hasSelection:
-    let keep = Application.clipboard      # cut would overwrite the clipboard
-    ed.activeCode.cutToClipboard()
-    Application.clipboard = keep
+  else: ed.activeCode.deleteSelection()
 
 proc editSelectAll*(ide: IdeForm) =
   let ed = ide.activeEditor
@@ -171,6 +166,7 @@ proc editSelectAll*(ide: IdeForm) =
     var all: seq[Control]
     for c in ed.designedForm.children: all.add c
     if all.len > 0: ed.designer.select(all)
+  elif ed.markdownPreviewVisible: ed.previewView.selectAll()
   else: ed.activeCode.selectAll()
 
 proc editorFilePath*(ide: IdeForm, ed: UnitEditor): string
@@ -785,7 +781,7 @@ proc refreshGitDiff*(ide: IdeForm, ed: UnitEditor) =
   ## Asks git (in the background) for the changed lines of the unit's file.
   if ed == nil: return
   let file = ide.editorFilePath(ed)
-  if file.len == 0 or not fileExists(file): return
+  if file.len == 0 or not fileExists(file) or not ide.gitAllowed(file.parentDir): return
   requestGitDiff(file, proc(f: string, inRepo: bool, diffs: Table[int, GitLineKind]) =
     if ide.editors.find(ed) < 0: return          # closed meanwhile
     if inRepo:
@@ -794,16 +790,28 @@ proc refreshGitDiff*(ide: IdeForm, ed: UnitEditor) =
       ed.code.clearMarkers(MarkerKind.mkUser2)
       ide.gitDiffs.del(ed))
 
+proc gitTrusted*(ide: IdeForm): bool =
+  ## Git may run in the project's folder (true without a project).
+  ide.project == nil or ide.gitAllowed(ide.project.dir)
+
+proc showGitBranch*(ide: IdeForm, branch: string) =
+  ide.gitBranch = branch
+  ide.setPart(spGit, if not ide.gitTrusted: "Not trusted"
+                     elif branch.len > 0: "git: " & branch
+                     else: "")
+
 proc refreshGitBranch*(ide: IdeForm) =
   ## The branch of the project's repository in the status bar.
   if ide.project == nil:
     ide.gitBranch = ""
     ide.setPart(spGit, "")
     return
+  if not ide.gitTrusted:
+    ide.showGitBranch("")
+    return
   requestGitBranch(ide.project.dir, proc(dir: string, inRepo: bool, branch: string) =
     if ide.project == nil or cmpPaths(ide.project.dir, dir) != 0: return
-    ide.gitBranch = if inRepo: branch else: ""
-    ide.setPart(spGit, if inRepo and branch.len > 0: "git: " & branch else: ""))
+    ide.showGitBranch(if inRepo: branch else: ""))
 
 proc clearGitState*(ide: IdeForm) =
   resetGitDiff()
@@ -886,12 +894,14 @@ proc refreshMainTarget*(ide: IdeForm): MainFileResolution {.discardable.} =
   if p == nil or not p.isFolder(): return
   let prevMain = p.mainPath
   let followedTab = p.mainFileSource == msActiveEditor
+  let allowed = ide.programsAllowed
   let (changed, res) = ide.syncFolderMainTarget()
   result = res
   if not changed: return
   # From one tab to the next the running server stays: it works from the folder,
-  # and a restart per tab switch would clear its diagnostics each time.
-  if not (followedTab and p.mainFileSource == msActiveEditor):
+  # and a restart per tab switch would clear its diagnostics each time. Unless
+  # the new main file lies in a folder with another answer about its trust.
+  if ide.programsAllowed != allowed or not (followedTab and p.mainFileSource == msActiveEditor):
     ide.syncFolderLanguageServices(prevMain)
   ide.refreshBuildProfiles()
   ide.projectTree.updateMain(p)
@@ -1239,6 +1249,7 @@ proc refreshActions*(ide: IdeForm) =
   a[aNextMessage].enabled = ide.messages.hasJumpTarget()
   a[aProjectOptions].enabled = isManifest
   a[aBuildProfiles].enabled = hasProject and not busy
+  a[aFolderTrust].enabled = hasProject and not busy and not ide.testDiscovering
   a[aSwitchProfile].enabled = hasProject and not busy
   a[aToggleProfileFav].enabled = hasProject and not busy
   a[aToggleProfileFav].checked = hasProject and ide.project.activeBuildProfile.favourite
@@ -2362,11 +2373,11 @@ proc beforeMainEdit*(ide: IdeForm): tuple[ok: bool, ed: UnitEditor] =
 proc closeEditor*(ide: IdeForm, ed: UnitEditor, promptSave = true): bool =
   ## Closes a unit's tab; asks what to do with unsaved changes when `promptSave`
   ## is true (false = the user cancelled).
-  let i = ide.editors.find(ed)
-  if i < 0: return true
+  if ide.editors.find(ed) < 0: return true
   if ed.modified:
     if promptSave:
       let choice = ide.askSave(ed.unitName)
+      if ide.editors.find(ed) < 0: return true     # closed behind the question: nothing to save
       case choice
       of scCancel: return false
       of scSave:
@@ -2377,6 +2388,8 @@ proc closeEditor*(ide: IdeForm, ed: UnitEditor, promptSave = true): bool =
     else:
       ide.todoDirty = true
       ide.gitChangesDirty = true
+  let i = ide.editors.find(ed)     # only now: tabs can open and close behind the questions
+  if i < 0: return true
   if ide.bound == ed:
     dismissPopups()
     if ed.hasDesigner: ed.designer.cancelCreate()

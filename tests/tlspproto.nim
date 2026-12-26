@@ -480,3 +480,13 @@ suite "filterTransientDiagnostics":
   test "keeps everything when not suppressing or on other lines":
     check filterTransientDiagnostics(ds, 2, false) == ds
     check filterTransientDiagnostics(ds, 9, true) == ds
+
+suite "a server that never ends its header":
+  test "what it writes is not collected":
+    var r: FrameReader
+    var msg = ""
+    for i in 0 ..< 3:
+      r.feed(repeat('A', 100_000))
+      check not r.nextMessage(msg)
+    r.feed(encodeMessage("{}"))
+    check r.nextMessage(msg) and msg == "{}"

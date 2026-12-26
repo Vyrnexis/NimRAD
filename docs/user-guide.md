@@ -72,7 +72,7 @@ empty Messages panel. A build brings it back, or press `Alt+0` yourself.
 | Menu and toolbar | top | Full-width single-row toolbar (File, Edit, Search/Check/Format, Compile/Run/Stop, `Design \| Split \| Code` switch, Theme, Options); menus, toolbar buttons and shortcuts share one set of actions |
 | Tool Palette | right, lower | Dockable vertical category tree (`Standard`, `Additional`, `Containers`, `Dialogs`, `Views`, `Docking`, `System`) below Project Manager, with a live filter edit at the top (**View > Tool Palette**, movable to any dock side) |
 | Object TreeView | left, upper | The components of the current form as a tree. Click a node to select that component |
-| Object Inspector | left, lower | Properties and events of the selection. Double click an empty event row to create its handler |
+| Object Inspector | left, lower | Properties and events of the selection. Double click an empty event row to create its handler. Drag the line between names and values, or double click it to fit the longest name; the width is remembered |
 | Editor | centre | One tab per open unit. A tab shows `*` after the name while the unit has unsaved changes. Every tab has a close button (the cross); a middle click on a tab closes it too. Both ask before they drop unsaved changes |
 | Project Manager | right, upper | The project and its units (form units have a window icon). Hover or focus the project root to see the main filename. Clipped names in both trees also have keyboard and pointer hints. Double click opens a unit; double click on the project node opens the program file; right click offers **Reveal in File Manager** and **Move Unit to Trash...** |
 | Messages | bottom | `Messages` lists compiler errors, warnings and hints; `Output` keeps the raw compiler text and, live, what the running program writes |
@@ -106,22 +106,24 @@ search or press `Esc` in the filter to return to the editor.
 
 Clearing the text (or `Esc`) restores the full category tree.
 
-- **Standard** includes `CheckListBox`, `RadioGroup` and `CheckGroup` for
+- **Standard** includes `LinkLabel` (text with links), `MaskEdit` (input after a
+  mask, such as a phone number), `SearchEdit`, `CheckListBox`, `RadioGroup` and `CheckGroup` for
   multi-check lists and grouped choices (`CheckListBox` and `CheckGroup`
   persist checked rows via `checkedIndexLines`).
 - **Additional** includes `ColorPicker` and `ColorSwatchGrid` for colours
   directly on a form, `TabControl` for tabs, `FileNameEdit`, `DirectoryEdit`
   and `FloatSpinEdit` for browse/decimal input, `CalendarView` and `DateEdit`
-  for ISO dates (`DateEdit`'s `+` button increments the day; it does not open
-  a popup calendar), `BusyIndicator` and `Toast` for feedback (`BusyIndicator`
-  needs periodic `step()` calls while `active = true`), and `Shape` and
-  `SimpleChart` for geometry and bar/line charts (`SimpleChart` persists
+  for dates (the button of `DateEdit` opens a calendar), `TimeEdit`,
+  `ShortcutEdit` for a key combination, `RangeSlider` for a from-to range,
+  `ValueListEditor` for names with values, `BusyIndicator` and `Toast` for
+  feedback, and `Shape` and
+  `SimpleChart` for geometry and bar, line and pie charts (`SimpleChart` persists
   `labels` and `valueLines`). Search for “colour” or “color”.
-- **Dialogs** adds non-visual tiles. Call `execute` or `executeModal` on `ColorDialog`, `FontDialog`, `OpenDialog`, `SaveDialog` or `SelectFolderDialog` from a handler. For example, `if self.ColorDialog1.executeModal(): self.Panel1.color = self.ColorDialog1.color`.
+- **Dialogs** adds non-visual tiles, among them `TaskDialog` (a message with your own buttons) and `PrintDialog`. Call `execute` or `executeModal` on `ColorDialog`, `FontDialog`, `OpenDialog`, `SaveDialog` or `SelectFolderDialog` from a handler. For example, `if self.ColorDialog1.executeModal(): self.Panel1.color = self.ColorDialog1.color`.
 - **Containers** includes `FlowPanel`, `GridPanel`, `Frame`,
   `CollapsiblePanel` and `Accordion`. For **Docking**, place a `DockSite`, then place each `DockPanel` directly inside it. Put the content controls inside each panel. Panels become tabs in Preview and at runtime. Use `saveLayout` and `loadLayout` for a custom runtime layout.
-- **Views** includes `DiffView`, `FindBar`, `RichView` and `ObjectInspector`. Link `FindBar.editor` to a `CodeEdit` and `ObjectInspector.target` to a component in the Object Inspector (supply `DiffView` texts in code).
-- **System** includes `TrayIcon`. Link its `popupMenu`, `images` + `imageIndex` or `picture` in the Object Inspector and call `show` in code. Use menu commands for portable actions. Direct icon clicks require the Linux StatusNotifierItem backend.
+- **Views** includes `ShellTreeView` and `ShellListView` for folders and files, `DiffView`, `FindBar`, `RichView` and `ObjectInspector`. Link `FindBar.editor` to a `CodeEdit`, or `FindBar.textView` to a `RichView` or `DiffView`, and `ObjectInspector.target` to a component in the Object Inspector (supply `DiffView` texts in code; `RichView.markdown` takes text).
+- **System** includes `DataSource` (records for lists and edits), `Validator` (checks a field), `FormStorage` (remembers the window and values), `Notifier` (desktop notifications) and `TrayIcon`. Link the `popupMenu` of a `TrayIcon`, its `images` + `imageIndex` or `picture` in the Object Inspector and call `show` in code. Use menu commands for portable actions. Direct icon clicks require the Linux StatusNotifierItem backend.
 
 ![Searching the palette for "grid"](images/ide-palette-search.png)
 
@@ -162,7 +164,8 @@ the text of the form file (see "Form files").
   with the arrow keys (`Shift` resizes, `Ctrl` moves by the grid).
 * Double click a component to create the handler of its default event and jump to it:
   `onChange` for Edit, Memo, ComboBox, TrackBar, ScrollBar, SpinEdit, CheckBox, ListBox and
-  RadioButton, `onTimer` for Timer, `onCreate` for the form, `onClick` for the rest.
+  RadioButton (and the other fields), `onTimer` for Timer, `onIndexChange` for DataSource,
+  `onLinkClick` for LinkLabel, `onCreate` for the form, `onClick` for most others.
 * Saving a form unit removes unchanged event stubs created since the last save
   and clears their bindings. NimRAD keeps handwritten, edited and exported procedures,
   handlers used elsewhere, and handlers of inherited components. If you're editing
@@ -226,6 +229,42 @@ the text of the form file (see "Form files").
 * **View > Units...** (`Ctrl+F12`) and **View > Forms...** (`Shift+F12`) list
   the units (the program file first) or the forms of the project; pick one
   and press Enter (or double click) to open it.
+
+### Data entry forms
+
+Fields, lists and grids can show the objects of a list without code that copies
+values. Drop a **DataSource** on the form, then in the Object Inspector:
+
+1. Set `dataSource` of each field to it and `dataField` to the name of a field of
+   your object, such as `email`. Every control with a value has the two properties;
+   a `Label` shows the value without changing it.
+2. Set `dataSource` of a `ListView` or `StringGrid` to it too, and `dataFields` to
+   the fields to show (empty: all).
+3. Give it the data in the form's `onCreate`:
+
+   ```nim
+   type Person = object
+     name, email: string
+
+   proc FormCreate(self: Form1, sender: Control) =
+     self.DataSource1.data = newDataList(@[Person(name: "Ada", email: "ada@example.com")])
+   ```
+
+`self.DataSource1.next()`, `prior()`, `append()` and `delete()` move through the
+rows and change them. The designer shows no data.
+
+- **Validator**: set `control` to the field, then `required`, `kind` (such as
+  `vkEmail`) or `pattern`, and `message`. The field shows the message when it is
+  left with a wrong value, and the DataSource does not leave that row.
+- **MaskEdit**: `editMask` says what can be typed, such as `(999) 000-0000;1;_`.
+- **FormStorage** needs no code: it remembers the size and position of the window
+  and its splitters.
+- **TaskDialog**: call `execute` and read `buttonIndex`. **Notifier**: call `notify`
+  with a title and a text; it gives 0 when the desktop shows no notifications.
+
+The [contact-book example](../examples/README.md) uses all of these. The
+[nimvcl Component Reference](https://vyrnexis.github.io/nimvcl/) has every property
+and event.
 
 ### Inherited forms
 
@@ -352,7 +391,7 @@ value (or select the row and press Enter).
 | `items` of a ListView or TreeView | **Items Editor**: Add, Delete, Up, Down (and Add child, Indent, Outdent for a tree), and for the selected item its caption, sub-items (list view), image index, selected image index (tree) and check state. OK also sets the per-item images and checks (`itemImages`, `itemSelectedImages`, `checkedItems`) |
 | `cells` of a StringGrid | Cell editor: an editable grid (type, Tab and arrows move, `Ctrl+V` pastes a block) with Add and Delete for rows and columns; OK sets `colCount`, `rowCount` and the cells |
 | `icon` of a Form | The picture dialog; the file is stored relative to the form file and becomes the window icon |
-| `columns` (ListView), `panels` (StatusBar), `pages` (PageControl), `buttons` (ToolBar), `actions` (ActionList), `items` (MainMenu, PopupMenu, MenuItem) | Collection editor: Add, Delete, Up, Down and an inspector for the selected item. A menu item's `items` opens another editor for its sub-items |
+| `columns` (ListView, TreeView), `panels` (StatusBar), `pages` (PageControl), `buttons` (ToolBar), `actions` (ActionList), `items` (MainMenu, PopupMenu, MenuItem) | Collection editor: Add, Delete, Up, Down and an inspector for the selected item. A menu item's `items` opens another editor for its sub-items |
 
 Pictures are stored in the form file as a path relative to it
 (`(picture "images/logo.png")`). A file you pick from outside the project
@@ -451,12 +490,18 @@ it pins the headers of the fold regions.
 
 ![Code editor with the Catppuccin Mocha syntax color scheme](images/ide-code-catppuccin.png)
 
+**Right-click menu.** Text fields and the code editor have **Undo**, **Redo**, **Cut**,
+**Copy**, **Paste**, **Delete** and **Select All** on a right click.
+
 **Quick Open** (`Ctrl+P`, Search menu), **Go to Symbol in File** (`Shift+Ctrl+O`, Search menu), and **Command Palette** (`Shift+Ctrl+P`, Tools menu).
 Type a file name or path fragment to jump straight to any project file, add `:line` (for example `unit1.nim:42`) to open at a specific line, prefix with `@` to jump to any top-level symbol across project units, prefix with `#` (what `Shift+Ctrl+O` opens with) to jump to symbols in the active file, or prefix with `>` (what `Shift+Ctrl+P` opens with) to search and run any enabled IDE command by caption, hint, or shortcut. `Up`/`Down` move the selection, `Enter` opens or runs the item, and `Esc` closes the dialog.
 
 Pause on a file or symbol in Quick Open to preview the destination without
 opening a tab. The preview uses unsaved editor text when available. Press
-`Esc` to return to your original position or `Enter` to go there.
+`Esc` to return to your original position or `Enter` to go there. Drag the line between
+the list and the preview, or press `Tab` until it is marked and use `Left` and `Right`
+(with `Ctrl` for one pixel at a time); `Esc` then puts it back first. The line in
+**Review Changes** works the same way.
 
 Quick Open highlights JSON, XML, HTML (`.htm` and `.html`), CSS and Markdown
 (`.md` and `.markdown`) in both the preview and read-only tabs. Try
@@ -472,7 +517,8 @@ Rendered** toggle button. In Quick Open, selecting a plain Markdown file
 (`README.md`) opens the rendered view, while adding `:line` (`README.md:12`)
 opens the source editor at that line. Relative links to Markdown files open
 in read-only tabs. Web links show their URL in the status line. Images display
-as plain alternative text. The viewer skips binary files and other file types.
+as plain alternative text. Text can be selected and copied, and `Page Up`,
+`Page Down`, `Home` and `End` scroll. The viewer skips binary files and other file types.
 
 **Find in Files** (`Shift+Ctrl+F`, Search menu) searches every unit of the project or the
 whole project folder (`.nim` and `.nif` files; hidden folders, `nimcache`, the output
@@ -582,6 +628,12 @@ when idle, past 500 MB RSS, or when the project closes), alongside the built-in 
   or repeat a multi-file rename, including those disk writes. Keep the affected
   tabs open. If a participating tab closes, its history is lost, or another
   file has newer edits, NimRAD can block the operation to protect your work.
+* **Introduce Variable** (`Shift+Ctrl+V`, Edit menu) puts the selected expression in a new
+  `let` above the line. Select the whole expression on one line: half of one, such as
+  `foo(x)` of `a.foo(x)`, is refused.
+* **Extract Proc** (`Shift+Ctrl+M`, Edit menu) moves the selected statements into a new proc
+  and calls it. It refuses a selection that would change what the code does, such as one with
+  the declaration of a routine or of a local that is used later. The status bar says why.
 * **Navigate Back / Forward** (`Alt+Left` / `Alt+Right`, Search menu): steps through your
   recent cursor jump history across Go to Definition, Quick Open, Bookmarks, Messages, Code
   Explorer, and tab switches.
@@ -591,8 +643,8 @@ when idle, past 500 MB RSS, or when the project closes), alongside the built-in 
   gutter diff stripes alongside the current branch in the status bar.
 * **Next Panel** and **Previous Panel** (`F6` and `Shift+F6`) move between the
   editor, Object TreeView, Object Inspector, Project Manager, Tool Palette
-  filter and the selected Messages page. Hidden and floating panels are
-  skipped. The active panel is highlighted and named in the status bar.
+  filter, the selected Messages page, and the Terminal, To-Do List, Git Changes,
+  Code Explorer and Clipboard History. Hidden and floating panels are skipped. The active panel is highlighted and named in the status bar.
 * **View > Code Layout** shows Code Explorer and hides the form tools.
   Choose it again to restore your previous docks, even after restarting.
   Switching tabs leaves the layout alone. Exit Focus Mode to change layouts.
@@ -852,6 +904,7 @@ formatter, the language server and the IDE version.
 | Project > Options... | Output folder, compiler flags, conditional defines, application title, version |
 | Project > Add Font File... | Copies a font into the project and embeds it in the program (see Colours and fonts) |
 | Project > Remove Font... | Takes a font out of the project, the program file and the `fonts/` folder |
+| Project > Folder Trust... | Whether NimRAD may start the Nim tools and Git in the open folder (see [Folder trust](#folder-trust)) |
 
 Closing a unit, closing the project or quitting with unsaved changes asks
 **Save**, **Don't Save** or **Cancel**. Opening a project that is already open
@@ -907,6 +960,36 @@ Nim repository or console application without converting it into a `.nimproj`.
   recognized paired `.nim`/`.nif` form, without overwriting your saved layout.
 - **Only in `.nimproj` projects:** New Form, Frame and Data Module, Add to Project,
   Save Project As, Project Options, and the managed imports and fonts.
+
+### Folder trust
+
+A folder can run commands by itself: the Nim tools run its `config.nims`, and Git
+runs the filters named in the `.git/config` of an unpacked archive. So the first time
+you open a folder or project that you did not create in NimRAD, it asks whether you
+trust the files in it:
+
+| Answer | What it does |
+|---|---|
+| **Trust Folder** | Everything works, in this folder and all folders in it |
+| **Trust Parent** | The same for the folder around it, such as `~/Projects`, so NimRAD asks no more about anything in there. Not offered when that is your home folder, a folder above it or the temporary folder |
+| **Browse Only** | You can read, edit and search. The language server, nimsuggest, everything that uses Git and the check on save stay off |
+| **Not Now** (`Esc`) | Like Browse Only, but NimRAD asks again the next time you open the folder |
+
+The status bar shows **Not trusted** where the Git branch would be; click it, or use
+**Project > Folder Trust...**, to change the answer in either direction. Compile, Run,
+Syntax Check and the tests ask again before they start in a folder that is not trusted.
+With several NimRAD windows the last answer counts for all of them; the others follow when
+you switch to them. When the project is trusted but the
+folder of its main file or its Git repository is not, NimRAD asks about that one first and,
+if it stays off, about the project.
+
+The nearest answer counts: a folder with **Browse Only** stays that way inside a trusted
+parent. Symbolic links count as the folder they lead to, and a
+worktree or submodule does not use Git while the repository it belongs to is refused. Projects made with **File > New
+Application** are trusted from the start (unless the folder had files in it, or a folder
+around it that you do not trust has a Nim or Git configuration), and so are the projects and folders that were in
+**File > Reopen** before NimRAD had this question. The Terminal is your own shell: folder
+trust does not limit it.
 
 ### Form files
 
@@ -1462,6 +1545,7 @@ The table below shows the factory shortcuts.
 | `Ctrl+F9` | Compile |
 | `Shift+F9` | Build (compile everything again) |
 | `F9` | Run |
+| `Shift+Ctrl+F9` | Rerun Last |
 | `Ctrl+F2` | Program Reset |
 | `F8` / `Ctrl+Alt+Down` | Next compiler message |
 | `Alt+F4` | Exit |
@@ -1477,7 +1561,7 @@ The table below shows the factory shortcuts.
 `~/.config/nimrad/settings.json` (`$XDG_CONFIG_HOME` is honoured) holds the
 recent projects, the theme, the editor options (font, size, tab width, spaces, line numbers), the compiler to run, whether
 hints are shown and the docking layouts (folder workspaces have one of their own). For each folder
-opened without a `.nimproj` it also keeps the main file, build profiles, run arguments and open tabs. Single-instance project lock files live
+opened without a `.nimproj` it also keeps the main file, build profiles, run arguments and open tabs. `folderTrust` holds your answers to the question whether you trust a folder. If the file cannot be read, or another NimRAD window is writing it for long, a save fails with a note in the status bar and is tried again with the next change. Single-instance project lock files live
 under `~/.config/nimrad/locks/` (hashed by project path, so project folders stay
 clean). (Before the rename to NimRAD, version
 0.2.0, the program was called nimvcl-ide and its folder was `nimvcl-ide`; the
@@ -1517,8 +1601,8 @@ same session as an automated test, followed by a smoke run of the built program.
   without a newline at the end appears when the program ends.
 * The expansion state of TreeView nodes is not stored in the form; expand them
   in code.
-* A few properties are code only: `ToolButton.glyph`,
-  `CodeEdit`'s highlighter and `Form.keyPreview`.
+* A few properties are code only, such as `ToolButton.glyph` and
+  `CodeEdit`'s highlighter.
 * Cut, copy and paste in the form designer use the clipboard as text, so they
   also work between two IDE windows.
 

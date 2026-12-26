@@ -17,7 +17,7 @@ type
     aFind, aReplace, aFindNext, aFindInFiles, aReplaceInFiles, aQuickOpen, aFileSymbols, aRecentFiles, aGotoLine, aGotoDef, aFindUsages, aRenameSymbol, aIntroduceVar, aExtractProc, aNavBack, aNavForward, aFindUnit, aQuickFix,
     aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewGitChanges, aViewTerminal, aViewTerminalHistory, aViewClipboard, aViewExplorer, aViewPalette, aNextPanel, aPreviousPanel, aMaximizeEditor, aCodeLayout, aFocusSplit, aResetLayout, aToggleView, aSplitView, aSwapSplitPanes, aViewFormAsText, aTheme,
     aViewUnits, aViewForms,
-    aAddToProject, aAddFont, aRemoveFont, aRemoveFromProject, aDeleteUnit, aViewSource, aConvertForms, aProjectOptions, aBuildProfiles,
+    aAddToProject, aAddFont, aRemoveFont, aRemoveFromProject, aDeleteUnit, aViewSource, aConvertForms, aProjectOptions, aBuildProfiles, aFolderTrust,
     aCompile, aBuild, aSyntaxCheck, aRun, aRerunLast, aReset, aSwitchProfile, aToggleProfileFav, aRunParameters, aShowHints, aNextMessage,
     aRunTestFile, aRunAllTests, aRerunFailedTests, aViewTests,
     aPointer, aInsertFrame, aOpenSourceFrame, aDesignerPreview, aFindComponent, aBringToFront, aSendToBack, aAlignLefts, aAlignTops, aCenterH, aCenterV,
@@ -122,6 +122,7 @@ const defs: array[ActId, ActDef] = [
   (aConvertForms, "Convert Forms to &NIF...", "Convert the project's .nfm form files to .nif (the .nfm files go to the Trash)", "", -1),
   (aProjectOptions, "&Options...", "Compiler flags and output folder", "Shift+Ctrl+F11", icOptions),
   (aBuildProfiles, "&Build Profiles...", "Manage named build and run profiles (outputs, caches, flags, arguments, favourites)", "", icOptions),
+  (aFolderTrust, "Folder Tr&ust...", "Choose whether NimRAD may start the Nim tools and Git in this folder", "", -1),
   (aCompile, "&Compile", "Compile the project", "Ctrl+F9", icCompile),
   (aBuild, "&Build", "Compile the project again from scratch (nim c -f), ignoring what is up to date", "Shift+F9", icCompile),
   (aSyntaxCheck, "&Syntax Check", "Check the project for errors without making a program (nim check)", "", icCheck),
@@ -232,7 +233,7 @@ proc actCategory(id: ActId): string =
   of aUndo .. aAnchorEditor: "Edit"
   of aFind .. aQuickFix: "Search & Refactor"
   of aViewProjectMgr .. aViewForms: "View"
-  of aAddToProject .. aBuildProfiles: "Project"
+  of aAddToProject .. aFolderTrust: "Project"
   of aCompile .. aViewTests: "Build & Run"
   of aPointer .. aCenterV: "Designer"
   of aToggleBookmark0 .. aGotoBookmark9: "Bookmarks"

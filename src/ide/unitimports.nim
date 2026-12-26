@@ -47,6 +47,7 @@ const
     ("Frame", "nimvcl/controls/frame"),
     ("DataModule", "nimvcl/core/datamodule"),
     ("Label", "nimvcl/controls/label"),
+    ("LinkLabel", "nimvcl/controls/linklabel"),
     ("Button", "nimvcl/controls/button"),
     ("CheckBox", "nimvcl/controls/checkbox"),
     ("RadioButton", "nimvcl/controls/radiobutton"),
@@ -71,6 +72,18 @@ const
     ("TabSheet", "nimvcl/controls/pagecontrol"),
     ("Edit", "nimvcl/controls/edit"),
     ("Memo", "nimvcl/controls/memo"),
+    ("MaskEdit", "nimvcl/controls/maskedit"),
+    ("SearchEdit", "nimvcl/controls/searchedit"),
+    ("ShortcutEdit", "nimvcl/controls/shortcutedit"),
+    ("TimeEdit", "nimvcl/controls/calendar"),
+    ("RangeSlider", "nimvcl/controls/rangeslider"),
+    ("ValueListEditor", "nimvcl/controls/valuelist"),
+    ("DataSource", "nimvcl/controls/datasource"),
+    ("Validator", "nimvcl/controls/validator"),
+    ("TaskDialog", "nimvcl/controls/taskdialog"),
+    ("PrintDialog", "nimvcl/controls/printer"),
+    ("FormStorage", "nimvcl/controls/formstorage"),
+    ("Notifier", "nimvcl/controls/notifier"),
     ("SpinEdit", "nimvcl/controls/spinedit"),
     ("FloatSpinEdit", "nimvcl/controls/pathedit"),
     ("FileNameEdit", "nimvcl/controls/pathedit"),
@@ -92,6 +105,9 @@ const
     ("ProgressBar", "nimvcl/controls/progressbar"),
     ("ScrollBar", "nimvcl/controls/scrollbar"),
     ("TreeView", "nimvcl/controls/treeview"),
+    ("TreeColumn", "nimvcl/controls/treeview"),
+    ("ShellTreeView", "nimvcl/controls/shellviews"),
+    ("ShellListView", "nimvcl/controls/shellviews"),
     ("ListView", "nimvcl/controls/listview"),
     ("ListColumn", "nimvcl/controls/listview"),
     ("DrawGrid", "nimvcl/controls/grids"),
@@ -140,6 +156,7 @@ proc walkWithAncestors(root: NfmNode, baseDir: string,
   if root.inherited and baseDir.len > 0 and depth < 16:
     # an inherited form also uses the classes/names of its ancestors
     let apath = if root.ancestor.isAbsolute: root.ancestor else: baseDir / root.ancestor
+    if not fileExists(apath): return        # also a device, which has no end
     try:
       walkWithAncestors(parseFormText(readFile(apath), apath), apath.parentDir, visit, depth + 1)
     except CatchableError: discard

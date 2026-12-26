@@ -15,14 +15,21 @@
 ##  "styleCheck": false, "checkOnSave": false, "formatter": "nimpretty", "formatOnSave": false,
 ##  "recoveryEnabled": true, "historyEnabled": true, "historyMaxVersions": 50,
 ##  "historyMaxDays": 30, "historyMaxMB": 50, "splitCodeLeft": false,
+##  "inspectorNameWidth": 180,
 ##  "window": {"x": 100, "y": 60, "w": 1360, "h": 860, "maximized": false},
 ##  "codeTemplates": [{"name": "log", "description": "echo a line", "code": "echo \"|\""}],
 ##  "sessions": [{"project": "/home/me/app/app.nimproj", "units": ["app", "unit1"], "active": "unit1",
 ##                "views": {"unit1": "split"}}],
 ##  "profileStates": [{"project": "/home/me/app/app.nimproj", "active": "release", "lastRun": "release",
 ##                     "lastRunName": "Release", "lastRunFingerprint": "{...}",
-##                     "approvedOutside": ["/data/out/app/release"]}]}
+##                     "approvedOutside": ["/data/out/app/release"]}],
+##  "folderTrust": [{"folder": "/home/me", "trusted": true}]}
 ## ```
+##
+## `folderTrust` holds the user's answers to "do you trust this folder?"; an entry
+## covers everything inside it, and the nearest one counts (`trustOf`). Two NimRAD
+## windows share the file, so a save writes only the answers given in its own
+## window and keeps the others as they are on disk (`mergeTrust`).
 ##
 ## `sessions` remember which units were open in a project when it was closed
 ## (most recent first, at most `MaxSessions`), so reopening it brings them back;
@@ -55,7 +62,7 @@
 import std/[json, os, strutils, sequtils, tables]
 import nimvcl/graphics/color
 from nimvcl/controls/highlight import TokenKind
-import ./[fileio, colorschemes, buildprofiles]
+import ./[fileio, colorschemes, buildprofiles, projlock]
 export TokenOverride, BuildProfile
 
 const
@@ -118,11 +125,14 @@ type
     autoComplete*: bool            ## the completion list opens by itself while typing
     autoCompleteDelayMs*: int      ## after this pause (`MinAutoCompleteDelayMs .. MaxAutoCompleteDelayMs`)
     autoCompleteMinChars*: int     ## once the word has this many characters (`MinAutoCompleteMinChars .. MaxAutoCompleteMinChars`)
+    inspectorNameWidth*: int      ## of the name column in the Object Inspector (0: default)
     window*: WindowState           ## where the main window was (w = 0: never saved)
     codeTemplates*: seq[UserTemplate]  ## the user's own code templates (Ctrl+J)
     sessions*: seq[Session]        ## the open units of closed projects, most recent first
     profileStates*: seq[ProfileState]  ## personal build-profile state per project, most recent first
     folderStates*: seq[FolderState]    ## per-folder preferences (main file, build profiles, run args), most recent first
+    folderTrust*: seq[FolderTrust]     ## which folders may start programs, most recent answer first
+    trustBase*: seq[FolderTrust]       ## `folderTrust` when it last matched the file: what differs was answered here since
     editorShowIndentGuides*: bool  ## vertical lines at each indentation level
     editorShowWhitespace*: bool    ## dots for spaces, arrows for tabs
     editorHighlightCurrentLine*: bool
@@ -161,6 +171,10 @@ type
     mainFile*: string
     buildProfiles*: seq[BuildProfile]
     runArgs*: seq[string]
+
+  FolderTrust* = tuple[folder: string, trusted: bool]
+    ## An answer for `folder` (resolved, see `setTrust`) and everything in it.
+  TrustState* = enum tsUnknown, tsTrusted, tsRestricted
 
   UserTemplate* = tuple[name, description, code: string]
 
@@ -312,6 +326,71 @@ proc setFolderRunArgs*(s: var Settings, root: string, runArgs: seq[string]) =
   st.runArgs = runArgs
   s.rememberFolderState(st)
 
+proc trustOf*(s: Settings, dir: string): TrustState =
+  ## The user's answer for `dir`: that of the nearest folder around it, so that a
+  ## single folder can differ from its parent. Links are resolved first: a link in
+  ## a trusted folder does not make its target trusted.
+  result = tsUnknown
+  if dir.len == 0 or s.folderTrust.len == 0: return
+  let path = resolveDestination(dir)
+  var nearest = -1
+  for e in s.folderTrust:
+    if e.folder.len > nearest and insideDestination(path, e.folder):
+      nearest = e.folder.len
+      result = if e.trusted: tsTrusted else: tsRestricted
+
+proc setTrust*(s: var Settings, dir: string, trusted: bool) =
+  ## Remembers the answer for `dir`, in place of an earlier one for the same folder.
+  ## There is no limit: a dropped refusal could turn into the trust of a parent.
+  let folder = resolveDestination(dir)
+  var l = @[(folder: folder, trusted: trusted)]
+  for e in s.folderTrust:
+    if not sameDestination(e.folder, folder): l.add e
+  s.folderTrust = l
+
+proc mergeTrust*(mine, base, disk: seq[FolderTrust]): seq[FolderTrust] =
+  ## The answers in the file with what this window changed since `base`. An older
+  ## copy in memory never replaces an answer another window wrote.
+  if mine == base: return disk
+  result = mine.filterIt(it notin base)
+  let changed = result.len
+  for e in disk:
+    if e in base and e notin mine: continue        # taken back or flipped here
+    var answered = false
+    for i in 0 ..< changed:
+      if sameDestination(result[i].folder, e.folder): answered = true
+    if not answered: result.add e
+
+proc parseTrust(j: JsonNode): seq[FolderTrust] =
+  result = @[]
+  if j.kind != JArray: return
+  for e in j:
+    if e.kind == JObject and
+        e.hasKey("folder") and e["folder"].kind == JString and e["folder"].getStr.isAbsolute and
+        e.hasKey("trusted") and e["trusted"].kind == JBool:
+      result.add (normalizedPath(e["folder"].getStr),   # `trustOf` compares lengths
+                  e["trusted"].getBool)
+
+proc trustOnDisk(s: Settings, path: string): seq[FolderTrust] =
+  ## The answers in the file; those last known when it has none. Raises when the
+  ## file is there but cannot be read: what it says is not known then.
+  result = s.trustBase
+  if not fileExists(path): return
+  let text = readFile(path)
+  try:
+    let j = parseJson(text)
+    if j.kind == JObject and j.hasKey("folderTrust"): result = parseTrust(j["folderTrust"])
+  except CatchableError: discard
+
+proc refreshTrust*(s: var Settings, path = settingsPath()) =
+  ## Takes over the answers other windows wrote since. Answers of this window
+  ## that could not be saved yet stay.
+  var disk: seq[FolderTrust] = @[]
+  try: disk = s.trustOnDisk(path)
+  except CatchableError: return
+  s.folderTrust = mergeTrust(s.folderTrust, s.trustBase, disk)
+  s.trustBase = disk
+
 proc folderStateJson(e: FolderState): JsonNode =
   result = %*{"root": e.root}
   if e.mainFile.len > 0: result["mainFile"] = %e.mainFile
@@ -381,6 +460,9 @@ proc loadSettings*(path = settingsPath()): Settings =
   if j.hasKey("editorTabWidth") and j["editorTabWidth"].kind == JInt:
     let n = j["editorTabWidth"].getInt
     if n in 1 .. 16: result.editorTabWidth = n
+  if j.hasKey("inspectorNameWidth") and j["inspectorNameWidth"].kind == JInt:
+    let n = j["inspectorNameWidth"].getInt
+    if n in 60 .. 2000: result.inspectorNameWidth = n
   if j.hasKey("nimPath") and j["nimPath"].kind == JString and j["nimPath"].getStr.strip.len > 0:
     result.nimPath = j["nimPath"].getStr.strip
   if j.hasKey("layout") and j["layout"].kind == JString:
@@ -516,6 +598,21 @@ proc loadSettings*(path = settingsPath()): Settings =
       let st = FolderState(root: root, mainFile: mainFile, buildProfiles: profiles, runArgs: runArgs)
       if not st.isEmptyFolderState:
         result.folderStates.add st
+  if j.hasKey("folderTrust"):
+    result.folderTrust = parseTrust(j["folderTrust"])
+  else:
+    # settings from before the question existed: what was open then has run already
+    for i in countdown(result.recentProjects.high, 0):
+      let p = result.recentProjects[i]
+      let dir = if p.toLowerAscii.endsWith(".nimproj") and not dirExists(p): p.folderAbove else: p
+      # never a drive, the home folder, one above it or the temporary folder:
+      # that would be everything
+      let real = resolveDestination(dir)
+      if p.isAbsolute and folderAbove(real).len > 0 and folderAbove(real) != real and
+          not insideDestination(resolveDestination(getHomeDir()), real) and
+          not sameDestination(real, resolveDestination(getTempDir())):
+        result.setTrust(dir, trusted = true)
+  result.trustBase = result.folderTrust
   if j.hasKey("window") and j["window"].kind == JObject:
     let w = j["window"]
     proc num(k: string, lo, hi: int): int =
@@ -528,10 +625,28 @@ proc loadSettings*(path = settingsPath()): Settings =
       if w.hasKey("maximized") and w["maximized"].kind == JBool:
         result.window.maximized = w["maximized"].getBool
 
-proc saveSettings*(s: Settings, path = settingsPath()): bool =
-  ## Returns false when the file cannot be written.
+proc lockSettings(path: string): ProjectLock =
+  ## Keeps other windows from saving between the read and the write of a save.
+  ## Raises when another one holds it for long: going on could undo its answer. On
+  ## a file system without locks the save goes on.
+  result = default(ProjectLock)
+  try:
+    for _ in 1 .. 50:
+      if tryAcquire(path, result, path.parentDir / "locks"): return
+      sleep 10
+  except CatchableError: return
+  raise newException(IOError, "another window is writing " & path)
+
+proc saveSettings*(s: var Settings, path = settingsPath()): bool =
+  ## Returns false when the file cannot be written, or not without losing what
+  ## another window wrote. The folder trust in the file
+  ## is merged (`mergeTrust`); `s.folderTrust` itself only follows with
+  ## `refreshTrust`, where the caller can act on the change.
   try:
     createDir(parentDir(path))
+    var lock = lockSettings(path)
+    defer: lock.release()
+    let trust = mergeTrust(s.folderTrust, s.trustBase, s.trustOnDisk(path))
     let j = %*{"recentProjects": s.recentProjects, "theme": s.theme,
                "editorFontSize": s.editorFontSize, "editorFontFamily": s.editorFontFamily,
                "editorTabWidth": s.editorTabWidth, "editorInsertSpaces": s.editorInsertSpaces,
@@ -562,9 +677,12 @@ proc saveSettings*(s: Settings, path = settingsPath()): bool =
                "sessions": s.sessions.mapIt(sessionJson(it)),
                "profileStates": s.profileStates.mapIt(profileStateJson(it)),
                "folderStates": s.folderStates.mapIt(folderStateJson(it)),
+               "folderTrust": trust.mapIt(%*{"folder": it.folder, "trusted": it.trusted}),
+               "inspectorNameWidth": s.inspectorNameWidth,
                "window": {"x": s.window.x, "y": s.window.y, "w": s.window.w, "h": s.window.h,
                           "maximized": s.window.maximized}}
     writeFileAtomic(path, j.pretty & "\n")
+    s.trustBase = s.folderTrust
     true
   except CatchableError:
     false
