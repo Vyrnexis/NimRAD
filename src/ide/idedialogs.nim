@@ -1694,8 +1694,8 @@ proc askQuickOpenWithPreview*(initialQuery: string,
   proc syncLayout(scheduleOnShow = true) =
     let want = shouldShowPreview(filter.text, d.width)
     if want:
-      let bodyW = max(if body.width > 0: body.width - 24'f32 else: d.width - 24'f32,
-                      QuickOpenMinListW)
+      # not `body.width`: before the first layout that is not its real width yet
+      let bodyW = max(d.width - 24'f32, QuickOpenMinListW)
       let maxListW = max(QuickOpenMinListW, bodyW - QuickOpenMinPreviewW - splitter.width)
       let targetW = clamp(if savedListW > 0: savedListW else: round(bodyW * QuickOpenListRatio),
                           QuickOpenMinListW, maxListW)

@@ -18,6 +18,7 @@ events of the Object Inspector.
 - **Introduce Variable** keeps the spaces around the selection and refuses half an expression (`foo(x)` of `a.foo(x)`); **Extract Proc** refuses to move the declaration of a routine into the new one.
 - **Dialogs**: screen readers name the fields of Options, Project Options, Build Profiles, Find and Replace in Files, Rename and the Anchor Editor, and a click on a label goes to its field.
 - **Quick Open** and **Review Changes**: the line between the list and the preview can be moved with the keyboard: `Tab` to it, then `Left` and `Right`.
+- **Quick Open**: the list opens at 42% of the dialog, as intended, instead of its smallest width.
 - **Terminal**: pasted text cannot pretend that the paste is over and run a command.
 - **Enter** opens the selected row of the Messages and Search lists and of the Tests panel, like a double click.
 - **Open Folder**: on Windows and macOS a file can be renamed to the same name in another case (`Utils.nim` to `utils.nim`).

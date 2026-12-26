@@ -6,7 +6,7 @@
 ##   contents, commands/narrow compact layouts, keyboard navigation, and Esc
 ##   leaving tabs, navigation history, MRU, and caret unchanged).
 
-import std/[importutils, unittest, os, strutils, sequtils, atomics, locks, monotimes, times]
+import std/[importutils, math, unittest, os, strutils, sequtils, atomics, locks, monotimes, times]
 import ./waits
 import nimvcl
 import ide/[mainform, session, project, idedialogs, quickopen, quickpreview, quickpreviewview,
@@ -442,6 +442,7 @@ suite "Quick Open preview dialog (headless UI)":
       tap(keyTab)
       if f.activeControl != Control(w.splitter): seen.add "Tab does not reach it"
       let width = w.lb.width
+      if width != round((f.width - 24) * QuickOpenListRatio): seen.add "opens at " & $width
       tap(keyRight)
       if w.lb.width != width + SplitterKeyStep: seen.add "Right does not move it"
       tap(keyEscape)
