@@ -92,8 +92,23 @@ proc safeName*(unit: string): string =
 
 const
   MaxUnitLen* = 200          ## longer manifest unit names get no recovery copy (file name limits)
-  MaxStorageIdLen* = 120     ## maximum length of a hashed storage identifier (well under 255-byte limits)
+  MaxStorageIdLen* = 60      ## maximum length of a hashed storage identifier: with the settings
+                             ## folder, two keys and a temporary name, a path must stay below the
+                             ## 260 characters Windows allows
+  LegacyStorageIdLen = 120   ## what it was up to NimRAD 0.13; files with such names are still found
   MaxRelativePathLen* = 4096 ## maximum relative path stored for folder editors
+
+proc storageId(unit: string, isFolder: bool, maxLen: int): string =
+  ## See `storageUnitId`; `maxLen` limits the name of a folder unit.
+  if not isFolder:
+    return safeName(unit)
+  let norm = toPosixPath(unit)
+  let hash = sha1Hex(norm)[0 ..< 16]
+  let maxSlug = maxLen - 17   # "-" + 16 hex chars
+  var slug = safeName(norm)
+  if slug.len > maxSlug:
+    slug.setLen(maxSlug)
+  result = slug & "-" & hash
 
 proc storageUnitId*(unit: string, isFolder = false): string =
   ## Stable, bounded, filesystem-safe identifier for recovery manifests,
@@ -106,15 +121,12 @@ proc storageUnitId*(unit: string, isFolder = false): string =
   ## `<safe-slug>-<16-hex-sha1>` derived from the normalized POSIX path
   ## so distinct paths like `src/a.nim` and `src_a.nim` never collide and
   ## long relative paths (>200 chars) stay bounded and filesystem-safe.
-  if not isFolder:
-    return safeName(unit)
-  let norm = toPosixPath(unit)
-  let hash = sha1Hex(norm)[0 ..< 16]
-  const MaxSlug = MaxStorageIdLen - 17   # "-" + 16 hex chars
-  var slug = safeName(norm)
-  if slug.len > MaxSlug:
-    slug.setLen(MaxSlug)
-  result = slug & "-" & hash
+  storageId(unit, isFolder, MaxStorageIdLen)
+
+proc legacyStorageUnitId*(unit: string, isFolder = false): string =
+  ## The longer name NimRAD 0.13 gave the same unit; equal to `storageUnitId`
+  ## unless the path is long.
+  storageId(unit, isFolder, LegacyStorageIdLen)
 
 proc storageUnit*(m: RecoveryManifest): string =
   ## The key used to derive on-disk recovery storage names for `m`.
@@ -264,10 +276,18 @@ proc sessionAlive*(dir, session: string): bool =
   if pid == getCurrentProcessId(): return false   # this process, but not one of its sessions
   processAlive(pid.int, if parts.len > 1: parts[1] else: "")
 
+proc storedId(dir, session, unit: string, isFolder: bool): string =
+  ## The name the copy of `unit` by `session` has in `dir`: the longer one of
+  ## NimRAD 0.13 when its manifest is there. A session has one or the other.
+  result = storageUnitId(unit, isFolder)
+  let legacy = legacyStorageUnitId(unit, isFolder)
+  if legacy != result and fileExists(dir / session & "." & legacy & ".json"):
+    result = legacy
+
 var liveAdopters: HashSet[string]   ## the windows of this process holding restored copies
 
 proc adoptedPath*(dir, session, unit: string, isFolder = false): string =
-  dir / session & "." & storageUnitId(unit, isFolder) & ".adopted"
+  dir / session & "." & storedId(dir, session, unit, isFolder) & ".adopted"
 
 proc markAdopted*(dir: string, session, unit, adopter: string, isFolder = false) =
   ## The copy of `unit` by `session` was restored into the window `adopter`
@@ -304,10 +324,11 @@ proc adoptedBy*(dir, session, unit: string, isFolder = false): string =
 # ------------------------------------------------------------------ files
 
 proc manifestPath*(dir, session, unit: string, isFolder = false): string =
-  dir / session & "." & storageUnitId(unit, isFolder) & ".json"
+  dir / session & "." & storedId(dir, session, unit, isFolder) & ".json"
 
-proc payloadName(session, unit: string, gen: int, ext: string, isFolder = false): string =
-  session & "." & storageUnitId(unit, isFolder) & "." & $gen & ext
+proc payloadName(session, id: string, gen: int, ext: string): string =
+  ## `id`: the storage name of the unit.
+  session & "." & id & "." & $gen & ext
 
 proc `%`(d: DiskState): JsonNode =
   %*{"stamp": d.stamp, "size": d.size, "mtime": d.mtime, "sha1": d.sha1}
@@ -403,7 +424,9 @@ proc validManifest*(m: RecoveryManifest): string =
   let key = m.storageUnit
   for (p, ext) in [(m.code, ".nim"), (m.form, ".nif")]:
     if p.present:
-      if p.file != payloadName(m.session, key, m.gen, ext, m.isFolder) or p.size < 0 or not isSha1(p.sha1):
+      if p.file notin [payloadName(m.session, storageUnitId(key, m.isFolder), m.gen, ext),
+                       payloadName(m.session, legacyStorageUnitId(key, m.isFolder), m.gen, ext)] or
+         p.size < 0 or not isSha1(p.sha1):
         return "a text without its file"
     elif p.file.len > 0 or p.size != 0 or p.sha1.len > 0:
       return "a file of a text that is not there"
@@ -501,7 +524,7 @@ proc writeRecovery*(dir: string, m: var RecoveryManifest, code, form: string): b
   let hadOld = fileExists(mp) and readManifest(mp, old)
   for (p, text, ext) in [(addr m.code, code, ".nim"), (addr m.form, form, ".nif")]:
     if p[].present:
-      p[].file = payloadName(m.session, key, m.gen, ext, m.isFolder)
+      p[].file = payloadName(m.session, storedId(dir, m.session, key, m.isFolder), m.gen, ext)
       p[].size = text.len
       p[].sha1 = sha1Hex(text)
     else:
@@ -530,6 +553,7 @@ proc removeRecovery*(dir: string, m: RecoveryManifest): bool {.discardable.} =
   if not isStoreDir(dir, 2): return not dirExists(dir)
   let key = m.storageUnit
   let mp = manifestPath(dir, m.session, key, m.isFolder)
+  let mark = adoptedPath(dir, m.session, key, m.isFolder)   # before the manifest, which tells its name, goes
   var cur: RecoveryManifest
   var files = m.payloadFiles
   if readManifest(mp, cur) and cur.session == m.session:
@@ -543,7 +567,7 @@ proc removeRecovery*(dir: string, m: RecoveryManifest): bool {.discardable.} =
   for f in files:
     discard removeQuietly(dir / f)
     if fileExists(dir / f): result = false
-  discard removeQuietly(adoptedPath(dir, m.session, key, m.isFolder))
+  discard removeQuietly(mark)
   discard removeEmptyDir(dir)
 
 proc removeSessionCopy*(dir, session, unit: string, isFolder = false): bool {.discardable.} =

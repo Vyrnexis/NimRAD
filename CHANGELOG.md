@@ -29,6 +29,7 @@ events of the Object Inspector.
 - Without a language server, **Rename** accepts variables whose text has an escaped quote.
 - The language server starts also when its log in the temporary folder belongs to another user.
 - On Linux and macOS, other users of the computer can no longer read the unsaved text NimRAD hands to nimsuggest or the language server's log in the temporary folder.
+- **Recovery copies and local history on Windows**: files in deeply nested folders of a folder project got none when the path became longer than Windows allows. The names are shorter now; copies and versions kept by earlier releases are still found.
 
 ## 0.13.1 - 2026-12-24
 

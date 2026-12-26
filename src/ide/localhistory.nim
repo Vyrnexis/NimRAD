@@ -59,7 +59,14 @@ proc historyRoot*(base, projectFile: string): string =
   base / "history" / projectKey(projectFile)
 
 proc unitDir*(root, unit: string, isFolder = false): string =
-  root / storageUnitId(unit, isFolder)
+  ## The folder with the versions of `unit`. One NimRAD 0.13 made under a longer
+  ## name (`legacyStorageUnitId`) stays in use while it has versions.
+  let id = storageUnitId(unit, isFolder)
+  let legacy = legacyStorageUnitId(unit, isFolder)
+  if legacy != id:
+    for kind, path in walkDir(root / legacy):
+      if kind == pcFile and path.splitFile.ext in VersionExts: return root / legacy
+  root / id
 
 proc stampName(t: Time): string = t.utc.format(StampFormat)
 
@@ -342,9 +349,9 @@ proc renameUnitHistory*(root, oldUnit, newUnit: string, now = getTime(), isFolde
         moveDir(tmp, src)               # under a name nobody looks for it would be lost
         raise
       return true
-    discard retireLocked(root, newUnit, now, isFolder)
+    while retireLocked(root, newUnit, now, isFolder): discard   # twice when 0.13's folder is there too
     if not hasSrc: return false
-    moveDir(src, dst)
+    moveDir(src, root / newId)          # not `dst`: that may be a longer name of before
     result = true
 
 proc mergeUnitHistory*(srcRoot, srcUnit, dstRoot, dstUnit: string, isFolder = false): int =
