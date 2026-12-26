@@ -19,7 +19,7 @@ events of the Object Inspector.
 - **Dialogs**: screen readers name the fields of Options, Project Options, Build Profiles, Find and Replace in Files, Rename and the Anchor Editor, and a click on a label goes to its field.
 - **Quick Open** and **Review Changes**: the line between the list and the preview can be moved with the keyboard: `Tab` to it, then `Left` and `Right`.
 - **Quick Open**: the list opens at 42% of the dialog, as intended, instead of its smallest width.
-- **Folder trust**: NimRAD asks once whether you trust a folder that it did not create, because its `config.nims` or Git configuration can run commands. Until you do, reading and editing work, but the language server, Git and builds do not start. One answer can cover a parent folder; **Project > Folder Trust...** changes it. What was in **File > Reopen** already counts as trusted.
+- **Folder trust**: NimRAD asks once whether you trust a folder that it did not create, because its `config.nims` or Git configuration can run commands. Until you do, reading and editing work, but the language server, Git and builds do not start. One answer can cover a parent folder; **Project > Folder Trust...** changes it. What was in **File > Reopen** already counts as trusted, and with several NimRAD windows the last answer counts for all.
 - **Terminal**: pasted text cannot pretend that the paste is over and run a command.
 - **Enter** opens the selected row of the Messages and Search lists and of the Tests panel, like a double click.
 - **Open Folder**: on Windows and macOS a file can be renamed to the same name in another case (`Utils.nim` to `utils.nim`).

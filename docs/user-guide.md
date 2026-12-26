@@ -932,6 +932,8 @@ trust the files in it:
 The status bar shows **Not trusted** where the Git branch would be; click it, or use
 **Project > Folder Trust...**, to change the answer in either direction. Compile, Run,
 Syntax Check and the tests ask again before they start in a folder that is not trusted.
+With several NimRAD windows the last answer counts for all of them; the others follow when
+they open a folder, compile, or show this question.
 
 The nearest answer counts: a folder with **Browse Only** stays that way inside a trusted
 parent. Symbolic links count as the folder they lead to, and a

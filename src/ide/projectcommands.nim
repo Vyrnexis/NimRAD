@@ -233,6 +233,7 @@ proc installWorkspace(ide: IdeForm, p: Project): bool =
       let pid = lockOwnerPid(keyPath, ldir)
       if ide.askLocked == nil or not ide.askLocked(p.name, pid):
         return false
+  ide.refreshTrust()
   if ide.settings.trustOf(p.dir) == tsUnknown and not ide.trustUnknown:
     discard ide.askAboutTrust(p.name, p.dir)       # before anything starts in it
   if not ide.closeProject():
@@ -389,6 +390,7 @@ proc newApplication*(ide: IdeForm, dir = "", name = ""): bool =
   else:
     d = normalizedPath(d)             # a trailing separator would leave no name
     if n.len == 0: n = d.extractFilename
+  ide.refreshTrust()
   let ownFolder = (not dirExists(d) or toSeq(walkDir(d)).len == 0) and
     ide.configAbove(d).len == 0 and ide.settings.trustOf(d) != tsRestricted
   try:

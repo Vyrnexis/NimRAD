@@ -2,7 +2,7 @@
 ## folders here have a Git `clean` filter, a `config.nims` and a "language
 ## server" that each leave a file behind when they run.
 
-import std/[json, os, strutils, times, unittest]
+import std/[json, os, sequtils, strutils, times, unittest]
 import nimvcl
 import ide/[actions, buildcontroller, comparecmds, codecmds, fileio, gitchanges, gitchangescmds, gitchangespanel,
             ideconfig, idedialogs, ideeditors, ideform, mainform, messagespanel, proctree,
@@ -70,6 +70,43 @@ suite "trust rules":
     check l.trustOf(root / "other") == tsUnknown and l.trustOf(getHomeDir() / "other") == tsUnknown
     writeFile(path, old[0 .. ^2] & """, "folderTrust": []}""")
     check loadSettings(path).folderTrust.len == 0
+
+  test "two windows: a save keeps the answers of the other one":
+    let path = root / "shared.json"
+    let (dir, other) = (root / "shared/a", root / "shared/b")
+    var first = defaultSettings()
+    first.setTrust(dir, true)
+    check saveSettings(first, path)
+    first = loadSettings(path)
+    var second = loadSettings(path)
+    second.setTrust(dir, false)
+    check saveSettings(second, path)
+    first.theme = "dark"
+    check saveSettings(first, path)                      # something else
+    check loadSettings(path).trustOf(dir) == tsRestricted and loadSettings(path).theme == "dark"
+    first.setTrust(other, true)
+    check saveSettings(first, path)
+    check loadSettings(path).trustOf(dir) == tsRestricted and loadSettings(path).trustOf(other) == tsTrusted
+    first.refreshTrust(path)
+    check first.trustOf(dir) == tsRestricted
+    first.setTrust(dir, true)                            # the last answer counts
+    check saveSettings(first, path)
+    second.refreshTrust(path)
+    check second.trustOf(dir) == tsTrusted and second.trustOf(other) == tsTrusted
+
+  test "two windows: an answer that could not be saved stays":
+    let path = root / "shared2.json"
+    var s = defaultSettings()
+    s.setTrust(root / "u", true)
+    check saveSettings(s, path)
+    s.setTrust(root / "u/bad", false)
+    writeFile(root / "file", "")
+    check not saveSettings(s, root / "file/settings.json")
+    s.refreshTrust(path)
+    check s.trustOf(root / "u/bad") == tsRestricted and s.trustOf(root / "u") == tsTrusted
+    check saveSettings(s, path) and loadSettings(path).trustOf(root / "u/bad") == tsRestricted
+    s.folderTrust.keepItIf(it.trusted)                   # taken back (Trust Parent)
+    check saveSettings(s, path) and loadSettings(path).folderTrust.len == 1
 
 Application.init()
 let ide = newIdeForm(settingsFile = root / "settings.json")
@@ -265,6 +302,23 @@ suite "opening a folder":
       answer = taTrust                                     # the menu asks about that folder too
       check not ide.programsAllowed and ide.changeTrust()
       check sameFile(asked[1].dir, root / "projects/one") and ide.programsAllowed
+
+    test "a build follows a refusal in another window":
+      let dir = trap("six")
+      ide.trustFolder(dir)
+      check ide.openFolder(dir) and ide.openWorkspaceFile(dir / "main.nim") != nil
+      ide.refreshMainTarget()
+      check ide.programsAllowed
+      var other = loadSettings(root / "settings.json")
+      other.setTrust(dir, false)
+      check saveSettings(other, root / "settings.json")
+      forget()
+      answer = taLater
+      ide.saveSettings()
+      check loadSettings(root / "settings.json").trustOf(dir) == tsRestricted
+      check not ide.compile()
+      check asked.len == 1 and not ide.programsAllowed and not ran("six-config")
+      check ide.status.panels[ord(spGit)].text == "Not trusted"
 
   test "a new project is not asked about":
     forget()
