@@ -356,11 +356,20 @@ proc moveTrust*(s: var Settings, oldDir, newDir: string): bool =
   ## A folder was renamed: the answers for it and for folders in it go with it, or
   ## one that is not trusted would get the answer of its parent. Resolved paths;
   ## false when there was nothing to move.
-  let moved = s.folderTrust.filterIt(isAt(it.folder, oldDir))
-  if moved.len == 0: return false
-  s.folderTrust.keepItIf(not isAt(it.folder, oldDir))
-  for i in countdown(moved.high, 0):       # `setTrust` puts each in front
-    s.setTrust(movedPath(moved[i].folder, oldDir, newDir), moved[i].trusted)
+  var l: seq[FolderTrust] = @[]
+  for e in s.folderTrust:
+    # not resolved again (as `setTrust` does): a folder that was replaced by a
+    # link since must not hand its trust to the target
+    if isAt(e.folder, oldDir): l.add (movedPath(e.folder, oldDir, newDir), e.trusted)
+  if l.len == 0: return false
+  let moved = l.len
+  for e in s.folderTrust:
+    if isAt(e.folder, oldDir): continue
+    var replaced = false
+    for i in 0 ..< moved:
+      if sameDestination(l[i].folder, e.folder): replaced = true
+    if not replaced: l.add e
+  s.folderTrust = l
   true
 
 proc mergeTrust*(mine, base, disk: seq[FolderTrust]): seq[FolderTrust] =

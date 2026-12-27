@@ -3,7 +3,7 @@
 import std/[options, os, strutils, unittest]
 import nimvcl
 import ide/[fileio, ideconfig, ideeditors, ideform, localhistory, mainform,
-            project, projectcommands, projecttree, recoverycmds, session, uniteditor]
+            project, projectcommands, projecttree, recoverycmds, session, trustcmds, uniteditor]
 
 if not existsEnv("SDL_VIDEO_DRIVER"): putEnv("SDL_VIDEO_DRIVER", "offscreen")
 putEnv("SDL_RENDER_DRIVER", "software")
@@ -208,6 +208,28 @@ suite "folder actions":
       check s.trustOf(app / "thirdparty") == tsRestricted
       check s.trustOf(app / "thirdparty/sub") == tsTrusted
       check s.trustOf(app / "vendor") == tsTrusted      # the name is free again
+    check ide.closeProject()
+
+  test "renaming never trusts what a link points to":
+    when defined(posix):
+      let app = makeApp("trustlink", [("main.nim", "echo 1\n"), ("vendor/sub/a.nim", "echo 2\n")])
+      let outside = root / "outside"
+      createDir(outside)
+      ide.settings.setTrust(app / "vendor/sub", true)
+      removeDir(app / "vendor/sub")
+      createSymlink(outside, app / "vendor/sub")
+      check ide.renameFolderDir("vendor", "thirdparty")
+      check ide.settings.trustOf(outside) == tsUnknown
+      check ide.closeProject()
+
+  test "a refusal given in another window moves along":
+    let app = makeApp("trustother", [("main.nim", "echo 1\n"), ("vendor/a.nim", "echo 2\n")])
+    ide.trustFolder(app)
+    var other = loadSettings(root / "settings.json")
+    other.setTrust(app / "vendor", false)
+    check other.saveSettings(root / "settings.json")
+    check ide.renameFolderDir("vendor", "thirdparty")
+    check ide.settings.trustOf(app / "thirdparty") == tsRestricted
     check ide.closeProject()
 
   test "a paired form stays paired, also with unsaved edits":

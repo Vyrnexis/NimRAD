@@ -1476,8 +1476,8 @@ proc pathMoved(ide: IdeForm, oldRel, newRel: string, files: seq[string],
   let root = canonicalPath(p.rootDir)
   if ide.settings.moveTrust(root / oldRel, root / newRel): ide.saveSettings()
 
-  var forms: HashSet[string]       # form files: their versions are the unit's
-  var tabs: seq[tuple[ed: UnitEditor, reopen: bool]]
+  var forms = initHashSet[string]()   # form files: their versions are the unit's
+  var tabs: seq[tuple[ed: UnitEditor, reopen: bool]] = @[]
   for i in 0 ..< p.units.len:
     let before = p.units[i]
     if before.isForm: forms.incl before.nfmPath
@@ -1550,6 +1550,7 @@ proc pathMoved(ide: IdeForm, oldRel, newRel: string, files: seq[string],
 proc filesBelow(dir: string): seq[string] =
   ## The files and links inside `dir`, also the ones the tree hides, relative
   ## with `/`. Links to folders are not followed.
+  result = @[]
   for path in walkDirRec(dir, yieldFilter = {pcFile, pcLinkToFile, pcLinkToDir},
                          relative = true):
     result.add toPosixPath(path)
@@ -1605,7 +1606,8 @@ proc renameFolderDir*(ide: IdeForm, relPath = "", newName = ""): bool =
   if source.err.len > 0:
     ide.fail source.err
     return false
-  var closed: seq[UnitEditor]
+  ide.followTrust()        # a refusal given in another window moves along too
+  var closed: seq[UnitEditor] = @[]
   for ed in ide.editors:
     if ed.isExternal: continue
     let i = p.findUnit(ed.unitName)
@@ -1723,14 +1725,14 @@ proc pathGone(ide: IdeForm, rel: string, files: seq[string]) =
   ## The file or folder `rel` of a folder workspace went to the Trash. `files`
   ## as in `pathMoved`. Unsaved edits of its tabs were asked about already.
   let p = ide.project
-  var forms: HashSet[string]
+  var forms = initHashSet[string]()
   for u in p.units:
     if u.isForm: forms.incl u.nfmPath
   let open = ide.editors
   for ed in open:
     if not ed.isExternal and isAt(ed.unitName, rel): discard ide.closeEditor(ed, promptSave = false)
   ide.recentFiles.remove(p.rootDir / rel)
-  var unpaired: seq[string]                # units outside whose form went: plain code now
+  var unpaired: seq[string] = @[]                # units outside whose form went: plain code now
   for i in countdown(p.units.high, 0):
     if isAt(p.units[i].name, rel): p.units.delete(i)
     elif p.units[i].isForm and isAt(p.units[i].nfmPath, rel): unpaired.add p.units[i].name
