@@ -247,3 +247,126 @@ proc declaredClasses*(src: string): seq[string] =
     if k < t.len and t[k] == '=':
       let rest = t[k + 1 .. ^1].strip
       if rest.startsWith("ref object") and name notin ["object", "ref"]: result.addName name
+
+# ------------------------------------------------- literals and comments
+
+type LexStateKind* = enum
+  ## What a line begins in when the literal or comment before it goes on.
+  lsNone, lsBlockComment, lsDocBlock, lsTriple
+
+func isReservedKeyword*(s: string): bool {.inline.} =
+  ## A keyword, or `true` or `false`.
+  s in NimKeywords or s == "true" or s == "false"
+
+func isCodeIdentStart*(c: char): bool {.inline.} =
+  ## A character a Nim identifier can begin with.
+  c in {'a'..'z', 'A'..'Z'} or ord(c) >= 0x80
+
+func isValidQueryIdent*(name: string): bool =
+  ## Whether `name` can be looked for as an identifier.
+  if name.len == 0 or not isCodeIdentStart(name[0]): return false
+  for c in name:
+    if not isIdentByte(c): return false
+  not isReservedKeyword(name)
+
+func utf8ByteLen*(c: char): int {.inline.} =
+  ## Bytes of the character that begins with `c`.
+  let b = ord(c)
+  if b < 0x80: 1
+  elif b >= 0xF0: 4
+  elif b >= 0xE0: 3
+  elif b >= 0xC0: 2
+  else: 1
+
+func scanBlockComment*(s: string, start: int, depth: var int, doc: bool): int =
+  ## The index after the block comment `depth` levels deep, or `s.len` with the depth
+  ## that is left. `doc` for `##[ ]##`.
+  result = start
+  let n = s.len
+  while result < n and depth > 0:
+    if doc:
+      if result + 2 < n and s[result] == '#' and s[result + 1] == '#' and s[result + 2] == '[':
+        inc depth
+        result += 3
+      elif result + 1 < n and s[result] == '#' and s[result + 1] == '[':
+        inc depth
+        result += 2
+      elif result + 2 < n and s[result] == ']' and s[result + 1] == '#' and s[result + 2] == '#':
+        dec depth
+        result += 3
+      elif result + 1 < n and s[result] == ']' and s[result + 1] == '#':
+        dec depth
+        result += 2
+      else:
+        inc result
+    else:
+      if result + 1 < n and s[result] == '#' and s[result + 1] == '[':
+        inc depth
+        result += 2
+      elif result + 1 < n and s[result] == ']' and s[result + 1] == '#':
+        dec depth
+        result += 2
+      else:
+        inc result
+
+func stringEnd*(s: string, i: int, raw: bool): tuple[closed: bool, nextIdx: int] =
+  ## The index after the string literal whose quote is at `i`.
+  let n = s.len
+  var j = i + 1
+  while j < n:
+    let c = s[j]
+    if c == '"':
+      if raw and j + 1 < n and s[j + 1] == '"':
+        j += 2
+      else:
+        return (true, j + 1)
+    elif c == '\\' and not raw:
+      j += 2
+    else:
+      inc j
+  (false, n)
+
+func charEnd*(s: string, i: int): int =
+  ## The index after the character literal at `i`, -1 when it is none.
+  let n = s.len
+  if i + 2 >= n: return -1
+  if s[i + 1] == '\\':
+    var k = i + 3
+    while k < n and k <= i + 16:
+      if s[k] == '\'': return k + 1
+      inc k
+    return -1
+  if s[i + 1] == '\'': return -1
+  let k = i + 1 + utf8ByteLen(s[i + 1])
+  if k < n and s[k] == '\'': k + 1 else: -1
+
+func numberEnd*(s: string, i: int): int =
+  ## The index after the number at `i`, with its suffix.
+  let n = s.len
+  var j = i
+  template digits(chSet: untyped) =
+    while j < n and (s[j] in chSet or s[j] == '_'): inc j
+  if s[j] == '0' and j + 1 < n and s[j + 1] in {'x', 'X'}:
+    j += 2
+    digits({'0'..'9', 'a'..'f', 'A'..'F'})
+  elif s[j] == '0' and j + 1 < n and s[j + 1] in {'b', 'B'}:
+    j += 2
+    digits({'0'..'1'})
+  elif s[j] == '0' and j + 1 < n and s[j + 1] in {'o', 'O'}:
+    j += 2
+    digits({'0'..'7'})
+  else:
+    digits({'0'..'9'})
+    if j + 1 < n and s[j] == '.' and s[j + 1] in {'0'..'9'}:
+      inc j
+      digits({'0'..'9'})
+    if j < n and s[j] in {'e', 'E'}:
+      var k = j + 1
+      if k < n and s[k] in {'+', '-'}: inc k
+      if k < n and s[k] in {'0'..'9'}:
+        j = k
+        digits({'0'..'9'})
+  if j + 1 < n and s[j] == '\'' and (s[j + 1] in {'a'..'z', 'A'..'Z', '_'} or ord(s[j + 1]) >= 0x80):
+    j += 2
+    while j < n and isIdentByte(s[j]): inc j
+  j
