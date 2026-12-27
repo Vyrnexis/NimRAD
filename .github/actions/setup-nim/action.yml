@@ -37,12 +37,18 @@ runs:
         echo "$bin" >> "$GITHUB_PATH"
 
     # By default nimble tries mirrors on nim-lang.org as well, and gives up when one
-    # answers with something other than the list.
+    # answers with something other than the list. It does not try again either, so
+    # curl fetches the list and nimble reads the file.
     - name: Get the package list from GitHub
       shell: bash
       run: |
         dir="${XDG_CONFIG_HOME:-$HOME/.config}/nimble"
-        if [ "$RUNNER_OS" = Windows ]; then dir="$(cygpath -u "$APPDATA")/nimble"; fi
+        list="$RUNNER_TEMP/packages.json"
+        if [ "$RUNNER_OS" = Windows ]; then
+          dir="$(cygpath -u "$APPDATA")/nimble"
+          list="$(cygpath -m "$list")"
+        fi
         mkdir -p "$dir"
-        printf '%s\n' '[PackageList]' 'name = "Official"' \
-          'url = "https://raw.githubusercontent.com/nim-lang/packages/master/packages.json"' > "$dir/nimble.ini"
+        curl -fsSL --retry 5 --retry-all-errors --connect-timeout 10 --max-time 60 -o "$list" \
+          https://raw.githubusercontent.com/nim-lang/packages/master/packages.json
+        printf '%s\n' '[PackageList]' 'name = "Official"' "path = \"$list\"" > "$dir/nimble.ini"
