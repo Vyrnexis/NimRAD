@@ -2,6 +2,7 @@
 
 ## 0.14.1 - unreleased
 
+- **Folders** in the Files panel of an opened folder: **New Folder...**, **Rename...** (open tabs stay, with their unsaved edits and local history; `import` lines are not changed) and **Delete...** (to the Trash, saying how many files are inside).
 - **Editor tabs** in an opened folder show the file name (`gui.nim` instead of `src/gui.nim`), with only as many folders as it takes to tell two open files with the same name apart. The tip of a tab shows the whole path.
 - **Pop-ups** above the status bar tell how a build ended, that a file was not saved because it changed on disk, and that the language server gave up. They go away by themselves; **Tools > Options > Toolchain & Lint** turns them off.
 - **Tests**: a run with a failed test is no longer shown as aborted because the program printed something after its last test.

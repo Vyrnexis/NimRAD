@@ -573,14 +573,32 @@ proc writeFileAtomicNew*(path, content: string): bool =
   ## the same moment.
   writeAtomic(path, content, false, newOnly = true)
 
+proc isAt*(path, base: string): bool =
+  ## `path` is `base`, or something inside the folder `base`. Both absolute or
+  ## both relative to the same root.
+  path.len >= base.len and base.len > 0 and
+    (path.len == base.len or path[base.len] in {'/', DirSep}) and
+    cmpPaths(path[0 ..< base.len], base) == 0
+
+proc movedPath*(path, oldBase, newBase: string): string =
+  ## Where `path` is after the file or folder `oldBase` became `newBase`;
+  ## unchanged when it has nothing to do with it.
+  if isAt(path, oldBase): newBase & path[oldBase.len .. ^1] else: path
+
 proc renameFileNew*(path, dest: string): bool =
-  ## Renames the file `path` to `dest` unless something has that name: false (and
+  ## Renames the file or folder `path` to `dest` unless something has that name: false (and
   ## nothing changed) when it is taken, also by a file another process made at
   ## the same moment (`moveFile` would replace it).
   when defined(posix):
     if c_renameNoReplace(path.cstring, dest.cstring) == 0: return true
     if errno == EEXIST: return false
     if errno notin [EINVAL, EPERM, EOPNOTSUPP, ENOSYS]: raiseOSError(osLastError(), path)
+    if dirExists(path) and not symlinkExists(path):
+      # A folder cannot have a second name: look, then rename. POSIX would
+      # replace only an empty folder made in between.
+      if fileExists(dest) or dirExists(dest) or symlinkExists(dest): return false
+      moveDir(path, dest)        # beside itself: one rename, never a copy
+      return true
     # No such rename here (NFS, say): a second name, then the first one goes -
     # unless another program has put a new file there meanwhile.
     if posix.link(path.cstring, dest.cstring) != 0:

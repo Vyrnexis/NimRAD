@@ -935,8 +935,14 @@ proc buildDocking*(ide: IdeForm) =
   let projNewDm = projPm.items.addAct ide.acts[aNewDataModule]
   let projAddUnit = projPm.items.addAct ide.acts[aAddToProject]
   let projNewFile = projPm.addItem("New File...", proc(s: MenuItem) = discard ide.newFolderFile())
-  let projRename = projPm.addItem("Rename...", proc(s: MenuItem) = discard ide.renameFolderFile())
-  let projDeleteFile = projPm.addItem("Delete...", proc(s: MenuItem) = discard ide.deleteFolderFile())
+  let projNewDir = projPm.addItem("New Folder...", proc(s: MenuItem) = discard ide.newFolderDir())
+  proc onFolderNode(): bool =
+    let node = ide.projectTree.selectedNode()
+    node.isSome and node.get().kind == pnDirectory
+  let projRename = projPm.addItem("Rename...", proc(s: MenuItem) =
+    if onFolderNode(): discard ide.renameFolderDir() else: discard ide.renameFolderFile())
+  let projDeleteFile = projPm.addItem("Delete...", proc(s: MenuItem) =
+    if onFolderNode(): discard ide.deleteFolderDir() else: discard ide.deleteFolderFile())
   let projSepMain = projPm.addSeparator()
   let projSetMain = projPm.addItem("Set as Main File", proc(s: MenuItem) = discard ide.setFolderMainFileCmd())
   let projClearMain = projPm.addItem("Clear Main File", proc(s: MenuItem) = discard ide.clearFolderMainFile())
@@ -954,7 +960,7 @@ proc buildDocking*(ide: IdeForm) =
     let isFolder = ide.project != nil and ide.project.isFolder()
     for item in [projSepManifest1, projNewForm, projNewFrame, projNewDm, projAddUnit, projTrash]:
       item.visible = not isFolder
-    for item in [projNewFile, projRename, projDeleteFile, projSepMain, projSetMain, projClearMain, projRefresh]:
+    for item in [projNewFile, projNewDir, projRename, projDeleteFile, projSepMain, projSetMain, projClearMain, projRefresh]:
       item.visible = isFolder
     projSepCommon.visible = true
     if isFolder:
@@ -965,8 +971,9 @@ proc buildDocking*(ide: IdeForm) =
       let hasUserMain = ide.settings.folderStateOf(ide.project.projectKeyPath()).mainFile.len > 0
       projOpen.enabled = isFile
       projNewFile.enabled = not ide.busy
-      projRename.enabled = isFile and not ide.busy
-      projDeleteFile.enabled = isFile and not ide.busy
+      projNewDir.enabled = not ide.busy
+      projRename.enabled = (isFile or onFolderNode()) and not ide.busy
+      projDeleteFile.enabled = (isFile or onFolderNode()) and not ide.busy
       projSetMain.enabled = isFile and not ide.busy and full.len > 0 and isNimFilePath(full) and fileExists(full)
       projClearMain.enabled = not ide.busy and hasUserMain
       projRefresh.enabled = not ide.busy

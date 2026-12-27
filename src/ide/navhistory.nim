@@ -1,6 +1,7 @@
 ## Pure jump-history stack for Navigate Back / Forward (`Alt+Left` / `Alt+Right`).
 
 import std/os
+import ./fileio
 
 const MaxNavHistory* = 100
 
@@ -33,6 +34,10 @@ proc clear*(h: var NavHistory) =
   ## Resets the history stack to empty.
   h.items.setLen(0)
   h.index = -1
+
+proc moved*(h: var NavHistory, oldPath, newPath: string) =
+  ## A file or folder was renamed: the places in it stay reachable.
+  for loc in h.items.mitems: loc.file = movedPath(loc.file, oldPath, newPath)
 
 proc canBack*(h: NavHistory): bool =
   ## True when there is an earlier location to navigate back to.

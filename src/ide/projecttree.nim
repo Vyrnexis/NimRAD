@@ -7,7 +7,7 @@
 
 import std/[algorithm, options, os, sets, strutils, tables]
 import nimvcl
-import ./[project, folderproject, icons]
+import ./[project, folderproject, icons, fileio]
 
 type
   ProjectNodeKind* = enum
@@ -329,6 +329,20 @@ proc selectPath*(t: ProjectTree, relativePath: string) =
   ## Selects the directory or file node matching `relativePath` (no `onOpenFile`).
   let n = t.findNodeByRelPath(relativePath)
   if n != nil: t.tree.selected = n
+
+proc revealPath*(t: ProjectTree, relativePath: string) =
+  ## `selectPath`, with the folders above it unfolded.
+  t.selectPath(relativePath)
+  var n = t.findNodeByRelPath(relativePath)
+  while n != nil and n.parent != nil:
+    n = n.parent
+    n.expand()
+
+proc pathMoved*(t: ProjectTree, oldRel, newRel: string) =
+  ## Before `refresh` after a rename: unfolded folders and the selection are
+  ## remembered by path, so the nodes take the new one.
+  for info in t.nodes.mitems:
+    info.relativePath = movedPath(info.relativePath, oldRel, newRel)
 
 proc unitCount*(t: ProjectTree): int = t.fileCount
 

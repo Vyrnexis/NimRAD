@@ -96,9 +96,13 @@ proc askTrashDefault*(unitName: string, files: seq[string]): bool =
   for f in files: names.add extractFilename(f)
   let target = when defined(windows): "Recycle Bin" else: "Trash"
   let list = if names.len > 0: "\n\n" & names.join("\n") else: ""
-  let msg = "Remove " & unitName & " from the project and move its files to the " &
-            target & "?" & list
-  messageDlg(msg, mtWarning, {mbYes, mbCancel}, mbCancel, "Move Unit to " & target) == mrYes
+  # a folder of an opened folder: nothing to list, `unitName` says what goes
+  let folder = files.len == 1 and dirExists(files[0])
+  let msg = if folder: "Move " & unitName & " to the " & target & "?"
+            else: "Remove " & unitName & " from the project and move its files to the " &
+                  target & "?" & list
+  messageDlg(msg, mtWarning, {mbYes, mbCancel}, mbCancel,
+             (if folder: "Move Folder to " else: "Move Unit to ") & target) == mrYes
 
 proc askForgetStepDefault*(text, choice: string): bool =
   let d = newForm(nil, 540, 250)

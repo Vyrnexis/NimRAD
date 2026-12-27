@@ -953,9 +953,12 @@ Nim repository or console application without converting it into a `.nimproj`.
   tab adds the folders that tell them apart (`src/gui.nim`, `tests/gui.nim`). The
   tip of a tab has the whole path.
 - **File actions:** the tree (skipping `.git`, `nimcache`, `build`, `bin`, and `node_modules`) has right-click
-  actions for **New File...**, **Rename...**, **Delete...**,
+  actions for **New File...**, **New Folder...**, **Rename...**, **Delete...**,
   **Set as Main File**, **Clear Main File**, **Refresh**, and **Reveal**. Rename
   does not touch `import` lines. Symbolic links cannot be renamed or deleted here.
+  Renaming a folder keeps the tabs of its files open, with their unsaved edits and
+  local history. Deleting a folder moves it to the Trash and says first how many
+  files are inside.
 - **Main-file resolution:** Compile and Run (`F9`) pick the target in order:
   your **Set as Main File** override, static `.nimble` `bin` + `srcDir`, the
   package's own module (`<srcDir>/<package>.nim`), `src/<folder>.nim`,

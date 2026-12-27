@@ -349,6 +349,17 @@ proc setTrust*(s: var Settings, dir: string, trusted: bool) =
     if not sameDestination(e.folder, folder): l.add e
   s.folderTrust = l
 
+proc moveTrust*(s: var Settings, oldDir, newDir: string): bool =
+  ## A folder was renamed: the answers for it and for folders in it go with it, or
+  ## one that is not trusted would get the answer of its parent. Resolved paths;
+  ## false when there was nothing to move.
+  let moved = s.folderTrust.filterIt(isAt(it.folder, oldDir))
+  if moved.len == 0: return false
+  s.folderTrust.keepItIf(not isAt(it.folder, oldDir))
+  for i in countdown(moved.high, 0):       # `setTrust` puts each in front
+    s.setTrust(movedPath(moved[i].folder, oldDir, newDir), moved[i].trusted)
+  true
+
 proc mergeTrust*(mine, base, disk: seq[FolderTrust]): seq[FolderTrust] =
   ## The answers in the file with what this window changed since `base`. An older
   ## copy in memory never replaces an answer another window wrote.
