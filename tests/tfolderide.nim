@@ -310,6 +310,34 @@ suite "openFolder and openWorkspace lifecycle":
     check ide.closeProject()
     check errors.len == 0
 
+  test "a tree refresh keeps the first visible path where the user has it":
+    var files: seq[(string, string)]
+    for i in 10 .. 90: files.add ("f" & $i & ".txt", "x")
+    let appDir = makePlainApp(root / "scroll_ws", files)
+    check ide.openFolder(appDir)
+    Application.processMessages()
+    let tree = ide.projectTree.tree
+    proc topText(): string =
+      let n = tree.nodeAt(pointF(tree.viewport.x + 1, tree.viewport.y + 1))
+      if n != nil: n.text else: ""
+    ide.projectTree.selectPath("f10.txt")
+    let target = tree.items.find("f40.txt")
+    check target != nil
+    tree.scrollTo(0, 0)
+    tree.scrollBy(0, float64(tree.nodeRect(target).y - tree.viewport.y))
+    check topText() == "f40.txt"
+    writeFile(appDir / "a1.txt", "x")        # sorts above the view
+    ide.rescanFolder()
+    ide.refreshProject()
+    check topText() == "f40.txt"
+    check ide.projectTree.selectedPath == "f10.txt"
+    removeFile(appDir / "f20.txt")
+    removeFile(appDir / "f40.txt")
+    ide.rescanFolder()
+    ide.refreshProject()
+    check topText() == "f41.txt"
+    check ide.closeProject()
+
   test "a repository opens with its source folder unfolded and dot folders last":
     let appDir = makePlainApp(root / "reveal_ws", @[
       ("src/one.nim", "echo 1\n"), ("src/two.nim", "echo 2\n"),

@@ -748,6 +748,39 @@ suite "Git Changes panel selection and state":
     panel.setSnapshot(other)
     check panel.selectedEntries().len == 0
 
+suite "Git Changes panel scroll position":
+  Application.init()
+  let form = newForm(nil, 420, 300)
+  let panel = newGitChangesPanel(form, nil)
+  form.show()
+
+  proc snapOf(first, last: int): GitStatusSnapshot =
+    var files: seq[GitChangeEntry]
+    for i in first .. last:
+      files.add fileEntry(gcgUnstaged, gckModified, "f" & $(100 + i) & ".nim")
+    readySnapshot(unstaged = files)
+
+  proc topPath(): string =
+    let tree = panel.tree
+    let n = tree.nodeAt(pointF(tree.viewport.x + 1, tree.viewport.y + 1))
+    let idx = panel.entryIndexOf(n)
+    if idx >= 0: panel.entries[idx].repoPath else: ""
+
+  test "a refresh keeps the first visible file and does not jump to the selection":
+    panel.setSnapshot(snapOf(10, 80))
+    Application.processMessages()
+    check panel.selectEntry(gcgUnstaged, "f110.nim")
+    let n = panel.nodeFor(gcgUnstaged, "f140.nim")
+    panel.tree.scrollBy(0, float64(panel.tree.nodeRect(n).y - panel.tree.viewport.y))
+    check topPath() == "f140.nim"
+    panel.setSnapshot(snapOf(1, 80))      # rows added above
+    check topPath() == "f140.nim"
+    check panel.selectedEntries()[0].repoPath == "f110.nim"
+    panel.setSnapshot(snapOf(30, 80))     # rows removed above
+    check topPath() == "f140.nim"
+    panel.setSnapshot(snapOf(45, 80))     # the row itself is gone
+    check topPath() == "f145.nim"
+
 suite "Git Changes automatic refresh keeps warnings":
   test "an automatic refresh keeps a warning banner; the Refresh command clears it":
     let root = canonicalPath(createTempDir("nimrad-tgitchanges-warn-", ""))
