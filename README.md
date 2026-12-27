@@ -267,6 +267,7 @@ nimble build -d:release        # the program is ./nimrad
 ./nimrad                       # opens the last project
 ./nimrad --project app.nimproj
 ./nimrad path/to/folder        # any Nim folder; a .nim file works too
+./nimrad src/app.nim:12:5      # in the window that has it open, at that line
 ./nimrad --nimvcl-path       # print the nimvcl source folder projects are built with
 ```
 

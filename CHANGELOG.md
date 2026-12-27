@@ -2,6 +2,8 @@
 
 ## 0.14.1 - unreleased
 
+- **`nimrad FILE` uses the window that is already open.** When a running NimRAD has the project or folder (or one that holds the file), it opens the file there and comes to the front instead of starting a second program. `--new-window` starts one anyway.
+- **Command line**: `nimrad file.nim:12:5` (or `file.nim(12, 5)`) puts the caret there, `--version` prints the version, and an unknown option or a path that does not exist now ends with a message instead of starting the IDE.
 - **Folders** in the Files panel of an opened folder: **New Folder...**, **Rename...** (open tabs stay, with their unsaved edits and local history; `import` lines are not changed) and **Delete...** (to the Trash, saying how many files are inside).
 - **Editor tabs** in an opened folder show the file name (`gui.nim` instead of `src/gui.nim`), with only as many folders as it takes to tell two open files with the same name apart. The tip of a tab shows the whole path.
 - **Pop-ups** above the status bar tell how a build ended, that a file was not saved because it changed on disk, and that the language server gave up. They go away by themselves; **Tools > Options > Toolchain & Lint** turns them off.

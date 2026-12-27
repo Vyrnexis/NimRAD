@@ -4,7 +4,8 @@ Developer notes: where things live under `src/`. The comment at the top of each
 module is the detailed reference; this page is the map.
 
 `src/nimrad.nim` is the program (`nimrad`, `nimrad --project FILE`,
-`nimrad PATH` for a project, folder or source file, `nimrad --nimvcl-path`). Everything else is in `src/ide/`. The scripted session
+`nimrad PATH` for a project, folder or source file, `nimrad --nimvcl-path`;
+`ide/cliipc` hands a path to a running window). Everything else is in `src/ide/`. The scripted session
 that makes the documentation pictures (`src/ide/session.nim`, used by
 `scripts/docshots.nim` and `tests/tide.nim`) is not part of the program.
 
@@ -59,6 +60,7 @@ the same code. The modal dialogs are hooks in `ideform` (`askSave`, `askOverwrit
 | `colorschemes` | 14 built-in syntax highlighting color schemes (One Dark, Catppuccin Mocha/Macchiato/Latte, Dracula, Nord, Tokyo Night, Gruvbox Dark, Monokai, Solarized Dark/Light, Delphi Classic, GitHub Light, Default) and per-token overrides (`resolveScheme`) |
 | `formatter` | Cross-platform Nim source formatting via `nimpretty` / `nph` (`proctree.startChild`, timeout-guarded) |
 | `session` | The scripted session |
+| `cliipc` | `nimrad FILE:LINE:COL` in a running window: command line positions, the loopback server of each window (`<config>/nimrad/cli/<pid>.json` with port and token) and its client |
 
 ## Building and running
 

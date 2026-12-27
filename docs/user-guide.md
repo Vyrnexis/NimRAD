@@ -52,7 +52,16 @@ A short walk-through is in the [tutorial](tutorial.md).
 `nimrad --project path/to/app.nimproj` opens that project instead of
 the last one (when it cannot be opened, the IDE says so and carries on as
 usual). A path alone works too: `nimrad app.nimproj`, a folder (`nimrad .`) or a
-source file (`nimrad src/app.nim`).
+source file (`nimrad src/app.nim`). A line and column after a file put the caret
+there: `nimrad src/app.nim:12:5`, or `nimrad "src/app.nim(12, 5)"` as Nim prints
+it.
+
+When a running NimRAD window already has that project or folder open, or one that
+holds the file, the command uses that window: it opens the file, comes to the
+front and the command ends. Nothing that is open gets replaced; otherwise a new
+window starts, as it does with `--new-window`. While a dialog is open in a window,
+that window takes no files. `nimrad --version` prints the version. A path that
+does not exist or an unknown option is reported and nothing starts.
 
 On start it reopens the project or folder you had open last. The very first time (or
 when that project is gone) it creates `Project1` in

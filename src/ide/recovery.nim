@@ -215,7 +215,7 @@ func aliveByToken*(markerToken, nowToken: string): bool =
   ## reused is offered only once that process is gone).
   markerToken.len == 0 or nowToken.len == 0 or markerToken == nowToken
 
-proc processAlive(pid: int, token: string): bool =
+proc processAlive*(pid: int, token: string): bool =
   ## Whether the process of a session marker still runs. When in doubt, yes.
   if pid <= 0 or pid > high(int32): return false
   when defined(posix):

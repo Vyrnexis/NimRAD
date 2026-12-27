@@ -1916,7 +1916,8 @@ suite "reopen and startup":
 
   test "command line problems are listed":
     check commandLineProblems(@["--project", "a.nimproj"]).len == 0
-    check commandLineProblems(@["a.nimproj"]).len == 0
+    check commandLineProblems(@[projectFile]).len == 0
+    check commandLineProblems(@["a.nimproj"]).len == 1          # not there
     check commandLineProblems(@["--project"]) == @["--project needs a project file"]
     check commandLineProblems(@["--project="]).len == 1
     check commandLineProblems(@["--bogus", "x.txt"]).len == 2

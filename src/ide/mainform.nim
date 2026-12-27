@@ -21,7 +21,7 @@ import nimvcl
 import nimvcl/controls/inspector
 from sdl3 import Rect, getDisplayContentScale, getDisplayForRect,
                  getDisplayUsableBounds, getPrimaryDisplay
-import ./[fileio, project, folderproject, ideconfig, icons, actions, keybindings, palette, uniteditor, projlock, osshell]
+import ./[cliipc, fileio, project, folderproject, ideconfig, icons, actions, keybindings, palette, uniteditor, projlock, osshell]
 from ./trustcmds import followTrust
 from ./builder import shutdownBuilder
 from ./formatjob import shutdownFormatJob
@@ -405,27 +405,32 @@ proc isProjectOrDirArg(a: string): bool =
   a.len > 0 and not a.startsWith("-") and
     (a.toLowerAscii.endsWith(ProjectExt) or dirExists(a) or (isNimSourcePath(a) and fileExists(a)))
 
-proc projectArg*(args: openArray[string]): string =
+proc cliTarget*(args: openArray[string]): Location =
   ## The project on the command line: the path after `--project` (or of
   ## `--project=path`), else the first plain argument that is a `.nimproj`
-  ## file, an existing Nim source file or a directory. "" when there is none.
-  var positional = ""
+  ## file, an existing Nim source file or a directory, with the `:line:col`
+  ## written after it. An empty path when there is none.
+  result = ("", 0, 0)
   var i = 0
   while i < args.len:
     let a = args[i]
     if a == "--project":
-      if i + 1 < args.len: return args[i + 1]
+      if i + 1 < args.len: return (args[i + 1], 0, 0)
     elif a.startsWith("--project="):
-      return a["--project=".len .. ^1]
-    elif positional.len == 0 and isProjectOrDirArg(a):
-      positional = a
+      return (a["--project=".len .. ^1], 0, 0)
+    elif result.path.len == 0 and not a.startsWith("-"):
+      let at = splitLocation(a)
+      if isProjectOrDirArg(at.path): result = at
     inc i
-  positional
+
+proc projectArg*(args: openArray[string]): string = cliTarget(args).path
+  ## The path of `cliTarget`.
 
 proc commandLineProblems*(args: openArray[string]): seq[string] =
   ## What is wrong with the command line: unknown options, a `--project` without
-  ## a path, arguments that are not something `projectArg` opens.
+  ## a path, arguments that are not an existing project, source or directory.
   ## One line each, for stderr.
+  result = @[]
   var i = 0
   while i < args.len:
     let a = args[i]
@@ -434,10 +439,14 @@ proc commandLineProblems*(args: openArray[string]): seq[string] =
       else: result.add "--project needs a project file"
     elif a.startsWith("--project="):
       if a.len == "--project=".len: result.add "--project needs a project file"
-    elif a in ["-h", "--help", "--nimvcl-path"]: discard
+    elif a in ["-h", "--help", "--version", "--nimvcl-path", "--new-window"]: discard
+    elif a.startsWith("-psn_"): discard    # macOS Finder may pass it to an app
     elif a.startsWith("-"): result.add "unknown option " & a
-    elif not isProjectOrDirArg(a):
-      result.add "ignored argument " & a & " (not a " & ProjectExt & ", Nim source file or directory)"
+    else:
+      let path = splitLocation(a).path
+      if not (dirExists(path) or (fileExists(path) and isProjectOrDirArg(path))):
+        result.add "cannot open " & a & " (not an existing " & ProjectExt &
+                   ", Nim source file or directory)"
     inc i
 
 proc openStarterTutorial(ide: IdeForm): bool {.discardable.} =
@@ -556,12 +565,20 @@ proc showFirstRunStrip(ide: IdeForm) =
       if previous != nil: previous(sender)
       ide.fitStarter()
 
-proc startup*(ide: IdeForm, defaultDir = "", project = "") =
+proc jumpLater(ide: IdeForm, file: string, line, col: int) =
+  ## Once the window is up: the editor cannot scroll to a line before it has a size.
+  Application.queue(proc() = discard ide.jumpTo(file, line, col))
+
+proc startup*(ide: IdeForm, defaultDir = "", project = "", line = 0, col = 0) =
   ## Opens `project` when given (`--project path` or positional path), else the
   ## last project or folder, else a fresh `Project1` in `defaultDir`
   ## (`~/nimvcl-projects/Project1`; an existing one is reopened). A `project`
-  ## that cannot be opened is reported and the usual choice follows.
-  if project.len > 0 and ide.openWorkspace(absolutePath(project)): return
+  ## that cannot be opened is reported and the usual choice follows. `line` and
+  ## `col` (1-based) place the caret when `project` is a source file.
+  if project.len > 0 and ide.openWorkspace(absolutePath(project)):
+    if line > 0 and fileExists(project) and isNimSourcePath(project):
+      ide.jumpLater(absolutePath(project), line, col)
+    return
   let recents = ide.settings.recentProjects
   var pruned = false
   for path in recents:
