@@ -114,6 +114,18 @@ suite "settings":
     check not loadSettings(path).terminalHistory
     removeFile path
 
+  test "terminal keys: shared by default, \"program\" is kept, anything else is not":
+    check defaultSettings().terminalKeys == "shared"
+    let path = getTempDir() / ("nimrad-tk-" & $getCurrentProcessId() & ".json")
+    var s = defaultSettings()
+    s.terminalKeys = "program"
+    check saveSettings(s, path)
+    check loadSettings(path) == s
+    for bad in ["""{"terminalKeys": "all"}""", """{"terminalKeys": true}""", "{}"]:
+      writeFile(path, bad)
+      check loadSettings(path).terminalKeys == "shared"
+    removeFile path
+
   test "recording is on by default, separate from visibility, and a saved off survives a restart":
     let d = defaultSettings()
     check d.recordTerminalHistory and d.recordClipboardHistory

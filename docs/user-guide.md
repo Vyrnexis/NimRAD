@@ -1457,6 +1457,35 @@ Exit the program or click **Stop** to return to the command bar. NimRAD's
 history covers commands entered in the bar. Shells and REPLs can keep
 their own histories.
 
+### Keys and shortcuts while a program runs
+
+While a program runs and the terminal has the focus, a key that a terminal can
+send (`Ctrl+letter`, `F1`-`F12`, arrows and so on) goes to the program even
+when it is also an IDE shortcut, so `Ctrl+W`, `F9` or `F10` work in `vim` or
+`htop`. Other keys, such as `Alt+letter` and `Ctrl+1`, stay with the IDE.
+
+To give the program all of them, check **All Keys Go to the Program** in the
+terminal's right-click menu (also in the Command Palette and Keyboard Shortcuts,
+where it can get a shortcut; saved in `settings.json` as `terminalKeys`, which is
+`"shared"` or `"program"`). The line above the input then says so. `Alt+letter`
+is sent with the `ESC` prefix, and these stay with the IDE:
+
+* `F6` / `Shift+F6` (your **Next Panel** / **Previous Panel** keys): the way out
+  of the terminal.
+* `Ctrl+Shift+C` / `Ctrl+Shift+V` (also `Shift+Insert`): copy and paste.
+* `Shift+PageUp` / `Shift+PageDown`: scrollback.
+* The shortcuts of this option and of **Send Next Key to the Program**.
+
+With no program running, or the focus elsewhere, all shortcuts work as usual.
+The window manager and the desktop may take some keys before NimRAD sees them.
+
+**Send Next Key to the Program** (`Shift+Ctrl+Q`) passes just the next key press
+to the program as it is, also `F6`, `Ctrl+Shift+C` or an IDE shortcut, and
+focuses the terminal. It ends after one key, when the terminal loses the focus or
+when the program ends. A terminal cannot tell `Ctrl+Shift+C` from `Ctrl+C`, so
+that is what the program receives. Both need the interactive terminal (not
+available on Windows).
+
 ## Privacy
 
 Two histories can hold sensitive text, so recording is a setting of its own,
@@ -1569,6 +1598,7 @@ The table below shows the factory shortcuts.
 | `Shift+Ctrl+F12` | Maximize Editor / Focus Mode |
 | `Ctrl+\` | Split Form & Code View (also on the **Design \| Split \| Code** toolbar switch) |
 | `Shift+Alt+T` | Show or hide the integrated Terminal |
+| `Shift+Ctrl+Q` | Send the next key to the program in the Terminal |
 | `Alt+1` .. `Alt+9` | Paste row 1-9 of the Clipboard History (while it is shown); double-click or `Enter` pastes the selected row |
 | `Ctrl+D` / `Shift+Ctrl+L` / `Alt+Click` | Multi-cursor: select next occurrence / split selection / add caret |
 | `Shift+Ctrl+D` / `Shift+Ctrl+K` | Duplicate line / delete line |

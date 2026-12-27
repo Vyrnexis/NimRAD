@@ -1,7 +1,7 @@
 ## Ported from Araq/focim's terminal.nim (MIT, Andreas Rumpf, see NOTICE).
 ## A nimvcl terminal view. Poll the nonblocking PTY on a UI timer so a
 ## hidden panel still drains, with a byte and time budget per update.
-import std/[monotimes, times, strutils]
+import std/[monotimes, times, strutils, unicode]
 import nimvcl
 import ./[ansi, proctree, pty]
 
@@ -27,14 +27,41 @@ type
       ## next command, not to a finished program.
     onTypeAheadKey*: proc(k: var Key, shift: ShiftState)
       ## The same for editing keys (Backspace, Delete, arrows, Home, End, Enter).
-    passKey*: proc(k: Key, shift: ShiftState): bool
-      ## The keys the IDE keeps for itself (not sent to the program).
+    allKeys*: bool
+      ## Every key goes to a running program, also the form's shortcuts and
+      ## mnemonics, except those `isIdeKey` keeps.
+    quoteNext: bool        ## the next key goes to the program, whatever it is
+    swallowText: bool      ## the text event of a key already sent as bytes
+    isIdeKey*: proc(k: Key, shift: ShiftState): bool
+      ## A shortcut the application keeps, also while a program runs.
+    onQuoteEnd*: proc()
     cellW, cellH: float32
     back: int
     anchor, caret: Position
 
 method canFocus*(v: TerminalView): bool = v.isVisible and v.isEnabled
 method wantsTextInput*(v: TerminalView): bool = true
+
+proc programReads(v: TerminalView): bool = v.active and not v.exited
+
+method wantsKey*(v: TerminalView, k: Key, shift: ShiftState): bool =
+  ## True keeps the key from menu shortcuts, actions, mnemonics and Tab.
+  if not v.programReads: false
+  elif v.quoteNext: true
+  else: v.allKeys and (v.isIdeKey == nil or not v.isIdeKey(k, shift))
+
+proc endQuote(v: TerminalView) =
+  if not v.quoteNext: return
+  v.quoteNext = false
+  if v.onQuoteEnd != nil: v.onQuoteEnd()
+
+proc quoteNextKey*(v: TerminalView) =
+  ## The next key press goes to the program as it is (call once focused).
+  if v.programReads: v.quoteNext = true
+
+method doExit*(v: TerminalView) =
+  v.endQuote()
+  procCall doExit(Control(v))
 
 # --------------------------------------------------- selection and scrollback
 
@@ -187,7 +214,25 @@ method paint*(v: TerminalView, c: Canvas) =
 
 # ------------------------------------------------------------ keyboard
 
-proc keyBytes*(k: Key, shift: ShiftState, appCursor: bool): string =
+func ctrlByte(ch: char): string =
+  ## The control character of Ctrl+`ch` as xterm sends it, "" when it has none.
+  case ch
+  of 'a'..'z', '['..'_', '@': $char(ord(ch) and 31)
+  of ' ', '2': "\0"
+  of '3': "\e"
+  of '4': "\x1c"
+  of '5': "\x1d"
+  of '6': "\x1e"
+  of '7', '-', '/': "\x1f"
+  of '8': "\x7f"
+  else: ""
+
+proc keyBytes*(k: Key, shift: ShiftState, appCursor: bool, all = false): string =
+  ## The bytes a key sends, "" for plain text (it arrives as text input). `all`
+  ## also encodes the keys that are otherwise left to the application: Alt
+  ## combinations and Ctrl with digits or punctuation.
+  if all and ssAlt in shift and (k == keyEnter or k == keyEscape or k == keyBackspace):
+    return "\e" & keyBytes(k, shift - {ssAlt}, appCursor)
   let modifier = 1 + ord(ssShift in shift) + 2 * ord(ssAlt in shift) + 4 * ord(ssCtrl in shift)
   let suffix = if modifier == 1: "" else: ";" & $modifier
   let prefix = if modifier != 1: "\e[1" & suffix elif appCursor: "\eO" else: "\e["
@@ -202,14 +247,20 @@ proc keyBytes*(k: Key, shift: ShiftState, appCursor: bool): string =
   for i, named in [keyInsert, keyDelete, keyPageUp, keyPageDown,
                    keyF5, keyF6, keyF7, keyF8, keyF9, keyF10, keyF11, keyF12]:
     if k == named: return "\e[" & $[2,3,5,6,15,17,18,19,20,21,23,24][i] & suffix & "~"
-  if ssCtrl in shift and ssAlt notin shift and uint32(k) < 128:
-    let ch = char(uint32(k))
-    case ch
-    of 'a'..'z', '['..'_', '@': return $char(ord(ch) and 31)
-    of ' ', '2': return "\0"
-    of '6': return "\x1e"
-    of '-': return "\x1f"
-    else: discard
+  let code = uint32(k)
+  if ssCtrl in shift and ssAlt notin shift and code < 128:
+    let ch = char(code)
+    if all or ch notin {'3'..'5', '7', '8', '/'}:
+      result = ctrlByte(ch)
+      if result.len > 0: return
+  # printable keys and non-Latin letters; the rest are SDL key codes
+  if not all or shift * {ssCtrl, ssAlt} == {} or code < 32 or code == 127 or code >= 0x40000000'u32:
+    return ""
+  if ssCtrl in shift and code < 128: result = ctrlByte(char(code))
+  if result.len == 0:
+    # no control character: the key itself, as xterm sends Ctrl+1 or Ctrl+.
+    result = if ssShift in shift and code < 128: $toUpperAscii(char(code)) else: $Rune(code)
+  if ssAlt in shift: result = "\e" & result
 
 proc send(v: TerminalView, data: string) =
   if v.active and data.len != 0:
@@ -228,8 +279,29 @@ func bracketPaste*(data: string): string =
     if c == '~' and result.endsWith(last): result.setLen(result.len - last.len)
   result.add last
 
+func isModifier(k: Key): bool =
+  ## Shift, Ctrl, Alt, GUI, AltGr and Caps Lock by themselves (SDL key codes).
+  uint32(k) in 0x400000E0'u32..0x400000E7'u32 or uint32(k) in [0x40000039'u32, 0x40000101'u32]
+
+proc sendKey(v: TerminalView, k: var Key, shift: ShiftState, all: bool) =
+  let data = keyBytes(k, shift, v.screen.appCursor, all)
+  if data.len == 0: return # printable text arrives via doKeyPress
+  v.send(data)
+  # Alt and Ctrl combinations may produce a text event too: it was sent already.
+  v.swallowText = all and shift * {ssCtrl, ssAlt} != {}
+  k = Key(0)
+
 method doKeyDown*(v: TerminalView, k: var Key, shift: ShiftState) =
-  if v.passKey != nil and v.passKey(k, shift): return
+  v.swallowText = false
+  if v.programReads and v.quoteNext:
+    if isModifier(k): return
+    if v.keyIsRepeat:        # still the shortcut that asked for the quote
+      k = Key(0)
+      return
+    v.endQuote()
+    v.sendKey(k, shift, all = true)
+    return
+  if v.isIdeKey != nil and v.isIdeKey(k, shift): return # its action runs it
   if not v.active and shift == {ssCtrl} and k == key('a'):
     v.select(0, v.text.len)
   elif (shift in [{ssCtrl, ssShift}, {ssSuper}] or (not v.active and shift == {ssCtrl})) and k == key('c'):
@@ -248,9 +320,8 @@ method doKeyDown*(v: TerminalView, k: var Key, shift: ShiftState) =
       v.send(bracketPaste(data))
     else: v.send(data.replace('\n', '\r'))
   else:
-    let data = keyBytes(k, shift, v.screen.appCursor)
-    if data.len == 0: return # printable text arrives via doKeyPress
-    v.send(data)
+    v.sendKey(k, shift, v.allKeys)
+    return
   k = Key(0)
 
 method doKeyPress*(v: TerminalView, text: var string) =
@@ -259,6 +330,9 @@ method doKeyPress*(v: TerminalView, text: var string) =
     text.setLen(0)
     v.onTypeAhead(t)
     return
+  if v.swallowText:
+    v.swallowText = false
+    text.setLen(0)
   v.send(text)
   text.setLen(0)
 
@@ -280,6 +354,7 @@ proc update(v: TerminalView) =
   let now = getMonoTime()
   if not v.exited and v.session.child.hasExited:
     v.exited = true
+    v.endQuote()
     v.drainEnd = now + initDuration(milliseconds = DrainMaxMs)
     v.quietEnd = now + initDuration(milliseconds = DrainQuietMs)
   v.session.flushInput()
@@ -333,6 +408,7 @@ proc stop*(v: TerminalView) =
   # The next command needn't wait for proctree's SIGTERM grace period.
   v.cancelled.add v.session.child
   v.active = false
+  v.endQuote()
   v.screen.endOutput()
 
 proc shutdown*(v: TerminalView) =

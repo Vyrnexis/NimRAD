@@ -239,6 +239,26 @@ proc cyclePanel(ide: IdeForm, step: int) =
     ide.say "Focus: " & panel.caption
     return
 
+proc toggleTerminalKeys(ide: IdeForm) =
+  let all = ide.settings.terminalKeys != "program"
+  ide.settings.terminalKeys = if all: "program" else: "shared"
+  ide.terminal.setAllKeys(all)
+  ide.saveSettings()
+  ide.actionsDirty = true
+  if not all: ide.say "IDE shortcuts work in the Terminal again"
+  else:
+    let out1 = ide.acts[aNextPanel].shortcutLabel
+    ide.say "All keys go to the program" & (if out1.len > 0: "; " & out1 & " leaves the terminal" else: "")
+
+proc sendNextKey(ide: IdeForm) =
+  when defined(posix):
+    if not ide.terminal.isRunning: return
+    ide.pnlTerminal.show()
+    ide.pnlTerminal.activate()
+    ide.terminal.output.setFocus()
+    ide.terminal.output.quoteNextKey()
+    ide.say "Next key goes to the program"
+
 proc connectActions*(ide: IdeForm) =
   let a = ide.acts
   template on(id: ActId, body: untyped) =
@@ -324,6 +344,8 @@ proc connectActions*(ide: IdeForm) =
   on aViewTerminalHistory:
     if ide.pnlTerminal.state == dpHidden: ide.pnlTerminal.show()
     ide.terminal.toggleHistory()
+  on aTerminalAllKeys: ide.toggleTerminalKeys()
+  on aSendNextKey: ide.sendNextKey()
   on aViewClipboard: ide.toggleDockPanel(ide.pnlClipboard)
   on aViewExplorer: ide.toggleExplorer()
   on aViewPalette: ide.toggleDockPanel(ide.pnlPalette)
@@ -748,6 +770,25 @@ proc reorderTreeSelection*(ide: IdeForm, delta: int): bool {.discardable.} =
   ide.say(describeSiblingMove(label, plan))
   true
 
+proc connectTerminalKeys(ide: IdeForm) =
+  ## The key mode of the Terminal and what stays with the IDE while it is on.
+  ide.terminal.setAllKeys(ide.settings.terminalKeys == "program")
+  ide.terminal.onRunningChanged = proc() = ide.actionsDirty = true
+  when defined(posix):
+    let view = ide.terminal.output
+    view.popupMenu.addSeparator()
+    view.popupMenu.items.addAct ide.acts[aTerminalAllKeys]
+    view.popupMenu.items.addAct ide.acts[aSendNextKey]
+    view.isIdeKey = proc(k: Key, shift: ShiftState): bool =
+      if ssSuper in shift: return false
+      let sc = shortcut(normalizeKey(k), shift * {ssShift, ssCtrl, ssAlt})
+      var kept = @[aTerminalAllKeys, aSendNextKey, aKeyboardHints]
+      if view.allKeys: kept.add [aNextPanel, aPreviousPanel]   # the way out
+      for id in kept:
+        if ide.acts[id].hasShortcut(sc): return true
+    view.onQuoteEnd = proc() =
+      if ide.status.panels[ord spMessage].text == "Next key goes to the program": ide.say ""
+
 proc buildDocking*(ide: IdeForm) =
   let site = newDockSite(ide)
   site.align = alClient
@@ -1015,14 +1056,11 @@ proc buildDocking*(ide: IdeForm) =
   ide.gitChanges.onOpenFile = proc(entry: GitChangeEntry) = discard ide.openGitChangeFile(entry)
 
   ide.terminal = newTerminalPanel(nil)
-  when defined(posix):
-    # a running program gets every key; this one stays with the IDE
-    ide.terminal.output.passKey = proc(k: Key, shift: ShiftState): bool =
-      ide.acts[aKeyboardHints].hasShortcut(shortcut(normalizeKey(k), shift))
   ide.terminal.workDir = proc(): string =
     if ide.project != nil: ide.project.dir else: getCurrentDir()
   ide.terminal.setFont(ide.editorFont)
   ide.terminal.showHistory(ide.settings.terminalHistory)
+  ide.connectTerminalKeys()
   ide.terminal.onHistoryError = proc(msg: string) =
     if ide.status != nil: ide.say "Terminal history: " & msg
   ide.terminal.setHistoryProject("")

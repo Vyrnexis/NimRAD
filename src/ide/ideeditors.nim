@@ -10,6 +10,7 @@ import ./[bookmarks, project, folderproject, builder, ideconfig, icons, actions,
           projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker,
           lspcmds, osshell, formatter, formatjob, navhistory, colorswatch, occurrences, gitdiff,
           recentfiles, breadcrumbs, fuzzy, formfile, filewatch, recoverycmds, changebatch]
+from ./terminalpanel import isRunning
 from ./fileio import writeFileAtomicNew, canonicalPath, relPosix
 from ./fastsyms import FileSyms
 from ./findinfiles import readSource
@@ -1285,6 +1286,9 @@ proc refreshActions*(ide: IdeForm) =
   a[aDesignerPreview].enabled = designer and not ed.isDataModule
   for id in [aBringToFront, aSendToBack, aAlignLefts, aAlignTops, aCenterH, aCenterV]:
     a[id].enabled = hasCompSel and (unlocked or id in [aBringToFront, aSendToBack])
+  a[aTerminalAllKeys].enabled = defined(posix)
+  a[aTerminalAllKeys].checked = ide.settings.terminalKeys == "program"
+  a[aSendNextKey].enabled = defined(posix) and ide.terminal != nil and ide.terminal.isRunning
   a[aViewProjectMgr].checked = ide.pnlProject.state != dpHidden
   a[aViewInspector].checked = ide.pnlInspector.state != dpHidden
   a[aViewTree].checked = ide.pnlTree.state != dpHidden

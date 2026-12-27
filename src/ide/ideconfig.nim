@@ -6,6 +6,7 @@
 ##  "editorFontSize": 13, "editorFontFamily": "", "editorTabWidth": 2,
 ##  "editorInsertSpaces": true, "editorLineNumbers": true, "nimPath": "nim", "layout": "", "showHints": false, "terminalHistory": false,
 ##  "recordTerminalHistory": true, "recordClipboardHistory": true, "clipboardMaxBytes": 65536,
+##  "terminalKeys": "shared",
 ##  "lspEnabled": true, "lspPath": "", "lspTimeoutMs": 15000,
 ##  "autoComplete": true, "autoCompleteDelayMs": 150, "autoCompleteMinChars": 2,
 ##  "editorShowIndentGuides": true, "editorShowWhitespace": false,
@@ -118,6 +119,7 @@ type
     lockControls*: bool            ## Edit > Lock Controls, for every form designer
     terminalHistory*: bool         ## the Terminal shows its history list
     recordTerminalHistory*: bool   ## commands are remembered (and saved), shown or not
+    terminalKeys*: string          ## while a program runs in the Terminal: "shared" or "program" (all keys)
     recordClipboardHistory*: bool  ## clipboard texts are remembered (in memory), shown or not
     clipboardMaxBytes*: int        ## a longer clipboard text is not remembered (`MinClipboardMaxBytes .. MaxClipboardMaxBytes`)
     lspEnabled*: bool              ## use the language server (nimlangserver)
@@ -187,7 +189,7 @@ proc defaultSettings*(): Settings =
   Settings(theme: "light", editorFontSize: DefaultFontSize, editorTabWidth: DefaultTabWidth,
            editorInsertSpaces: true, editorLineNumbers: true, nimPath: "nim",
            lspEnabled: true, lspPath: "", lspTimeoutMs: DefaultLspTimeoutMs,
-           terminalHistory: false, recordTerminalHistory: true,
+           terminalHistory: false, recordTerminalHistory: true, terminalKeys: "shared",
            recordClipboardHistory: true,
            clipboardMaxBytes: DefaultClipboardMaxBytes, autoComplete: true, autoCompleteDelayMs: DefaultAutoCompleteDelayMs,
            autoCompleteMinChars: DefaultAutoCompleteMinChars,
@@ -484,6 +486,8 @@ proc loadSettings*(path = settingsPath()): Settings =
       result.designLayout = j["designLayout"].getStr
   if j.hasKey("folderLayout") and j["folderLayout"].kind == JString:
     result.folderLayout = j["folderLayout"].getStr
+  if j.hasKey("terminalKeys") and j["terminalKeys"].kind == JString and j["terminalKeys"].getStr == "program":
+    result.terminalKeys = "program"
   if j.hasKey("lspPath") and j["lspPath"].kind == JString:
     result.lspPath = j["lspPath"].getStr.strip
   if j.hasKey("lspTimeoutMs") and j["lspTimeoutMs"].kind == JInt:
@@ -667,7 +671,7 @@ proc saveSettings*(s: var Settings, path = settingsPath()): bool =
                "editorTabWidth": s.editorTabWidth, "editorInsertSpaces": s.editorInsertSpaces,
                "editorLineNumbers": s.editorLineNumbers, "nimPath": s.nimPath,
                "layout": s.layout, "designLayout": s.designLayout, "folderLayout": s.folderLayout, "showHints": s.showHints, "lockControls": s.lockControls, "terminalHistory": s.terminalHistory,
-               "recordTerminalHistory": s.recordTerminalHistory,
+               "recordTerminalHistory": s.recordTerminalHistory, "terminalKeys": s.terminalKeys,
                "recordClipboardHistory": s.recordClipboardHistory,
                "clipboardMaxBytes": s.clipboardMaxBytes,
                "lspEnabled": s.lspEnabled, "lspPath": s.lspPath, "lspTimeoutMs": s.lspTimeoutMs,

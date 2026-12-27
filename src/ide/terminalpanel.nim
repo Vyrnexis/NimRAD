@@ -75,6 +75,7 @@ type
     historyList*: ListBox      ## the history, newest first
     historySplitter: Splitter
     onHistoryToggle*: proc(shown: bool)   ## the user showed/hid the list (to remember it)
+    onRunningChanged*: proc()             ## a command started or ended
     onHistoryError*: proc(msg: string)    ## reported once per persistence failure streak
     historyDir*: string        ## where the history files live
     historyKey: string         ## the project folder the history belongs to ("" = none)
@@ -97,10 +98,14 @@ type
 
 proc isRunning*(p: TerminalPanel): bool = p.running
 
+proc refreshCwd*(p: TerminalPanel)
+
 proc syncButtons(p: TerminalPanel) =
   p.runBtn.enabled = not p.running
   p.cmdEdit.enabled = not p.running
   p.stopBtn.enabled = p.running
+  p.refreshCwd()                        # it also tells the key mode
+  if p.onRunningChanged != nil: p.onRunningChanged()
 
 when defined(posix):
   proc appendLines(p: TerminalPanel, lines: openArray[string]) =
@@ -364,6 +369,9 @@ proc refreshCwd*(p: TerminalPanel) =
   if p.cwdLabel != nil:
     p.cwdLabel.caption = if dir.len > 0: "in " & dir else: ""
     p.cwdLabel.hint = if dir.len > 0: "Next command runs in: " & dir else: ""
+    when defined(posix):
+      if p.running and p.output.allKeys:
+        p.cwdLabel.caption = "All keys go to the program · " & p.cwdLabel.caption
   if p.cmdEdit != nil:
     p.cmdEdit.hint = if dir.len > 0: "Runs in: " & dir else: ""
 
@@ -604,6 +612,12 @@ proc submitInput*(p: TerminalPanel): bool {.discardable.} =
   p.histPos = p.history.len
   p.draft = ""
   true
+
+proc setAllKeys*(p: TerminalPanel, v: bool) =
+  ## Whether a running program gets every key (`TerminalView.allKeys`).
+  when defined(posix):
+    p.output.allKeys = v
+    p.refreshCwd()
 
 proc setFont*(p: TerminalPanel, f: FontSpec) =
   p.output.font = f
