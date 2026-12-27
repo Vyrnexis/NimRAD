@@ -665,6 +665,22 @@ when idle, past 500 MB RSS, or when the project closes), alongside the built-in 
   editor, Object TreeView, Object Inspector, Project Manager, Tool Palette
   filter, the selected Messages page, and the Terminal, To-Do List, Git Changes,
   Code Explorer and Clipboard History. Hidden and floating panels are skipped. The active panel is highlighted and named in the status bar.
+* **Keyboard Hints** (`Ctrl+F6`, Search menu) labels what you can jump to in
+  the focused view, so no mouse is needed. Type a label of one or two letters:
+  - a file position (`src/a.nim:12:5`, `a.nim(12, 5)`, or the path of a file
+    that exists) opens there;
+  - an `http` or `https` address opens in the browser;
+  - a git hash is copied (not looked for in Nim files);
+  - in the code editor any word of three letters or more moves the caret to it,
+    the nearest words with the shortest labels;
+  - a row of the Messages or Search list opens like with `Enter`.
+
+  Type the last letter with `Shift` to copy the text instead. It works in the
+  code editor, the Terminal (also while a program runs; its command line counts
+  as the Terminal), the program Output and the Messages and Search lists; from
+  anywhere else it labels the active editor. `Esc`, any other key, a click,
+  scrolling or a change of the text ends it without doing anything. Only what
+  is visible is labelled (on Windows the Terminal is labelled like the Output).
 * **View > Code Layout** shows Code Explorer and hides the form tools.
   Choose it again to restore your previous docks, even after restarting.
   Switching tabs leaves the layout alone. Exit Focus Mode to change layouts.
@@ -1549,6 +1565,7 @@ The table below shows the factory shortcuts.
 | `Shift+Ctrl+M` | Extract Proc |
 | `Alt+Left` / `Alt+Right` | Navigate Back / Forward |
 | `F6` / `Shift+F6` | Next / previous visible workspace panel |
+| `Ctrl+F6` | Keyboard Hints: jump by typing a label (with `Shift`: copy) |
 | `Shift+Ctrl+F12` | Maximize Editor / Focus Mode |
 | `Ctrl+\` | Split Form & Code View (also on the **Design \| Split \| Code** toolbar switch) |
 | `Shift+Alt+T` | Show or hide the integrated Terminal |

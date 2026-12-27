@@ -14,7 +14,7 @@ type
     aNewApp, aNewForm, aNewFrame, aNewDataModule, aNewInheritedForm, aOpenProject, aOpenFolder, aSave, aSaveAs, aSaveProjectAs, aSaveAll,
     aCompareSaved, aCompareHead, aLocalHistory, aRevealFile, aClose, aExit,
     aUndo, aRedo, aUndoBranches, aCut, aCopy, aPaste, aDelete, aSelectAll, aCodeComplete, aCodeTemplate, aParamHints, aFormatUnit, aRevertProp, aRevertComponent, aAlignDlg, aSizeDlg, aTabOrder, aTabOrderBadges, aLockControls, aAnchorEditor,
-    aFind, aReplace, aFindNext, aFindInFiles, aReplaceInFiles, aQuickOpen, aFileSymbols, aRecentFiles, aGotoLine, aGotoDef, aFindUsages, aRenameSymbol, aIntroduceVar, aExtractProc, aNavBack, aNavForward, aFindUnit, aQuickFix,
+    aFind, aReplace, aFindNext, aFindInFiles, aReplaceInFiles, aQuickOpen, aFileSymbols, aRecentFiles, aGotoLine, aGotoDef, aFindUsages, aRenameSymbol, aIntroduceVar, aExtractProc, aNavBack, aNavForward, aFindUnit, aQuickFix, aKeyboardHints,
     aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewGitChanges, aViewTerminal, aViewTerminalHistory, aViewClipboard, aViewExplorer, aViewPalette, aNextPanel, aPreviousPanel, aMaximizeEditor, aCodeLayout, aFocusSplit, aResetLayout, aToggleView, aSplitView, aSwapSplitPanes, aViewFormAsText, aTheme,
     aViewUnits, aViewForms,
     aAddToProject, aAddFont, aRemoveFont, aRemoveFromProject, aDeleteUnit, aViewSource, aConvertForms, aProjectOptions, aBuildProfiles, aFolderTrust,
@@ -91,6 +91,7 @@ const defs: array[ActId, ActDef] = [
   (aNavForward, "Navigate &Forward", "Go forward to the next cursor location", "Alt+Right", -1),
   (aFindUnit, "Find &Unit...", "Add the import of the nimvcl module that declares the identifier at the caret", "Shift+Ctrl+A", -1),
   (aQuickFix, "&Quick Fix", "Apply the fix of the selected compiler message (add a missing import, correct a name)", "Ctrl+.", -1),
+  (aKeyboardHints, "Keyboard &Hints", "Label everything one can jump to in the focused view; type a label to go there (with Shift: copy it)", "Ctrl+F6", -1),
   (aViewProjectMgr, "&Project Manager", "Show or hide the Project Manager", "Ctrl+Alt+P", icProjectMgr),
   (aViewInspector, "&Object Inspector", "Show or hide the Object Inspector", "F11", icInspectorIc),
   (aViewTree, "Object Tree&View", "Show or hide the Object TreeView", "Shift+Alt+F11", icTreeIc),
@@ -233,7 +234,7 @@ proc actCategory(id: ActId): string =
   case id
   of aNewApp .. aExit: "File"
   of aUndo .. aAnchorEditor: "Edit"
-  of aFind .. aQuickFix: "Search & Refactor"
+  of aFind .. aKeyboardHints: "Search & Refactor"
   of aViewProjectMgr .. aViewForms: "View"
   of aAddToProject .. aFolderTrust: "Project"
   of aCompile .. aViewTests: "Build & Run"

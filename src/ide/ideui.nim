@@ -7,7 +7,7 @@ import nimvcl/dsl/[props, props_std]
 import ./[bookmarks, project, folderproject, messages, ideconfig, icons, actions, palette,
           projecttree, messagespanel, todopanel, terminalpanel, clippanel, codeexplorer, uniteditor, quickfix,
           ideform, idedialogs, ideeditors, designcmds, treereorder, projectcommands, buildcontroller,
-          quickfixes, findcmds, codecmds, outlinecmds, lspcmds, navhistory, healthcheck, restorecmds, comparecmds, branchcmds,
+          quickfixes, findcmds, codecmds, outlinecmds, lspcmds, navhistory, healthcheck, restorecmds, comparecmds, branchcmds, hintscmds,
           gitchanges, gitchangespanel, gitchangescmds, testcmds, trustcmds]
 
 proc setDark*(ide: IdeForm, dark: bool) =
@@ -294,6 +294,7 @@ proc connectActions*(ide: IdeForm) =
   on aReplace: ide.findText(true)
   on aFindUnit: ide.findUnitImport()
   on aQuickFix: ide.quickFix()
+  on aKeyboardHints: ide.showKeyboardHints()
   on aFindNext: ide.findNext()
   on aFindInFiles: ide.findInFilesCommand()
   on aReplaceInFiles: ide.replaceInFilesCommand()
@@ -485,6 +486,7 @@ proc buildMenu*(ide: IdeForm) =
   search.addSeparator()
   search.addAct a[aFindUnit]
   search.addAct a[aQuickFix]
+  search.addAct a[aKeyboardHints]
   search.addSeparator()
   let toggles = search.addItem("&Toggle Bookmarks")
   let gotos = search.addItem("Go to &Bookmark")
@@ -1013,6 +1015,10 @@ proc buildDocking*(ide: IdeForm) =
   ide.gitChanges.onOpenFile = proc(entry: GitChangeEntry) = discard ide.openGitChangeFile(entry)
 
   ide.terminal = newTerminalPanel(nil)
+  when defined(posix):
+    # a running program gets every key; this one stays with the IDE
+    ide.terminal.output.passKey = proc(k: Key, shift: ShiftState): bool =
+      ide.acts[aKeyboardHints].hasShortcut(shortcut(normalizeKey(k), shift))
   ide.terminal.workDir = proc(): string =
     if ide.project != nil: ide.project.dir else: getCurrentDir()
   ide.terminal.setFont(ide.editorFont)

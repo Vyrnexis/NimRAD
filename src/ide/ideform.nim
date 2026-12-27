@@ -277,6 +277,7 @@ type
     menu*: MainMenu
     designerMenu*: PopupMenu
     codeMenu*: PopupMenu
+    hintLayer*: Control        ## the keyboard hints (`hintscmds`), made on first use
     recentMenu*: MenuItem
     profileMenu*: MenuItem
     profileCombo*: ComboBox

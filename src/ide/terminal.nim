@@ -27,6 +27,8 @@ type
       ## next command, not to a finished program.
     onTypeAheadKey*: proc(k: var Key, shift: ShiftState)
       ## The same for editing keys (Backspace, Delete, arrows, Home, End, Enter).
+    passKey*: proc(k: Key, shift: ShiftState): bool
+      ## The keys the IDE keeps for itself (not sent to the program).
     cellW, cellH: float32
     back: int
     anchor, caret: Position
@@ -115,6 +117,15 @@ proc clear*(v: TerminalView) =
   if v.active: v.screen.feed("\e[3J\e[2J\e[H")
   else: v.screen = initTermScreen(v.screen.cols, v.screen.height)
   v.changed()
+
+proc visibleRow*(v: TerminalView, i: int): lent TermRow =
+  ## Row `i` of the view as scrolled, 0 the top one (`screen.height` rows).
+  v.screen.row(i - v.back)
+
+proc cellRect*(v: TerminalView, col, row: int): RectF =
+  ## Where cell `col` of visible row `row` is drawn, in client coordinates.
+  rectF(Padding + col.float32 * v.cellW, Padding + row.float32 * v.cellH,
+        v.cellW, v.cellH)
 
 # ---------------------------------------------------------------- painting
 
@@ -218,6 +229,7 @@ func bracketPaste*(data: string): string =
   result.add last
 
 method doKeyDown*(v: TerminalView, k: var Key, shift: ShiftState) =
+  if v.passKey != nil and v.passKey(k, shift): return
   if not v.active and shift == {ssCtrl} and k == key('a'):
     v.select(0, v.text.len)
   elif (shift in [{ssCtrl, ssShift}, {ssSuper}] or (not v.active and shift == {ssCtrl})) and k == key('c'):

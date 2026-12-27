@@ -46,6 +46,7 @@ the same code. The modal dialogs are hooks in `ideform` (`askSave`, `askOverwrit
 | `todoscan`, `todopanel`, `outlinecmds` | View > To-Do List (and the idle hook `flushOutline` of both windows): the marked comments of a unit (lexer based, pure), the docked list (a tab of Messages, closed in the default layout) and the commands that scan the units (editors' unsaved text first) and refresh the list on its button, when shown and after a save (idle hook `flushOutline`) |
 | `codeoutline`, `codeexplorer` | View > Code Explorer: the top-level declarations of a unit (lexer based, pure) and the docked tree; `outlinecmds` also feeds it from the active editor, debounced by `IdeForm.outlineDelay` through the model's version counter |
 | `quickfixes` | Quick Fix and Find Unit applied to the editors or the files |
+| `hints`, `hintscmds` | Search > Keyboard Hints (`Ctrl+F6`): the labels and what there is to jump to in a line of text (pure), and the transparent layer over the focused view that draws the labels and holds the keyboard until a label, another key, a click or a change of the view ends it |
 | `ideui` | Menus, toolbars, docking and the wiring of the actions |
 | `idedialogs` | The real dialogs behind the hooks |
 | `actions` | The action table: captions, hints, shortcuts, icons, `defaultBindings`, `shortcutLabel` |
