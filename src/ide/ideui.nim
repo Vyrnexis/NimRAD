@@ -285,6 +285,10 @@ proc connectActions*(ide: IdeForm) =
   on aAlignDlg: ide.alignDialog()
   on aSizeDlg: ide.sizeDialog()
   on aTabOrder: ide.tabOrderDialog()
+  on aTabOrderBadges: ide.toggleTabOrderBadges()
+  on aLockControls:
+    ide.setLockControls(not ide.settings.lockControls)
+    ide.refreshActions()
   on aAnchorEditor: discard ide.anchorEditorDialog()
   on aFind: ide.findText(false)
   on aReplace: ide.findText(true)
@@ -464,7 +468,8 @@ proc buildMenu*(ide: IdeForm) =
   edit.addAct a[aRevertProp]
   edit.addAct a[aRevertComponent]
   edit.addSeparator()
-  for id in [aAlignDlg, aSizeDlg, aTabOrder, aAnchorEditor]: edit.addAct a[id]
+  for id in [aAlignDlg, aSizeDlg, aTabOrder, aTabOrderBadges, aLockControls, aAnchorEditor]:
+    edit.addAct a[id]
   let search = m.addItem("&Search")
   for id in [aFind, aReplace, aFindNext, aFindInFiles, aReplaceInFiles]: search.addAct a[id]
   search.addSeparator()
@@ -552,7 +557,8 @@ proc buildMenu*(ide: IdeForm) =
   dm.addSeparator()
   for id in [aBringToFront, aSendToBack]: dm.items.addAct a[id]
   dm.addSeparator()
-  for id in [aAlignDlg, aSizeDlg, aTabOrder, aAnchorEditor, aDesignerPreview]: dm.items.addAct a[id]
+  for id in [aAlignDlg, aSizeDlg, aTabOrder, aTabOrderBadges, aLockControls, aAnchorEditor,
+             aDesignerPreview]: dm.items.addAct a[id]
   dm.addSeparator()
   dm.items.addAct a[aRevertComponent]
   dm.items.addAct a[aInsertFrame]

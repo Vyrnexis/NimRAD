@@ -1189,9 +1189,16 @@ proc refreshActions*(ide: IdeForm) =
   a[aPaste].enabled = writable
   a[aDelete].enabled = writable and (not designer or hasCompSel)
   a[aSelectAll].enabled = ed != nil
-  for id in [aAlignDlg, aSizeDlg]: a[id].enabled = hasCompSel
+  let unlocked = not ide.settings.lockControls    # moving commands do nothing then
+  for id in [aAlignDlg, aSizeDlg]: a[id].enabled = hasCompSel and unlocked
   a[aTabOrder].enabled = hasSel
-  a[aAnchorEditor].enabled = designer and not ed.isDataModule and
+  for e in ide.editors:        # the tab order mode ends when the designer is left
+    if e.hasDesigner and e.designer.tabOrderMode and (e != ed or not e.designerVisible):
+      e.designer.tabOrderMode = false
+  a[aTabOrderBadges].enabled = designer and not ed.isDataModule
+  a[aTabOrderBadges].checked = ed != nil and ed.hasDesigner and ed.designer.tabOrderMode
+  a[aLockControls].checked = ide.settings.lockControls
+  a[aAnchorEditor].enabled = designer and unlocked and not ed.isDataModule and
                              ed.designer.selection.len == 1 and
                              ed.designer.primary != nil and
                              ed.designer.primary != Control(ed.designedForm) and
@@ -1277,7 +1284,7 @@ proc refreshActions*(ide: IdeForm) =
   a[aOpenSourceFrame].enabled = designer and ide.selectedLinkedFrame != nil
   a[aDesignerPreview].enabled = designer and not ed.isDataModule
   for id in [aBringToFront, aSendToBack, aAlignLefts, aAlignTops, aCenterH, aCenterV]:
-    a[id].enabled = hasCompSel
+    a[id].enabled = hasCompSel and (unlocked or id in [aBringToFront, aSendToBack])
   a[aViewProjectMgr].checked = ide.pnlProject.state != dpHidden
   a[aViewInspector].checked = ide.pnlInspector.state != dpHidden
   a[aViewTree].checked = ide.pnlTree.state != dpHidden
@@ -1404,6 +1411,12 @@ proc dropComponent*(ide: IdeForm, className: string): bool {.discardable.} =
 
 proc hookEditor(ide: IdeForm, ed: UnitEditor) =
   ed.setDesignerMenu(ide.designerMenu)
+  ed.controlsLocked = ide.settings.lockControls
+  ed.onTabOrderModeChanged = proc(e: UnitEditor) =
+    const hint = "Click the controls in the order Tab should visit them; Esc ends"
+    ide.actionsDirty = true
+    if e.designer.tabOrderMode: ide.say hint
+    elif ide.status.panels[ord spMessage].text == hint: ide.say ""
   ed.onSelectionChanged = proc(e: UnitEditor) = ide.selectionChanged()
   ed.onModifiedChanged = proc(e: UnitEditor) =
     ide.actionsDirty = true

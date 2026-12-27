@@ -2,6 +2,9 @@
 
 ## 0.14.1 - unreleased
 
+- **Your own component classes show in the form designer.** A form with a class your project declares (`Badge* = ref object of Panel`) or lists in `classImports` no longer opens in the code view only. The designer shows it as the nimvcl class it is made of, labelled with its name, and keeps every property and event of yours in the form file.
+- **Edit > Lock Controls** (also in the designer's right-click menu) stops controls from being moved or resized by accident.
+- **Edit > Show Tab Order** numbers the controls on the form; click them in the order Tab should visit them. **Tab Order...** now lists `SpinEdit` and drop-down `ComboBox` controls too.
 - **`nimrad FILE` uses the window that is already open.** When a running NimRAD has the project or folder (or one that holds the file), it opens the file there and comes to the front instead of starting a second program. `--new-window` starts one anyway.
 - **Command line**: `nimrad file.nim:12:5` (or `file.nim(12, 5)`) puts the caret there, `--version` prints the version, and an unknown option or a path that does not exist now ends with a message instead of starting the IDE.
 - **Files panel and Git Changes** stay scrolled where you left them when their lists are refreshed, for instance after files were added or removed outside NimRAD; before, they jumped to the top or to the selected row.

@@ -13,7 +13,7 @@ type
   ActId* = enum
     aNewApp, aNewForm, aNewFrame, aNewDataModule, aNewInheritedForm, aOpenProject, aOpenFolder, aSave, aSaveAs, aSaveProjectAs, aSaveAll,
     aCompareSaved, aCompareHead, aLocalHistory, aRevealFile, aClose, aExit,
-    aUndo, aRedo, aUndoBranches, aCut, aCopy, aPaste, aDelete, aSelectAll, aCodeComplete, aCodeTemplate, aParamHints, aFormatUnit, aRevertProp, aRevertComponent, aAlignDlg, aSizeDlg, aTabOrder, aAnchorEditor,
+    aUndo, aRedo, aUndoBranches, aCut, aCopy, aPaste, aDelete, aSelectAll, aCodeComplete, aCodeTemplate, aParamHints, aFormatUnit, aRevertProp, aRevertComponent, aAlignDlg, aSizeDlg, aTabOrder, aTabOrderBadges, aLockControls, aAnchorEditor,
     aFind, aReplace, aFindNext, aFindInFiles, aReplaceInFiles, aQuickOpen, aFileSymbols, aRecentFiles, aGotoLine, aGotoDef, aFindUsages, aRenameSymbol, aIntroduceVar, aExtractProc, aNavBack, aNavForward, aFindUnit, aQuickFix,
     aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewGitChanges, aViewTerminal, aViewTerminalHistory, aViewClipboard, aViewExplorer, aViewPalette, aNextPanel, aPreviousPanel, aMaximizeEditor, aCodeLayout, aFocusSplit, aResetLayout, aToggleView, aSplitView, aSwapSplitPanes, aViewFormAsText, aTheme,
     aViewUnits, aViewForms,
@@ -70,6 +70,8 @@ const defs: array[ActId, ActDef] = [
   (aAlignDlg, "&Align...", "Align the selected controls: sides, centers, equal spacing, centered in the window", "", -1),
   (aSizeDlg, "&Size...", "Give the selected controls the same width and height, or an exact size", "", -1),
   (aTabOrder, "Ta&b Order...", "Set the order in which Tab visits the controls of the selected control's parent", "", -1),
+  (aTabOrderBadges, "Sho&w Tab Order", "Number the controls on the form in tab order; click them to change it", "", -1),
+  (aLockControls, "&Lock Controls", "Keep controls from being moved or resized with the mouse, the keyboard or the align commands", "", -1),
   (aAnchorEditor, "Anchor &Editor...", "Configure side-to-side sibling and parent anchoring for the selected control", "", -1),
   (aFind, "&Find...", "Find text", "Ctrl+F", icFind),
   (aReplace, "&Replace...", "Find and replace text", "Ctrl+H", -1),

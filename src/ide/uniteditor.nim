@@ -76,6 +76,8 @@ type
     fTitle: Panel
     fForm: Component               ## the model of the designed form, frame, or data module
     fDesigner: FormDesigner
+    fLocked: bool                  ## Lock Controls, given to every designer made here
+    onTabOrderModeChanged*: proc(e: UnitEditor)
     previewPages: seq[tuple[pages: PageControl, original, shown: TabSheet]]
     fDesignerMenu: PopupMenu
     fCode: CodeEdit
@@ -454,6 +456,13 @@ proc selection*(e: UnitEditor): seq[Component] =
     let x = e.componentOf(c)
     if x != nil and x notin result: result.add x
 
+# ------------------------------------------------------------------ lock controls
+
+proc `controlsLocked=`*(e: UnitEditor, v: bool) =
+  ## Lock Controls: see `FormDesigner.locked`.
+  e.fLocked = v
+  if e.fDesigner != nil: e.fDesigner.locked = v
+
 # ------------------------------------------------------------------ tab order
 
 proc tabControls*(e: UnitEditor): seq[Component] =
@@ -468,7 +477,8 @@ proc tabControls*(e: UnitEditor): seq[Component] =
     scope = sel[0].parent
   var order: seq[(int, int)]
   for i, c in scope.children:
-    if c.canFocus: order.add (c.tabOrder, i)
+    # a composite control (SpinEdit, drop-down ComboBox) focuses a part of itself
+    if c.focusTarget.canFocus: order.add (c.tabOrder, i)
   order.sort()
   for (_, i) in order: result.add Component(scope.children[i])
 
@@ -940,6 +950,9 @@ proc installDesigner(e: UnitEditor) =
     not e.isDataModule or child of NonVisualTile
   e.fDesigner = d
   d.componentOwner = e.fForm
+  d.locked = e.fLocked
+  d.onTabOrderModeChanged = proc(f: FormDesigner) =
+    if e.onTabOrderModeChanged != nil: e.onTabOrderModeChanged(e)
   d.createControl = proc(className: string): Control =
     let ci = classByName(className)
     if ci == nil or ci.abstract or not ci.isControlClass: return nil

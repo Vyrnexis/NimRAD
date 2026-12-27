@@ -15,7 +15,7 @@
 ##  "styleCheck": false, "checkOnSave": false, "formatter": "nimpretty", "formatOnSave": false, "showNotices": true,
 ##  "recoveryEnabled": true, "historyEnabled": true, "historyMaxVersions": 50,
 ##  "historyMaxDays": 30, "historyMaxMB": 50, "splitCodeLeft": false,
-##  "inspectorNameWidth": 180,
+##  "inspectorNameWidth": 180, "lockControls": false,
 ##  "window": {"x": 100, "y": 60, "w": 1360, "h": 860, "maximized": false},
 ##  "codeTemplates": [{"name": "log", "description": "echo a line", "code": "echo \"|\""}],
 ##  "sessions": [{"project": "/home/me/app/app.nimproj", "units": ["app", "unit1"], "active": "unit1",
@@ -115,6 +115,7 @@ type
     layout*: string                ## docking layout string (opaque to this module)
     folderLayout*: string          ## the dock arrangement used while editing code in a folder workspace
     showHints*: bool               ## compiler hints are requested and listed
+    lockControls*: bool            ## Edit > Lock Controls, for every form designer
     terminalHistory*: bool         ## the Terminal shows its history list
     recordTerminalHistory*: bool   ## commands are remembered (and saved), shown or not
     recordClipboardHistory*: bool  ## clipboard texts are remembered (in memory), shown or not
@@ -507,6 +508,7 @@ proc loadSettings*(path = settingsPath()): Settings =
   for (key, field) in [("editorInsertSpaces", addr result.editorInsertSpaces),
                        ("editorLineNumbers", addr result.editorLineNumbers),
                        ("showHints", addr result.showHints),
+                       ("lockControls", addr result.lockControls),
                        ("terminalHistory", addr result.terminalHistory),
                        ("recordTerminalHistory", addr result.recordTerminalHistory),
                        ("recordClipboardHistory", addr result.recordClipboardHistory),
@@ -664,7 +666,7 @@ proc saveSettings*(s: var Settings, path = settingsPath()): bool =
                "editorFontSize": s.editorFontSize, "editorFontFamily": s.editorFontFamily,
                "editorTabWidth": s.editorTabWidth, "editorInsertSpaces": s.editorInsertSpaces,
                "editorLineNumbers": s.editorLineNumbers, "nimPath": s.nimPath,
-               "layout": s.layout, "designLayout": s.designLayout, "folderLayout": s.folderLayout, "showHints": s.showHints, "terminalHistory": s.terminalHistory,
+               "layout": s.layout, "designLayout": s.designLayout, "folderLayout": s.folderLayout, "showHints": s.showHints, "lockControls": s.lockControls, "terminalHistory": s.terminalHistory,
                "recordTerminalHistory": s.recordTerminalHistory,
                "recordClipboardHistory": s.recordClipboardHistory,
                "clipboardMaxBytes": s.clipboardMaxBytes,

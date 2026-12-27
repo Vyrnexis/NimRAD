@@ -186,8 +186,8 @@ the text of the form file (see "Form files").
   the selection.
 * **Right-click context menu** on any component or on the form surface gives
   direct access to **Cut**, **Copy**, **Paste**, **Delete**, **Bring to Front**,
-  **Send to Back**, **Align...**, **Size...**, **Tab Order...**,
-  **Designer Preview and Accessibility...**, **Revert to
+  **Send to Back**, **Align...**, **Size...**, **Tab Order...**, **Show Tab Order**,
+  **Lock Controls**, **Anchor Editor...**, **Designer Preview and Accessibility...**, **Revert to
   Inherited** (on inherited components), **Toggle Form/Unit
   (`F12`)** and **Toggle Form/Text (`Alt+F12`)**.
 * **Edit > Align...** aligns the selected controls to the first one selected (left sides,
@@ -197,6 +197,14 @@ the text of the form file (see "Form files").
   among the siblings of the selected control (the form's own controls when the form is
   selected) with Move Up and Move Down; the order is saved as `tabOrder`. These changes of
   geometry undo with Edit > Undo; the tab order does not.
+* **Edit > Show Tab Order** numbers the controls on the form itself. Click them in the
+  order Tab should visit them: in each container the first one clicked becomes 0, the
+  next 1, and the rest keep their order after them; each click can be undone. `Esc`,
+  choosing the command again or leaving the designer ends it.
+* **Edit > Lock Controls** keeps controls where they are: the mouse and the arrow keys
+  still select but do not move or resize, and the align, size and anchor commands are
+  disabled. Creating, deleting, pasting and the Object Inspector work as before. It is
+  one switch for all forms and is remembered.
 * With the designer active, choose **Component > Designer Preview and Accessibility...**,
   right-click the form, or type `>designer preview` in Quick Open. The preview
   uses a read-only copy including unsaved changes. It leaves the form file,
@@ -1241,12 +1249,20 @@ When a unit of the project declares the class (`Badge* = ref object of Panel`) o
 registers it (`registerClass(Badge, parent = Panel)`), a form that has an object of
 that class gets `import badge` between the markers (the path from the form
 unit's folder: `import sub/badge`, `import ../badge`), and loses it with the last
-object of the class. This also happens for a form the designer cannot show: the
-IDE's palette and designer only know nimvcl's classes, so such a form opens in
-the code view (the status line says why) but its imports are kept. For a class
-that comes from outside the project (a nimble package) name its module in the
-`.nimproj`: `"classImports": {"Gauge": "mylib/gauge"}`. Quick Fix and Find Unit
-offer the units of the project for an `undeclared identifier` too.
+object of the class. For a class that comes from outside the project (a nimble
+package) name its module in the `.nimproj`: `"classImports": {"Gauge": "mylib/gauge"}`.
+Quick Fix and Find Unit offer the units of the project for an `undeclared identifier` too.
+
+The designer shows such an object as the nimvcl class its declaration is of (a
+`Panel` for a class of a package, or a tile when it has no place on the form),
+labelled with its own class name. The IDE does not run your code, so it does not
+look like the real control. The Object Inspector offers the properties of that
+nimvcl class; the others stay in the form file as written, also when you save.
+Renaming a component also updates a property of your class that names it. Deleting
+a component does not clear such a property, and your class is not on the Tool
+Palette: add its objects in the form text (`Alt+F12`) or copy an existing one. A
+class that nothing declares or lists is taken for a typo: the form opens in the
+code view and the status line says why.
 
 ### Missing imports: quick fixes
 
