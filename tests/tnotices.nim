@@ -85,4 +85,5 @@ suite "pop-up notices":
     check not shown()
     check ide.status.panels[ord spMessage].text == "something"
 
+doAssert ide.closeProject()      # Windows cannot delete its lock file while it is open
 removeDir root

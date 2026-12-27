@@ -241,4 +241,5 @@ suite "starting with a position":
     check caret() == (3, 4)
 
 shutdownCliServer()
+doAssert ide.closeProject()      # Windows cannot delete its lock file while it is open
 removeDir(root)

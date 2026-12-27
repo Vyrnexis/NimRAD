@@ -194,7 +194,9 @@ suite "folder actions":
     check ide.renameFolderDir("lib/sub", "deep")
     check ide.project.mainFile == "lib/deep/b.nim"
     check ide.renameFolderDir("lib", "Lib")
-    check dirExists(dir / "Lib") and not dirExists(dir / "lib")
+    var names: seq[string] = @[]        # `dirExists` ignores the case on Windows
+    for kind, path in walkDir(dir, relative = true): names.add path
+    check "Lib" in names and "lib" notin names
     check ide.editorOf("Lib/a.nim") == a
     check missingPrompts == 0
 
@@ -287,5 +289,9 @@ suite "folder actions":
     check ide.editorOf("src/a.nim") == a
     check a.modified
     check trashPrompts.len == 0
+    when defined(windows):              # `removeDir` cannot delete a link to a folder
+      check execShellCmd("rmdir " & quoteShell(dir / "link")) == 0
 
+saveAnswer = scDiscard
+doAssert ide.closeProject()             # Windows cannot delete files that are in use
 removeDir(root)
