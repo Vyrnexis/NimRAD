@@ -432,13 +432,25 @@ proc applyEvent*(t: var TestTree, fileId: int, ev: TestEvent) =
     if t.nodes[id].parent != fileId: t.nodes[t.nodes[id].parent].reported = true
     t.touch id
 
+func tellsCrash(output: openArray[string]): bool =
+  ## Whether the text after the last test is that of a program that crashed.
+  for line in output:
+    let s = line.strip
+    if s.startsWith("Traceback (most recent call last)") or
+       s.contains("Error: unhandled exception:") or s.startsWith("SIGSEGV:") or
+       s.startsWith("SIGABRT:") or s.startsWith("SIGFPE:") or s.startsWith("SIGILL:") or
+       s.startsWith("SIGBUS:"): return true
+  false
+
 proc finishRun*(t: var TestTree, fileId: int, exitCode: int, runMs: int, cancelled: bool,
                 leftover: tuple[failures: seq[TestFailure], output: seq[string]],
                 compiled: bool = true) =
   ## The file's program ended (or the compile failed: `compiled = false`, the
   ## failures are on the file already). Whatever is still queued or running
   ## goes back to what it was; a program that ended with an error and no failed
-  ## test, or that left the checks of a test that never ended, is a failed file.
+  ## test, that crashed, or that left the checks of a test that never ended, is a
+  ## failed file. With a failed test std/unittest itself ends with 1: what the
+  ## program prints after its last test does not make that an abort.
   if not t.isAlive(fileId): return
   let fid = fileId
   t.nodes[fid].stage = ""
@@ -461,7 +473,7 @@ proc finishRun*(t: var TestTree, fileId: int, exitCode: int, runMs: int, cancell
   if compiled and not cancelled:
     t.nodes[fid].durationMs = runMs
     for f in leftover.failures: t.nodes[fid].failures.add f
-    let died = leftover.failures.len > 0 or leftover.output.len > 0
+    let died = leftover.failures.len > 0 or exitCode != 1 or leftover.output.tellsCrash
     if exitCode != 0 and (not anyFailed or died):
       t.nodes[fid].aborted = true
       if leftover.failures.len == 0:
