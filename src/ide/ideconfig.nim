@@ -12,7 +12,7 @@
 ##  "editorHighlightCurrentLine": true, "editorHighlightBrackets": true,
 ##  "editorCodeFolding": true, "editorEnsureTrailingNewline": true,
 ##  "colorScheme": "one-dark", "tokenOverrides": {"keyword": {"color": "#ff8800", "bold": true}},
-##  "styleCheck": false, "checkOnSave": false, "formatter": "nimpretty", "formatOnSave": false,
+##  "styleCheck": false, "checkOnSave": false, "formatter": "nimpretty", "formatOnSave": false, "showNotices": true,
 ##  "recoveryEnabled": true, "historyEnabled": true, "historyMaxVersions": 50,
 ##  "historyMaxDays": 30, "historyMaxMB": 50, "splitCodeLeft": false,
 ##  "inspectorNameWidth": 180,
@@ -147,6 +147,7 @@ type
     checkOnSave*: bool             ## a save runs Syntax Check (when the language server is off)
     formatter*: string             ## "nimpretty", "nph" or "none"
     formatOnSave*: bool            ## a save formats the unit first
+    showNotices*: bool             ## a pop-up when a build ends or something needs attention
     recoveryEnabled*: bool         ## unsaved work is copied now and then (`recovery`)
     historyEnabled*: bool          ## every save also keeps the saved version (`localhistory`)
     historyMaxVersions*: int       ## per file (`MinHistoryMaxVersions .. MaxHistoryMaxVersions`)
@@ -193,7 +194,7 @@ proc defaultSettings*(): Settings =
            editorHighlightCurrentLine: true, editorHighlightBrackets: true,
            editorCodeFolding: true, editorShowMinimap: false, editorStickyScroll: true, editorEnsureTrailingNewline: true,
            colorScheme: DefaultColorScheme, styleCheck: false, checkOnSave: false,
-           formatter: DefaultFormatter, formatOnSave: false,
+           formatter: DefaultFormatter, formatOnSave: false, showNotices: true,
            recoveryEnabled: true, historyEnabled: true,
            historyMaxVersions: DefaultHistoryMaxVersions, historyMaxDays: DefaultHistoryMaxDays,
            historyMaxMB: DefaultHistoryMaxMB, splitCodeLeft: false, starterDismissed: false)
@@ -511,6 +512,7 @@ proc loadSettings*(path = settingsPath()): Settings =
                        ("styleCheck", addr result.styleCheck),
                        ("checkOnSave", addr result.checkOnSave),
                        ("formatOnSave", addr result.formatOnSave),
+                       ("showNotices", addr result.showNotices),
                        ("recoveryEnabled", addr result.recoveryEnabled),
                        ("historyEnabled", addr result.historyEnabled),
                        ("splitCodeLeft", addr result.splitCodeLeft),
@@ -668,7 +670,7 @@ proc saveSettings*(s: var Settings, path = settingsPath()): bool =
                "editorEnsureTrailingNewline": s.editorEnsureTrailingNewline,
                "colorScheme": s.colorScheme, "tokenOverrides": tokenOverridesJson(s.tokenOverrides),
                "styleCheck": s.styleCheck, "checkOnSave": s.checkOnSave,
-               "formatter": s.formatter, "formatOnSave": s.formatOnSave,
+               "formatter": s.formatter, "formatOnSave": s.formatOnSave, "showNotices": s.showNotices,
                "recoveryEnabled": s.recoveryEnabled, "historyEnabled": s.historyEnabled,
                "historyMaxVersions": s.historyMaxVersions, "historyMaxDays": s.historyMaxDays,
                "historyMaxMB": s.historyMaxMB, "splitCodeLeft": s.splitCodeLeft,

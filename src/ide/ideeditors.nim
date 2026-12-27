@@ -2041,7 +2041,7 @@ proc resolveMissing*(ide: IdeForm, ed: UnitEditor): bool =
   of mcClose:
     discard ide.closeEditor(ed, promptSave = false)
   of mcCancel:
-    ide.say ed.unitName & " is missing on disk: not saved"
+    ide.sayWarning ed.unitName & " is missing on disk: not saved"
 
 proc isCompiling(ide: IdeForm): bool =
   ide.buildPhase in {bpCompiling, bpCompilingForRun, bpRetrying,
@@ -2131,7 +2131,7 @@ proc checkDiskChanges*(ide: IdeForm, force = false, onlyPaths: seq[string] = @[]
       ide.updateTabs()
       ide.say "Reloaded " & ed.unitName & " from disk"
     if ed.diskConflict:
-      ide.say ed.unitName & " changed on disk (unsaved edits kept)"
+      ide.sayWarning ed.unitName & " changed on disk (unsaved edits kept)"
 
 proc syncDiskPollTimer*(ide: IdeForm) =
   ## Keeps `ide.diskPollTimer` aligned with `effectiveDiskCheckDelay` (fallback
@@ -2343,7 +2343,7 @@ proc trySave*(ide: IdeForm, ed: UnitEditor): bool =
     for c in seen: names.add c.path.extractFilename
     let what = names.join(" and ")
     if ide.askOverwrite == nil or not ide.askOverwrite(what & " changed on disk. Overwrite?"):
-      ide.say "Not saved: " & what & " changed on disk"
+      ide.sayWarning "Not saved: " & what & " changed on disk"
       return false
     ed.acceptDiskState(seen)
   try:

@@ -473,7 +473,10 @@ the page to reach settings at larger font sizes. Choose **OK** to apply your cha
   minimum characters, and configure `nimlangserver` (enabled, path, timeout).
 * **Toolchain & Lint:** configure the `nim` compiler path, `--styleCheck:hint`
   style linting, `nim check` on save (when LSP is off), formatter (`nimpretty`,
-  `nph`, or `None`) and format on save.
+  `nph`, or `None`), format on save, and the pop-ups above the status bar that tell
+  how a build ended, that a file was not saved because it changed on disk, or that
+  the language server gave up (`showNotices` in `settings.json`; the status bar has
+  the same texts).
 * **Privacy:** remember Terminal commands, remember clipboard texts, and the
   largest clipboard text kept (see *Privacy* below).
 * **Recovery & History** controls recovery copies, saved versions and retention

@@ -714,7 +714,7 @@ type
     lspTimeout*: SpinEdit
     # toolchain and lint
     nimPath*: Edit
-    styleCheck*, checkOnSave*, formatOnSave*: CheckBox
+    styleCheck*, checkOnSave*, formatOnSave*, notices*: CheckBox
     formatter*: ComboBox
     # privacy
     recordTerminal*, recordClipboard*: CheckBox
@@ -815,6 +815,7 @@ proc load*(d: OptionsDialog, o: EditorOptions) =
   d.checkOnSave.checked = o.checkOnSave
   d.formatter.itemIndex = max(FormatterChoices.find(normalizeFormatter(o.formatter)), 0)
   d.formatOnSave.checked = o.formatOnSave
+  d.notices.checked = o.showNotices
   d.recordTerminal.checked = o.recordTerminalHistory
   d.recordClipboard.checked = o.recordClipboardHistory
   d.clipLimit.value = max(o.clipboardMaxBytes div 1024, 1)
@@ -856,6 +857,7 @@ proc collect*(d: OptionsDialog): EditorOptions =
   let fi = clamp(d.formatter.itemIndex, 0, FormatterChoices.high)
   result.formatter = FormatterChoices[fi]
   result.formatOnSave = d.formatOnSave.checked
+  result.showNotices = d.notices.checked
   result.recordTerminalHistory = d.recordTerminal.checked
   result.recordClipboardHistory = d.recordClipboard.checked
   result.clipboardMaxBytes = d.clipLimit.value * 1024
@@ -1116,7 +1118,8 @@ proc syncOptionsLayout(d: OptionsDialog) =
 
   d.formatOnSave.setBounds(pad, y, max(innerW, checkboxWidth(d.formatOnSave)), checkH)
   y += checkStep + 4'f32
-  discard placeNote(l.fmtNote, pad, y, innerW)
+  y += placeNote(l.fmtNote, pad, y, innerW) + gap
+  d.notices.setBounds(pad, y, max(innerW, checkboxWidth(d.notices)), checkH)
 
   # ------------------------------------------------------------ Privacy
   y = pad
@@ -1313,6 +1316,8 @@ proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil): 
   fmtNote.wordWrap = true
   fmtNote.muted = true
   l.fmtNote = fmtNote
+  d.notices = newCheckBox(tc, "Pop-up when a build ends, a file is not saved or the language server fails",
+                          false, 16, 260, 540)
 
   # ------------------------------------------------------------ Privacy
   let pv = pageScroll(newTabSheet(pc, "Privacy"), OptionsPagePrivacy)

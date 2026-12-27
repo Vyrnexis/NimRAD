@@ -419,7 +419,8 @@ proc startProjectLsp*(ide: IdeForm): bool {.discardable.} =
   if not ide.programsAllowed: return false      # it runs the config.nims of the folder
   setLspCallbacks(
     proc(file: string, diags: seq[LspDiag]) = ide.lspDiagnostics(file, diags),
-    proc(msg: string) = ide.say msg)
+    proc(msg: string) = ide.say(msg),
+    proc(msg: string) = ide.notify(msg, tkWarning))
   let cfg = LspConfig(exe: ide.settings.lspPath, rootDir: ide.project.dir,
                       mainFile: ide.project.mainPath, timeoutMs: ide.settings.lspTimeoutMs,
                       stderrLog: getTempDir() / "nimrad-lsp.log",

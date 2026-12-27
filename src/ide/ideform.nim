@@ -138,6 +138,7 @@ type
     checkOnSave*: bool = false
     formatter*: string = DefaultFormatter
     formatOnSave*: bool = false
+    showNotices*: bool = true
     # privacy
     recordTerminalHistory*: bool = true
     recordClipboardHistory*: bool = true
@@ -338,6 +339,7 @@ type
     gitChangesTimeoutMs*: int   ## optional Git timeout override in ms (<= 0 = default; used by tests)
     pages*: PageControl
     status*: StatusBar
+    notice*: Toast               ## the pop-up of `notify` (nil until the first one)
     lastCaretEd: UnitEditor
     lastCaretLine, lastCaretCol: int
     editors*: seq[UnitEditor]
@@ -535,6 +537,26 @@ proc defaultProjectsDir*(): string = getHomeDir() / "nimvcl-projects"
 
 proc say*(ide: IdeForm, text: string) =
   ide.status.panels[ord spMessage].text = text
+
+proc notify*(ide: IdeForm, text: string, kind = tkInfo) =
+  ## A pop-up above the right end of the status bar that goes away by itself: for
+  ## what should not be missed but needs no answer. The status bar keeps the
+  ## text too (`say`), as Options can turn the pop-ups off.
+  if not ide.settings.showNotices: return
+  if ide.notice == nil:
+    ide.notice = newToast(ide)
+    ide.notice.duration = 5000
+    ide.notice.anchors = {akRight, akBottom}
+  let n = ide.notice
+  let w = if n.canMeasure: n.measure(text, n.font).w + 44 else: 320'f32
+  let width = clamp(w, 200'f32, max(200'f32, ide.clientRect.w - 32))
+  n.setBounds(ide.clientRect.w - width - 16, ide.status.top - 36 - 10, width, 36)
+  n.show(text, kind)
+  n.bringToFront()                 # over the docked panels
+
+proc sayWarning*(ide: IdeForm, text: string) =
+  ide.say text
+  ide.notify(text, tkWarning)
 
 proc setPart*(ide: IdeForm, part: StatusPart, text: string) =
   if ide.status.panels[ord part].text != text: ide.status.panels[ord part].text = text

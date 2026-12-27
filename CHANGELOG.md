@@ -3,6 +3,7 @@
 ## 0.14.1 - unreleased
 
 - **Editor tabs** in an opened folder show the file name (`gui.nim` instead of `src/gui.nim`), with only as many folders as it takes to tell two open files with the same name apart. The tip of a tab shows the whole path.
+- **Pop-ups** above the status bar tell how a build ended, that a file was not saved because it changed on disk, and that the language server gave up. They go away by themselves; **Tools > Options > Toolchain & Lint** turns them off.
 
 ## 0.14.0 - 2026-12-26
 

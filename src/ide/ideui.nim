@@ -43,7 +43,7 @@ proc currentEditorOptions*(ide: IdeForm): EditorOptions =
                 autoCompleteMinChars: s.autoCompleteMinChars,
                 lspEnabled: s.lspEnabled, lspPath: s.lspPath, lspTimeoutMs: s.lspTimeoutMs,
                 nimPath: s.nimPath, styleCheck: s.styleCheck, checkOnSave: s.checkOnSave,
-                formatter: s.formatter, formatOnSave: s.formatOnSave,
+                formatter: s.formatter, formatOnSave: s.formatOnSave, showNotices: s.showNotices,
                 recordTerminalHistory: s.recordTerminalHistory,
                 recordClipboardHistory: s.recordClipboardHistory,
                 clipboardMaxBytes: s.clipboardMaxBytes,
@@ -87,6 +87,7 @@ proc editorOptions*(ide: IdeForm, initialPage = 0): bool {.discardable.} =
   s.checkOnSave = o.checkOnSave
   s.formatter = normalizeFormatter(o.formatter)
   s.formatOnSave = o.formatOnSave
+  s.showNotices = o.showNotices
   s.recordTerminalHistory = o.recordTerminalHistory
   s.recordClipboardHistory = o.recordClipboardHistory
   s.clipboardMaxBytes = clamp(o.clipboardMaxBytes, MinClipboardMaxBytes, MaxClipboardMaxBytes)

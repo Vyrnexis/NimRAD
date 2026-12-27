@@ -309,12 +309,14 @@ proc processGone(pid: int): bool =
   else: true
 
 Application.init()
-setLspCallbacks(onDiag, onStatus)
+var problems: seq[string]
+setLspCallbacks(onDiag, onStatus, proc(msg: string) = problems.add msg)
 
 suite "lspclient":
   setup:
     diags = @[]
     statuses = @[]
+    problems = @[]
     offThread = false
 
   test "finding the server":
@@ -606,6 +608,7 @@ suite "lspclient":
     checkpoint("Crash sequence: " & $statuses)
     check statuses.count("nimlangserver stopped unexpectedly; restarting") == MaxCrashes - 1
     check statuses[^1].contains("giving up")
+    check problems == @[statuses[^1]]        # a restart is none
     check lspPid() == 0
     check not lspRequestDefinition(mainNim, 0, 0, proc(ls: seq[LspLocation]) = discard)
     stopLsp()

@@ -147,7 +147,7 @@ var
   crashTimes: seq[MonoTime]
   progressTitles: Table[string, string]
   gOnDiag: DiagProc
-  gOnStatus: StatusProc
+  gOnStatus, gOnProblem: StatusProc
   gLastRenameError: string
 
 proc lspState*(): LspState = gState
@@ -159,14 +159,20 @@ proc lspPid*(): int =
   ## The pid of the running server (0 when none); for diagnostics and tests.
   if running: gChild.pid else: 0
 
-proc setLspCallbacks*(onDiag: DiagProc, onStatus: StatusProc = nil) =
+proc setLspCallbacks*(onDiag: DiagProc, onStatus: StatusProc = nil, onProblem: StatusProc = nil) =
   ## `onDiag(file, diags)` gets every `publishDiagnostics` (an empty list
-  ## clears the file); `onStatus` gets short progress and server messages.
+  ## clears the file); `onStatus` gets short progress and server messages,
+  ## `onProblem` those that mean there is no server any more (after `onStatus`).
   gOnDiag = onDiag
   gOnStatus = onStatus
+  gOnProblem = onProblem
 
 proc status(msg: string) =
   if gOnStatus != nil and msg.len > 0: gOnStatus(msg)
+
+proc problem(msg: string) =
+  status(msg)
+  if gOnProblem != nil and msg.len > 0: gOnProblem(msg)
 
 proc send(s: string) =
   if running: outbox.send s
@@ -282,7 +288,7 @@ proc launch(): bool =
     gChild = startChildPiped(gExe, args, gRoot, gCfg.stderrLog)
   except CatchableError as e:
     gState = lsFailed
-    status("cannot start nimlangserver: " & e.msg)
+    problem("cannot start nimlangserver: " & e.msg)
     return false
   inc curGen
   outbox.open()
@@ -300,7 +306,7 @@ proc launch(): bool =
     discard waitChild(gChild)
     outbox.close()
     gState = lsFailed
-    status("cannot start nimlangserver: " & e.msg)
+    problem("cannot start nimlangserver: " & e.msg)
     return false
   running = true
   gState = lsStarting
@@ -319,7 +325,7 @@ proc fail(msg: string) =
   if gCfg.onReset != nil: gCfg.onReset()
   let reason = if msg.len > 0: msg else: "language server failed"
   for p in drained: invokeEmpty(p, reason)
-  status(msg)
+  problem(msg)
 
 proc becomeReady() =
   if gState != lsStarting: return
@@ -373,7 +379,7 @@ proc serverEnded() =
     gState = lsFailed
     if gCfg.onReset != nil: gCfg.onReset()
     for p in drained: invokeEmpty(p, "language server stopped unexpectedly")
-    status("nimlangserver stopped unexpectedly " & $crashTimes.len & " times; giving up")
+    problem("nimlangserver stopped unexpectedly " & $crashTimes.len & " times; giving up")
   else:
     gState = lsStarting
     let gen = curGen
