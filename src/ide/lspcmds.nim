@@ -26,7 +26,7 @@
 import std/[os, tables, sets, monotimes, strutils, algorithm]
 import nimvcl
 import ./[lspclient, lspproto, ideconfig, messages, messagespanel, project, uniteditor, ideform,
-          codepicker, nimsource]
+          codepicker, nimsource, fileio]
 export lspclient
 
 const
@@ -197,11 +197,21 @@ proc showDiagnostics(ide: IdeForm, f: string) =
   let ed = ide.editorOfFile(f)
   if ed != nil: ide.markEditor(ed, f)
 
+proc ownSpelling(ide: IdeForm, file: string): string =
+  ## `file` as its editor writes it. A server may write a drive or folder in
+  ## another case, or without a link; its messages would find no editor then.
+  if ide.editorOfFile(file) != nil: return file
+  let key = fileKey(file)
+  for e in ide.editors:
+    let f = lspFileOf(e)
+    if f.len > 0 and fileKey(f) == key: return f
+  file
+
 proc lspDiagnostics*(ide: IdeForm, file: string, diags: seq[LspDiag]) =
   ## What the server published for `file` (an empty list clears it). The
   ## original list is kept, so what the unsaved forms hide is worked out again
   ## when they are saved or discarded (`lspRefilter`).
-  let f = normalizedPath(file)
+  let f = ide.ownSpelling(normalizedPath(file))
   let opened = ide.editorOfFile(f)
   if opened != nil and opened.isExternal: return   # not part of the project: no rows, no marks
   # nimlangserver can list the same diagnostic twice (it checks the file both
