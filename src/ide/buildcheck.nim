@@ -300,6 +300,8 @@ proc outputFlagError*(flag: string): string =
 proc compilerFlagError*(flags: openArray[string]): string =
   let dangling = danglingOptionError(flags)
   if dangling.len > 0: return dangling
+  let stray = strayWord(flags)
+  if stray.len > 0: return strayWordError(stray, "The compiler flags contain")
   let cache = conflictingNimcacheFlag(flags)
   if cache.len > 0:
     return "Remove '" & cache & "' from compiler flags. Set the Nimcache folder in Build Profiles."
