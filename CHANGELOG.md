@@ -4,6 +4,11 @@
 
 - **Editor tabs** in an opened folder show the file name (`gui.nim` instead of `src/gui.nim`), with only as many folders as it takes to tell two open files with the same name apart. The tip of a tab shows the whole path.
 - **Pop-ups** above the status bar tell how a build ended, that a file was not saved because it changed on disk, and that the language server gave up. They go away by themselves; **Tools > Options > Toolchain & Lint** turns them off.
+- **Tests**: a run with a failed test is no longer shown as aborted because the program printed something after its last test.
+- **Project Options** refuses a stray word among the compiler flags (`-d release`), as Build Profiles does.
+- **Find in Files** and **Replace in Files**: OK is disabled while there is no text to find.
+- **Anchor Editor**: a distance that is not a number is marked and the window stays open; the old value was kept without a word.
+- The messages of the language server show up on Windows and macOS also when it writes a path in another case than NimRAD.
 
 ## 0.14.0 - 2026-12-26
 
