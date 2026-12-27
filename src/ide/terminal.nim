@@ -256,7 +256,7 @@ proc keyBytes*(k: Key, shift: ShiftState, appCursor: bool, all = false): string 
   # printable keys and non-Latin letters; the rest are SDL key codes
   if not all or shift * {ssCtrl, ssAlt} == {} or code < 32 or code == 127 or code >= 0x40000000'u32:
     return ""
-  if ssCtrl in shift and code < 128: result = ctrlByte(char(code))
+  result = if ssCtrl in shift and code < 128: ctrlByte(char(code)) else: ""
   if result.len == 0:
     # no control character: the key itself, as xterm sends Ctrl+1 or Ctrl+.
     result = if ssShift in shift and code < 128: $toUpperAscii(char(code)) else: $Rune(code)

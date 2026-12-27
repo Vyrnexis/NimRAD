@@ -5,7 +5,7 @@
 ## Pure Nim: no UI, SDL, nimvcl, or regex imports. Reuses `nimsource` and
 ## `fastsyms` for Nim identifier rules and scoped symbol extraction.
 
-import std/[os, strutils, algorithm]
+import std/[strutils, algorithm]
 import ./[nimsource, fastsyms]
 
 type

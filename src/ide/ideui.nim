@@ -780,6 +780,7 @@ proc connectTerminalKeys(ide: IdeForm) =
     view.popupMenu.items.addAct ide.acts[aTerminalAllKeys]
     view.popupMenu.items.addAct ide.acts[aSendNextKey]
     view.isIdeKey = proc(k: Key, shift: ShiftState): bool =
+      result = false
       if ssSuper in shift: return false
       let sc = shortcut(normalizeKey(k), shift * {ssShift, ssCtrl, ssAlt})
       var kept = @[aTerminalAllKeys, aSendNextKey, aKeyboardHints]

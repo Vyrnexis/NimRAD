@@ -799,6 +799,7 @@ func shortestTail*(path: string, others: openArray[string]): string =
 proc tabPath(ide: IdeForm, ed: UnitEditor): string =
   ## The full path of the file a tab is named after; "" when the tab has a name
   ## of its own (a unit of a project, a kept version, the tutorial).
+  result = ""
   if ed.isExternal:
     if ed.unitName.endsWith(ed.externalPath.extractFilename & " [RO]"):
       result = ed.externalPath
