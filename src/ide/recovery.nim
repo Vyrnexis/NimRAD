@@ -196,7 +196,7 @@ proc isSessionId(s: string): bool =
 
 var liveSessions: HashSet[string]   ## the sessions of this process (UI thread)
 
-proc processToken(pid: int): string =
+proc processToken*(pid: int): string =
   ## Tells a process from a later one with the same id: its start time, where
   ## the system says it ("" elsewhere).
   when defined(linux):

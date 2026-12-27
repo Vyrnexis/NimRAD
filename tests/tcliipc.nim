@@ -214,6 +214,23 @@ suite "a running window":
     check not request(work)
     check not fileExists(dead)
     check fileExists(busy)
+    removeFile(busy)
+
+  test "a program that has the port of a crashed window is not asked":
+    when defined(linux):                    # elsewhere the start time is not known
+      let other = newSocket()
+      defer: other.close()
+      other.bindAddr(Port(0), "127.0.0.1")
+      other.listen()
+      let old = cli / "old.json"
+      # the process id is in use again, by one that started at another time
+      writeFile(old, $(%*{"port": other.getLocalAddr()[1].int, "token": "t",
+                          "pid": getCurrentProcessId(), "started": "1"}))
+      shutdownCliServer()
+      check not request(work)
+      check not fileExists(old)
+      var fds = @[other.getFd]
+      check selectRead(fds, 50) == 0        # nobody connected
 
 suite "starting with a position":
   test "startup puts the caret at the line and column":

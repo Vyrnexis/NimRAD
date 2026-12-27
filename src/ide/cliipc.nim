@@ -12,9 +12,9 @@
 ## no trust is asked on behalf of another process.
 ##
 ## The worker hands each request to the UI thread and waits for the decision.
-## `waiting` holds the id of the request it still wants: the UI claims it and
-## the worker withdraws it with a compare and swap, so exactly one of them wins
-## and a withdrawn request can never open anything later.
+## `waiting` holds the id of the request it still wants: the UI claims it, once
+## its checks are done, and the worker withdraws it with a compare and swap, so
+## exactly one of them wins and a withdrawn request can never open anything later.
 
 import std/[algorithm, atomics, json, monotimes, net, os, strutils, sysrand, times]
 import nimvcl
@@ -151,14 +151,17 @@ proc holds(ide: IdeForm, path: string): Holds =
     if inside: result = hFile
 
 proc deliver(r: Request) =
-  var expected = r.id
-  if not waiting.compareExchange(expected, 0): return   # withdrawn
+  if waiting.load != r.id: return                       # withdrawn
   var what = hNothing
   try:
     if window != nil: what = window.holds(r.path)
   except CatchableError: discard
   # behind a dialog the window can come to the front, but not change its tabs
   if what == hFile and modalActive(): what = hNothing
+  # claimed only now: the checks can take long on a slow disk, and the command
+  # may have given up and started a window of its own meanwhile
+  var expected = r.id
+  if not waiting.compareExchange(expected, 0): return
   # answered before opening: the command need not wait for a large file
   answered.store(r.id * 2 + ord(what != hNothing))
   if what == hNothing: return
@@ -188,7 +191,7 @@ proc askUi(client: Socket, r: sink Request): bool =
     if gone or stopping.load or msLeft(deadline) <= 0:
       var expected = id
       if waiting.compareExchange(expected, 0) or stopping.load: return false
-      sleep 10               # claimed: the UI is deciding right now
+      sleep 1                # claimed: the answer follows at once
   answered.load mod 2 == 1
 
 proc sameToken(a, b: string): bool =
@@ -271,8 +274,9 @@ proc startCliServer*(ide: IdeForm, dir = cliDir()) =
     when defined(posix):
       setFilePermissions(dir, {fpUserRead, fpUserWrite, fpUserExec})
     infoFile = dir / ($getCurrentProcessId() & ".json")
-    writePrivateFile(infoFile, $(%*{"port": serverPort.int, "token": token,
-                                    "pid": getCurrentProcessId()}))
+    let pid = getCurrentProcessId()
+    writePrivateFile(infoFile, $(%*{"port": serverPort.int, "token": token, "pid": pid,
+                                    "started": processToken(pid)}))
     createThread(thread, worker, ServerArgs(fd: sock.getFd, token: token))
     window = ide                        # the worker owns and closes the socket now
   except CatchableError:
@@ -304,15 +308,17 @@ proc askRunningWindow*(path: string, line = 0, col = 0, activation = "",
       let pid = j{"pid"}.getInt
       let token = j{"token"}.getStr
       if port notin 1 .. 65535 or token.len == 0: continue
+      if not processAlive(pid, j{"started"}.getStr):
+        # left by a crash; another program may have the port by now
+        discard tryRemoveFile(info)
+        continue
       let deadline = getMonoTime() + initDuration(milliseconds = ExchangeMs)
       let sock = newSocket(buffered = false)
       defer: sock.close()
       try:
         sock.connect(Loopback, Port(port), ConnectMs)
       except OSError, TimeoutError:
-        # left by a crash; a live but busy window keeps its file
-        if not processAlive(pid, ""): discard tryRemoveFile(info)
-        continue
+        continue                        # busy: it keeps its file
       when defined(windows):
         # only the program the user just ran may hand the foreground over
         discard allowSetForegroundWindow(int32(pid))
