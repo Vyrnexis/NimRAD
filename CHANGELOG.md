@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.14.1 - unreleased
+## 0.14.1 - 2026-12-27
+
+Requires nimvcl 0.11.4 or later in the 0.11 series. With it, printing on Windows stops
+with a message when the printer driver refuses the settings, instead of printing with
+others.
 
 - **Your own component classes show in the form designer.** A form with a class your project declares (`Badge* = ref object of Panel`) or lists in `classImports` no longer opens in the code view only. The designer shows it as the nimvcl class it is made of, labelled with its name, and keeps every property and event of yours in the form file.
 - **Edit > Lock Controls** (also in the designer's right-click menu) stops controls from being moved or resized by accident.

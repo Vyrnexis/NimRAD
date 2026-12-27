@@ -196,7 +196,7 @@ the text of the form file (see "Form files").
   or gives an exact width and height. **Edit > Tab Order...** lists the controls Tab visits
   among the siblings of the selected control (the form's own controls when the form is
   selected) with Move Up and Move Down; the order is saved as `tabOrder`. These changes of
-  geometry undo with Edit > Undo; the tab order does not.
+  geometry and tab order undo with Edit > Undo.
 * **Edit > Show Tab Order** numbers the controls on the form itself. Click them in the
   order Tab should visit them: in each container the first one clicked becomes 0, the
   next 1, and the rest keep their order after them; each click can be undone. `Esc`,

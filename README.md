@@ -8,7 +8,7 @@
   <a href="https://github.com/Vyrnexis/NimRAD/actions/workflows/ci.yml"><img src="https://github.com/Vyrnexis/NimRAD/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/Vyrnexis/NimRAD/tags"><img src="https://img.shields.io/github/v/tag/Vyrnexis/NimRAD?label=version&color=F5B800" alt="Version"></a>
   <a href="https://nim-lang.org/"><img src="https://img.shields.io/badge/Nim-%3E%3D%202.4.0-FFE953?logo=nim&logoColor=181C24" alt="Nim >= 2.4.0"></a>
-  <a href="https://github.com/Vyrnexis/nimvcl"><img src="https://img.shields.io/badge/nimvcl-0.11.0-1E2638" alt="nimvcl 0.11.0"></a>
+  <a href="https://github.com/Vyrnexis/nimvcl"><img src="https://img.shields.io/badge/nimvcl-0.11.4-1E2638" alt="nimvcl 0.11.4"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License"></a>
 </p>
 
@@ -37,8 +37,8 @@ runtime. (NimRAD was called nimvcl-ide before 0.2.0; see
 <img src="docs/images/ide-code-onedark.png" width="32%" alt="Code editor with One Dark syntax theme">
 </p>
 
-**Status:** version 0.14.0, built on nimvcl 0.11.0 (`nimrad.nimble` requires
-`>= 0.11.0 & < 0.12.0`), with optional `nimlangserver` LSP integration (and on-demand `nimsuggest` fallback). Linux is the supported platform; Windows and macOS are
+**Status:** version 0.14.1, built on nimvcl 0.11.4 (`nimrad.nimble` requires
+`>= 0.11.4 & < 0.12.0`), with optional `nimlangserver` LSP integration (and on-demand `nimsuggest` fallback). Linux is the supported platform; Windows and macOS are
 experimental. New to it? Start with the [tutorial](docs/tutorial.md); the
 [user guide](docs/user-guide.md) covers the rest, and the online
 [nimvcl Component Reference](https://vyrnexis.github.io/nimvcl/) documents every
@@ -140,6 +140,8 @@ Each group is covered in the [user guide](docs/user-guide.md).
 - **Find in Files** (`Shift+Ctrl+F`) runs in the background with NimRAD's own
   matcher (no external search tool) and can be cancelled from Messages.
   **Replace in Files** is below.
+- **Keyboard hints** (`Ctrl+F6`): labels over the visible file positions, links, hashes
+  and words; type one to go there without the mouse.
 - **Find Usages** (`Shift+F7` / `Alt+F7`), **Navigate Back / Forward**
   (`Alt+Left` / `Alt+Right`), `Ctrl+Click` Go to Definition, **Recent Files**
   (`Ctrl+E`), bookmarks (`Ctrl+0..9`), the Editor Breadcrumbs bar, a Messages
