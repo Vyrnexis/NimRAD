@@ -6,8 +6,10 @@ import nimvcl
 import ./[actions, keybindings, cmdargs, project, ideform, findinfiles, ideconfig, colorschemes, quickopen,
           quickpreview, quickpreviewview, icons, healthcheck, fileio]
 
-proc addOkCancel(d: Form, x, y: float32, w = 84'f32, gap = 8'f32) =
+proc addOkCancel(d: Form, x, y: float32, w = 84'f32, gap = 8'f32): Button {.discardable.} =
+  ## Returns the OK button.
   let ok = newButton(d, "OK", x, y, w, 32)
+  result = ok
   ok.modalResult = mrOk
   ok.isDefault = true
   let cancel = newButton(d, "Cancel", x + w + gap, y, w, 32)
@@ -1486,7 +1488,9 @@ proc askProjectSearch(o: var FindOptions, replacement: var string, replacing: bo
   if replacing:
     newLabel(d, "Review each change before applying. Leave replacement", 20, 205, 425)
     newLabel(d, "empty to delete. In regex mode, use $1 for a capture.", 20, 227, 425)
-  addOkCancel(d, 264, 232 + extra)
+  let ok = addOkCancel(d, 264, 232 + extra)
+  ok.enabled = text.text.len > 0             # there is nothing to look for
+  text.onChange = proc(s: Control) = ok.enabled = text.text.len > 0
   d.onShow = proc(s: Control) = d.activeControl = text
   withModal(d):
     if dlgResult == mrOk:
