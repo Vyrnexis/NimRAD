@@ -696,6 +696,46 @@ suite "editable workspace text files and routing":
     check readFile(appDir / "tests/utils.nim") == "proc testUtil*() = echo 2\n"
     check ide.closeProject()
 
+  test "a tab shows the file name, and only as many folders as tell two files apart":
+    let appDir = makePlainApp(root / "tab_names", @[
+      ("src/gui.nim", "echo 1\n"),
+      ("src/a/util.nim", "echo 2\n"),
+      ("lib/a/util.nim", "echo 3\n"),
+      ("util.nim", "echo 4\n"),
+      ("src/a-gui.nim", "echo 5\n")
+    ])
+    check ide.openFolder(appDir)
+    proc captions(): seq[string] =
+      for s in ide.sheets: result.add s.caption
+    ide.closeAllEditors()
+    discard ide.openWorkspaceFile(appDir / "src/gui.nim")
+    discard ide.openWorkspaceFile(appDir / "src/a-gui.nim")
+    discard ide.openWorkspaceFile(appDir / "src/a/util.nim")
+    check captions() == @["gui.nim", "a-gui.nim", "util.nim"]
+    let lib = ide.openWorkspaceFile(appDir / "lib/a/util.nim")
+    check captions() == @["gui.nim", "a-gui.nim", "src/a/util.nim", "lib/a/util.nim"]
+    discard ide.openWorkspaceFile(appDir / "util.nim")
+    check captions()[^1] == "tab_names/util.nim"
+    let outside = makePlainApp(root / "tab_outside", @[("gui.nim", "echo 6\n")])
+    let ext = ide.openWorkspaceFile(outside / "gui.nim")
+    check captions()[0] == "src/gui.nim"
+    check captions()[^1] == "tab_outside/gui.nim [RO]"
+
+    # the tooltip has the whole path (of the active tab: the strip may be scrolled)
+    for x in 0 ..< int(ide.pages.width):
+      if ide.pages.tabAt(float32(x), 8) == ide.pages.activePageIndex:
+        ide.pages.onMouseMove(ide.pages, {}, float32(x), 8)
+        break
+    check ide.pages.hint == outside / "gui.nim"
+    ide.pages.onMouseLeave(ide.pages)
+    check ide.pages.hint == ""
+
+    # names get short again when the other file is closed
+    check ide.closeEditor(ext)
+    check ide.closeEditor(lib)
+    check captions() == @["gui.nim", "a-gui.nim", "a/util.nim", "tab_names/util.nim"]
+    check ide.closeProject()
+
   test "openMain opens resolved main as an ordinary unit without shadow project or duplicate tab":
     let appDir = makePlainApp(root / "main_unit_ws", @[
       ("src/app.nim", "echo \"app\"\n"),

@@ -1543,6 +1543,7 @@ proc attachEditor(ide: IdeForm, ed: UnitEditor, sheet: TabSheet) =
   ide.lspOpenEditor ed
   ide.refreshColorSwatches ed
   ide.refreshGitDiff ed
+  ide.updateTabs()                           # a second file of one name shows its folder, and so does the first
   ide.pages.activePage = sheet
   ide.bindActive()
 
@@ -2409,6 +2410,7 @@ proc closeEditor*(ide: IdeForm, ed: UnitEditor, promptSave = true): bool =
   ide.sheets.delete i
   ed.dispose()
   sheet.free()
+  ide.updateTabs()
   if ide.editors.len > 0:
     let k = if keep != nil: ide.editors.find(keep) else: -1
     ide.pages.activePageIndex = if k >= 0: k else: min(i, ide.editors.len - 1)

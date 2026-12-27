@@ -946,6 +946,9 @@ Nim repository or console application without converting it into a `.nimproj`.
   unfolded; double-click (or `Enter`) opens a file, and the selection follows the
   active tab. Move or resize the panels as you like: folders keep their own
   arrangement, separate from the designer's (**View > Reset Layout** forgets both).
+- **Editor tabs** show the file name. When two open files have the same name, each
+  tab adds the folders that tell them apart (`src/gui.nim`, `tests/gui.nim`). The
+  tip of a tab has the whole path.
 - **File actions:** the tree (skipping `.git`, `nimcache`, `build`, `bin`, and `node_modules`) has right-click
   actions for **New File...**, **Rename...**, **Delete...**,
   **Set as Main File**, **Clear Main File**, **Refresh**, and **Reveal**. Rename

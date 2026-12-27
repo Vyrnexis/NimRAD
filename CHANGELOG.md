@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.1 - unreleased
+
+- **Editor tabs** in an opened folder show the file name (`gui.nim` instead of `src/gui.nim`), with only as many folders as it takes to tell two open files with the same name apart. The tip of a tab shows the whole path.
+
 ## 0.14.0 - 2026-12-26
 
 Requires nimvcl 0.11.0 or later in the 0.11 series, whose changelog lists the new

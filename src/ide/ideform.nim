@@ -762,13 +762,42 @@ proc isMainEditor*(ide: IdeForm, ed: UnitEditor): bool =
   ide.project != nil and not ide.project.isFolder() and ed != nil and ed.project != nil and
     ed.project != ide.project and ed.project.mainPath == ide.project.mainPath
 
+func shortestTail*(path: string, others: openArray[string]): string =
+  ## The file name of `path` with as many parent folders as it takes to differ
+  ## from `others` (`/w/src/gui.nim` beside `/w/tests/gui.nim` is `src/gui.nim`).
+  ## Full paths with `/`; `path` itself may be among `others`.
+  var start = path.rfind('/') + 1
+  while start > 1:
+    let tail = path.substr(start - 1)              # with its "/": "gui.nim" is no tail of "a-gui.nim"
+    if not others.anyIt(it != path and it.endsWith(tail)): break
+    start = path.rfind('/', last = start - 2) + 1
+  path.substr(start)
+
+proc tabPath(ide: IdeForm, ed: UnitEditor): string =
+  ## The full path of the file a tab is named after; "" when the tab has a name
+  ## of its own (a unit of a project, a kept version, the tutorial).
+  if ed.isExternal:
+    if ed.unitName.endsWith(ed.externalPath.extractFilename & " [RO]"):
+      result = ed.externalPath
+  elif ide.project != nil and ide.project.isFolder():
+    result = ide.project.rootDir / ed.unitName
+  when DirSep != '/': result = result.replace(DirSep, '/')
+
+proc tabCaption(ide: IdeForm, ed: UnitEditor, paths: openArray[string]): string =
+  let path = ide.tabPath(ed)
+  (if path.len > 0: shortestTail(path, paths)
+   elif ide.isMainEditor(ed): ide.project.mainFile.extractFilename
+   else: ed.unitName) &
+    (if (if ed.isExternal: path.len > 0 else: ed.notUtf8): " [RO]" else: "") &
+    (if ed.modified: "*" else: "")
+
 proc tabCaption*(ide: IdeForm, ed: UnitEditor): string =
-  (if ide.isMainEditor(ed): ide.project.mainFile.extractFilename else: ed.unitName) &
-    (if ed.notUtf8: " [RO]" else: "") & (if ed.modified: "*" else: "")
+  ide.tabCaption(ed, ide.editors.mapIt(ide.tabPath(it)))
 
 proc updateTabs*(ide: IdeForm) =
+  let paths = ide.editors.mapIt(ide.tabPath(it))
   for i, e in ide.editors:
-    let cap = ide.tabCaption(e)
+    let cap = ide.tabCaption(e, paths)
     if ide.sheets[i].caption != cap: ide.sheets[i].caption = cap
 
 proc updateStatus*(ide: IdeForm) =

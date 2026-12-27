@@ -816,6 +816,10 @@ proc buildDocking*(ide: IdeForm) =
   var popupTarget: UnitEditor = nil
   ide.pages.onMouseDown = proc(s: Control, b: MouseButton, sh: ShiftState, x, y: float32) =
     if b == mbRight: clickedTab = ide.pages.tabAt(x, y)
+  ide.pages.onMouseMove = proc(s: Control, sh: ShiftState, x, y: float32) =
+    let i = ide.pages.tabAt(x, y)            # the caption is short: the tip has the whole path
+    ide.pages.hint = if i in 0 ..< ide.editors.len: ide.editorFilePath(ide.editors[i]) else: ""
+  ide.pages.onMouseLeave = proc(s: Control) = ide.pages.hint = ""
   let tabPm = newPopupMenu(ide)
   tabPm.images = ide.ideIcons
   let tabClose = tabPm.addItem("Close", proc(s: MenuItem) =
