@@ -435,19 +435,21 @@ proc compileDone(ide: IdeForm, ok: bool, exe: string) =
     ide.messages.addNote("Build succeeded: " & ide.project.name & " [" & ide.buildProfileName & "] (" &
                          $ide.messages.warningCount & " warnings, " & secs(dt) & ")", icSuccess)
     ide.say "Build succeeded"
+    if not phase.forRun:           # a program that starts tells it by itself
+      ide.notify("Build succeeded: " & ide.project.name & " (" & secs(dt) & ")", tkSuccess)
     if phase.forRun:
       let cur = ide.project.profileById(ide.buildProfileId)
       if not cur.found:
         let msg = "Build finished for removed profile '" & ide.buildProfileName &
                   "'; launch skipped."
         ide.messages.addNote(msg, icWarning)
-        ide.say msg
+        ide.sayWarning msg
       elif ide.buildProfileFingerprint.len > 0 and
            cur.prof.profileFingerprint != ide.buildProfileFingerprint:
         let msg = "Profile '" & cur.prof.name &
                   "' changed during build; launch skipped to avoid running an outdated configuration."
         ide.messages.addNote(msg, icWarning)
-        ide.say msg
+        ide.sayWarning msg
       else:
         ide.startProgram(exe, ide.buildProfileName, ide.buildProfileRunArgs, ide.buildProfileWorkDir)
   else:
@@ -464,6 +466,9 @@ proc compileDone(ide: IdeForm, ok: bool, exe: string) =
     ide.messages.addNote("Build failed: " & $ide.messages.errorCount & " errors, " &
                          $ide.messages.warningCount & " warnings (" & secs(dt) & ")", icError)
     ide.say "Build failed"
+    if serr.len == 0:              # else a dialog has just said so
+      ide.notify("Build failed: " & $ide.messages.errorCount &
+                 (if ide.messages.errorCount == 1: " error" else: " errors"), tkError)
     ide.markErrors()
     let first = ide.messages.firstError()
     if first >= 0: ide.messages.jump first

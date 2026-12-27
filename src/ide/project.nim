@@ -106,7 +106,7 @@ type
   ClassScan = object
     size: int64
     mtime: Time
-    classes: seq[string]
+    classes: seq[tuple[name, parent: string]]
 
   ProjectFont* = object
     file*: string        ## relative to the project folder, `fonts/Foo-Regular.ttf`
@@ -442,11 +442,9 @@ proc validateProjectProfiles*(p: Project, list: openArray[BuildProfile],
                  "or remove the flag."
     let dangling = danglingOptionError(prof.compilerArgs, "the compiler flags of profile '" & prof.name & "'")
     if dangling.len > 0: return dangling
-    for g in prof.compilerArgs.optionGroups:
-      if g.len == 1 and not g[0].strip.startsWith("-"):
-        return "The compiler flags of profile '" & prof.name & "' contain '" & g[0] &
-               "', which is not an option: the compiler would take it as the project file. " &
-               "Remove it."
+    let stray = strayWord(prof.compilerArgs)
+    if stray.len > 0:
+      return strayWordError(stray, "The compiler flags of profile '" & prof.name & "' contain")
     for f in prof.compilerArgs.joinedOptions:
       if isOutputFlag(f):
         return "Remove '" & f & "' from profile '" & prof.name &
@@ -1407,8 +1405,9 @@ proc importPath*(p: Project, u: ProjectUnit, fromDir: string): string =
   ## it is in that folder, else the path relative to it (`sub/foo`, `../x/foo`).
   relPosix(p.nimPathOf(u).changeFileExt(""), fromDir)
 
-proc classesOf(p: Project, u: ProjectUnit): seq[string] =
-  ## The classes the unit declares or registers (cached until the file changes).
+proc classesOf(p: Project, u: ProjectUnit): seq[tuple[name, parent: string]] =
+  ## The classes the unit declares or registers, with what they are of (cached
+  ## until the file changes).
   let path = p.nimPathOf(u)
   result = @[]
   try:
@@ -1416,10 +1415,18 @@ proc classesOf(p: Project, u: ProjectUnit): seq[string] =
     if p.classScan.hasKey(path):
       let c = p.classScan[path]
       if c.size == fi.size and c.mtime == fi.lastWriteTime: return c.classes
-    let found = declaredClasses(readFile(path))
+    let found = declaredClassParents(readFile(path))
     p.classScan[path] = ClassScan(size: fi.size, mtime: fi.lastWriteTime, classes: found)
     result = found
   except CatchableError: discard
+
+proc classParents*(p: Project): Table[string, string] =
+  ## Every class the units of the project declare or register, with its parent
+  ## (see `declaredClassParents`). The first unit that says one wins.
+  result = initTable[string, string]()
+  for u in p.units:
+    for c in p.classesOf(u):
+      if result.getOrDefault(c.name).len == 0: result[c.name] = c.parent
 
 proc isFrame*(p: Project, u: ProjectUnit): bool =
   ## True when `u` is a form unit whose NIF root class is `Frame`
@@ -1445,7 +1452,7 @@ proc userClassImports*(p: Project, forUnit = ""): seq[(string, string)] =
   for u in p.units:
     if u.name == forUnit: continue
     for c in p.classesOf(u):
-      if result.allIt(it[0] != c): result.add (c, p.importPath(u, fromDir))
+      if result.allIt(it[0] != c.name): result.add (c.name, p.importPath(u, fromDir))
     if p.isFrame(u) and u.formType.len > 0 and result.allIt(it[0] != u.formType):
       result.add (u.formType, p.importPath(u, fromDir))
 

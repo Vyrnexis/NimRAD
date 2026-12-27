@@ -6,8 +6,10 @@ import nimvcl
 import ./[actions, keybindings, cmdargs, project, ideform, findinfiles, ideconfig, colorschemes, quickopen,
           quickpreview, quickpreviewview, icons, healthcheck, fileio]
 
-proc addOkCancel(d: Form, x, y: float32, w = 84'f32, gap = 8'f32) =
+proc addOkCancel(d: Form, x, y: float32, w = 84'f32, gap = 8'f32): Button {.discardable.} =
+  ## Returns the OK button.
   let ok = newButton(d, "OK", x, y, w, 32)
+  result = ok
   ok.modalResult = mrOk
   ok.isDefault = true
   let cancel = newButton(d, "Cancel", x + w + gap, y, w, 32)
@@ -94,9 +96,13 @@ proc askTrashDefault*(unitName: string, files: seq[string]): bool =
   for f in files: names.add extractFilename(f)
   let target = when defined(windows): "Recycle Bin" else: "Trash"
   let list = if names.len > 0: "\n\n" & names.join("\n") else: ""
-  let msg = "Remove " & unitName & " from the project and move its files to the " &
-            target & "?" & list
-  messageDlg(msg, mtWarning, {mbYes, mbCancel}, mbCancel, "Move Unit to " & target) == mrYes
+  # a folder of an opened folder: nothing to list, `unitName` says what goes
+  let folder = files.len == 1 and dirExists(files[0])
+  let msg = if folder: "Move " & unitName & " to the " & target & "?"
+            else: "Remove " & unitName & " from the project and move its files to the " &
+                  target & "?" & list
+  messageDlg(msg, mtWarning, {mbYes, mbCancel}, mbCancel,
+             (if folder: "Move Folder to " else: "Move Unit to ") & target) == mrYes
 
 proc askForgetStepDefault*(text, choice: string): bool =
   let d = newForm(nil, 540, 250)
@@ -712,7 +718,7 @@ type
     lspTimeout*: SpinEdit
     # toolchain and lint
     nimPath*: Edit
-    styleCheck*, checkOnSave*, formatOnSave*: CheckBox
+    styleCheck*, checkOnSave*, formatOnSave*, notices*: CheckBox
     formatter*: ComboBox
     # privacy
     recordTerminal*, recordClipboard*: CheckBox
@@ -813,6 +819,7 @@ proc load*(d: OptionsDialog, o: EditorOptions) =
   d.checkOnSave.checked = o.checkOnSave
   d.formatter.itemIndex = max(FormatterChoices.find(normalizeFormatter(o.formatter)), 0)
   d.formatOnSave.checked = o.formatOnSave
+  d.notices.checked = o.showNotices
   d.recordTerminal.checked = o.recordTerminalHistory
   d.recordClipboard.checked = o.recordClipboardHistory
   d.clipLimit.value = max(o.clipboardMaxBytes div 1024, 1)
@@ -854,6 +861,7 @@ proc collect*(d: OptionsDialog): EditorOptions =
   let fi = clamp(d.formatter.itemIndex, 0, FormatterChoices.high)
   result.formatter = FormatterChoices[fi]
   result.formatOnSave = d.formatOnSave.checked
+  result.showNotices = d.notices.checked
   result.recordTerminalHistory = d.recordTerminal.checked
   result.recordClipboardHistory = d.recordClipboard.checked
   result.clipboardMaxBytes = d.clipLimit.value * 1024
@@ -1114,7 +1122,8 @@ proc syncOptionsLayout(d: OptionsDialog) =
 
   d.formatOnSave.setBounds(pad, y, max(innerW, checkboxWidth(d.formatOnSave)), checkH)
   y += checkStep + 4'f32
-  discard placeNote(l.fmtNote, pad, y, innerW)
+  y += placeNote(l.fmtNote, pad, y, innerW) + gap
+  d.notices.setBounds(pad, y, max(innerW, checkboxWidth(d.notices)), checkH)
 
   # ------------------------------------------------------------ Privacy
   y = pad
@@ -1311,6 +1320,8 @@ proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil): 
   fmtNote.wordWrap = true
   fmtNote.muted = true
   l.fmtNote = fmtNote
+  d.notices = newCheckBox(tc, "Pop-up when a build ends, a file is not saved or the language server fails",
+                          false, 16, 260, 540)
 
   # ------------------------------------------------------------ Privacy
   let pv = pageScroll(newTabSheet(pc, "Privacy"), OptionsPagePrivacy)
@@ -1486,7 +1497,9 @@ proc askProjectSearch(o: var FindOptions, replacement: var string, replacing: bo
   if replacing:
     newLabel(d, "Review each change before applying. Leave replacement", 20, 205, 425)
     newLabel(d, "empty to delete. In regex mode, use $1 for a capture.", 20, 227, 425)
-  addOkCancel(d, 264, 232 + extra)
+  let ok = addOkCancel(d, 264, 232 + extra)
+  ok.enabled = text.text.len > 0             # there is nothing to look for
+  text.onChange = proc(s: Control) = ok.enabled = text.text.len > 0
   d.onShow = proc(s: Control) = d.activeControl = text
   withModal(d):
     if dlgResult == mrOk:

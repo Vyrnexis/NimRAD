@@ -7,7 +7,7 @@ import nimvcl/dsl/[props, props_std]
 import ./[bookmarks, project, folderproject, messages, ideconfig, icons, actions, palette,
           projecttree, messagespanel, todopanel, terminalpanel, clippanel, codeexplorer, uniteditor, quickfix,
           ideform, idedialogs, ideeditors, designcmds, treereorder, projectcommands, buildcontroller,
-          quickfixes, findcmds, codecmds, outlinecmds, lspcmds, navhistory, healthcheck, restorecmds, comparecmds, branchcmds,
+          quickfixes, findcmds, codecmds, outlinecmds, lspcmds, navhistory, healthcheck, restorecmds, comparecmds, branchcmds, hintscmds,
           gitchanges, gitchangespanel, gitchangescmds, testcmds, trustcmds]
 
 proc setDark*(ide: IdeForm, dark: bool) =
@@ -43,7 +43,7 @@ proc currentEditorOptions*(ide: IdeForm): EditorOptions =
                 autoCompleteMinChars: s.autoCompleteMinChars,
                 lspEnabled: s.lspEnabled, lspPath: s.lspPath, lspTimeoutMs: s.lspTimeoutMs,
                 nimPath: s.nimPath, styleCheck: s.styleCheck, checkOnSave: s.checkOnSave,
-                formatter: s.formatter, formatOnSave: s.formatOnSave,
+                formatter: s.formatter, formatOnSave: s.formatOnSave, showNotices: s.showNotices,
                 recordTerminalHistory: s.recordTerminalHistory,
                 recordClipboardHistory: s.recordClipboardHistory,
                 clipboardMaxBytes: s.clipboardMaxBytes,
@@ -87,6 +87,7 @@ proc editorOptions*(ide: IdeForm, initialPage = 0): bool {.discardable.} =
   s.checkOnSave = o.checkOnSave
   s.formatter = normalizeFormatter(o.formatter)
   s.formatOnSave = o.formatOnSave
+  s.showNotices = o.showNotices
   s.recordTerminalHistory = o.recordTerminalHistory
   s.recordClipboardHistory = o.recordClipboardHistory
   s.clipboardMaxBytes = clamp(o.clipboardMaxBytes, MinClipboardMaxBytes, MaxClipboardMaxBytes)
@@ -238,6 +239,26 @@ proc cyclePanel(ide: IdeForm, step: int) =
     ide.say "Focus: " & panel.caption
     return
 
+proc toggleTerminalKeys(ide: IdeForm) =
+  let all = ide.settings.terminalKeys != "program"
+  ide.settings.terminalKeys = if all: "program" else: "shared"
+  ide.terminal.setAllKeys(all)
+  ide.saveSettings()
+  ide.actionsDirty = true
+  if not all: ide.say "IDE shortcuts work in the Terminal again"
+  else:
+    let out1 = ide.acts[aNextPanel].shortcutLabel
+    ide.say "All keys go to the program" & (if out1.len > 0: "; " & out1 & " leaves the terminal" else: "")
+
+proc sendNextKey(ide: IdeForm) =
+  when defined(posix):
+    if not ide.terminal.isRunning: return
+    ide.pnlTerminal.show()
+    ide.pnlTerminal.activate()
+    ide.terminal.output.setFocus()
+    ide.terminal.output.quoteNextKey()
+    ide.say "Next key goes to the program"
+
 proc connectActions*(ide: IdeForm) =
   let a = ide.acts
   template on(id: ActId, body: untyped) =
@@ -284,11 +305,16 @@ proc connectActions*(ide: IdeForm) =
   on aAlignDlg: ide.alignDialog()
   on aSizeDlg: ide.sizeDialog()
   on aTabOrder: ide.tabOrderDialog()
+  on aTabOrderBadges: ide.toggleTabOrderBadges()
+  on aLockControls:
+    ide.setLockControls(not ide.settings.lockControls)
+    ide.refreshActions()
   on aAnchorEditor: discard ide.anchorEditorDialog()
   on aFind: ide.findText(false)
   on aReplace: ide.findText(true)
   on aFindUnit: ide.findUnitImport()
   on aQuickFix: ide.quickFix()
+  on aKeyboardHints: ide.showKeyboardHints()
   on aFindNext: ide.findNext()
   on aFindInFiles: ide.findInFilesCommand()
   on aReplaceInFiles: ide.replaceInFilesCommand()
@@ -318,6 +344,8 @@ proc connectActions*(ide: IdeForm) =
   on aViewTerminalHistory:
     if ide.pnlTerminal.state == dpHidden: ide.pnlTerminal.show()
     ide.terminal.toggleHistory()
+  on aTerminalAllKeys: ide.toggleTerminalKeys()
+  on aSendNextKey: ide.sendNextKey()
   on aViewClipboard: ide.toggleDockPanel(ide.pnlClipboard)
   on aViewExplorer: ide.toggleExplorer()
   on aViewPalette: ide.toggleDockPanel(ide.pnlPalette)
@@ -463,7 +491,8 @@ proc buildMenu*(ide: IdeForm) =
   edit.addAct a[aRevertProp]
   edit.addAct a[aRevertComponent]
   edit.addSeparator()
-  for id in [aAlignDlg, aSizeDlg, aTabOrder, aAnchorEditor]: edit.addAct a[id]
+  for id in [aAlignDlg, aSizeDlg, aTabOrder, aTabOrderBadges, aLockControls, aAnchorEditor]:
+    edit.addAct a[id]
   let search = m.addItem("&Search")
   for id in [aFind, aReplace, aFindNext, aFindInFiles, aReplaceInFiles]: search.addAct a[id]
   search.addSeparator()
@@ -479,6 +508,7 @@ proc buildMenu*(ide: IdeForm) =
   search.addSeparator()
   search.addAct a[aFindUnit]
   search.addAct a[aQuickFix]
+  search.addAct a[aKeyboardHints]
   search.addSeparator()
   let toggles = search.addItem("&Toggle Bookmarks")
   let gotos = search.addItem("Go to &Bookmark")
@@ -551,7 +581,8 @@ proc buildMenu*(ide: IdeForm) =
   dm.addSeparator()
   for id in [aBringToFront, aSendToBack]: dm.items.addAct a[id]
   dm.addSeparator()
-  for id in [aAlignDlg, aSizeDlg, aTabOrder, aAnchorEditor, aDesignerPreview]: dm.items.addAct a[id]
+  for id in [aAlignDlg, aSizeDlg, aTabOrder, aTabOrderBadges, aLockControls, aAnchorEditor,
+             aDesignerPreview]: dm.items.addAct a[id]
   dm.addSeparator()
   dm.items.addAct a[aRevertComponent]
   dm.items.addAct a[aInsertFrame]
@@ -739,6 +770,26 @@ proc reorderTreeSelection*(ide: IdeForm, delta: int): bool {.discardable.} =
   ide.say(describeSiblingMove(label, plan))
   true
 
+proc connectTerminalKeys(ide: IdeForm) =
+  ## The key mode of the Terminal and what stays with the IDE while it is on.
+  ide.terminal.setAllKeys(ide.settings.terminalKeys == "program")
+  ide.terminal.onRunningChanged = proc() = ide.actionsDirty = true
+  when defined(posix):
+    let view = ide.terminal.output
+    view.popupMenu.addSeparator()
+    view.popupMenu.items.addAct ide.acts[aTerminalAllKeys]
+    view.popupMenu.items.addAct ide.acts[aSendNextKey]
+    view.isIdeKey = proc(k: Key, shift: ShiftState): bool =
+      result = false
+      if ssSuper in shift: return false
+      let sc = shortcut(normalizeKey(k), shift * {ssShift, ssCtrl, ssAlt})
+      var kept = @[aTerminalAllKeys, aSendNextKey, aKeyboardHints]
+      if view.allKeys: kept.add [aNextPanel, aPreviousPanel]   # the way out
+      for id in kept:
+        if ide.acts[id].hasShortcut(sc): return true
+    view.onQuoteEnd = proc() =
+      if ide.status.panels[ord spMessage].text == "Next key goes to the program": ide.say ""
+
 proc buildDocking*(ide: IdeForm) =
   let site = newDockSite(ide)
   site.align = alClient
@@ -816,6 +867,10 @@ proc buildDocking*(ide: IdeForm) =
   var popupTarget: UnitEditor = nil
   ide.pages.onMouseDown = proc(s: Control, b: MouseButton, sh: ShiftState, x, y: float32) =
     if b == mbRight: clickedTab = ide.pages.tabAt(x, y)
+  ide.pages.onMouseMove = proc(s: Control, sh: ShiftState, x, y: float32) =
+    let i = ide.pages.tabAt(x, y)            # the caption is short: the tip has the whole path
+    ide.pages.hint = if i in 0 ..< ide.editors.len: ide.editorFilePath(ide.editors[i]) else: ""
+  ide.pages.onMouseLeave = proc(s: Control) = ide.pages.hint = ""
   let tabPm = newPopupMenu(ide)
   tabPm.images = ide.ideIcons
   let tabClose = tabPm.addItem("Close", proc(s: MenuItem) =
@@ -930,8 +985,14 @@ proc buildDocking*(ide: IdeForm) =
   let projNewDm = projPm.items.addAct ide.acts[aNewDataModule]
   let projAddUnit = projPm.items.addAct ide.acts[aAddToProject]
   let projNewFile = projPm.addItem("New File...", proc(s: MenuItem) = discard ide.newFolderFile())
-  let projRename = projPm.addItem("Rename...", proc(s: MenuItem) = discard ide.renameFolderFile())
-  let projDeleteFile = projPm.addItem("Delete...", proc(s: MenuItem) = discard ide.deleteFolderFile())
+  let projNewDir = projPm.addItem("New Folder...", proc(s: MenuItem) = discard ide.newFolderDir())
+  proc onFolderNode(): bool =
+    let node = ide.projectTree.selectedNode()
+    node.isSome and node.get().kind == pnDirectory
+  let projRename = projPm.addItem("Rename...", proc(s: MenuItem) =
+    if onFolderNode(): discard ide.renameFolderDir() else: discard ide.renameFolderFile())
+  let projDeleteFile = projPm.addItem("Delete...", proc(s: MenuItem) =
+    if onFolderNode(): discard ide.deleteFolderDir() else: discard ide.deleteFolderFile())
   let projSepMain = projPm.addSeparator()
   let projSetMain = projPm.addItem("Set as Main File", proc(s: MenuItem) = discard ide.setFolderMainFileCmd())
   let projClearMain = projPm.addItem("Clear Main File", proc(s: MenuItem) = discard ide.clearFolderMainFile())
@@ -949,7 +1010,7 @@ proc buildDocking*(ide: IdeForm) =
     let isFolder = ide.project != nil and ide.project.isFolder()
     for item in [projSepManifest1, projNewForm, projNewFrame, projNewDm, projAddUnit, projTrash]:
       item.visible = not isFolder
-    for item in [projNewFile, projRename, projDeleteFile, projSepMain, projSetMain, projClearMain, projRefresh]:
+    for item in [projNewFile, projNewDir, projRename, projDeleteFile, projSepMain, projSetMain, projClearMain, projRefresh]:
       item.visible = isFolder
     projSepCommon.visible = true
     if isFolder:
@@ -960,8 +1021,9 @@ proc buildDocking*(ide: IdeForm) =
       let hasUserMain = ide.settings.folderStateOf(ide.project.projectKeyPath()).mainFile.len > 0
       projOpen.enabled = isFile
       projNewFile.enabled = not ide.busy
-      projRename.enabled = isFile and not ide.busy
-      projDeleteFile.enabled = isFile and not ide.busy
+      projNewDir.enabled = not ide.busy
+      projRename.enabled = (isFile or onFolderNode()) and not ide.busy
+      projDeleteFile.enabled = (isFile or onFolderNode()) and not ide.busy
       projSetMain.enabled = isFile and not ide.busy and full.len > 0 and isNimFilePath(full) and fileExists(full)
       projClearMain.enabled = not ide.busy and hasUserMain
       projRefresh.enabled = not ide.busy
@@ -999,6 +1061,7 @@ proc buildDocking*(ide: IdeForm) =
     if ide.project != nil: ide.project.dir else: getCurrentDir()
   ide.terminal.setFont(ide.editorFont)
   ide.terminal.showHistory(ide.settings.terminalHistory)
+  ide.connectTerminalKeys()
   ide.terminal.onHistoryError = proc(msg: string) =
     if ide.status != nil: ide.say "Terminal history: " & msg
   ide.terminal.setHistoryProject("")

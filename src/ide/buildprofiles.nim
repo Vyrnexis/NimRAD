@@ -217,6 +217,17 @@ proc danglingOptionError*(flags: openArray[string], where = "the compiler flags"
     "argument that follows as its value. Write the option and its value as one " &
     "argument or remove it."
 
+proc strayWord*(flags: openArray[string]): string =
+  ## The first argument that is neither an option nor the value of one, else "".
+  for g in flags.optionGroups:
+    if g.len == 1 and not g[0].strip.startsWith("-"): return g[0]
+  ""
+
+func strayWordError*(word, where: string): string =
+  ## Message for a `strayWord`; `where` as in "The compiler flags contain".
+  where & " '" & word & "', which is not an option: the compiler would take it as " &
+    "the project file. Remove it."
+
 func defineName(val: string): string =
   ## The symbol a `-d:` value defines (`release:true` and `release=0` define
   ## `release`), normalized: Nim ignores case and underscores in it.

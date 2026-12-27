@@ -196,7 +196,7 @@ proc isSessionId(s: string): bool =
 
 var liveSessions: HashSet[string]   ## the sessions of this process (UI thread)
 
-proc processToken(pid: int): string =
+proc processToken*(pid: int): string =
   ## Tells a process from a later one with the same id: its start time, where
   ## the system says it ("" elsewhere).
   when defined(linux):
@@ -215,7 +215,7 @@ func aliveByToken*(markerToken, nowToken: string): bool =
   ## reused is offered only once that process is gone).
   markerToken.len == 0 or nowToken.len == 0 or markerToken == nowToken
 
-proc processAlive(pid: int, token: string): bool =
+proc processAlive*(pid: int, token: string): bool =
   ## Whether the process of a session marker still runs. When in doubt, yes.
   if pid <= 0 or pid > high(int32): return false
   when defined(posix):

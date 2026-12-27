@@ -13,9 +13,9 @@ type
   ActId* = enum
     aNewApp, aNewForm, aNewFrame, aNewDataModule, aNewInheritedForm, aOpenProject, aOpenFolder, aSave, aSaveAs, aSaveProjectAs, aSaveAll,
     aCompareSaved, aCompareHead, aLocalHistory, aRevealFile, aClose, aExit,
-    aUndo, aRedo, aUndoBranches, aCut, aCopy, aPaste, aDelete, aSelectAll, aCodeComplete, aCodeTemplate, aParamHints, aFormatUnit, aRevertProp, aRevertComponent, aAlignDlg, aSizeDlg, aTabOrder, aAnchorEditor,
-    aFind, aReplace, aFindNext, aFindInFiles, aReplaceInFiles, aQuickOpen, aFileSymbols, aRecentFiles, aGotoLine, aGotoDef, aFindUsages, aRenameSymbol, aIntroduceVar, aExtractProc, aNavBack, aNavForward, aFindUnit, aQuickFix,
-    aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewGitChanges, aViewTerminal, aViewTerminalHistory, aViewClipboard, aViewExplorer, aViewPalette, aNextPanel, aPreviousPanel, aMaximizeEditor, aCodeLayout, aFocusSplit, aResetLayout, aToggleView, aSplitView, aSwapSplitPanes, aViewFormAsText, aTheme,
+    aUndo, aRedo, aUndoBranches, aCut, aCopy, aPaste, aDelete, aSelectAll, aCodeComplete, aCodeTemplate, aParamHints, aFormatUnit, aRevertProp, aRevertComponent, aAlignDlg, aSizeDlg, aTabOrder, aTabOrderBadges, aLockControls, aAnchorEditor,
+    aFind, aReplace, aFindNext, aFindInFiles, aReplaceInFiles, aQuickOpen, aFileSymbols, aRecentFiles, aGotoLine, aGotoDef, aFindUsages, aRenameSymbol, aIntroduceVar, aExtractProc, aNavBack, aNavForward, aFindUnit, aQuickFix, aKeyboardHints,
+    aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewGitChanges, aViewTerminal, aViewTerminalHistory, aTerminalAllKeys, aSendNextKey, aViewClipboard, aViewExplorer, aViewPalette, aNextPanel, aPreviousPanel, aMaximizeEditor, aCodeLayout, aFocusSplit, aResetLayout, aToggleView, aSplitView, aSwapSplitPanes, aViewFormAsText, aTheme,
     aViewUnits, aViewForms,
     aAddToProject, aAddFont, aRemoveFont, aRemoveFromProject, aDeleteUnit, aViewSource, aConvertForms, aProjectOptions, aBuildProfiles, aFolderTrust,
     aCompile, aBuild, aSyntaxCheck, aRun, aRerunLast, aReset, aSwitchProfile, aToggleProfileFav, aRunParameters, aShowHints, aNextMessage,
@@ -70,6 +70,8 @@ const defs: array[ActId, ActDef] = [
   (aAlignDlg, "&Align...", "Align the selected controls: sides, centers, equal spacing, centered in the window", "", -1),
   (aSizeDlg, "&Size...", "Give the selected controls the same width and height, or an exact size", "", -1),
   (aTabOrder, "Ta&b Order...", "Set the order in which Tab visits the controls of the selected control's parent", "", -1),
+  (aTabOrderBadges, "Sho&w Tab Order", "Number the controls on the form in tab order; click them to change it", "", -1),
+  (aLockControls, "&Lock Controls", "Keep controls from being moved or resized with the mouse, the keyboard or the align commands", "", -1),
   (aAnchorEditor, "Anchor &Editor...", "Configure side-to-side sibling and parent anchoring for the selected control", "", -1),
   (aFind, "&Find...", "Find text", "Ctrl+F", icFind),
   (aReplace, "&Replace...", "Find and replace text", "Ctrl+H", -1),
@@ -89,6 +91,7 @@ const defs: array[ActId, ActDef] = [
   (aNavForward, "Navigate &Forward", "Go forward to the next cursor location", "Alt+Right", -1),
   (aFindUnit, "Find &Unit...", "Add the import of the nimvcl module that declares the identifier at the caret", "Shift+Ctrl+A", -1),
   (aQuickFix, "&Quick Fix", "Apply the fix of the selected compiler message (add a missing import, correct a name)", "Ctrl+.", -1),
+  (aKeyboardHints, "Keyboard &Hints", "Label everything one can jump to in the focused view; type a label to go there (with Shift: copy it)", "Ctrl+F6", -1),
   (aViewProjectMgr, "&Project Manager", "Show or hide the Project Manager", "Ctrl+Alt+P", icProjectMgr),
   (aViewInspector, "&Object Inspector", "Show or hide the Object Inspector", "F11", icInspectorIc),
   (aViewTree, "Object Tree&View", "Show or hide the Object TreeView", "Shift+Alt+F11", icTreeIc),
@@ -97,6 +100,8 @@ const defs: array[ActId, ActDef] = [
   (aViewGitChanges, "&Git Changes", "Show or hide the Git Changes panel: staged, unstaged and unsaved changes with diffs and staging", "", icToggle),
   (aViewTerminal, "&Terminal", "Show or hide the integrated Terminal command runner", "Shift+Alt+T", icMessagesIc),
   (aViewTerminalHistory, "Terminal &History", "Show or hide the list of recent Terminal commands", "", icMessagesIc),
+  (aTerminalAllKeys, "All &Keys Go to the Program", "While a program runs in the Terminal and has the focus, every key and shortcut goes to it (the panel keys, F6, still leave)", "", -1),
+  (aSendNextKey, "Send Next &Key to the Program", "The next key press goes to the program in the Terminal, also when it is an IDE shortcut", "Shift+Ctrl+Q", -1),
   (aViewClipboard, "Clip&board History", "Show or hide the Clipboard History: the last 30 texts that were copied, newest first (select a row to preview it; double-click it, press Enter or Alt+1..9 to paste it)", "", icMessagesIc),
   (aViewExplorer, "Code E&xplorer", "Show or hide the Code Explorer: the types, procs, constants, variables and imports of the current unit", "", icUnit),
   (aViewPalette, "Tool &Palette", "Show or hide the Tool Palette: the components to place on a form", "", icPalette),
@@ -231,7 +236,7 @@ proc actCategory(id: ActId): string =
   case id
   of aNewApp .. aExit: "File"
   of aUndo .. aAnchorEditor: "Edit"
-  of aFind .. aQuickFix: "Search & Refactor"
+  of aFind .. aKeyboardHints: "Search & Refactor"
   of aViewProjectMgr .. aViewForms: "View"
   of aAddToProject .. aFolderTrust: "Project"
   of aCompile .. aViewTests: "Build & Run"

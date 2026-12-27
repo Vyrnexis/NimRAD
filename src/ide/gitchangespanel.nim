@@ -7,7 +7,7 @@
 
 import std/[sets, strutils]
 import nimvcl
-import ./[gitchanges, icons]
+import ./[gitchanges, icons, treescroll]
 
 const
   GroupTagBase = -10  ## group header tags: GroupTagBase - ord(group)
@@ -254,9 +254,14 @@ proc selectEntries*(p: GitChangesPanel, targets: openArray[(GitChangeGroup, stri
 func entryKey*(repoRoot: string, e: GitChangeEntry): EntryKey =
   (repoRoot, e.group, e.origPath, e.repoPath, if e.repoPath.len == 0: e.absPath else: "")
 
+proc rowKey(p: GitChangesPanel, n: TreeNode): string =
+  let idx = p.entryIndexOf(n)
+  if idx >= 0: $entryKey(p.entriesRepoRoot, p.entries[idx])
+  else: $n.tag                        # group header
+
 proc rebuildTree(p: GitChangesPanel) =
-  ## Rebuilds tree nodes from `p.snapshot` while preserving group collapse state
-  ## and matching selected rows.
+  ## Rebuilds tree nodes from `p.snapshot` while preserving group collapse state,
+  ## the first visible row and matching selected rows.
   for n in p.tree.items.topNodes:
     let g = groupOfTag(n.tag)
     if g.ok:
@@ -269,6 +274,8 @@ proc rebuildTree(p: GitChangesPanel) =
   var focusKey: EntryKey
   let hadFocus = p.primaryEntry().ok
   if hadFocus: focusKey = entryKey(p.entriesRepoRoot, p.primaryEntry().entry)
+  let keyOf = proc(n: TreeNode): string = p.rowKey(n)
+  let anchor = p.tree.scrollAnchor(keyOf)
 
   p.entriesRepoRoot = p.snapshot.repoRoot
   p.entries.setLen(0)
@@ -320,6 +327,7 @@ proc rebuildTree(p: GitChangesPanel) =
       for n in matched:
         p.tree.setSelected(n, true)
     p.syncButtons()
+  p.tree.restoreScroll(anchor, keyOf)
 
 proc setSnapshot*(p: GitChangesPanel, snap: GitStatusSnapshot, keepNotice = false) =
   ## Replaces the displayed snapshot while preserving group expand/collapse state

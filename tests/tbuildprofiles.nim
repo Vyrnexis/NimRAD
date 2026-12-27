@@ -445,6 +445,13 @@ suite "build-mode flags belong to profiles":
     ide.applyOptions ProjectOptions(outputDir: "build", flags: "-d:release")
     check errs.anyIt("build profile" in it)
     check ide.project.nimFlags.len == 0
+    # and a word that is no option, which nim would take as the file to compile
+    errs.setLen 0
+    ide.applyOptions ProjectOptions(outputDir: "build", flags: "--threads:on useFoo")
+    check errs.anyIt("'useFoo'" in it and "not an option" in it)
+    check ide.project.nimFlags.len == 0
+    ide.applyOptions ProjectOptions(outputDir: "build", flags: "--define: useFoo")
+    check errs.len == 1 and ide.project.nimFlags.len == 2
     check ide.closeProject()
     ide.close()
 

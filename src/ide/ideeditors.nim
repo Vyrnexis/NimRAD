@@ -10,6 +10,7 @@ import ./[bookmarks, project, folderproject, builder, ideconfig, icons, actions,
           projecttree, messagespanel, uniteditor, ideform, codeinsight, codepicker,
           lspcmds, osshell, formatter, formatjob, navhistory, colorswatch, occurrences, gitdiff,
           recentfiles, breadcrumbs, fuzzy, formfile, filewatch, recoverycmds, changebatch]
+from ./terminalpanel import isRunning
 from ./fileio import writeFileAtomicNew, canonicalPath, relPosix
 from ./fastsyms import FileSyms
 from ./findinfiles import readSource
@@ -1189,9 +1190,16 @@ proc refreshActions*(ide: IdeForm) =
   a[aPaste].enabled = writable
   a[aDelete].enabled = writable and (not designer or hasCompSel)
   a[aSelectAll].enabled = ed != nil
-  for id in [aAlignDlg, aSizeDlg]: a[id].enabled = hasCompSel
+  let unlocked = not ide.settings.lockControls    # moving commands do nothing then
+  for id in [aAlignDlg, aSizeDlg]: a[id].enabled = hasCompSel and unlocked
   a[aTabOrder].enabled = hasSel
-  a[aAnchorEditor].enabled = designer and not ed.isDataModule and
+  for e in ide.editors:        # the tab order mode ends when the designer is left
+    if e.hasDesigner and e.designer.tabOrderMode and (e != ed or not e.designerVisible):
+      e.designer.tabOrderMode = false
+  a[aTabOrderBadges].enabled = designer and not ed.isDataModule
+  a[aTabOrderBadges].checked = ed != nil and ed.hasDesigner and ed.designer.tabOrderMode
+  a[aLockControls].checked = ide.settings.lockControls
+  a[aAnchorEditor].enabled = designer and unlocked and not ed.isDataModule and
                              ed.designer.selection.len == 1 and
                              ed.designer.primary != nil and
                              ed.designer.primary != Control(ed.designedForm) and
@@ -1277,7 +1285,10 @@ proc refreshActions*(ide: IdeForm) =
   a[aOpenSourceFrame].enabled = designer and ide.selectedLinkedFrame != nil
   a[aDesignerPreview].enabled = designer and not ed.isDataModule
   for id in [aBringToFront, aSendToBack, aAlignLefts, aAlignTops, aCenterH, aCenterV]:
-    a[id].enabled = hasCompSel
+    a[id].enabled = hasCompSel and (unlocked or id in [aBringToFront, aSendToBack])
+  a[aTerminalAllKeys].enabled = defined(posix)
+  a[aTerminalAllKeys].checked = ide.settings.terminalKeys == "program"
+  a[aSendNextKey].enabled = defined(posix) and ide.terminal != nil and ide.terminal.isRunning
   a[aViewProjectMgr].checked = ide.pnlProject.state != dpHidden
   a[aViewInspector].checked = ide.pnlInspector.state != dpHidden
   a[aViewTree].checked = ide.pnlTree.state != dpHidden
@@ -1404,6 +1415,12 @@ proc dropComponent*(ide: IdeForm, className: string): bool {.discardable.} =
 
 proc hookEditor(ide: IdeForm, ed: UnitEditor) =
   ed.setDesignerMenu(ide.designerMenu)
+  ed.controlsLocked = ide.settings.lockControls
+  ed.onTabOrderModeChanged = proc(e: UnitEditor) =
+    const hint = "Click the controls in the order Tab should visit them; Esc ends"
+    ide.actionsDirty = true
+    if e.designer.tabOrderMode: ide.say hint
+    elif ide.status.panels[ord spMessage].text == hint: ide.say ""
   ed.onSelectionChanged = proc(e: UnitEditor) = ide.selectionChanged()
   ed.onModifiedChanged = proc(e: UnitEditor) =
     ide.actionsDirty = true
@@ -1543,6 +1560,7 @@ proc attachEditor(ide: IdeForm, ed: UnitEditor, sheet: TabSheet) =
   ide.lspOpenEditor ed
   ide.refreshColorSwatches ed
   ide.refreshGitDiff ed
+  ide.updateTabs()                           # a second file of one name shows its folder, and so does the first
   ide.pages.activePage = sheet
   ide.bindActive()
 
@@ -2040,7 +2058,7 @@ proc resolveMissing*(ide: IdeForm, ed: UnitEditor): bool =
   of mcClose:
     discard ide.closeEditor(ed, promptSave = false)
   of mcCancel:
-    ide.say ed.unitName & " is missing on disk: not saved"
+    ide.sayWarning ed.unitName & " is missing on disk: not saved"
 
 proc isCompiling(ide: IdeForm): bool =
   ide.buildPhase in {bpCompiling, bpCompilingForRun, bpRetrying,
@@ -2130,7 +2148,7 @@ proc checkDiskChanges*(ide: IdeForm, force = false, onlyPaths: seq[string] = @[]
       ide.updateTabs()
       ide.say "Reloaded " & ed.unitName & " from disk"
     if ed.diskConflict:
-      ide.say ed.unitName & " changed on disk (unsaved edits kept)"
+      ide.sayWarning ed.unitName & " changed on disk (unsaved edits kept)"
 
 proc syncDiskPollTimer*(ide: IdeForm) =
   ## Keeps `ide.diskPollTimer` aligned with `effectiveDiskCheckDelay` (fallback
@@ -2342,7 +2360,7 @@ proc trySave*(ide: IdeForm, ed: UnitEditor): bool =
     for c in seen: names.add c.path.extractFilename
     let what = names.join(" and ")
     if ide.askOverwrite == nil or not ide.askOverwrite(what & " changed on disk. Overwrite?"):
-      ide.say "Not saved: " & what & " changed on disk"
+      ide.sayWarning "Not saved: " & what & " changed on disk"
       return false
     ed.acceptDiskState(seen)
   try:
@@ -2409,6 +2427,7 @@ proc closeEditor*(ide: IdeForm, ed: UnitEditor, promptSave = true): bool =
   ide.sheets.delete i
   ed.dispose()
   sheet.free()
+  ide.updateTabs()
   if ide.editors.len > 0:
     let k = if keep != nil: ide.editors.find(keep) else: -1
     ide.pages.activePageIndex = if k >= 0: k else: min(i, ide.editors.len - 1)

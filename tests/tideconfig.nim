@@ -114,6 +114,18 @@ suite "settings":
     check not loadSettings(path).terminalHistory
     removeFile path
 
+  test "terminal keys: shared by default, \"program\" is kept, anything else is not":
+    check defaultSettings().terminalKeys == "shared"
+    let path = getTempDir() / ("nimrad-tk-" & $getCurrentProcessId() & ".json")
+    var s = defaultSettings()
+    s.terminalKeys = "program"
+    check saveSettings(s, path)
+    check loadSettings(path) == s
+    for bad in ["""{"terminalKeys": "all"}""", """{"terminalKeys": true}""", "{}"]:
+      writeFile(path, bad)
+      check loadSettings(path).terminalKeys == "shared"
+    removeFile path
+
   test "recording is on by default, separate from visibility, and a saved off survives a restart":
     let d = defaultSettings()
     check d.recordTerminalHistory and d.recordClipboardHistory
@@ -271,7 +283,7 @@ suite "settings":
     check d.editorStickyScroll
     check d.colorScheme == "default" and d.tokenOverrides.len == 0
     check not d.styleCheck and not d.checkOnSave
-    check d.formatter == "nimpretty" and not d.formatOnSave
+    check d.formatter == "nimpretty" and not d.formatOnSave and d.showNotices
     var s = defaultSettings()
     s.editorShowIndentGuides = false
     s.editorShowWhitespace = true
@@ -289,6 +301,7 @@ suite "settings":
     s.checkOnSave = true
     s.formatter = "nph"
     s.formatOnSave = true
+    s.showNotices = false
     check saveSettings(s, path)
     let q = loadSettings(path)
     check q == s
@@ -304,7 +317,7 @@ suite "settings":
     check o.editorFontSize == 15 and o.theme == "dark"
     check o.editorShowIndentGuides and o.editorEnsureTrailingNewline and o.editorCodeFolding
     check o.colorScheme == "default" and o.tokenOverrides.len == 0
-    check o.formatter == "nimpretty" and not o.styleCheck and not o.formatOnSave
+    check o.formatter == "nimpretty" and not o.styleCheck and not o.formatOnSave and o.showNotices
     # wrong types, unknown schemes, formatters and token keys, bad colors, empty entries
     writeFile(path, """{"editorShowWhitespace": "yes", "editorCodeFolding": 0,
       "colorScheme": "no-such-scheme", "formatter": "clang-format", "styleCheck": 1,

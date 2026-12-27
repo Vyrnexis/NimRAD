@@ -118,19 +118,32 @@ proc formatAnchorSpace(v: float32): string =
   else:
     $v
 
-proc parseAnchorSpace(text: string, origText: string, origVal: float32): float32 =
-  let trimmed = text.strip()
-  if trimmed == origText:
-    return origVal
-  if trimmed.len == 0:
-    return origVal
+proc parseAnchorSpace(text: string, v: var float32): bool =
+  ## Whether `text` is a distance; `v` is it then.
+  result = false
   try:
-    let v = float32(parseFloat(trimmed))
-    if classify(v) in {fcNormal, fcSubnormal, fcZero, fcNegZero}:
-      return v
-  except ValueError:
-    discard
-  origVal
+    let n = float32(parseFloat(text.strip()))
+    if classify(n) in {fcNormal, fcSubnormal, fcZero, fcNegZero}:
+      v = n
+      result = true
+  except ValueError: discard
+
+proc spaceOf(ui: AnchorEditorDialog, k: Anchor, v: var float32): bool =
+  ## The distance typed for side `k`. Text nobody changed keeps all its digits.
+  v = ui.origSpace[k]
+  let text = ui.spaceEdits[k].text.strip()
+  text == ui.origSpaceText[k] or text.parseAnchorSpace(v)
+
+proc checkAnchorEditor*(ui: AnchorEditorDialog): bool =
+  ## Marks the distances that are not numbers and goes to the first one.
+  result = true
+  for k in Anchor:
+    var v = 0'f32
+    let ok = not ui.checks[k].checked or ui.spaceOf(k, v)
+    ui.spaceEdits[k].errorText = if ok: "" else: "Type a number, such as 8 or 12.5."
+    if not ok and result:
+      result = false
+      ui.spaceEdits[k].setFocus()
 
 proc syncAnchorEditor*(ui: AnchorEditorDialog, cur: AnchorEditSpec) =
   for k in Anchor:
@@ -152,13 +165,17 @@ proc syncAnchorEditor*(ui: AnchorEditorDialog, cur: AnchorEditSpec) =
     ui.origSpace[k] = cur[k].space
     ui.origSpaceText[k] = txt
     ui.spaceEdits[k].text = txt
+    ui.spaceEdits[k].errorText = ""
     ui.targetCombos[k].enabled = cur[k].enabled
     ui.sideCombos[k].enabled = cur[k].enabled
     ui.spaceEdits[k].enabled = cur[k].enabled
 
 proc readAnchorEditor*(ui: AnchorEditorDialog): AnchorEditSpec =
+  ## A distance that is not a number is the one before; see `checkAnchorEditor`.
   result = default(AnchorEditSpec)
   for k in Anchor:
+    var space = 0'f32
+    discard ui.spaceOf(k, space)
     let en = ui.checks[k].checked
     let ti = ui.targetCombos[k].itemIndex
     let tgt = if ti > 0 and ti - 1 < ui.targetLists[k].len: ui.targetLists[k][ti - 1] else: nil
@@ -168,7 +185,7 @@ proc readAnchorEditor*(ui: AnchorEditorDialog): AnchorEditSpec =
       enabled: en,
       target: tgt,
       side: sd,
-      space: parseAnchorSpace(ui.spaceEdits[k].text, ui.origSpaceText[k], ui.origSpace[k]))
+      space: space)
 
 proc bindAnchorRowToggle(cb: CheckBox, tc, sc: ComboBox, sp: Control) =
   # Helper proc so each checkbox callback captures its own row controls.
@@ -230,7 +247,8 @@ proc newAnchorEditorDialog*(owner: Form, c: Control, spec: AnchorEditSpec): Anch
 
   let okBtn = newButton(dlg, "OK", 320, 336, 90, 28)
   okBtn.isDefault = true
-  okBtn.modalResult = mrOk
+  okBtn.onClick = proc(s: Control) =
+    if ui.checkAnchorEditor(): dlg.modalResult = mrOk
   result.okBtn = okBtn
 
   let cancelBtn = newButton(dlg, "Cancel", 418, 336, 90, 28)

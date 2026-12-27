@@ -93,10 +93,23 @@ proc tabOrderDialog*(ide: IdeForm): bool {.discardable.} =
   ed.designer.setTabOrder(order.mapIt(comps[it]).filterIt(it of Control).mapIt(Control(it)))
   true
 
+proc toggleTabOrderBadges*(ide: IdeForm) =
+  ## Edit > Show Tab Order: numbers on the form, and clicks set the order.
+  let ed = ide.activeEditor
+  if ed == nil or not ed.designerVisible or ed.isDataModule: return
+  ed.designer.tabOrderMode = not ed.designer.tabOrderMode
+
+proc setLockControls*(ide: IdeForm, on: bool) =
+  ## Edit > Lock Controls: one switch for every form designer, remembered.
+  ide.settings.lockControls = on
+  for ed in ide.editors: ed.controlsLocked = on
+  ide.saveSettings()
+  ide.say(if on: "Controls are locked" else: "Controls are unlocked")
+
 proc anchorEditorDialog*(ide: IdeForm): bool {.discardable.} =
   ## Edit > Anchor Editor...: configures Lazarus-style side-to-side anchoring
   ## for the single selected control. False when cancelled or nothing selected.
-  if not ide.hasDesignSelection: return false
+  if not ide.hasDesignSelection or ide.settings.lockControls: return false
   let ed = ide.activeEditor
   if ed.isDataModule or ed.designer.selection.len != 1: return false
   let c = ed.designer.primary

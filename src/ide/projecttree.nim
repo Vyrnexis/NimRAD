@@ -7,7 +7,7 @@
 
 import std/[algorithm, options, os, sets, strutils, tables]
 import nimvcl
-import ./[project, folderproject, icons]
+import ./[project, folderproject, icons, fileio, treescroll]
 
 type
   ProjectNodeKind* = enum
@@ -194,13 +194,20 @@ proc updateMain*(t: ProjectTree, p: Project) =
     if node != nil: node.text = fileLabel(rel.extractFilename, rel == now)
   t.mainRel = now
 
+proc rowKey(t: ProjectTree, n: TreeNode): string =
+  let infoOpt = t.nodeInfo(n)
+  if infoOpt.isSome: infoOpt.get().relativePath else: ""
+
 proc refresh*(t: ProjectTree, p: Project) =
-  ## Rebuilds the tree, preserving expanded directories and selection across
-  ## refreshes of the same project.
+  ## Rebuilds the tree, preserving expanded directories, selection and the
+  ## first visible row across refreshes of the same project.
   let keepOpt = t.selectedNode()
   let wasFolder = t.folderMode
   let prevRootDir = t.rootDir
-  let sameFolder = p != nil and p.isFolder() and wasFolder and prevRootDir == p.rootDir
+  let sameProject = p != nil and p.isFolder() == wasFolder and prevRootDir == p.dir
+  let sameFolder = sameProject and wasFolder
+  let keyOf = proc(n: TreeNode): string = t.rowKey(n)
+  let anchor = t.tree.scrollAnchor(keyOf)
   let expandedState = if sameFolder: t.collectExpandedDirs()
                       else: (rootExpanded: true, dirs: initHashSet[string]())
 
@@ -209,7 +216,7 @@ proc refresh*(t: ProjectTree, p: Project) =
   t.nodes.setLen 0
   t.fileCount = 0
   t.folderMode = p != nil and p.isFolder()
-  t.rootDir = if t.folderMode: p.rootDir else: ""
+  t.rootDir = if p != nil: p.dir else: ""
 
   if p != nil and p.isFolder():
     WorkspaceTree(t.tree).rootDetail = folderDetail(p)
@@ -298,6 +305,7 @@ proc refresh*(t: ProjectTree, p: Project) =
     root.expand()
 
   t.tree.endUpdate()
+  if sameProject: t.tree.restoreScroll(anchor, keyOf)
 
 proc unitOfNode(t: ProjectTree, n: TreeNode): string =
   let infoOpt = t.nodeInfo(n)
@@ -329,6 +337,20 @@ proc selectPath*(t: ProjectTree, relativePath: string) =
   ## Selects the directory or file node matching `relativePath` (no `onOpenFile`).
   let n = t.findNodeByRelPath(relativePath)
   if n != nil: t.tree.selected = n
+
+proc revealPath*(t: ProjectTree, relativePath: string) =
+  ## `selectPath`, with the folders above it unfolded.
+  t.selectPath(relativePath)
+  var n = t.findNodeByRelPath(relativePath)
+  while n != nil and n.parent != nil:
+    n = n.parent
+    n.expand()
+
+proc pathMoved*(t: ProjectTree, oldRel, newRel: string) =
+  ## Before `refresh` after a rename: unfolded folders and the selection are
+  ## remembered by path, so the nodes take the new one.
+  for info in t.nodes.mitems:
+    info.relativePath = movedPath(info.relativePath, oldRel, newRel)
 
 proc unitCount*(t: ProjectTree): int = t.fileCount
 

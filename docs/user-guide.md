@@ -52,7 +52,16 @@ A short walk-through is in the [tutorial](tutorial.md).
 `nimrad --project path/to/app.nimproj` opens that project instead of
 the last one (when it cannot be opened, the IDE says so and carries on as
 usual). A path alone works too: `nimrad app.nimproj`, a folder (`nimrad .`) or a
-source file (`nimrad src/app.nim`).
+source file (`nimrad src/app.nim`). A line and column after a file put the caret
+there: `nimrad src/app.nim:12:5`, or `nimrad "src/app.nim(12, 5)"` as Nim prints
+it.
+
+When a running NimRAD window already has that project or folder open, or one that
+holds the file, the command uses that window: it opens the file, comes to the
+front and the command ends. Nothing that is open gets replaced; otherwise a new
+window starts, as it does with `--new-window`. While a dialog is open in a window,
+that window takes no files. `nimrad --version` prints the version. A path that
+does not exist or an unknown option is reported and nothing starts.
 
 On start it reopens the project or folder you had open last. The very first time (or
 when that project is gone) it creates `Project1` in
@@ -177,8 +186,8 @@ the text of the form file (see "Form files").
   the selection.
 * **Right-click context menu** on any component or on the form surface gives
   direct access to **Cut**, **Copy**, **Paste**, **Delete**, **Bring to Front**,
-  **Send to Back**, **Align...**, **Size...**, **Tab Order...**,
-  **Designer Preview and Accessibility...**, **Revert to
+  **Send to Back**, **Align...**, **Size...**, **Tab Order...**, **Show Tab Order**,
+  **Lock Controls**, **Anchor Editor...**, **Designer Preview and Accessibility...**, **Revert to
   Inherited** (on inherited components), **Toggle Form/Unit
   (`F12`)** and **Toggle Form/Text (`Alt+F12`)**.
 * **Edit > Align...** aligns the selected controls to the first one selected (left sides,
@@ -187,7 +196,15 @@ the text of the form file (see "Form files").
   or gives an exact width and height. **Edit > Tab Order...** lists the controls Tab visits
   among the siblings of the selected control (the form's own controls when the form is
   selected) with Move Up and Move Down; the order is saved as `tabOrder`. These changes of
-  geometry undo with Edit > Undo; the tab order does not.
+  geometry and tab order undo with Edit > Undo.
+* **Edit > Show Tab Order** numbers the controls on the form itself. Click them in the
+  order Tab should visit them: in each container the first one clicked becomes 0, the
+  next 1, and the rest keep their order after them; each click can be undone. `Esc`,
+  choosing the command again or leaving the designer ends it.
+* **Edit > Lock Controls** keeps controls where they are: the mouse and the arrow keys
+  still select but do not move or resize, and the align, size and anchor commands are
+  disabled. Creating, deleting, pasting and the Object Inspector work as before. It is
+  one switch for all forms and is remembered.
 * With the designer active, choose **Component > Designer Preview and Accessibility...**,
   right-click the form, or type `>designer preview` in Quick Open. The preview
   uses a read-only copy including unsaved changes. It leaves the form file,
@@ -473,7 +490,10 @@ the page to reach settings at larger font sizes. Choose **OK** to apply your cha
   minimum characters, and configure `nimlangserver` (enabled, path, timeout).
 * **Toolchain & Lint:** configure the `nim` compiler path, `--styleCheck:hint`
   style linting, `nim check` on save (when LSP is off), formatter (`nimpretty`,
-  `nph`, or `None`) and format on save.
+  `nph`, or `None`), format on save, and the pop-ups above the status bar that tell
+  how a build ended, that a file was not saved because it changed on disk, or that
+  the language server gave up (`showNotices` in `settings.json`; the status bar has
+  the same texts).
 * **Privacy:** remember Terminal commands, remember clipboard texts, and the
   largest clipboard text kept (see *Privacy* below).
 * **Recovery & History** controls recovery copies, saved versions and retention
@@ -645,6 +665,22 @@ when idle, past 500 MB RSS, or when the project closes), alongside the built-in 
   editor, Object TreeView, Object Inspector, Project Manager, Tool Palette
   filter, the selected Messages page, and the Terminal, To-Do List, Git Changes,
   Code Explorer and Clipboard History. Hidden and floating panels are skipped. The active panel is highlighted and named in the status bar.
+* **Keyboard Hints** (`Ctrl+F6`, Search menu) labels what you can jump to in
+  the focused view, so no mouse is needed. Type a label of one or two letters:
+  - a file position (`src/a.nim:12:5`, `a.nim(12, 5)`, or the path of a file
+    that exists) opens there;
+  - an `http` or `https` address opens in the browser;
+  - a git hash is copied (not looked for in Nim files);
+  - in the code editor any word of three letters or more moves the caret to it,
+    the nearest words with the shortest labels;
+  - a row of the Messages or Search list opens like with `Enter`.
+
+  Type the last letter with `Shift` to copy the text instead. It works in the
+  code editor, the Terminal (also while a program runs; its command line counts
+  as the Terminal), the program Output and the Messages and Search lists; from
+  anywhere else it labels the active editor. `Esc`, any other key, a click,
+  scrolling or a change of the text ends it without doing anything. Only what
+  is visible is labelled (on Windows the Terminal is labelled like the Output).
 * **View > Code Layout** shows Code Explorer and hides the form tools.
   Choose it again to restore your previous docks, even after restarting.
   Switching tabs leaves the layout alone. Exit Focus Mode to change layouts.
@@ -946,10 +982,16 @@ Nim repository or console application without converting it into a `.nimproj`.
   unfolded; double-click (or `Enter`) opens a file, and the selection follows the
   active tab. Move or resize the panels as you like: folders keep their own
   arrangement, separate from the designer's (**View > Reset Layout** forgets both).
+- **Editor tabs** show the file name. When two open files have the same name, each
+  tab adds the folders that tell them apart (`src/gui.nim`, `tests/gui.nim`). The
+  tip of a tab has the whole path.
 - **File actions:** the tree (skipping `.git`, `nimcache`, `build`, `bin`, and `node_modules`) has right-click
-  actions for **New File...**, **Rename...**, **Delete...**,
+  actions for **New File...**, **New Folder...**, **Rename...**, **Delete...**,
   **Set as Main File**, **Clear Main File**, **Refresh**, and **Reveal**. Rename
   does not touch `import` lines. Symbolic links cannot be renamed or deleted here.
+  Renaming a folder keeps the tabs of its files open, with their unsaved edits and
+  local history. Deleting a folder moves it to the Trash and says first how many
+  files are inside.
 - **Main-file resolution:** Compile and Run (`F9`) pick the target in order:
   your **Set as Main File** override, static `.nimble` `bin` + `srcDir`, the
   package's own module (`<srcDir>/<package>.nim`), `src/<folder>.nim`,
@@ -1223,12 +1265,20 @@ When a unit of the project declares the class (`Badge* = ref object of Panel`) o
 registers it (`registerClass(Badge, parent = Panel)`), a form that has an object of
 that class gets `import badge` between the markers (the path from the form
 unit's folder: `import sub/badge`, `import ../badge`), and loses it with the last
-object of the class. This also happens for a form the designer cannot show: the
-IDE's palette and designer only know nimvcl's classes, so such a form opens in
-the code view (the status line says why) but its imports are kept. For a class
-that comes from outside the project (a nimble package) name its module in the
-`.nimproj`: `"classImports": {"Gauge": "mylib/gauge"}`. Quick Fix and Find Unit
-offer the units of the project for an `undeclared identifier` too.
+object of the class. For a class that comes from outside the project (a nimble
+package) name its module in the `.nimproj`: `"classImports": {"Gauge": "mylib/gauge"}`.
+Quick Fix and Find Unit offer the units of the project for an `undeclared identifier` too.
+
+The designer shows such an object as the nimvcl class its declaration is of (a
+`Panel` for a class of a package, or a tile when it has no place on the form),
+labelled with its own class name. The IDE does not run your code, so it does not
+look like the real control. The Object Inspector offers the properties of that
+nimvcl class; the others stay in the form file as written, also when you save.
+Renaming a component also updates a property of your class that names it. Deleting
+a component does not clear such a property, and your class is not on the Tool
+Palette: add its objects in the form text (`Alt+F12`) or copy an existing one. A
+class that nothing declares or lists is taken for a typo: the form opens in the
+code view and the status line says why.
 
 ### Missing imports: quick fixes
 
@@ -1407,6 +1457,35 @@ Exit the program or click **Stop** to return to the command bar. NimRAD's
 history covers commands entered in the bar. Shells and REPLs can keep
 their own histories.
 
+### Keys and shortcuts while a program runs
+
+While a program runs and the terminal has the focus, a key that a terminal can
+send (`Ctrl+letter`, `F1`-`F12`, arrows and so on) goes to the program even
+when it is also an IDE shortcut, so `Ctrl+W`, `F9` or `F10` work in `vim` or
+`htop`. Other keys, such as `Alt+letter` and `Ctrl+1`, stay with the IDE.
+
+To give the program all of them, check **All Keys Go to the Program** in the
+terminal's right-click menu (also in the Command Palette and Keyboard Shortcuts,
+where it can get a shortcut; saved in `settings.json` as `terminalKeys`, which is
+`"shared"` or `"program"`). The line above the input then says so. `Alt+letter`
+is sent with the `ESC` prefix, and these stay with the IDE:
+
+* `F6` / `Shift+F6` (your **Next Panel** / **Previous Panel** keys): the way out
+  of the terminal.
+* `Ctrl+Shift+C` / `Ctrl+Shift+V` (also `Shift+Insert`): copy and paste.
+* `Shift+PageUp` / `Shift+PageDown`: scrollback.
+* The shortcuts of this option and of **Send Next Key to the Program**.
+
+With no program running, or the focus elsewhere, all shortcuts work as usual.
+The window manager and the desktop may take some keys before NimRAD sees them.
+
+**Send Next Key to the Program** (`Shift+Ctrl+Q`) passes just the next key press
+to the program as it is, also `F6`, `Ctrl+Shift+C` or an IDE shortcut, and
+focuses the terminal. It ends after one key, when the terminal loses the focus or
+when the program ends. A terminal cannot tell `Ctrl+Shift+C` from `Ctrl+C`, so
+that is what the program receives. Both need the interactive terminal (not
+available on Windows).
+
 ## Privacy
 
 Two histories can hold sensitive text, so recording is a setting of its own,
@@ -1515,9 +1594,11 @@ The table below shows the factory shortcuts.
 | `Shift+Ctrl+M` | Extract Proc |
 | `Alt+Left` / `Alt+Right` | Navigate Back / Forward |
 | `F6` / `Shift+F6` | Next / previous visible workspace panel |
+| `Ctrl+F6` | Keyboard Hints: jump by typing a label (with `Shift`: copy) |
 | `Shift+Ctrl+F12` | Maximize Editor / Focus Mode |
 | `Ctrl+\` | Split Form & Code View (also on the **Design \| Split \| Code** toolbar switch) |
 | `Shift+Alt+T` | Show or hide the integrated Terminal |
+| `Shift+Ctrl+Q` | Send the next key to the program in the Terminal |
 | `Alt+1` .. `Alt+9` | Paste row 1-9 of the Clipboard History (while it is shown); double-click or `Enter` pastes the selected row |
 | `Ctrl+D` / `Shift+Ctrl+L` / `Alt+Click` | Multi-cursor: select next occurrence / split selection / add caret |
 | `Shift+Ctrl+D` / `Shift+Ctrl+K` | Duplicate line / delete line |

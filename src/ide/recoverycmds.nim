@@ -241,7 +241,7 @@ proc recoveryTick*(ide: IdeForm, now: float) =
       d.seen = k
       d.changedAt = now
       if d.dirtySince == 0: d.dirtySince = now
-    if d.hasCopy and k == d.written:
+    if d.hasCopy and k == d.written and d.unit == ed.unitName:
       ide.recovery.docs[ed] = d
       continue
     let paused = now - d.changedAt >= ide.recovery.pauseDelay
@@ -282,7 +282,7 @@ proc recoveryPublish*(ide: IdeForm, ed: UnitEditor): bool =
     ide.recovery.docs[ed] = d
     return true
   let k = ed.changeKey
-  if d.hasCopy and d.known and k == d.written: return true
+  if d.hasCopy and d.known and k == d.written and d.unit == ed.unitName: return true
   if ide.writeCopy(ed, d):
     d.known = true
     d.seen = k

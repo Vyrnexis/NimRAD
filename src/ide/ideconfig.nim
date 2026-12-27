@@ -6,16 +6,17 @@
 ##  "editorFontSize": 13, "editorFontFamily": "", "editorTabWidth": 2,
 ##  "editorInsertSpaces": true, "editorLineNumbers": true, "nimPath": "nim", "layout": "", "showHints": false, "terminalHistory": false,
 ##  "recordTerminalHistory": true, "recordClipboardHistory": true, "clipboardMaxBytes": 65536,
+##  "terminalKeys": "shared",
 ##  "lspEnabled": true, "lspPath": "", "lspTimeoutMs": 15000,
 ##  "autoComplete": true, "autoCompleteDelayMs": 150, "autoCompleteMinChars": 2,
 ##  "editorShowIndentGuides": true, "editorShowWhitespace": false,
 ##  "editorHighlightCurrentLine": true, "editorHighlightBrackets": true,
 ##  "editorCodeFolding": true, "editorEnsureTrailingNewline": true,
 ##  "colorScheme": "one-dark", "tokenOverrides": {"keyword": {"color": "#ff8800", "bold": true}},
-##  "styleCheck": false, "checkOnSave": false, "formatter": "nimpretty", "formatOnSave": false,
+##  "styleCheck": false, "checkOnSave": false, "formatter": "nimpretty", "formatOnSave": false, "showNotices": true,
 ##  "recoveryEnabled": true, "historyEnabled": true, "historyMaxVersions": 50,
 ##  "historyMaxDays": 30, "historyMaxMB": 50, "splitCodeLeft": false,
-##  "inspectorNameWidth": 180,
+##  "inspectorNameWidth": 180, "lockControls": false,
 ##  "window": {"x": 100, "y": 60, "w": 1360, "h": 860, "maximized": false},
 ##  "codeTemplates": [{"name": "log", "description": "echo a line", "code": "echo \"|\""}],
 ##  "sessions": [{"project": "/home/me/app/app.nimproj", "units": ["app", "unit1"], "active": "unit1",
@@ -115,8 +116,10 @@ type
     layout*: string                ## docking layout string (opaque to this module)
     folderLayout*: string          ## the dock arrangement used while editing code in a folder workspace
     showHints*: bool               ## compiler hints are requested and listed
+    lockControls*: bool            ## Edit > Lock Controls, for every form designer
     terminalHistory*: bool         ## the Terminal shows its history list
     recordTerminalHistory*: bool   ## commands are remembered (and saved), shown or not
+    terminalKeys*: string          ## while a program runs in the Terminal: "shared" or "program" (all keys)
     recordClipboardHistory*: bool  ## clipboard texts are remembered (in memory), shown or not
     clipboardMaxBytes*: int        ## a longer clipboard text is not remembered (`MinClipboardMaxBytes .. MaxClipboardMaxBytes`)
     lspEnabled*: bool              ## use the language server (nimlangserver)
@@ -147,6 +150,7 @@ type
     checkOnSave*: bool             ## a save runs Syntax Check (when the language server is off)
     formatter*: string             ## "nimpretty", "nph" or "none"
     formatOnSave*: bool            ## a save formats the unit first
+    showNotices*: bool             ## a pop-up when a build ends or something needs attention
     recoveryEnabled*: bool         ## unsaved work is copied now and then (`recovery`)
     historyEnabled*: bool          ## every save also keeps the saved version (`localhistory`)
     historyMaxVersions*: int       ## per file (`MinHistoryMaxVersions .. MaxHistoryMaxVersions`)
@@ -185,7 +189,7 @@ proc defaultSettings*(): Settings =
   Settings(theme: "light", editorFontSize: DefaultFontSize, editorTabWidth: DefaultTabWidth,
            editorInsertSpaces: true, editorLineNumbers: true, nimPath: "nim",
            lspEnabled: true, lspPath: "", lspTimeoutMs: DefaultLspTimeoutMs,
-           terminalHistory: false, recordTerminalHistory: true,
+           terminalHistory: false, recordTerminalHistory: true, terminalKeys: "shared",
            recordClipboardHistory: true,
            clipboardMaxBytes: DefaultClipboardMaxBytes, autoComplete: true, autoCompleteDelayMs: DefaultAutoCompleteDelayMs,
            autoCompleteMinChars: DefaultAutoCompleteMinChars,
@@ -193,7 +197,7 @@ proc defaultSettings*(): Settings =
            editorHighlightCurrentLine: true, editorHighlightBrackets: true,
            editorCodeFolding: true, editorShowMinimap: false, editorStickyScroll: true, editorEnsureTrailingNewline: true,
            colorScheme: DefaultColorScheme, styleCheck: false, checkOnSave: false,
-           formatter: DefaultFormatter, formatOnSave: false,
+           formatter: DefaultFormatter, formatOnSave: false, showNotices: true,
            recoveryEnabled: true, historyEnabled: true,
            historyMaxVersions: DefaultHistoryMaxVersions, historyMaxDays: DefaultHistoryMaxDays,
            historyMaxMB: DefaultHistoryMaxMB, splitCodeLeft: false, starterDismissed: false)
@@ -348,6 +352,26 @@ proc setTrust*(s: var Settings, dir: string, trusted: bool) =
     if not sameDestination(e.folder, folder): l.add e
   s.folderTrust = l
 
+proc moveTrust*(s: var Settings, oldDir, newDir: string): bool =
+  ## A folder was renamed: the answers for it and for folders in it go with it, or
+  ## one that is not trusted would get the answer of its parent. Resolved paths;
+  ## false when there was nothing to move.
+  var l: seq[FolderTrust] = @[]
+  for e in s.folderTrust:
+    # not resolved again (as `setTrust` does): a folder that was replaced by a
+    # link since must not hand its trust to the target
+    if isAt(e.folder, oldDir): l.add (movedPath(e.folder, oldDir, newDir), e.trusted)
+  if l.len == 0: return false
+  let moved = l.len
+  for e in s.folderTrust:
+    if isAt(e.folder, oldDir): continue
+    var replaced = false
+    for i in 0 ..< moved:
+      if sameDestination(l[i].folder, e.folder): replaced = true
+    if not replaced: l.add e
+  s.folderTrust = l
+  true
+
 proc mergeTrust*(mine, base, disk: seq[FolderTrust]): seq[FolderTrust] =
   ## The answers in the file with what this window changed since `base`. An older
   ## copy in memory never replaces an answer another window wrote.
@@ -471,6 +495,8 @@ proc loadSettings*(path = settingsPath()): Settings =
       result.designLayout = j["designLayout"].getStr
   if j.hasKey("folderLayout") and j["folderLayout"].kind == JString:
     result.folderLayout = j["folderLayout"].getStr
+  if j.hasKey("terminalKeys") and j["terminalKeys"].kind == JString and j["terminalKeys"].getStr == "program":
+    result.terminalKeys = "program"
   if j.hasKey("lspPath") and j["lspPath"].kind == JString:
     result.lspPath = j["lspPath"].getStr.strip
   if j.hasKey("lspTimeoutMs") and j["lspTimeoutMs"].kind == JInt:
@@ -495,6 +521,7 @@ proc loadSettings*(path = settingsPath()): Settings =
   for (key, field) in [("editorInsertSpaces", addr result.editorInsertSpaces),
                        ("editorLineNumbers", addr result.editorLineNumbers),
                        ("showHints", addr result.showHints),
+                       ("lockControls", addr result.lockControls),
                        ("terminalHistory", addr result.terminalHistory),
                        ("recordTerminalHistory", addr result.recordTerminalHistory),
                        ("recordClipboardHistory", addr result.recordClipboardHistory),
@@ -511,6 +538,7 @@ proc loadSettings*(path = settingsPath()): Settings =
                        ("styleCheck", addr result.styleCheck),
                        ("checkOnSave", addr result.checkOnSave),
                        ("formatOnSave", addr result.formatOnSave),
+                       ("showNotices", addr result.showNotices),
                        ("recoveryEnabled", addr result.recoveryEnabled),
                        ("historyEnabled", addr result.historyEnabled),
                        ("splitCodeLeft", addr result.splitCodeLeft),
@@ -651,8 +679,8 @@ proc saveSettings*(s: var Settings, path = settingsPath()): bool =
                "editorFontSize": s.editorFontSize, "editorFontFamily": s.editorFontFamily,
                "editorTabWidth": s.editorTabWidth, "editorInsertSpaces": s.editorInsertSpaces,
                "editorLineNumbers": s.editorLineNumbers, "nimPath": s.nimPath,
-               "layout": s.layout, "designLayout": s.designLayout, "folderLayout": s.folderLayout, "showHints": s.showHints, "terminalHistory": s.terminalHistory,
-               "recordTerminalHistory": s.recordTerminalHistory,
+               "layout": s.layout, "designLayout": s.designLayout, "folderLayout": s.folderLayout, "showHints": s.showHints, "lockControls": s.lockControls, "terminalHistory": s.terminalHistory,
+               "recordTerminalHistory": s.recordTerminalHistory, "terminalKeys": s.terminalKeys,
                "recordClipboardHistory": s.recordClipboardHistory,
                "clipboardMaxBytes": s.clipboardMaxBytes,
                "lspEnabled": s.lspEnabled, "lspPath": s.lspPath, "lspTimeoutMs": s.lspTimeoutMs,
@@ -668,7 +696,7 @@ proc saveSettings*(s: var Settings, path = settingsPath()): bool =
                "editorEnsureTrailingNewline": s.editorEnsureTrailingNewline,
                "colorScheme": s.colorScheme, "tokenOverrides": tokenOverridesJson(s.tokenOverrides),
                "styleCheck": s.styleCheck, "checkOnSave": s.checkOnSave,
-               "formatter": s.formatter, "formatOnSave": s.formatOnSave,
+               "formatter": s.formatter, "formatOnSave": s.formatOnSave, "showNotices": s.showNotices,
                "recoveryEnabled": s.recoveryEnabled, "historyEnabled": s.historyEnabled,
                "historyMaxVersions": s.historyMaxVersions, "historyMaxDays": s.historyMaxDays,
                "historyMaxMB": s.historyMaxMB, "splitCodeLeft": s.splitCodeLeft,

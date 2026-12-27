@@ -157,6 +157,18 @@ suite "results":
     check t.derivedState(fa) == tsFailed
     check t.derivedState(t.findTest(fa, "A", "one")) == tsPassed
 
+  test "text after the last test is not an abort when a test failed":
+    for (code, said, aborted) in [(1, "2 of 9 files left", false), (3, "bye", true), (139, "", true),
+        (1, "SIGSEGV: Illegal storage access. (Attempt to read from nil?)", true),
+        (1, "Traceback (most recent call last)", true)]:
+      var t = sample()
+      let fa = t.findFile("tests/ta.nim")
+      t.queue fa
+      t.applyEvent(fa, res("A", "one", tsFailed))
+      t.finishRun(fa, code, 7, false, (failures: @[], output: @[said]))
+      check t.nodes[fa].aborted == aborted
+      check t.derivedState(fa) == tsFailed
+
   test "an earlier failure of a test this run did not report does not hide a silent exit 1":
     var t = sample()
     let fa = t.findFile("tests/ta.nim")

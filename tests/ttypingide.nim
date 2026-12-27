@@ -1,5 +1,5 @@
 ## What follows typing in the IDE: symbols, hints, completion, live marks.
-import std/[unittest, strutils, tables]
+import std/[os, unittest, strutils, tables]
 import nimvcl
 import ./ideproject
 import ide/[mainform, session, uniteditor, ideform, codecmds, codepicker, lspproto]
@@ -123,6 +123,17 @@ suite "Typing in the IDE":
     check c.decorations(LspDecoLayer).len == 1
     check ide.lsp.live[lspFileOf(ed)].len == 1
     ide.lspDiagnostics(lspFileOf(ed), @[])
+    when defined(posix):
+      # the server may write the path in another way (on Windows: in another case)
+      let own = lspFileOf(ed).parentDir
+      let alias = own & "-alias"
+      createSymlink(own, alias)
+      let other = alias / lspFileOf(ed).extractFilename
+      ide.lspDiagnostics(other, @[twice])
+      check c.decorations(LspDecoLayer).len == 1 and ide.lsp.live.hasKey(lspFileOf(ed))
+      ide.lspDiagnostics(other, @[])
+      check c.decorations(LspDecoLayer).len == 0 and ide.lsp.live.len == 0
+      removeFile alias
 
   test "reload restores unchanged swatches and closing a pending tab cancels its scans":
     let ed = ide.openUnit("unit1")

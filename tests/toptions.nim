@@ -549,6 +549,31 @@ suite "options":
     whileShown(proc() = ide.showProjectOptions())
     check shown == 4 and missing == newSeq[string]()
 
+  test "Find in Files has no OK without a text":
+    proc search(replacing: bool, typed: string): tuple[before, after: bool] =
+      var seen: tuple[before, after: bool] = (true, true)
+      let state = addr seen
+      Application.queue(proc() {.closure, gcsafe.} =
+        {.cast(gcsafe).}:
+          let f = modalForm()
+          var ok: Button
+          var text: Edit
+          for c in f.children:
+            if c of Button and c.caption == "OK": ok = Button(c)
+            elif c of Edit and text == nil: text = Edit(c)
+          state.before = ok.enabled
+          text.text = typed
+          state.after = ok.enabled
+          f.modalResult = mrCancel)
+      var o = FindOptions()
+      var other = ""
+      if replacing: discard askReplaceInFilesDefault(o, other)
+      else: discard askFindInFilesDefault(o)
+      seen
+    for replacing in [false, true]:
+      check search(replacing, "name") == (false, true)
+      check search(replacing, "") == (false, false)
+
   test "styleCheck goes into the build options":
     ide.settings.styleCheck = true
     let on = ide.currentBuildOptions()

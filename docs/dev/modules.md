@@ -4,7 +4,8 @@ Developer notes: where things live under `src/`. The comment at the top of each
 module is the detailed reference; this page is the map.
 
 `src/nimrad.nim` is the program (`nimrad`, `nimrad --project FILE`,
-`nimrad PATH` for a project, folder or source file, `nimrad --nimvcl-path`). Everything else is in `src/ide/`. The scripted session
+`nimrad PATH` for a project, folder or source file, `nimrad --nimvcl-path`;
+`ide/cliipc` hands a path to a running window). Everything else is in `src/ide/`. The scripted session
 that makes the documentation pictures (`src/ide/session.nim`, used by
 `scripts/docshots.nim` and `tests/tide.nim`) is not part of the program.
 
@@ -45,6 +46,7 @@ the same code. The modal dialogs are hooks in `ideform` (`askSave`, `askOverwrit
 | `todoscan`, `todopanel`, `outlinecmds` | View > To-Do List (and the idle hook `flushOutline` of both windows): the marked comments of a unit (lexer based, pure), the docked list (a tab of Messages, closed in the default layout) and the commands that scan the units (editors' unsaved text first) and refresh the list on its button, when shown and after a save (idle hook `flushOutline`) |
 | `codeoutline`, `codeexplorer` | View > Code Explorer: the top-level declarations of a unit (lexer based, pure) and the docked tree; `outlinecmds` also feeds it from the active editor, debounced by `IdeForm.outlineDelay` through the model's version counter |
 | `quickfixes` | Quick Fix and Find Unit applied to the editors or the files |
+| `hints`, `hintscmds` | Search > Keyboard Hints (`Ctrl+F6`): the labels and what there is to jump to in a line of text (pure), and the transparent layer over the focused view that draws the labels and holds the keyboard until a label, another key, a click or a change of the view ends it |
 | `ideui` | Menus, toolbars, docking and the wiring of the actions |
 | `idedialogs` | The real dialogs behind the hooks |
 | `actions` | The action table: captions, hints, shortcuts, icons, `defaultBindings`, `shortcutLabel` |
@@ -59,6 +61,7 @@ the same code. The modal dialogs are hooks in `ideform` (`askSave`, `askOverwrit
 | `colorschemes` | 14 built-in syntax highlighting color schemes (One Dark, Catppuccin Mocha/Macchiato/Latte, Dracula, Nord, Tokyo Night, Gruvbox Dark, Monokai, Solarized Dark/Light, Delphi Classic, GitHub Light, Default) and per-token overrides (`resolveScheme`) |
 | `formatter` | Cross-platform Nim source formatting via `nimpretty` / `nph` (`proctree.startChild`, timeout-guarded) |
 | `session` | The scripted session |
+| `cliipc` | `nimrad FILE:LINE:COL` in a running window: command line positions, the loopback server of each window (`<config>/nimrad/cli/<pid>.json` with port and token) and its client |
 
 ## Building and running
 

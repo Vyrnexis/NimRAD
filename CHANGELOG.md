@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.14.1 - 2026-12-27
+
+Requires nimvcl 0.11.4 or later in the 0.11 series. With it, printing on Windows stops
+with a message when the printer driver refuses the settings, instead of printing with
+others.
+
+- **Your own component classes show in the form designer.** A form with a class your project declares (`Badge* = ref object of Panel`) or lists in `classImports` no longer opens in the code view only. The designer shows it as the nimvcl class it is made of, labelled with its name, and keeps every property and event of yours in the form file.
+- **Edit > Lock Controls** (also in the designer's right-click menu) stops controls from being moved or resized by accident.
+- **Edit > Show Tab Order** numbers the controls on the form; click them in the order Tab should visit them. **Tab Order...** now lists `SpinEdit` and drop-down `ComboBox` controls too.
+- **Keyboard hints** (`Ctrl+F6`, Search menu): short labels appear over the file positions, links, Git hashes, words and list rows you can see in the focused view (editor, Terminal, Output, Messages, Search). Type a label to jump there, open the link or copy the hash; with `Shift` the text is copied.
+- **Terminal**: **All Keys Go to the Program** (right-click menu) gives a running program every key, also `Alt` combinations and IDE shortcuts, with `F6` and `Shift+F6` as the way out. **Send Next Key to the Program** (`Shift+Ctrl+Q`) does the same for one key.
+- **`nimrad FILE` uses the window that is already open.** When a running NimRAD has the project or folder (or one that holds the file), it opens the file there and comes to the front instead of starting a second program. `--new-window` starts one anyway.
+- **Command line**: `nimrad file.nim:12:5` (or `file.nim(12, 5)`) puts the caret there, `--version` prints the version, and an unknown option or a path that does not exist now ends with a message instead of starting the IDE.
+- **Files panel and Git Changes** stay scrolled where you left them when their lists are refreshed, for instance after files were added or removed outside NimRAD; before, they jumped to the top or to the selected row.
+- **Folders** in the Files panel of an opened folder: **New Folder...**, **Rename...** (open tabs stay, with their unsaved edits and local history; `import` lines are not changed) and **Delete...** (to the Trash, saying how many files are inside).
+- **Editor tabs** in an opened folder show the file name (`gui.nim` instead of `src/gui.nim`), with only as many folders as it takes to tell two open files with the same name apart. The tip of a tab shows the whole path.
+- **Pop-ups** above the status bar tell how a build ended, that a file was not saved because it changed on disk, and that the language server gave up. They go away by themselves; **Tools > Options > Toolchain & Lint** turns them off.
+- **Tests**: a run with a failed test is no longer shown as aborted because the program printed something after its last test.
+- **Project Options** refuses a stray word among the compiler flags (`-d release`), as Build Profiles does.
+- **Find in Files** and **Replace in Files**: OK is disabled while there is no text to find.
+- **Anchor Editor**: a distance that is not a number is marked and the window stays open; the old value was kept without a word.
+- The messages of the language server show up on Windows and macOS also when it writes a path in another case than NimRAD.
+
 ## 0.14.0 - 2026-12-26
 
 Requires nimvcl 0.11.0 or later in the 0.11 series, whose changelog lists the new

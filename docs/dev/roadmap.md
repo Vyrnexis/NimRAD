@@ -8,25 +8,11 @@ Items marked **↔** depend on companion work in `nimvcl` (see `../nimvcl/docs/d
 
 ---
 
-## Designer & RAD Workflows
-
-| Priority | Feature | Scope and notes | Effort |
-|---|---|---|---|
-| Next | Custom controls in the designer | Render forms that use user-defined component subclasses via their `nimvcl` base class or a typed placeholder box instead of forcing the whole form into code-only view, keeping property editing for inherited properties. | Medium |
-| Next | Designer polish | **Lock Controls** toggle (prevent accidental drags/resizes) and an **on-form Tab Order overlay** (clickable `0, 1, 2...` badges directly on the form). | Small–medium |
-
 ## Editor, Terminal & Workbench Polish
 
 | Priority | Feature | Scope and notes | Effort |
 |---|---|---|---|
-| Next | Shorter editor tab names | In folder workspaces show `gui.nim` instead of `src/gui.nim`, adding only as much of the path as tells two open files with one name apart; the full path is the tab's tooltip. | Small |
-| Next | Folder actions in the Files panel | **New Folder**, then delete (to the Trash, saying how many files are inside) and rename. Every file inside keeps its open tab, form pairing, local history, main-file choice and language server state; a failed rename changes nothing. Imports are not rewritten, only warned about. | Medium |
 | Later | Single-click file preview | One click in the Files panel shows a file in a single temporary tab (italic name); editing it, a double click or Enter keeps it. Preview tabs are not saved in the session, arrow keys do not open files, and a setting turns it off. | Medium |
-| Next | Single-instance CLI IPC | Loopback TCP server with a per-instance random token in `<config>/cli/current.json` so `nimrad file.nim:line:col` or `--project` opens in the running IDE window instead of launching a second instance (idea from Kosmo). | Small |
-| Next | Kitty-style keyboard hints mode | Overlay prefix-free 1–2 char labels (`F6` family) on visible file paths (`path:line`, `path(line, col)`), URLs, words, and git hashes in the editor, integrated terminal, Messages, and diff views to jump, copy, or insert without the mouse (idea from Kosmo). | Small–medium |
-| Next | Terminal input policies & quote escape | Hybrid vs. Raw terminal input mode plus a configurable quote-next-key escape (not `Ctrl+\`, which toggles Split View in NimRAD) so users can send literal `Ctrl+C` when `Ctrl+C` copies selection; optionally evaluate `elcritch/terminex` (BSD-3-Clause) core in-tree or opt-in for richer VT/ANSI fidelity and worker-thread PTY parsing. | Small–medium |
-| Next | Bounded Git, large-diff guards & scroll-anchor stability | Git commands already share `gitdiff.runGit` (timeout, output cap, `core.fsmonitor=false`, process-tree cleanup); auto-collapse large diffs (>400 lines / >20 KiB) in Git Changes; preserve the first-visible-file scroll anchor across async `ProjectTree`/`QuickOpen` refreshes (ideas from Kosmo). | Small–medium |
-| Next | In-app `Toast` notices | Wire `nimvcl`'s `Toast` overlay for non-blocking save, build, and LSP notices. | Small |
 
 ## Project & Delivery Workflows
 
