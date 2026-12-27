@@ -156,4 +156,18 @@ suite "Visual Anchor Editor in IDE":
     ui.spaceEdits[akLeft].text = "1e100"
     check ui.readAnchorEditor()[akLeft].space == 2.5'f32
 
+    # a distance that is not a number keeps the window open and says so
+    ui.okBtn.click()
+    check ui.form.modalResult == mrNone and ui.spaceEdits[akLeft].errorText.len > 0
+    check ui.spaceEdits[akTop].errorText == ""
+    for text in ["", "12,5", "wide", "nan"]:
+      ui.spaceEdits[akLeft].text = text
+      check not ui.checkAnchorEditor()
+    ui.checks[akLeft].checked = false              # a side that is off does not count
+    check ui.checkAnchorEditor() and ui.spaceEdits[akLeft].errorText == ""
+    ui.checks[akLeft].checked = true
+    ui.spaceEdits[akLeft].text = " 8 "
+    ui.okBtn.click()
+    check ui.form.modalResult == mrOk and ui.readAnchorEditor()[akLeft].space == 8'f32
+
 removeSmokeProjects(root)
