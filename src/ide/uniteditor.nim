@@ -1159,14 +1159,19 @@ proc nameProblem(e: UnitEditor, c: Component, nw: string): string =
   else: e.descendantProblem(c.name)
 
 proc renameKeptRefs(e: UnitEditor, old, nw: string) =
-  ## A property only a user's class has that names the renamed component.
+  ## A property only a user's class has that names the renamed component. The
+  ## form file does not tell a component from an enum value, so it is said.
+  var changed: seq[string] = @[]
   e.walkNames(proc(c: Component) =
     for kept in keptProps(Obj(c)):
       if kept.value.kind == nvIdent and kept.value.text == old and
          not isEvent(c.className, kept.name):
         var p = kept
         p.value.text = nw
-        keepProp(Obj(c), p))
+        keepProp(Obj(c), p)
+        changed.add c.name & "." & kept.name)
+  if changed.len > 0:
+    e.say "Renamed " & old & " to " & nw & ", also in " & changed.join(", ")
 
 proc applyRename(e: UnitEditor, c: Component) =
   let old = e.fNames.getOrDefault(c, "")

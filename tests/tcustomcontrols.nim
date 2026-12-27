@@ -179,6 +179,7 @@ suite "component classes of the user's own":
     let ed = open(proj)
     ed.set("Label1", "name", pvString("Title1"))
     check "(target Title1)" in ed.designNfmText
+    check "also in Badge1.target" in ide.status.panels[ord spMessage].text
     check ed.undo()
     check "(target Label1)" in ed.designNfmText
     check ed.redo()
