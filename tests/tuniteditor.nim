@@ -689,9 +689,9 @@ registerClass(Badge, parent = Panel):
 """)
     let host = newHost()
     let e = newUnitEditor(p, "unit1", host)
-    # the IDE does not know the class, so the designer cannot show the form ...
-    check e.loadError.len > 0 and e.designer == nil
-    # ... but the unit has what the compiler needs
+    # the designer stands in for the class the IDE does not know ...
+    check e.loadError == "" and e.designer != nil
+    # ... and the unit has what the compiler needs
     check "import badge\n" in e.code.text
     check "import nimvcl/controls/panel" notin e.code.text
     e.save()

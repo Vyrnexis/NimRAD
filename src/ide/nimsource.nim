@@ -204,15 +204,29 @@ proc identAt*(code: string, i: int): string =
   while j < code.len and isIdentByte(code[j]): inc j
   code[i ..< j]
 
-proc declaredClasses*(src: string): seq[string] =
+proc lastIdentAt(code: string, i: int): string =
+  ## The identifier at `i`; of a qualified one (`panel.Panel`) the last part.
+  result = code.identAt(i)
+  var k = i + result.len
+  while result.len > 0 and k + 1 < code.len and code[k] == '.':
+    result = code.identAt(k + 1)
+    k += 1 + result.len
+
+proc declaredClassParents*(src: string): seq[tuple[name, parent: string]] =
   ## The classes a unit provides for forms: the ones it registers
   ## (`registerClass(Badge, parent = Panel): ...`) and the `ref object` types it
   ## declares (`Badge* = ref object of Panel`), in order, without duplicates.
-  ## Comments and strings never count.
+  ## Comments and strings never count. `parent` is what the class is of:
+  ## "RootObj" for a type without `of`, "" when the source does not say.
   let h = newNimHighlighter()
   var state = 0
-  proc addName(r: var seq[string], name: string) =
-    if name.len > 0 and name[0] in IdentStartChars and name notin r: r.add name
+  proc addName(r: var seq[tuple[name, parent: string]], name, parent: string) =
+    if name.len == 0 or name[0] notin IdentStartChars: return
+    for c in r.mitems:
+      if c.name == name:
+        if c.parent.len == 0: c.parent = parent
+        return
+    r.add (name, parent)
   var toks: seq[Token]
   for raw in src.split('\n'):
     var code = raw.trimCr
@@ -229,7 +243,15 @@ proc declaredClasses*(src: string): seq[string] =
       if at == 0 or code[at - 1] notin IdentChars:
         var k = at + "registerClass(".len
         while k < code.len and code[k] == ' ': inc k
-        result.addName code.identAt(k)
+        let name = code.identAt(k)
+        var parent = ""
+        var j = code.find("parent", k + name.len)
+        if j >= 0:
+          j += "parent".len
+          while j < code.len and code[j] in {' ', '='}: inc j
+          parent = code.lastIdentAt(j)
+          if parent == "nil": parent = ""
+        result.addName(name, parent)
       at = code.find("registerClass(", at + 1)
     # `Name* = ref object of Base`, also as `type Name* = ...`
     var t = code.strip
@@ -246,7 +268,14 @@ proc declaredClasses*(src: string): seq[string] =
       while k < t.len and t[k] == ' ': inc k
     if k < t.len and t[k] == '=':
       let rest = t[k + 1 .. ^1].strip
-      if rest.startsWith("ref object") and name notin ["object", "ref"]: result.addName name
+      if rest.startsWith("ref object") and name notin ["object", "ref"]:
+        let tail = rest["ref object".len .. ^1].strip
+        result.addName(name, if tail.startsWith("of "): tail.lastIdentAt(3) else: "RootObj")
+
+proc declaredClasses*(src: string): seq[string] =
+  ## The names of `declaredClassParents`.
+  result = @[]
+  for c in declaredClassParents(src): result.add c.name
 
 # ------------------------------------------------- literals and comments
 

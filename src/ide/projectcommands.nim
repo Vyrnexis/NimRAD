@@ -3,6 +3,7 @@
 ## model and tell the window to refresh; the dialogs come from the hooks.
 
 import nimvcl
+from nimvcl/dsl/props import removeStandIns
 import std/[options, os, sets, strutils, sequtils]
 when defined(posix): import std/posix
 import ./[testmodel, buildcheck, cmdargs, terminalpanel, project, projecttree, folderproject, formfile, icons, ideconfig, messagespanel, uniteditor, mainfile,
@@ -95,6 +96,7 @@ proc closeProject*(ide: IdeForm): bool =
   if not ide.trySaveProject(closing = true): return false
   ide.rememberOpenUnits()      # before the editors go
   if not ide.closeAllEditors(): return false
+  removeStandIns()             # the next project's `Badge` may be another class
   discard ide.messages.requestSearch()  # invalidate Find Usages and cancel Find in Files
   ide.messages.clearSearchRows()
   ide.testTree = TestTree()

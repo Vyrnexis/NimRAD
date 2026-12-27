@@ -20,7 +20,7 @@ import nimvcl
 import nimvcl/dsl/[props, props_std, nfm, nifform]
 import nimvcl/controls/[inspector, propeditors]
 import ./[project, folderproject, codegen, fileio, formfile, nimsource, unitimports, bookmarks, sha1hex, reloaddiff,
-          foldkeeper, undobranches]
+          foldkeeper, undobranches, standins]
 export undobranches
 export reloaddiff.ReloadKind, reloaddiff.FallbackReason
 from ./ideconfig import DefaultTabWidth
@@ -186,6 +186,7 @@ proc isControlClass(ci: ClassInfo): bool =
   false
 
 proc isNonVisualClass(ci: ClassInfo): bool =
+  if ci.isStandIn: return ci.parent.isNonVisualClass
   ci != nil and not ci.abstract and not ci.isControlClass and ci.name != "Form" and
     (ci.name in ["Timer", "ImageList", "ActionList", "PopupMenu", "MainMenu"] or
      ci.parent != nil and ci.parent.name in ["Component", "FileDialogBase"])
@@ -761,7 +762,9 @@ proc defaultEvent*(c: Component): string =
 proc isEvent(className, prop: string): bool =
   let ci = classByName(className)
   let p = if ci == nil: nil else: ci.findProp(prop)
-  p != nil and p.kind == pkEvent
+  if p != nil: return p.kind == pkEvent
+  # an event of the user's class is only known by its name: `onSomething`
+  ci.isStandIn and prop.len > 2 and prop.startsWith("on") and prop[2] in {'A' .. 'Z'}
 
 proc parentLinkedFrame(c: Component): Frame =
   ## Nearest linked `Frame` strictly enclosing `c` (excludes `c` itself).
@@ -1005,6 +1008,7 @@ proc buildDesign(e: UnitEditor, text: string, strict = true) =
   ## is skipped and reported through `onMessage`.
   let opt = newNfmOptions(strict = strict)
   opt.designMode = true
+  e.project.ensureStandIns(text, e.project.nfmPathOf(e.fUnit))
   let form = loadNfmDesignRoot(text, nil, opt, e.project.nfmPathOf(e.fUnit))
   for w in opt.warnings: e.say w          # e.g. a picture that is not there
   inc e.fDesignGen
@@ -1141,12 +1145,23 @@ proc nameProblem(e: UnitEditor, c: Component, nw: string): string =
   elif e.nameTaken(nw, c): "the name `" & nw & "` is already used"
   else: e.descendantProblem(c.name)
 
+proc renameKeptRefs(e: UnitEditor, old, nw: string) =
+  ## A property only a user's class has that names the renamed component.
+  e.walkNames(proc(c: Component) =
+    for kept in keptProps(Obj(c)):
+      if kept.value.kind == nvIdent and kept.value.text == old and
+         not isEvent(c.className, kept.name):
+        var p = kept
+        p.value.text = nw
+        keepProp(Obj(c), p))
+
 proc applyRename(e: UnitEditor, c: Component) =
   let old = e.fNames.getOrDefault(c, "")
   let nw = c.name
   if old == nw: return
   if old.len > 0:
     e.setCodeText(renameComponentRefs(e.codeOf, old, nw, e.fUnit.formType, e.unitName))
+    e.renameKeptRefs(old, nw)
   e.fNames[c] = nw
   if e.onStructureChanged != nil: e.onStructureChanged(e)
   let t = e.tileOf(c)
@@ -1158,7 +1173,9 @@ proc handlerUsed(e: UnitEditor, name: string, but: Component, butEvent: string):
   var hit = false
   e.walkNames(proc(c: Component) =
     for (ev, h) in c.handlerNames:
-      if h == name and not (c == but and ev == butEvent): hit = true)
+      if h == name and not (c == but and ev == butEvent): hit = true
+    for (_, value) in unknownProps(Obj(c)):      # events of a user's class
+      if sameIdent(value, name): hit = true)
   hit
 
 proc propertyChanged(e: UnitEditor, target: Obj, prop: string, oldHandler = "") =
@@ -1242,13 +1259,15 @@ proc ancestorCopy(e: UnitEditor, recheckAfter = 0.0): Obj =
   if fs.len == 0:
     e.dropAncestor()
     return nil
-  let stamp = path & "|" & fs
+  # built again after a design: it may stand in for a changed class
+  let stamp = path & "|" & fs & "|" & $e.fDesignGen
   e.fAncChecked = epochTime()
   if e.fAnc != nil and stamp == e.fAncStamp: return e.fAnc
   e.dropAncestor()
   try:
     let opt = newNfmOptions(strict = false)
     opt.designMode = true
+    e.project.ensureStandInsOfFile(path)
     e.fAnc = loadNfmFile(path, nil, opt)
     e.fAncStamp = stamp
   except CatchableError: discard
@@ -1276,10 +1295,14 @@ proc counterpart(e: UnitEditor, c: Component, recheckAfter = 0.0): Obj =
   let lo = linkedCounterpart(c)
   if lo != nil: return lo
   let anc = e.ancestorCopy(recheckAfter)
-  if anc == nil: nil
-  elif c == Component(e.fForm): anc
-  elif c.inherited: findNamed(anc, c.name)
-  else: nil
+  if anc == nil: return nil
+  result = if c == Component(e.fForm): anc
+           elif c.inherited: findNamed(anc, c.name)
+           else: nil
+  # a stand-in whose base changed in between: its properties do not fit
+  if result != nil and classOf(result) != nil and classOf(result).isStandIn and
+     classOf(result).parent != classOf(Obj(c)).parent:
+    result = nil
 
 proc isRevertibleTarget(e: UnitEditor, c: Component): bool =
   if c == nil or isNestedLinkedDescendant(c): return false
@@ -1390,7 +1413,11 @@ proc putBack(e: UnitEditor, info: PropInfo, c: Component, o: Obj): bool =
       let bp = if ci == nil: nil else: ci.findProp(base)
       if bp != nil and bp.defaultWhen.len > 0:
         let flag = ci.findProp(bp.defaultWhen)
-        if flag != nil: flag.set(Obj(c), flag.get(o))
+        if flag != nil:
+          flag.set(Obj(c), flag.get(o))
+          forgetStored(Obj(c), flag.name)
+    # a stand-in would keep writing what the designer once set
+    forgetStored(Obj(c), info.name)
     true
   except PropError:
     false
@@ -1765,6 +1792,7 @@ proc pasteText*(e: UnitEditor, clip: string): bool {.discardable.} =
   var root: NfmNode
   try: root = parseNifForm(text)
   except CatchableError: return false
+  e.project.ensureStandIns(root, e.project.nfmPathOf(e.fUnit))   # copied from another form
   # new names for everything that collides, references follow
   var renamed = initTable[string, string]()
   var dupNodes = initHashSet[string]()   # new names of duplicated (not cut-and-pasted) controls
@@ -1791,7 +1819,8 @@ proc pasteText*(e: UnitEditor, clip: string): bool {.discardable.} =
       for p in n.props.mitems:
         if p.value.kind == nvIdent and p.value.text in renamed:
           let info = if ci == nil: nil else: ci.findProp(p.name)
-          if info != nil and info.kind == pkObject:     # not an enum value of that name
+          if (info != nil and info.kind == pkObject) or     # not an enum value of that name
+             (info == nil and ci.isStandIn and not isEvent(n.className, p.name)):
             p.value.text = renamed[p.value.text]
     if e.fForm != nil and e.fForm.name.len > 0:
       for p in top.props.mitems:
@@ -1895,6 +1924,7 @@ proc insertLinkedFrame*(e: UnitEditor, frameUnit: ProjectUnit): bool =
   opt.designMode = true
   var inst: Frame = nil
   try:
+    e.project.ensureStandInsOfFile(e.project.nfmPathOf(frameUnit))
     inst = loadLinkedFrame(rel, e.project.nfmPathOf(e.fUnit), name, nil, nil, opt)
   except CatchableError as ex:
     e.say "Cannot insert frame " & frameUnit.name & ": " & ex.msg
@@ -1964,7 +1994,7 @@ proc insertFrameCopy*(e, source: UnitEditor, frame: Frame): bool =
     var props: seq[NfmProp]
     for p in n.props:
       let info = ci.findProp(p.name)
-      if info != nil and info.kind == pkEvent: continue
+      if isEvent(n.className, p.name): continue
       var copy = p
       if info != nil and info.kind == pkImage:
         copy.value.text = relativeImage(copy.value.text)
@@ -2210,6 +2240,12 @@ proc handlerKept(e: UnitEditor, handler: string, bound: seq[(Component, string)]
   ## from this one binds to it or mentions it.
   for (c, _) in bound:
     if c.inherited: return true
+  # an event of a user's class, which the designer cannot unbind
+  var kept = false
+  e.walkNames(proc(c: Component) =
+    for (_, value) in unknownProps(Obj(c)):
+      if mentionsIdent(value, handler): kept = true)
+  if kept: return true
   let without = removeEmptyHandler(e.codeOf, handler)
   if renameHandler(without, handler, handler & "_") != without: return true
   for d in e.project.descendantsOf(e.unitName):
@@ -2727,6 +2763,7 @@ proc reloadFromDisk*(e: UnitEditor, nim = true, nfm = true, safe = false,
         text = readFile(path)
         let opt = newNfmOptions(strict = true)
         opt.designMode = true
+        e.project.ensureStandIns(text, path)
         releaseCopy(Obj(loadNfmDesignRoot(text, nil, opt, path)))
       except CatchableError as ex:
         ok = false
@@ -2973,6 +3010,7 @@ proc formTextProblem(e: UnitEditor, text: string): ref CatchableError =
   try:
     let opt = newNfmOptions(strict = true)
     opt.designMode = true
+    e.project.ensureStandIns(text, path)
     releaseCopy(Obj(loadNfmDesignRoot(text, nil, opt, path)))
   except CatchableError as ex:
     result = ex
