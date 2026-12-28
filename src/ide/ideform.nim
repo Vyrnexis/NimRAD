@@ -277,6 +277,7 @@ type
       chatJob*: AcpJob
       chatTimer*: Timer
       chatId*: RequestId
+      aiTeam*: RootRef             ## The orchestrated job, owned by `aiteam`.
       when defined(linux):
         mcpClient*: LocalClient
         mcpTimer*: Timer

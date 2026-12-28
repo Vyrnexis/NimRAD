@@ -415,6 +415,10 @@ proc startDirect*(id: RequestId, plan: DirectLaunch, check: ReplyCheck = nil): A
   ## Caller must obtain consent for this exact destination and billing source.
   result = launch(Launch(id: id, check: check, direct: plan))
 
+proc requestStop*(job: AcpJob) =
+  ## Signal without waiting, so several jobs can end at the same time.
+  if job != nil: job.box.stop.store(true)
+
 proc stopJob*(job: var AcpJob) =
   ## Nonblocking socket operations and cancellable sends bound the join.
   if job == nil: return

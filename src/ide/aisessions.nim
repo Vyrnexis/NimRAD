@@ -2,7 +2,7 @@
 ## the job alive and never reads the result before joining.
 import std/[atomics, os, strutils]
 from nimvcl import runOnUi, addShutdownHook
-import ./[aicustom, aihistory, aipaths, fileio, ideconfig, sha1hex]
+import ./[aicustom, aihistory, aipaths, aiworktree, fileio, ideconfig, sha1hex, testscan]
 
 type
   Conversation* = object
@@ -14,6 +14,10 @@ type
     trust*: seq[FolderTrust]
     base*, project*, command*, arg*, prompt*, answer*, output*, error*: string
     history*: History
+    routes*: seq[Route]
+    trial*: Trial
+    files*: seq[TrialFile]
+    build*: seq[string]      ## Compiler and arguments of a trial build. `arg` is its main file.
   LocalJob* = ref object
     saving*: bool
     done: proc(w: LocalWork)
@@ -94,6 +98,29 @@ proc local(w: var LocalWork, cancelled: var Atomic[bool]) =
     else:
       w.output = redactContext(readNote(path))
 
+  of "routes": w.routes = loadRoutes(root)
+  of "trial":
+    # Build first, then run each test file as the Test Explorer does.
+    var commands = @[w.build]
+    for file in discoverTests(canonicalPath(w.project), addr cancelled).files:
+      var command = w.build
+      for arg in command.mitems():
+        if arg == w.arg: arg = file.path
+        elif arg == "--run:off": arg = "--run:on"
+      commands.add(command)
+    w.trial = runTrial(w.base, w.project, w.files, commands, 10, addr cancelled)
+  of "/worktrees":
+    let args = w.arg.splitWhitespace()
+    if args.len > 1 and args[0] == "remove":
+      for id in args[1..^1]:
+        # Forced only after the user agreed to lose what is inside.
+        let failure = removeTrial(w.base, w.project, id, force = w.prompt == "confirmed")
+        w.output.add(if failure.len == 0: "Removed worktree " & id & "\n"
+                     else: "Kept worktree " & id & ". " & failure & "\n")
+    else:
+      for id in trials(w.base, w.project):
+        w.output.add(id & " · " & w.base / "ai" / "worktrees" / projectKey(w.project) / id / "tree\n")
+      w.output.add("/worktrees remove ID deletes one after asking")
   else:
     w.output = w.custom.customize(root, w.project, w.command, w.arg, w.trust, cancelled)
 

@@ -2,7 +2,7 @@
 import std/[json, monotimes, os, strutils, times]
 import nimvcl
 import ./[acpjob, aibackend, aicontext, aicustom, aidesign, aidirect, aiedits, aihttp, aipanel, aitasks,
-          aihistory, aipaths, aisessions,
+          aihistory, aipaths, airoute, aisessions, aiteam,
           apiprotocol, fileio, ideconfig, ideform, messagespanel, project]
 
 from ./claudecli import usesPlan
@@ -19,6 +19,8 @@ proc stopChat*(ide: IdeForm, clear = false) =
     ide.chatTimer = nil
     stopJob(ide.chatJob)
     ide.chat.setBusy(false, "Stopped")
+  if clear: ide.dropTeam()
+  else: ide.stopTeam()
   if clear and ide.chat != nil:
     if ide.cancelVerification != nil: ide.cancelVerification()
     inc ide.chat.epoch
@@ -80,7 +82,7 @@ proc startLocalWork(ide: IdeForm, chat: ChatPanel, work: sink LocalWork,
 
 const HistoryHelp = "/history [search] · /resume ID · /fork [turn] · /compact [summary] · " &
   "/export · /delete · /private · /clear · /remember project|personal fact · /recall project|personal" &
-  "\n/profiles · /routes · /skills · /commands · /agents · /unskill"
+  "\n/worktrees · /profiles · /routes · /skills · /commands · /agents · /unskill"
 
 proc instructionAllowed(ide: IdeForm, source: string): bool =
   result = source.len == 0 or (ide.settings.trustOf(source.parentDir()) != tsRestricted and
@@ -112,6 +114,7 @@ proc localCommand(ide: IdeForm, chat: ChatPanel, raw: string) =
     chat.refuse(cmd & " takes no arguments")
     return
   if cmd in ["/private", "/clear"]:
+    if not ide.mayDrop(): return
     chat.clearBtn.onClick(chat.clearBtn)
     if cmd == "/private":
       chat.conversation.private = true
@@ -150,6 +153,7 @@ proc localCommand(ide: IdeForm, chat: ChatPanel, raw: string) =
     if n notin 1..h.turns.len:
       chat.refuse("Choose a completed turn from 1 to " & $h.turns.len)
       return
+    if not ide.mayDrop(): return
     chat.clearBtn.onClick(chat.clearBtn)
     if draft:
       dec n
@@ -179,6 +183,11 @@ proc localCommand(ide: IdeForm, chat: ChatPanel, raw: string) =
           "Save this " & fields[0] & " memory in local Markdown?\n" & w.prompt): return
   of "/history", "/resume", "/profiles", "/profile", "/routes", "/route",
       "/skills-dir", "/skills", "/commands": discard
+  of "/worktrees":
+    if arg.startsWith("remove "):
+      if ide.askVerification == nil or not ide.askVerification("Delete worktree " & arg[7..^1] &
+          " and everything in it, including changes made there?"): return
+      w.prompt = "confirmed"
   of "/save-profile":
     w.custom.profile = chat.currentProfile()
   of "/unskill":
@@ -200,10 +209,19 @@ proc localCommand(ide: IdeForm, chat: ChatPanel, raw: string) =
       return
     clearDraft()
     if cmd in ["/resume", "/delete"]:
+      if not ide.mayDrop():
+        # The deleted chat must not be saved again under its old name.
+        if cmd == "/delete" and ide.chat == chat: chat.conversation.history = History()
+        return
       chat.clearBtn.onClick(chat.clearBtn)
       if cmd == "/resume":
         chat.conversation.history = res.history
         chat.conversation.summary = res.history.compact()
+    if cmd in ["/save-profile", "/route"]:
+      # Routing reads the saved preferences again before the next request.
+      chat.routesRead = false
+      chat.pickedFor = ""
+      chat.pickScope = ""
     if cmd in ["/profile", "/save-profile", "/routes", "/route", "/skills-dir"]:
       chat.custom = res.custom
       if cmd == "/profile":
@@ -261,6 +279,8 @@ proc completeReply(ide: IdeForm, edit: PendingEdit, run: DirectRun, reply: AcpRe
     elif run.plan.task == dtModels:
       ide.chat.setApiModels(reply.models)
       if run.agent(): ide.chat.setAccount(reply.account)
+      ide.chat.rememberLink(reply.models)
+    elif run.plan.task in {dtStoreKey, dtSignOut}: ide.chat.rememberLink(@[])
     if edit != nil:
       let chat = ide.chat
       let checkpoint = ide.aiCheckpoint
@@ -441,8 +461,10 @@ proc signOut(ide: IdeForm, chat: ChatPanel) =
       proc(id: RequestId): AcpJob = ide.beginTurn(id, run, nil))
   except ValueError as e: chat.setBusy(false, e.msg)
 
-proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry = false): bool =
+proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, retry = false): bool =
   result = false
+  let model = choice.model
+  let effort = choice.effort
   if ide.chat != chat or ide.chatJob != nil or chat.isBusy(): return
   ide.settings.refreshTrust(ide.settingsFile)
   ide.syncChat()
@@ -453,7 +475,8 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
   if prompt.len > 0 and (chat.conversation.history.damaged or chat.conversation.history.unsaved):
     chat.refuse("History unavailable. Use /fork to keep readable turns or /clear for a new chat.")
     return
-  let direct = chat.directMode()
+  let direct = choice.provider > 0
+  let detached = choice.route.len > 0
   let command = if direct: (ok: true, path: "", error: "")
                 else: validateCommandPath(chat.command.text)
   let args = if direct: (ok: true, args: newSeq[string](), error: "")
@@ -547,7 +570,7 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
     else: "\nNimRAD saves completed messages locally. Use /private to opt out.") &
     (if extra.len > 0: "\nExact context to send\n" & extra else: "")
   proc plan(): DirectRun =
-    result = ide.planDirect(chat, if prompt.len == 0: "" else: payload, model, effort,
+    result = ide.planDirect(chat, choice, if prompt.len == 0: "" else: payload,
       allowTools = not editing and mode in ["Ask", "Plan", "Chat"])
     if prompt.len > 0: ide.checkBudget(result)
   var run: DirectRun = nil
@@ -569,14 +592,14 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
   # Consent covers only the exact inspected bytes in this live subscription chat.
   # New inputs from history, memory or commands always get a separate preview.
   let session = chat.session
-  let followup = if run.agent() and prompt.len > 0 and usesPlan(run.billing()) and
+  let followup = if run.agent() and not detached and prompt.len > 0 and usesPlan(run.billing()) and
       mode in ["Chat", "Ask", "Plan"] and extra.len == 0 and not retry:
       $(%[folder, run.plan.program, run.plan.folder, run.destination(), run.billing(),
           model, effort, mode, refs, context.text, consent, $run.plan.explore])
     else: ""
   let reuse = followup.len > 0 and followup == chat.followupScope and session.len > 0 and
     run.plan.agent.session == session and ide.aiLedger.billing == run.billing()
-  chat.followupScope = ""
+  if not detached: chat.followupScope = ""
   chat.offerFollowups = followup.len > 0
   chat.rememberFollowups = false
   let approved = reuse or (ide.askAgentLaunch != nil and ide.askAgentLaunch(details))
@@ -629,16 +652,122 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
       result = if direct: ide.beginTurn(id, run, check)
                else: startJob(id, command.path, args.args, payload, model, effort, check), record = prompt.len > 0)
   if result and prompt.len > 0:
+    ide.clearDone()
     # A cancelled exploration can leave partial reads in the provider's copy.
     # Only a completed answer may publish the native session again.
-    if run.agent() and run.plan.explore: chat.keepSession("")
+    if run.agent() and run.plan.explore and not detached: chat.keepSession("")
     chat.conversation.instructions = ""
     chat.conversation.source = ""
     chat.conversation.summary = ""
     chat.conversation.notes = ""
     chat.retryPrompt = if mode == "Edit": prompt else: ""
+    chat.retryChoice = choice
     chat.lastContext = if editing: context.text else: ""
     chat.retries = if retry: chat.retries + 1 else: 0
+
+proc hooks(ide: IdeForm, chat: ChatPanel): TeamHooks =
+  result = TeamHooks(
+    sync: proc() =
+      ide.settings.refreshTrust(ide.settingsFile)
+      ide.syncChat(),
+    local: proc(work: sink LocalWork, done: proc(w: LocalWork)) =
+      ide.startLocalWork(chat, move work, done),
+    save: proc(prompt, answer, status: string) =
+      ide.startLocalWork(chat, LocalWork(command: "save", history: chat.conversation.history,
+          prompt: prompt, answer: answer), proc(w: LocalWork) =
+        if w.error.len == 0 or w.history.unsaved: chat.conversation.history = w.history
+        if w.error.len > 0:
+          chat.appendMessage("History not saved", w.error & ". Use /fork or /export to recover.")
+        chat.setBusy(false, status)))
+
+proc dispatch(ide: IdeForm, chat: ChatPanel, prompt: string, selected: AiChoice): bool =
+  ## Decide who answers, on this computer whenever a rule or a saved route is enough.
+  result = false
+  if prompt.len == 0 or chat.isBusy(): return ide.request(chat, prompt, selected)
+  let strategy = chat.strategyOf()
+  ide.settings.refreshTrust(ide.settingsFile)
+  ide.syncChat()
+  if ide.chat != chat: return
+  if strategy == stSingle or not ide.canRead(): return ide.request(chat, prompt, selected)
+  let raw = chat.composer.text
+  proc again() =
+    ## Sends what the user sent, unless it was edited meanwhile.
+    if chat.composer.text == raw: chat.submitPrompt()
+    else: chat.setBusy(false, "Your message changed. Send it again.")
+  if not chat.routesRead:
+    chat.routes = @[]
+    if fileExists(routesFile(ide.settingsFile.parentDir() / "ai")):
+      ide.startLocalWork(chat, LocalWork(command: "routes"), proc(w: LocalWork) =
+        if w.error.len > 0:
+          chat.setBusy(false, "")
+          chat.refuse("Routing stopped. " & w.error & ". Correct it with /route, or choose Single agent.")
+          return
+        chat.routes = w.routes
+        chat.routesRead = true
+        chat.setBusy(false, "Routes read")
+        again())
+      return
+  let goal = prompt[prompt.find("] ") + 2 .. ^1]
+  let mode = chat.selectedMode()
+  let epoch = chat.epoch
+  let project = ide.project
+  let folder = project.dir()
+  let extra = chat.staged()
+  let source = chat.conversation.source
+  proc allowed(): bool =
+    ide.settings.refreshTrust(ide.settingsFile)
+    ide.syncChat()
+    result = ide.chat == chat and ide.project == project and project.dir() == folder and
+      ide.canRead() and not chat.isBusy() and ide.chatJob == nil and chat.epoch == epoch and
+      chat.selectedMode() == mode and chat.staged() == extra and chat.conversation.source == source and
+      ide.instructionAllowed(source)
+  proc send(route: int, reason: string): bool =
+    ## The panel's own selection keeps its conversation.
+    if route < 0: return ide.request(chat, prompt, selected)
+    try:
+      let choice = chat.choiceFor(chat.routes[route], reason)
+      result = ide.request(chat, prompt, if choice.sameAs(selected): selected else: choice)
+    except ValueError as e:
+      chat.setBusy(false, e.msg)
+      result = false
+  let match = chooseRoute(chat.routes, goal, mode)
+  if match.clear: return send(match.route, match.reason)
+  if strategy == stTeam and mode != "Design":
+    if chat.conversation.history.damaged or chat.conversation.history.unsaved:
+      chat.refuse("History unavailable. Use /fork to keep readable turns or /clear for a new chat.")
+      return
+    if not allowed():
+      chat.setBusy(false, "Instruction source is restricted. Use /unskill.")
+      return
+    result = ide.startTeam(chat, goal, mode, chat.references.text, extra, ide.hooks(chat), allowed)
+    if result:
+      chat.conversation.instructions = ""
+      chat.conversation.source = ""
+      chat.conversation.summary = ""
+      chat.conversation.notes = ""
+      chat.retryPrompt = ""
+    return
+  if chat.session.len > 0: return send(-1, "")
+  if chat.pickedFor == prompt:
+    result = send(chat.pickedRoute, "picked by the classifier")
+    if result: chat.pickedFor = ""
+    return
+  var named = 0
+  for i in chat.routes.workers():
+    if chat.routes[i].task notin [Fallback, Coordinator]: inc named
+  if named > 0 and chat.routes.find(Classifier) >= 0:
+    var hooks = ide.hooks(chat)
+    hooks.picked = proc(route: int, note: string) =
+      if ide.chat != chat or chat.epoch != epoch: return
+      chat.pickedFor = prompt
+      chat.pickedRoute = if route >= 0: route else: match.route
+      if route < 0:
+        chat.appendMessage("Route", "The classifier did not choose" &
+          (if note.len > 0: ". " & note else: "") & ". Using " & match.reason & ".")
+      again()
+    discard ide.classify(chat, goal, hooks, allowed)
+    return
+  result = send(match.route, match.reason)
 
 proc syncChat*(ide: IdeForm) =
   ## Register the panel only after opt-in. Restoring it never launches an agent.
@@ -649,6 +778,7 @@ proc syncChat*(ide: IdeForm) =
     ide.chat.conversation.source = ""
   if ide.chat != nil and not ide.canRead():
     ide.chat.keepSession("")
+    ide.chat.pickScope = ""
     ide.chat.readTools.checked = false
     ide.chat.contextBtn.caption = "+ Context"
     ide.chat.conversation.instructions = ""
@@ -662,11 +792,13 @@ proc syncChat*(ide: IdeForm) =
     ide.chat.retryBtn.enabled = false
     ide.chat.preview.text = ""
     ide.chat.inspected = ""
-  if (ide.chatJob != nil or (ide.chat != nil and ide.chat.localJob != nil)) and
+  if (ide.chatJob != nil or ide.teamRunning() or
+      (ide.chat != nil and ide.chat.localJob != nil)) and
       (not ide.ai.enabled() or not ide.programsAllowed()):
     ide.stopChat()
   if not ide.ai.enabled():
     if ide.chat != nil:
+      ide.dropTeam()
       ide.aiCheckpoint = nil
       let items = ide.messages.list.popupMenu.items
       items.delete(items.indexOf(ide.fixItem))
@@ -684,6 +816,9 @@ proc syncChat*(ide: IdeForm) =
       ide.chat.endMcpBtn.onClick = nil
       ide.chat.onAttach = nil
       ide.chat.onLocal = nil
+      ide.chat.mayClear = nil
+      for button in [ide.chat.teamBtn, ide.chat.pauseBtn, ide.chat.reviewBtn, ide.chat.checkBtn]:
+        button.onClick = nil
       ide.chat.onRequest = nil
       ide.chat.onStop = nil
       ide.viewMenu.delete(ide.viewMenu.indexOf(ide.chatItem))
@@ -706,13 +841,15 @@ proc syncChat*(ide: IdeForm) =
       chat.composer.setFocus())
     ide.bindTasks(chat)
     ide.bindDesign(chat)
+    ide.bindTeam(chat)
+    chat.mayClear = proc(): bool = ide.mayDrop()
     chat.retryBtn.onClick = proc(sender: Control) =
       if chat.retryPrompt.len > 0 and not chat.isBusy():
-        if ide.request(chat, chat.retryPrompt, chat.selectedModel(), chat.selectedEffort(), true):
+        if ide.request(chat, chat.retryPrompt, chat.retryChoice, true):
           chat.appendMessage("Retry " & $chat.retries & "/2", chat.retryPrompt)
     chat.onLocal = proc(raw: string) = ide.localCommand(chat, raw)
     chat.onRequest = proc(prompt, model, effort: string): bool =
-      result = ide.request(chat, prompt, model, effort)
+      result = ide.dispatch(chat, prompt, chat.currentChoice(model, effort))
     chat.onStop = proc() =
       if chat.localJob != nil and chat.localJob.saving: return
       inc chat.epoch

@@ -46,12 +46,45 @@ type
     text: string
     blocks: seq[RichBlock]
 
+  AiLink* = object
+    ## What the last successful Connect to one destination reported. Memory only.
+    provider*: int
+    url*, account*: string
+    source*: KeySource
+    models*: seq[ApiModel]
+
+  AiChoice* = object
+    ## Everything that decides where one request goes and what it may cost.
+    provider*: int
+    url*, account*, model*, effort*: string
+    maxOutput*, budget*, priceIn*, priceOut*: string
+    source*: KeySource
+    info*: ApiModel       ## Empty unless this destination listed the model.
+    route*, reason*: string  ## The profile and why. Empty for the panel's own selection.
+    parts*: int           ## Agents that still share the budget.
+
+  Strategy* = enum
+    stAuto = "Auto", stSingle = "Single agent", stTeam = "Orchestrated"
+
   ChatPanel* = ref object
     custom*: Custom
     pendingProfile: bool
     conversation*: Conversation
     localJob*: LocalJob
+    links*: seq[AiLink]
+    strategy*: ComboBox
+    routes*: seq[Route]
+    routesRead*: bool        ## `routes` holds the saved preferences.
+    pickedFor*: string       ## The request that the classifier sent to `pickedRoute`.
+    pickedRoute*: int
+    retryChoice*: AiChoice
+    pickScope*: string       ## In-memory consent for the classifier only.
+    teamBox: Panel
+    teamList*: ListBox
+    teamMenu*: PopupMenu     ## For the selected agent, made anew on each click.
+    teamBtn*, pauseBtn*, reviewBtn*, checkBtn*: Button
     onLocal*: proc(raw: string) {.closure.}
+    mayClear*: proc(): bool {.closure.}  ## Asks before unreviewed work is lost.
     historyBtn*: Button
     root*: Panel
     command*: Edit
@@ -256,11 +289,27 @@ func apiKind*(chat: ChatPanel): ApiKind =
     of 3: akGemini
     else: akOpenAi
 
+func strategyOf*(chat: ChatPanel): Strategy =
+  result = Strategy(max(chat.strategy.itemIndex, 0))
+
 func apiModel*(chat: ChatPanel, id: string): ApiModel =
   ## Only a model listed by the endpoint now shown. Otherwise an empty record.
   result = ApiModel()
   for model in chat.apiModels:
     if model.id == id: return model
+
+func usesProgram*(choice: AiChoice): bool =
+  ## Claude Code or Antigravity answers, not an address.
+  result = choice.provider >= ClaudeProvider
+
+func usesGoogle*(choice: AiChoice): bool =
+  result = choice.provider == GoogleProvider
+
+func kind*(choice: AiChoice): ApiKind =
+  result = case choice.provider
+    of 2: akAnthropic
+    of 3: akGemini
+    else: akOpenAi
 
 func chatPrice*(value: float): string =
   result = "$" & formatFloat(value, ffDecimal, 4)
@@ -281,6 +330,7 @@ proc updateView(chat: ChatPanel) =
   chat.transcript.visible = not setup
   chat.options.visible = chat.settingsOpen
   chat.heading.caption = if chat.ready(): "Settings" else: "Connect an AI to start"
+  chat.teamBox.visible = chat.teamList.count > 0 and not setup
   chat.statusLabel.visible = not setup  # The setup screen has its own copy.
   chat.modelCombo.visible = chat.modelCombo.count > 0
   chat.retryBtn.visible = chat.retryPrompt.len > 0
@@ -316,6 +366,7 @@ proc syncEnabled(chat: ChatPanel) =
   chat.accountRow.enabled = idle
   chat.addKeyBtn.enabled = idle
   chat.discoverBtn.enabled = idle
+  chat.strategy.enabled = idle
   chat.command.enabled = idle
   chat.arguments.enabled = idle
   chat.modeControl.enabled = idle
@@ -333,6 +384,22 @@ proc setCheckpoint*(chat: ChatPanel, active: bool) =
 
 func changeShown*(chat: ChatPanel): bool =
   result = chat.changeBar.visible
+
+proc showTeam*(chat: ChatPanel, rows: openArray[string], running, paused, review: bool) =
+  ## Rebuilt only on a change, so the selection and scroll position hold still.
+  let keep = max(chat.teamList.itemIndex, 0)
+  while chat.teamList.count > rows.len: chat.teamList.delete(chat.teamList.count - 1)
+  for i, row in rows:
+    if i >= chat.teamList.count: chat.teamList.add(row)
+    elif chat.teamList.itemText(i) != row:
+      chat.teamList.delete(i)
+      chat.teamList.insert(i, row)
+  if rows.len > 0: chat.teamList.itemIndex = min(keep, rows.high)
+  chat.pauseBtn.enabled = running
+  chat.pauseBtn.caption = if paused: "Resume" else: "Pause"
+  chat.reviewBtn.enabled = review
+  chat.checkBtn.enabled = review
+  chat.updateView()
 
 proc showMcp*(chat: ChatPanel, text: string) =
   ## Empty when no local connection is open.
@@ -440,6 +507,9 @@ proc clearTranscript*(chat: ChatPanel) =
   chat.truncated = false
   chat.session = ""
   chat.followupScope = ""
+  chat.pickScope = ""
+  chat.pickedFor = ""
+  chat.routesRead = false
   chat.sessionTurns = 0
   chat.transcript.clear()
   chat.updateView()
@@ -524,6 +594,11 @@ proc setConfig*(chat: ChatPanel, config: AcpConfig) =
   chat.effortCombo.visible = config.efforts.len > 0
   chat.syncEnabled()
 
+func priceText(value: float): string =
+  ## As `parseAmount` reads it. `$` can give 17 digits or an exponent.
+  result = formatFloat(value, ffDecimal, 4)
+  result.trimZeros()
+
 proc showApiModel(chat: ChatPanel) =
   ## Local lookup. Prices belong to one model and are cleared with it.
   let model = chat.apiModel(chat.selectedModel())
@@ -534,13 +609,8 @@ proc showApiModel(chat: ChatPanel) =
     chat.effortCombo.itemIndex = 0
   chat.effortCombo.visible = model.efforts.len > 0
   let known = model.id.len > 0 and priced(model.priceIn, model.priceOut)
-  func field(value: float): string =
-    result = ""
-    if known:
-      result = formatFloat(value, ffDecimal, 4)
-      result.trimZeros()
-  chat.priceIn.text = field(model.priceIn)
-  chat.priceOut.text = field(model.priceOut)
+  chat.priceIn.text = if known: priceText(model.priceIn) else: ""
+  chat.priceOut.text = if known: priceText(model.priceOut) else: ""
   chat.syncEnabled()
 
 proc setApiModels*(chat: ChatPanel, models: seq[ApiModel]) =
@@ -572,6 +642,63 @@ proc setAccount*(chat: ChatPanel, billing: string) =
                                else: "Uses the sign-in of your own Claude Code"
   chat.signOutBtn.visible = billing.len > 0 and chat.googleMode()  # Its sign-in is only for NimRAD.
 
+func baseOf(url: string): string =
+  let parsed = parseEndpoint(url)
+  result = if parsed.ok: parsed.value.base else: ""
+
+proc currentChoice*(chat: ChatPanel, model, effort: string): AiChoice =
+  ## The panel's own selection.
+  result = AiChoice(provider: chat.provider.itemIndex, url: chat.apiUrl.text,
+    account: chat.account, model: model, effort: effort, maxOutput: chat.maxOutput.text,
+    budget: chat.budget.text, priceIn: chat.priceIn.text, priceOut: chat.priceOut.text,
+    source: KeySource(max(chat.auth.itemIndex, 0)), info: chat.apiModel(model), parts: 1)
+
+proc rememberLink*(chat: ChatPanel, models: seq[ApiModel]) =
+  ## Routes reach only destinations that the user connected in this session.
+  let now = chat.currentChoice("", "")
+  let url = if now.usesProgram(): "" else: baseOf(now.url)
+  for i in countdown(chat.links.high, 0):
+    let link = chat.links[i]
+    if link.provider == now.provider and link.url == url and
+        (url.len == 0 or link.source == now.source):
+      chat.links.delete(i)
+  if models.len > 0:
+    chat.links.add(AiLink(provider: now.provider, url: url, account: now.account,
+      source: now.source, models: models))
+
+proc choiceFor*(chat: ChatPanel, route: Route, reason: string): AiChoice =
+  ## Raises ValueError instead of settling for another model or billing source.
+  let p = route.profile
+  let provider = parseInt(p[pfProvider])
+  if provider == 0:
+    raise newException(ValueError, "Profile " & route.name & " is a local ACP agent, which cannot be routed to")
+  let source = KeySource(parseInt(p[pfSource]))
+  let url = if provider >= ClaudeProvider: "" else: baseOf(p[pfUrl])
+  for link in chat.links:
+    if link.provider != provider or link.url != url: continue
+    if url.len > 0 and link.source != source: continue
+    for model in link.models:
+      if model.id != p[pfModel]: continue
+      if p[pfEffort].len > 0 and p[pfEffort] notin model.efforts:
+        raise newException(ValueError, model.id & " does not offer the effort " & p[pfEffort] &
+          " that profile " & route.name & " asks for")
+      let known = priced(model.priceIn, model.priceOut)
+      return AiChoice(provider: provider, url: p[pfUrl], account: link.account, model: model.id,
+        effort: p[pfEffort], maxOutput: p[pfLimit], budget: chat.budget.text,
+        priceIn: (if known: priceText(model.priceIn) else: p[pfInput]),
+        priceOut: (if known: priceText(model.priceOut) else: p[pfOutput]), source: link.source, info: model,
+        route: route.name, reason: route.task & " → " & route.name & " · " & reason, parts: 1)
+    raise newException(ValueError, "Profile " & route.name & " needs the model " & p[pfModel] &
+      ", which its provider does not offer now. Nothing else was used instead.")
+  raise newException(ValueError, "Profile " & route.name & " is not connected. Use /profile " &
+    route.name & ", connect, then send again. Nothing else was used instead.")
+
+func sameAs*(a, b: AiChoice): bool =
+  ## Whether a route leads to what the panel already shows.
+  result = a.provider == b.provider and a.model == b.model and a.effort == b.effort and
+    a.account == b.account and
+    (a.usesProgram() or (a.source == b.source and baseOf(a.url) == baseOf(b.url)))
+
 proc keepSession*(chat: ChatPanel, session: string) =
   ## Later messages continue `session`. Empty starts a new conversation.
   chat.session = session
@@ -599,8 +726,8 @@ proc selectProvider(chat: ChatPanel) =
   chat.readTools.checked = false
   chat.readTools.parent.visible = not agent
   chat.maxOutput.enabled = not agent
-  let rows = if agent: chat.directRows.len - chat.addressRows.len + 3  # Provider, account and auto-apply.
-             else: 3 + (if direct: chat.directRows.len else: chat.agentRows.len)
+  let rows = if agent: chat.directRows.len - chat.addressRows.len + 4  # Provider, strategy, account and auto-apply.
+             else: 4 + (if direct: chat.directRows.len else: chat.agentRows.len)
   chat.options.height = float32(30 * rows)
   chat.setAccount("")
   chat.updatingConfig = true
@@ -916,6 +1043,27 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.retryBtn = newButton(chat.changeBar, "Retry", width = 60, height = 28)
   chat.retryBtn.align = alLeft
 
+  chat.teamBox = newPanel(chat.root)
+  chat.teamBox.align = alBottom
+  chat.teamBox.height = 150
+  chat.teamBox.borderStyle = pbNone
+  chat.teamBox.padding = spacing(6, 2, 6, 2)
+  chat.teamBox.visible = false
+  let teamBar = newRow(chat.teamBox, 32)
+  teamBar.align = alBottom
+  teamBar.padding = spacing(0, 2, 0, 2)
+  proc teamButton(caption: string, width: float32, hint: string): Button =
+    result = newButton(teamBar, caption, width = width, height = 28)
+    result.align = alLeft
+    result.hint = hint
+  chat.teamBtn = teamButton("Agent ▾", 78, "Show its output, stop it or give its task to another agent")
+  chat.pauseBtn = teamButton("Pause", 66, "Running replies finish, but nothing new starts")
+  chat.reviewBtn = teamButton("Review", 66, "Compare and accept the combined changes")
+  chat.checkBtn = teamButton("Check…", 72, "Build the combined changes in a separate Git worktree")
+  chat.teamList = newListBox(chat.teamBox)
+  chat.teamList.align = alClient
+  chat.teamList.showClippedHints = true
+
   let inspector = newPanel(chat.root)
   chat.inspector = inspector
   inspector.align = alBottom
@@ -1001,6 +1149,17 @@ proc newChatPanel*(parent: Control): ChatPanel =
   for name in Providers: discard chat.provider.addItem(name)
   chat.provider.itemIndex = 0
   providerLabel.focusControl = chat.provider
+
+  let strategyRow = newRow(setupPanel, 30)
+  strategyRow.padding = spacing(0, 1, 0, 1)
+  let strategyLabel = newFieldLabel(strategyRow, "&Strategy", 64, nil)
+  chat.strategy = newComboBox(strategyRow, style = csDropDownList)
+  chat.strategy.align = alClient
+  for strategy in Strategy: discard chat.strategy.addItem($strategy)
+  chat.strategy.itemIndex = 0
+  chat.strategy.hint = "Auto follows your /routes and otherwise uses the selected model. " &
+    "Orchestrated lets your coordinator route split larger requests."
+  strategyLabel.focusControl = chat.strategy
 
   let cmdRow = newRow(setupPanel, 30)
   cmdRow.padding = spacing(0, 1, 0, 1)
@@ -1123,7 +1282,7 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.stopBtn.onClick = proc(sender: Control) =
     chat.requestStop()
   chat.clearBtn.onClick = proc(sender: Control) =
-    if chat.busy: return
+    if chat.busy or (chat.mayClear != nil and not chat.mayClear()) or chat.busy: return
     chat.composer.text = ""
     chat.references.text = ""
     chat.inspected = ""

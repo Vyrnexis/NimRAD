@@ -29,6 +29,8 @@ type DirectRun* = ref object
   turns, used, previous: int
   followupScope*: string  ## Publish only on a successful native reply.
   isolated: bool        # One-shot instructions must not survive native resume.
+  detached*: bool       ## Routed elsewhere, so it never touches the panel's conversation.
+  route*: string        ## Why it goes there, for the approval.
   connectNext*: bool    ## Read the models once the key is stored.
   worst: int64          # Reservation of the current turn, negative when unpriced.
   turn: ApiTurn         # Tool requests still being answered.
@@ -46,9 +48,9 @@ func destination*(run: DirectRun): string =
            elif run.agent(): "Claude Code"
            else: run.plan.endpoint.origin
 
-proc planAgent(ide: IdeForm, chat: ChatPanel, payload, model, effort: string): DirectRun =
+proc planAgent(ide: IdeForm, chat: ChatPanel, choice: AiChoice, payload: string): DirectRun =
   ## The program is only looked up here. It starts after the approval.
-  let google = chat.googleMode()
+  let google = choice.usesGoogle()
   let program = findLaunchExe(if google: "agy" else: "claude")
   if google:
     need(defined(linux), "Antigravity needs the Linux sandbox and is not available here yet")
@@ -62,65 +64,69 @@ proc planAgent(ide: IdeForm, chat: ChatPanel, payload, model, effort: string): D
   result = DirectRun(remote: true, plan: DirectLaunch(task: dtModels, program: program,
     google: google, folder: ide.settingsFile.parentDir() / (if google: "antigravity" else: "claude")))
   if payload.len == 0: return
-  need(chat.account.len > 0 and chat.apiModel(model).id.len > 0,
+  need(choice.account.len > 0 and choice.info.id.len > 0,
     "Connect to " & result.destination() & " in Settings, then choose a model")
   result.plan.task = dtChat
-  result.plan.model = model
-  result.effort = effort
-  result.budget = parseAmount(chat.budget.text)
+  result.plan.model = choice.model
+  result.effort = choice.effort
+  result.budget = parseAmount(choice.budget)
   need(result.budget >= 0, "Budget must be a dollar amount")
-  result.isolated = chat.conversation.instructions.len > 0 or chat.conversation.notes.len > 0
-  result.plan.agent = AgentTask(prompt: payload, model: model, effort: effort,
-    session: (if result.isolated: "" else: chat.session), billing: chat.account)
-  if not usesPlan(chat.account):
-    # Claude Code stops itself at the rest of the limit.
-    let left = result.budget - float(ide.aiLedger.spent) / 1e6
+  result.detached = choice.route.len > 0
+  result.route = choice.reason
+  result.isolated = result.detached or chat.conversation.instructions.len > 0 or
+    chat.conversation.notes.len > 0
+  result.plan.agent = AgentTask(prompt: payload, model: choice.model, effort: choice.effort,
+    session: (if result.isolated: "" else: chat.session), billing: choice.account)
+  if not usesPlan(choice.account):
+    # Claude Code stops itself at its share of the rest of the limit.
+    let left = (result.budget - float(ide.aiLedger.spent) / 1e6) / float(max(choice.parts, 1))
     need(left >= 0.01, "This account is billed by use. Set a spending limit in Settings first")
     result.plan.agent.limit = left
 
-proc planDirect*(ide: IdeForm, chat: ChatPanel, payload, model, effort: string,
+proc planDirect*(ide: IdeForm, chat: ChatPanel, choice: AiChoice, payload: string,
                  allowTools: bool): DirectRun =
   ## An empty payload only lists models. Raises ValueError with a message to show.
-  if chat.agentMode():
-    result = ide.planAgent(chat, payload, model, effort)
-    if payload.len > 0 and allowTools and chat.readTools.checked and usesPlan(chat.account) and
-        not result.isolated and chat.conversation.summary.len == 0:
+  let kind = choice.kind()
+  if choice.usesProgram():
+    result = ide.planAgent(chat, choice, payload)
+    if payload.len > 0 and allowTools and chat.readTools.checked and usesPlan(choice.account) and
+        (result.detached or not result.isolated) and chat.conversation.summary.len == 0:
       result.plan.explore = true
       result.previous = chat.sessionTurns
       result.plan.agent.prompt.add(ExploreInstructions)
       need(result.plan.agent.prompt.len <= 32768, "Shorten the message to leave room for project reads")
     return
-  let parsed = parseEndpoint(chat.apiUrl.text)
+  let parsed = parseEndpoint(choice.url)
   need(parsed.ok, parsed.error)
   let endpoint = parsed.value
-  result = DirectRun(plan: DirectLaunch(task: dtModels, kind: chat.apiKind(),
-    endpoint: endpoint, source: KeySource(max(chat.auth.itemIndex, 0))))
+  result = DirectRun(detached: choice.route.len > 0, route: choice.reason,
+    plan: DirectLaunch(task: dtModels, kind: kind, endpoint: endpoint, source: choice.source))
   need(endpoint.local or result.plan.source != ksNone, "Choose a key source for this endpoint")
   need(result.plan.source != ksEnvironment or endpoint.envKey().len > 0,
     "No environment key is defined for this endpoint")
   if payload.len == 0: return
-  let info = chat.apiModel(model)
+  let info = choice.info
   need(info.id.len > 0, "Connect to this provider in Settings, then choose a model")
-  let limit = chat.maxOutput.text.strip()
+  let limit = choice.maxOutput.strip()
   need(limit.len in 1..6 and limit.allCharsInSet(Digits) and parseInt(limit) >= 256,
     "Maximum output must be 256 to 999999 tokens")
   result.plan.task = dtChat
-  result.plan.model = model
-  result.effort = effort
+  result.plan.model = choice.model
+  result.effort = choice.effort
   result.maxOutput = if info.maxOutput > 0: min(parseInt(limit), info.maxOutput)
                      else: parseInt(limit)
   result.remote = not endpoint.local or info.forwarded
-  result.budget = parseAmount(chat.budget.text)
+  result.budget = parseAmount(choice.budget)
   need(result.budget >= 0, "Budget must be a dollar amount")
-  let prices = [chat.priceIn.text.strip(), chat.priceOut.text.strip()]
+  let prices = [choice.priceIn.strip(), choice.priceOut.strip()]
   result.priceIn = parseAmount(prices[0])
   result.priceOut = parseAmount(prices[1])
   for i, price in prices:
     need(price.len == 0 or [result.priceIn, result.priceOut][i] >= 0,
       "Prices must be dollars per million tokens")
-  result.messages = firstMessage(result.plan.kind, payload)
+  result.messages = firstMessage(kind, payload)
   if allowTools and chat.readTools.checked: result.tools = toolDefinitions()
-  result.plan.body = buildBody(result.plan.kind, endpoint, model, effort, result.maxOutput,
+  result.plan.body = buildBody(kind, endpoint, choice.model, choice.effort, result.maxOutput,
     result.messages, result.tools)
 
 func turnCost(run: DirectRun): int64 =
@@ -141,9 +147,13 @@ func billing*(run: DirectRun): string =
   if endpoint.local and run.remote: result.add(" · cloud account of the local server")
   elif endpoint.local: result.add(" · local")
 
-func metered(run: DirectRun): bool =
+func metered*(run: DirectRun): bool =
   ## A plan has its own limits, so its requests never count as dollars.
   result = run.remote and not usesPlan(run.billing())
+
+proc priceKnown*(run: DirectRun): bool =
+  ## Whether NimRAD or the program itself can stop at a dollar amount.
+  result = not run.metered() or run.turnCost() >= 0
 
 proc checkBudget*(ide: IdeForm, run: DirectRun) =
   # `planAgent` has already fitted the request into the rest of the budget.
@@ -168,6 +178,7 @@ proc describeAgent(ide: IdeForm, run: DirectRun, action, grant: string, earlier:
         else: "It uses the sign-in you already have.") & "\n" & more
   let grants = grant.split('\n', 1)
   result = action & " to " & name & "?\n" & grants[0] &
+    (if run.route.len > 0: "\nRoute " & run.route else: "") &
     "\nREMOTE. Data already sent cannot be recalled. The provider can retain it.\n" &
     "Billing " & run.billing() & "\n"
   if ide.aiLedger.billing.len > 0 and ide.aiLedger.billing != run.billing():
@@ -181,7 +192,8 @@ proc describeAgent(ide: IdeForm, run: DirectRun, action, grant: string, earlier:
     result.add("Explore project. NimRAD can send file names, unsaved Nim code, forms and " &
       "diagnostics without asking for each read. Up to 7 reads in 8 messages per question. " &
       "Allow chat includes fresh reads of changed files on follow-ups.\n")
-  if run.isolated:
+  if run.detached: result.add("Separate conversation. Earlier messages are not included.\n")
+  elif run.isolated:
     result.add("One request only. Starts a separate conversation and will not resume it.\n")
   if d.agent.session.len > 0:
     result.add("Continues this conversation, so " & (if d.google: "the model" else: "Claude") &
@@ -202,6 +214,7 @@ proc describe*(ide: IdeForm, run: DirectRun, action, grant: string): string =
   result = action & (if d.endpoint.local: " to the local server at " else: " to ") & origin & "?\n"
   let grants = grant.split('\n', 1)
   if d.task == dtChat: result.add(grants[0] & "\n")
+  if run.route.len > 0: result.add("Route " & run.route & "\n")
   if d.endpoint.local and run.remote:
     result.add("REMOTE. The local server forwards this model to a cloud service.\n")
   elif d.endpoint.local:
@@ -271,7 +284,10 @@ proc settleTurn*(ide: IdeForm, chat: ChatPanel, run: DirectRun, reply: AcpReply)
            elif reply.unbilled: "not billed"
            else: "usage unavailable"
   if run.agent():
-    if run.isolated or reply.event.text.startsWith("No conversation found"): chat.keepSession("")
+    if run.detached:
+      # Only its own reads continue, and only in its own conversation.
+      if reply.event.kind == aeToolCalls: run.plan.agent.session = reply.session
+    elif run.isolated or reply.event.text.startsWith("No conversation found"): chat.keepSession("")
     elif reply.event.kind == aeToolCalls and run.plan.explore:
       run.plan.agent.session = reply.session
     elif reply.event.kind == aeCompleted:
@@ -296,8 +312,8 @@ proc answerTool*(ide: IdeForm, chat: ChatPanel, run: DirectRun): bool =
   if run.plan.explore:
     # This is a reference, never a slash command or an agent-native tool.
     let reference = call.name
-    need(chat.readTools.checked and chat.account == run.billing() and ide.canRead() and
-      run.plan.agent.session.len > 0, "Project exploration stopped")
+    need(chat.readTools.checked and (run.detached or chat.account == run.billing()) and
+      ide.canRead() and run.plan.agent.session.len > 0, "Project exploration stopped")
     let allowed = reference in ["@files", "@diagnostics"] or
       (reference.startsWith("@file ") and reference.endsWith(".nim")) or
       (reference.startsWith("@form ") and reference.endsWith(".nif")) or
@@ -339,7 +355,7 @@ proc planKey*(chat: ChatPanel, key: string): DirectRun =
     endpoint: parsed.value, source: ksStore, newKey: key))
 
 proc planSignOut*(ide: IdeForm, chat: ChatPanel): DirectRun =
-  result = ide.planAgent(chat, "", "", "")
+  result = ide.planAgent(chat, chat.currentChoice("", ""), "")
   result.plan.task = dtSignOut
 
 proc openSignIn*(ide: IdeForm, run: DirectRun) =
