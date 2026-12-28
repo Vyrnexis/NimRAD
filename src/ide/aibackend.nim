@@ -17,10 +17,10 @@ type
     session, number: uint64
 
   AgentEventKind* = enum
-    aeText, aeCompleted, aeCancelled, aeTimedOut, aeFailed
+    aeText, aeToolCalls, aeCompleted, aeCancelled, aeTimedOut, aeFailed
 
   AgentEvent* = object
-    ## Only aeText is nonterminal. A failure carries its diagnostic in text.
+    ## Text and tool calls are nonterminal. A failure carries its diagnostic in text.
     id*: RequestId
     kind*: AgentEventKind
     text*: string
@@ -43,7 +43,7 @@ func active*(b: AgentBackend): bool =
 proc deliver*(b: var AgentBackend, event: AgentEvent): bool =
   ## Consume only events for the active request, up to its first terminal event.
   result = b.running and event.id == b.current
-  if result and event.kind != aeText:
+  if result and event.kind notin {aeText, aeToolCalls}:
     b.running = false
 
 proc cancel*(b: var AgentBackend, id: RequestId): bool =

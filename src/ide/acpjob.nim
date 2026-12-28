@@ -1,12 +1,25 @@
-## One short-lived stdio session per explicit action. The UI owns the job
-## until join, including when cancellation races a full output queue.
-import std/[atomics, monotimes, os, times]
-import ./[aibackend, acpprotocol]
+## One short-lived ACP session or direct provider exchange per explicit action.
+## The UI owns the job until join, including when cancellation races a full queue.
+import std/[atomics, monotimes, os, strutils, times]
+import ./[aibackend, acpprotocol, aihttp, aipaths, apiprotocol]
 
 type
   AcpReply* = object
     event*: AgentEvent
     config*: AcpConfig
+    models*: seq[ApiModel]
+    turn*: ApiTurn
+    unbilled*: bool  ## A direct request that the provider did not process.
+
+  DirectTask* = enum dtModels, dtChat, dtStoreKey
+
+  DirectLaunch* = object
+    ## Holds no key except while storing one the user just entered.
+    task*: DirectTask
+    kind*: ApiKind
+    endpoint*: Endpoint
+    source*: KeySource
+    model*, body*, newKey*: string
 
   Mailbox = object
     stop: Atomic[bool]
@@ -21,12 +34,15 @@ type
     id: RequestId
     path, prompt, model, effort: string
     args: seq[string]
+    direct: DirectLaunch
 
   AcpJob* = ref object
     box: Mailbox
     worker: Thread[Launch]
 
-const SandboxSupported* = defined(linux) and defined(amd64)
+const
+  SandboxSupported* = defined(linux) and defined(amd64)
+  MaxProposal = 65536
 
 proc post(a: Launch, reply: AcpReply, deadline: MonoTime) =
   while not a.box.stop.load():
@@ -35,7 +51,7 @@ proc post(a: Launch, reply: AcpReply, deadline: MonoTime) =
     sleep(2)
 
 when SandboxSupported:
-  import std/[posix, strutils]
+  import std/posix
   {.compile: "acpsandbox.c".}
   proc spawn(path: cstring, argv: cstringArray, fd: var cint): cint
     {.importc: "acp_spawn".}
@@ -90,7 +106,7 @@ when SandboxSupported:
           if outgoing.len > 0: outgoing.add('\n')
           if chunk.len > 0:
             if a.check != nil:
-              if proposal.len + chunk.len > 65536:
+              if proposal.len + chunk.len > MaxProposal:
                 reply.event.text = "Proposal exceeded 64 KiB"
                 return
               proposal.add(chunk)
@@ -125,27 +141,132 @@ when SandboxSupported:
           elif n < 0 and errno in [EAGAIN, EINTR]: sleep(2)
           else: return
 
+func providerText(text, key: string): string =
+  ## One bounded line, with the active key and common secrets masked.
+  result = redactContext(if key.len > 0: text.replace(key, "[key]") else: text)
+  for c in result.mitems:
+    if c < ' ': c = ' '
+  if result.len > 400:
+    var stop = 400
+    while (ord(result[stop]) and 0xc0) == 0x80: dec stop
+    result.setLen(stop)
+
+proc converse(a: Launch, key: string, cancel: Cancel, reply: var AcpReply) =
+  let d = a.direct
+  var stream = initStream(d.kind)
+  var proposal = ""
+  var overflow = false
+  proc take(chunk: string) =
+    if chunk.len == 0: return
+    if a.check == nil:
+      a.post(AcpReply(event: AgentEvent(id: a.id, kind: aeText, text: chunk)), cancel.deadline)
+    elif proposal.len + chunk.len > MaxProposal: overflow = true
+    else: proposal.add(chunk)
+  let done = fetch(chatUrl(d.kind, d.endpoint, d.model), headers(d.kind, key), d.body,
+    d.endpoint.local, cancel, proc(data: string): bool =
+      var chunk = ""
+      stream.feed(data, chunk)
+      take(chunk)
+      result = not overflow and not stream.ended())
+  reply.unbilled = done.unbilled
+  if done.error.len == 0:
+    var chunk = ""
+    stream.finish(chunk)
+    take(chunk)
+    reply.turn = stream.turn  # A failed transfer has only partial usage.
+  reply.event.text = if done.error.len > 0: done.error
+                     elif overflow: "Proposal exceeded 64 KiB"
+                     else: stream.error
+  if reply.event.text.len > 0: return
+  if stream.turn.calls.len > 0:
+    reply.event.kind = aeToolCalls
+    return
+  if a.check != nil:
+    try: a.check(proposal)
+    except CatchableError:
+      reply.event.text = "Invalid design JSON or native NIF. Revise the proposal."
+      return
+    a.post(AcpReply(event: AgentEvent(id: a.id, kind: aeText, text: proposal)), cancel.deadline)
+  reply.event.kind = aeCompleted
+
+proc listModels(a: Launch, key: string, cancel: Cancel, reply: var AcpReply) =
+  let d = a.direct
+  proc get(url: string, body: var string): string =
+    var received = ""
+    result = fetch(url, headers(d.kind, key), "", d.endpoint.local, cancel,
+      proc(data: string): bool =
+        received.add(data)
+        result = true).error
+    body = received
+  var body = ""
+  reply.event.text = get(modelsUrl(d.kind, d.endpoint), body)
+  if reply.event.text.len > 0: return
+  reply.models = parseModels(d.kind, body, d.endpoint.local)
+  if d.endpoint.local and reply.models.len > 0:
+    # Ollama serves several formats. Other servers answer with an error.
+    if get(d.endpoint.origin & "/api/tags", body).len == 0: reply.models.markForwarded(body)
+  reply.event.kind = aeCompleted
+
+proc direct(a: Launch, reply: var AcpReply) =
+  let d = a.direct
+  let cancel = Cancel(flag: addr a.box.stop,
+    deadline: getMonoTime() + initDuration(minutes = (if d.task == dtChat: 10 else: 1)))
+  reply.unbilled = true
+  if d.task == dtStoreKey:
+    try:
+      if storeKey(d.endpoint, d.newKey, cancel): reply.event.kind = aeCompleted
+      else: reply.event.text = "The credential store did not accept the change"
+    except OSError: reply.event.text = "Credential store unavailable"
+    return
+  var key = ""
+  try:
+    key = loadKey(d.endpoint, d.source, cancel)
+    if d.task == dtModels: a.listModels(key, cancel, reply)
+    else: a.converse(key, cancel, reply)
+  except OSError:
+    reply.event.text = if d.source == ksStore and key.len == 0: "Credential store unavailable"
+                       else: "Direct providers require curl"
+  except CatchableError as e:
+    reply.event.text = if d.task == dtModels and key.len > 0 or d.source == ksNone:
+                         "Endpoint returned an unexpected reply" else: e.msg
+  reply.event.text = providerText(reply.event.text, key)
+
 proc run(a: Launch) {.thread.} =
   var reply = AcpReply(event: AgentEvent(id: a.id, kind: aeFailed,
     text: "Restricted ACP unavailable. Check Bubblewrap and agent compatibility."))
-  when SandboxSupported:
-    try:
-      if a.path.isAbsolute(): a.exchange(reply)
-    except CatchableError:
-      reply.event.text = "Invalid agent response"
+  if a.path.len == 0:
+    reply.event.text = "Direct request failed"
+    try: a.direct(reply)
+    except CatchableError: reply.event.kind = aeFailed
+  else:
+    when SandboxSupported:
+      try:
+        if a.path.isAbsolute(): a.exchange(reply)
+      except CatchableError:
+        reply.event.text = "Invalid agent response"
   a.post(reply, high(MonoTime))
+
+proc launch(plan: Launch): AcpJob =
+  result = AcpJob()
+  result.box.replies.open(16)
+  var item = plan
+  item.box = addr result.box
+  try:
+    createThread(result.worker, run, item)
+  except ResourceExhaustedError:
+    result.box.replies.close()
+    raise
 
 proc startJob*(id: RequestId, path: string, args: seq[string],
                prompt, model, effort: string, check: ReplyCheck = nil): AcpJob =
   ## Caller must check folder trust and obtain consent for this exact command.
-  result = AcpJob()
-  result.box.replies.open(16)
-  try:
-    createThread(result.worker, run, Launch(box: addr result.box, id: id, check: check,
-      path: path, args: args, prompt: prompt, model: model, effort: effort))
-  except ResourceExhaustedError:
-    result.box.replies.close()
-    raise
+  doAssert path.len > 0
+  result = launch(Launch(id: id, check: check, path: path, args: args,
+    prompt: prompt, model: model, effort: effort))
+
+proc startDirect*(id: RequestId, plan: DirectLaunch, check: ReplyCheck = nil): AcpJob =
+  ## Caller must obtain consent for this exact destination and billing source.
+  result = launch(Launch(id: id, check: check, direct: plan))
 
 proc stopJob*(job: var AcpJob) =
   ## Nonblocking socket operations and cancellable sends bound the join.
