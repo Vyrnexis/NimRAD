@@ -309,6 +309,9 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
       ide.askMcp = proc(details: string): bool =
         result = messageDlg(details, mtWarning, {mbYes, mbCancel}, mbCancel,
                             "Allow one local MCP client?") == mrYes
+    ide.askVerification = proc(details: string): bool =
+      result = messageDlg(details, mtWarning, {mbYes, mbCancel}, mbCancel,
+                          "Approve external effects?") == mrYes
     ide.askAgentLaunch = proc(details: string): bool =
       result = messageDlg(details, mtWarning, {mbYes, mbCancel}, mbCancel,
                           "Launch restricted ACP agent?") == mrYes

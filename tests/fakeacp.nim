@@ -54,6 +54,14 @@ proc fakeAgent*() =
         echo newString(65537)
         stdout.flushFile()
         return
+      if prompt.startsWith("[Agent]") or prompt.startsWith("[Debug]"):
+        let patch = $(%*[{"path":"task.nim","old":"before","new":"after"}])
+        respond(%*{"jsonrpc":"2.0","method":"session/update","params":{
+          "sessionId":"sandbox","update":{"sessionUpdate":"agent_message_chunk",
+          "content":{"type":"text","text":patch}}}})
+        response["stopReason"] = %(if "truncate" in prompt: "max_tokens" else: "end_turn")
+        respond(%*{"jsonrpc":"2.0","id":id,"result":response})
+        continue
       for i in 0..<100:
         respond(%*{"jsonrpc":"2.0","method":"session/update","params":{
           "sessionId":"sandbox","update":{"sessionUpdate":"agent_message_chunk",

@@ -4,7 +4,7 @@ import nimvcl
 import ide/[mainform, ideconfig, session]
 when not defined(nimradNoAi):
   import std/[json, monotimes, strutils, times]
-  import ide/[aibackend, aipanel, trustcmds]
+  import ide/[aibackend, aipanel, messages, messagespanel, testcmds, trustcmds]
 
 when defined(checkAiTrust):
   static: doAssert not defined(nimradTrustAll)
@@ -112,6 +112,97 @@ proc exercise() =
         chat.references.text = ""
         doAssert "second/max" & repeat('.', 99) in chat.transcriptText()
         doAssert ide.chatTimer == nil and not ide.ai.active()
+        let path = folder / "task.nim"
+        writeFile(path, "before")
+        doAssert chat.permission.itemIndex == 1
+        ide.messages.setLiveDiagnostics(@[Message(file: path, line: 1, col: 2, text: "broken")])
+        ide.messages.list.itemIndex = 0
+        ide.fixItem.click()
+        doAssert chat.selectedMode() == "Debug" and "broken" in chat.inspected
+        var reviews = 0
+        ide.reviewChanges = proc(review: ChangeReview): bool =
+          inc reviews
+          doAssert review.files.len == 1
+          result = false
+        chat.submitPrompt()
+        pump()
+        doAssert reviews == 1 and readFile(path) == "before", chat.statusLabel.caption
+        chat.retryBtn.click()
+        doAssert ide.chatJob == nil and chat.retries == 0
+        for attempt in 1..2:
+          writeFile(path, "before # " & $attempt)
+          chat.inspectBtn.click()
+          chat.retryBtn.click()
+          pump()
+          doAssert chat.retries == attempt
+        doAssert not chat.retryBtn.enabled and reviews == 3
+        writeFile(path, "before")
+        chat.inspectBtn.click()
+        chat.modeControl.itemIndex = 2
+        for instruction in ["truncate", "dialog", "apply"]:
+          if instruction == "dialog": inc ide.historyDialogs
+          chat.permission.itemIndex = 2
+          chat.composer.text = instruction
+          chat.submitPrompt()
+          pump()
+          if instruction == "dialog": dec ide.historyDialogs
+          doAssert chat.permission.itemIndex == 1 and reviews == 3
+          doAssert readFile(path) == (if instruction == "apply": "after" else: "before"),
+            chat.statusLabel.caption
+        writeFile(path, "intervening")
+        chat.undoBtn.click()
+        doAssert readFile(path) == "intervening" and "changed on disk" in chat.transcriptText()
+        writeFile(path, "after")
+        chat.undoBtn.click()
+        doAssert readFile(path) == "before" and not chat.undoBtn.enabled
+        chat.inspectBtn.click()
+        ide.reviewChanges = proc(review: ChangeReview): bool =
+          ide.trustFolder(folder, false)
+          ide.trustFolder(folder)
+          result = true
+        chat.composer.text = "revoked"
+        chat.submitPrompt()
+        pump()
+        doAssert readFile(path) == "before"
+        # Exercise the real controllers with a local compiler that only records argv.
+        let compiler = root / "compiler"
+        let record = root / "calls"
+        writeFile(compiler, "#!/bin/sh\necho \"$@\" >> " & quoteShell(record) & "\nexit 1\n")
+        setFilePermissions(compiler, {fpUserRead, fpUserWrite, fpUserExec})
+        ide.settings.nimPath = compiler
+        ide.askVerification = proc(details: string): bool = true
+        chat.buildBtn.click()
+        doAssert ide.waitIdle() and fileExists(record), chat.statusLabel.caption
+        doAssert "-f" in readFile(record)
+        createDir(folder / "tests")
+        writeFile(folder / "tests" / "tverify.nim", "discard")
+        chat.testsBtn.click()
+        doAssert ide.testDiscovering
+        chat.permission.itemIndex = 0
+        doAssert ide.waitTests() and "tverify.nim" notin readFile(record)
+        chat.permission.itemIndex = 1
+        chat.testsBtn.click()
+        doAssert ide.waitTests() and "tverify.nim" in readFile(record)
+        var verified: seq[bool] = @[]
+        ide.verifyTask = proc(tests: bool, valid: proc(): bool): bool =
+          doAssert valid()
+          verified.add(tests)
+          result = true
+        ide.askVerification = proc(details: string): bool =
+          doAssert folder in details and "cannot be undone" in details
+          doAssert "Compiler flags" in details and "Defines" in details
+          result = false
+        chat.buildBtn.click()
+        doAssert verified.len == 0 and "cannot be undone" in chat.transcriptText()
+        ide.askVerification = proc(details: string): bool = true
+        chat.testsBtn.click()
+        chat.buildBtn.click()
+        doAssert verified == @[true, false]
+        chat.permission.itemIndex = 0
+        chat.testsBtn.click()
+        doAssert verified.len == 2
+        chat.modeControl.itemIndex = 0
+        chat.references.text = ""
         for action in ["stop", "revoke", "disable"]:
           chat.clearTranscript()
           chat.composer.text = "hang"

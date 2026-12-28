@@ -282,7 +282,11 @@ type
         mcpRoot*: string
         mcpTrust*: seq[FolderTrust]
         askMcp*: proc(details: string): bool
-      askAgentLaunch*: proc(details: string): bool
+      askAgentLaunch*, askVerification*: proc(details: string): bool
+      verifyingBuild*: bool
+      cancelVerification*: proc()
+      verifyTask*: proc(tests: bool, valid: proc(): bool): bool
+      fixItem*: MenuItem
       aiCheckpoint*: ChangeBatch
     settings*: Settings
     trustUnknown*: bool        ## folders without an answer count as trusted (only in test builds)
@@ -406,6 +410,7 @@ type
     testQueue*: seq[RunSelector] ## files still to run, the next one first
     testCurrent*: RunSelector   ## the file being compiled or run
     testDiscovering*: bool      ## waiting for a scan, possibly with a queued Run
+    testAllowed*: proc(): bool  ## Optional grant checked before each queued launch.
     testActive*: bool           ## a test run is going (it ends with the last file)
     testCancelled*: bool
     testParser*: UnittestParser ## the output of the program being run

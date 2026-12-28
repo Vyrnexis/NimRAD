@@ -28,7 +28,7 @@ const
     "gemini", "antigravity",
     "opencode", "goose"
   ]
-  ChatModes = ["Ask", "Plan"]
+  ChatModes = ["Ask", "Plan", "Agent", "Debug"]
 
 type
   ChatMessage = object
@@ -41,7 +41,11 @@ type
     command*: Edit
     arguments*: Edit
     composer*: Memo
-    modeControl*: SegmentedControl
+    modeControl*, permission*: SegmentedControl
+    buildBtn*, testsBtn*, undoBtn*, retryBtn*: Button
+    inspector*: Panel
+    retryPrompt*, lastContext*: string
+    retries*, epoch*: int
     discoverBtn*, connectBtn*, refreshBtn*: Button
     discoveredCombo*, modelCombo*, effortCombo*: ComboBox
     effortLabel*: Label
@@ -88,12 +92,12 @@ func trimFrontBounded(s: string, maxBytes: int): tuple[text: string, dropped: bo
   result = (s[cut .. ^1], cut > 0)
 
 func formatModePrompt*(mode, prompt: string): string =
-  ## Prefix a non-empty prompt with the active interaction mode (`Ask`/`Plan`).
+  ## Prefix a non-empty prompt with the active interaction mode.
   let body = prompt.strip()
   if body.len == 0:
     result = ""
   else:
-    let cleanMode = if mode == "Plan": "Plan" else: "Ask"
+    let cleanMode = if mode in ChatModes: mode else: "Ask"
     result = "[" & cleanMode & "] " & body
 
 proc parseArguments*(text: string): tuple[ok: bool, args: seq[string], error: string] =
@@ -198,6 +202,10 @@ proc setStatus(chat: ChatPanel, text: string) =
 
 proc syncEnabled(chat: ChatPanel) =
   let idle = not chat.busy
+  chat.permission.enabled = idle
+  chat.buildBtn.enabled = idle
+  chat.testsBtn.enabled = idle
+  chat.retryBtn.enabled = idle and chat.retryPrompt.len > 0 and chat.retries < 2
   chat.sendBtn.enabled = idle
   chat.stopBtn.enabled = chat.busy
   chat.connectBtn.enabled = idle
@@ -296,6 +304,9 @@ proc appendMessage*(chat: ChatPanel, role, text: string) =
 
 proc clearTranscript*(chat: ChatPanel) =
   ## Clear all transcript messages and reset truncation state.
+  chat.retryPrompt = ""
+  chat.lastContext = ""
+  chat.retryBtn.enabled = false
   chat.messages.setLen(0)
   chat.transcriptBytes = 0
   chat.streaming = false
@@ -403,7 +414,7 @@ proc requestStop*(chat: ChatPanel) =
     chat.onStop()
 
 proc submitPrompt*(chat: ChatPanel) =
-  ## Submit the current composer text prefixed with the active mode (`Ask`/`Plan`).
+  ## Submit the current composer text prefixed with the active mode.
   if chat.busy:
     return
   let raw = chat.composer.text.strip()
@@ -508,7 +519,7 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.optionsBar = optionsBar
 
   chat.modeControl = newSegmentedControl(
-    optionsBar, @ChatModes, itemIndex = 0, width = 104, height = 24)
+    optionsBar, @ChatModes, itemIndex = 0, width = 212, height = 24)
   chat.modeControl.align = alLeft
 
   chat.refreshBtn = newButton(optionsBar, "&Refresh", width = 68, height = 24)
@@ -528,6 +539,21 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.modelCombo = newComboBox(optionsBar, style = csDropDownList)
   chat.modelCombo.align = alClient
   modelLabel.focusControl = chat.modelCombo
+
+  let taskRow = newRow(chat.root, 32)
+  taskRow.padding = spacing(6, 4, 6, 4)
+  chat.permission = newSegmentedControl(taskRow, @["Read only", "Review", "Auto once"],
+    itemIndex = 1, width = 244, height = 24)
+  chat.permission.align = alLeft
+  chat.undoBtn = newButton(taskRow, "Undo task", width = 86)
+  chat.undoBtn.align = alRight
+  chat.undoBtn.enabled = false
+  chat.testsBtn = newButton(taskRow, "Tests", width = 56)
+  chat.testsBtn.align = alRight
+  chat.buildBtn = newButton(taskRow, "Build", width = 56)
+  chat.buildBtn.align = alRight
+  chat.retryBtn = newButton(taskRow, "Retry", width = 56)
+  chat.retryBtn.align = alRight
 
   let composerPanel = newPanel(chat.root)
   composerPanel.align = alBottom
@@ -560,6 +586,7 @@ proc newChatPanel*(parent: Control): ChatPanel =
     chat.endpoint.visible = false
 
   let inspector = newPanel(chat.root)
+  chat.inspector = inspector
   inspector.align = alBottom
   inspector.height = 155
   inspector.visible = false
@@ -595,7 +622,7 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.composer.wantReturns = true
   chat.composer.wantTabs = false
   chat.composer.scrollBars = msVertical
-  chat.composer.placeholder = "Ask or plan..."
+  chat.composer.placeholder = "Ask, plan or describe a change..."
 
   chat.transcript = newRichView(chat.root)
   chat.transcript.align = alClient

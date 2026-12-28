@@ -1052,6 +1052,12 @@ proc buildDocking*(ide: IdeForm) =
   ide.setupTests()
   ide.messages.showHints = ide.settings.showHints
   ide.messages.fixProvider = proc(m: Message): seq[QuickFix] = ide.fixesOfMessage(m)
+  when not defined(nimradNoAi):
+    ide.cancelVerification = proc() =
+      if ide.verifyingBuild or (ide.testActive and ide.testAllowed != nil):
+        ide.programReset()
+    ide.verifyTask = proc(tests: bool, valid: proc(): bool): bool =
+      result = if tests: ide.runAllTests(valid) else: ide.build(valid)
   ide.messages.onQuickFix = proc(k: int) = discard ide.applyQuickFix(k)
 
   ide.todo = newTodoPanel(nil)

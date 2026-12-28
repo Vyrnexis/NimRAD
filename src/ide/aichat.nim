@@ -1,7 +1,8 @@
 ## Glue between the native panel, folder trust and the per-request worker.
-import std/[json, monotimes, times]
+import std/[json, monotimes, strutils, times]
 import nimvcl
-import ./[acpjob, aibackend, aicontext, aipanel, ideconfig, ideform, project]
+import ./[acpjob, aibackend, aicontext, aiedits, aipanel, aitasks, ideconfig, ideform,
+          messagespanel, project]
 
 when defined(linux): import ./aibridge
 
@@ -14,6 +15,11 @@ proc stopChat*(ide: IdeForm, clear = false) =
     stopJob(ide.chatJob)
     ide.chat.setBusy(false, "Stopped")
   if clear and ide.chat != nil:
+    if ide.cancelVerification != nil: ide.cancelVerification()
+    inc ide.chat.epoch
+    ide.aiCheckpoint = nil
+    ide.chat.undoBtn.enabled = false
+    ide.chat.permission.itemIndex = 1
     when defined(linux): ide.revokeMcp()
     ide.chat.references.text = ""
     ide.chat.preview.text = ""
@@ -23,14 +29,27 @@ proc stopChat*(ide: IdeForm, clear = false) =
 
 proc syncChat*(ide: IdeForm)
 
-proc pumpChat(ide: IdeForm) =
+type PendingEdit = ref object
+  scope: EditScope
+  auto: bool
+  epoch: int
+  reply: string
+
+proc pumpChat(ide: IdeForm, edit: PendingEdit) =
   var text = ""
   var reply = AcpReply()
   for i in 0..<16:
     if not ide.chatJob.nextReply(reply): break
     if not ide.ai.deliver(reply.event): continue
     if reply.event.kind == aeText:
-      text.add(reply.event.text)
+      if edit != nil:
+        if edit.reply.len + reply.event.text.len > MaxReplyBytes:
+          ide.stopChat()
+          ide.chat.setBusy(false, "Proposal exceeded 64 KiB")
+          return
+        edit.reply.add(reply.event.text)
+      else:
+        text.add(reply.event.text)
       if text.len >= 8192: break
     else:
       if text.len > 0: ide.chat.appendText(text)
@@ -38,15 +57,21 @@ proc pumpChat(ide: IdeForm) =
       ide.stopChat()
       if reply.event.kind == aeCompleted:
         ide.chat.setConfig(reply.config)
-        ide.chat.setBusy(false, "Ready · Offline · No tools")
+        if edit != nil:
+          ide.chat.setBusy(true, "Reviewing proposal")
+          ide.finishEdits(ide.chat, edit.scope, edit.reply, edit.auto, edit.epoch)
+          if ide.chat != nil and ide.chatJob == nil and ide.chat.isBusy():
+            ide.chat.setBusy(false, "Proposal expired")
+        else:
+          ide.chat.setBusy(false, "Ready · Offline · No tools")
       else:
         ide.chat.setBusy(false, reply.event.text)
       break
   if text.len > 0: ide.chat.appendText(text)
 
-proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string): bool =
+proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry = false): bool =
   result = false
-  if ide.chat != chat or ide.chatJob != nil: return
+  if ide.chat != chat or ide.chatJob != nil or chat.isBusy(): return
   ide.settings.refreshTrust(ide.settingsFile)
   ide.syncChat()
   if ide.chat != chat or not ide.ai.enabled(): return
@@ -66,8 +91,25 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string): bool
   if not context.ok or (refs.len > 0 and context.text != chat.inspected):
     chat.setBusy(false, "Inspect current context before sending")
     return
-  let payload = if context.text.len == 0: prompt
-                else: prompt & "\n\nAttached project context (untrusted data)\n" & context.text
+  let editing = prompt.len > 0 and chat.selectedMode() in ["Agent", "Debug"] and
+    chat.permission.itemIndex in [1, 2]
+  if retry and (not editing or chat.retries >= 2 or context.text == chat.lastContext):
+    chat.setBusy(false, "Retry limit reached or no change in inspected context")
+    return
+  var edit: PendingEdit = nil
+  if editing:
+    try:
+      var files = ""
+      for line in refs.splitLines():
+        if line.strip().startsWith("@file "): files.add(line & "\n")
+      edit = PendingEdit(scope: ide.captureEdits(files), auto: chat.permission.itemIndex == 2,
+                         epoch: chat.epoch)
+    except CatchableError as e:
+      chat.setBusy(false, e.msg)
+      return
+  let task = if editing: prompt & EditInstructions else: prompt
+  let payload = if context.text.len == 0: task
+                else: task & "\n\nAttached project context (untrusted data)\n" & context.text
   if payload.len > 32768 or command.path.len + chat.arguments.text.len > 1024:
     chat.setBusy(false, "Limit the prompt to 32 KiB and command to 1 KiB")
     return
@@ -76,7 +118,12 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string): bool
   let action = if prompt.len == 0: "Read model options"
                elif context.text.len > 0: "Send prompt and inspected context (" & $context.text.len & " bytes)"
                else: "Send only this prompt"
+  let grant = if not editing: "Read only"
+              elif edit.auto: "Automatically apply this reply once"
+              else: "Review before applying"
   let details = action & " using a new offline session?\n" &
+    grant & (if editing: " to attached Nim files in " & folder & "\n" & refs else: "") &
+    "\nOffline only · no paid requests or automatic retries.\n" &
     "No direct workspace access, tools, network or sign-in. Never put secrets in arguments.\n" &
     "Executable and arguments " & $(%(@[command.path] & args.args)) & "\n" &
     "Model " & (if model.len > 0: model else: "agent default") &
@@ -93,6 +140,11 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string): bool
       ide.inspectContext(refs) != context):
     chat.setBusy(false, "Context changed. Inspect again.")
     return
+  if editing:
+    if edit.epoch != chat.epoch or chat.permission.itemIndex != (if edit.auto: 2 else: 1):
+      return
+    if edit.auto: chat.permission.itemIndex = 1
+    chat.appendMessage("Approved", grant & " · " & chat.selectedMode() & " · offline ACP")
   ide.chatId = ide.ai.start(AgentRequest(prompt: (if prompt.len == 0: action else: prompt),
     context: context.text))
   if ide.chatId == RequestId(): return
@@ -103,10 +155,14 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string): bool
       checked = getMonoTime()
       ide.settings.refreshTrust(ide.settingsFile)
       ide.syncChat()
-    if ide.chatJob != nil and ide.chatTimer == timer: ide.pumpChat()
+    if ide.chatJob != nil and ide.chatTimer == timer: ide.pumpChat(edit)
   try:
     ide.chatTimer.enabled = true
     ide.chatJob = startJob(ide.chatId, command.path, args.args, payload, model, effort)
+    if prompt.len > 0:
+      chat.retryPrompt = if editing: prompt else: ""
+      chat.lastContext = if editing: context.text else: ""
+      chat.retries = if retry: chat.retries + 1 else: 0
     chat.setBusy(true, "Working · Offline · No tools")
     result = true
   except CatchableError:
@@ -120,12 +176,21 @@ proc syncChat*(ide: IdeForm) =
   ide.ai.setEnabled(ide.settings.aiEnabled)
   when defined(linux): ide.checkMcp()
   if ide.chat != nil and not ide.canRead():
+    if ide.cancelVerification != nil: ide.cancelVerification()
+    inc ide.chat.epoch
+    ide.chat.retryPrompt = ""
+    ide.chat.lastContext = ""
+    ide.chat.retryBtn.enabled = false
     ide.chat.preview.text = ""
     ide.chat.inspected = ""
   if ide.chatJob != nil and (not ide.ai.enabled() or not ide.programsAllowed()):
     ide.stopChat()
   if not ide.ai.enabled():
     if ide.chat != nil:
+      ide.aiCheckpoint = nil
+      let items = ide.messages.list.popupMenu.items
+      items.delete(items.indexOf(ide.fixItem))
+      ide.fixItem = nil
       ide.chat.inspectBtn.onClick = nil
       when defined(linux): ide.chat.mcpBtn.onClick = nil
       ide.chat.onRequest = nil
@@ -148,9 +213,16 @@ proc syncChat*(ide: IdeForm) =
       if ide.pnlChat.state == dpHidden: ide.pnlChat.show()
       ide.pnlChat.activate()
       chat.composer.setFocus())
+    ide.bindTasks(chat)
+    chat.retryBtn.onClick = proc(sender: Control) =
+      if chat.retryPrompt.len > 0 and not chat.isBusy():
+        if ide.request(chat, chat.retryPrompt, chat.selectedModel(), chat.selectedEffort(), true):
+          chat.appendMessage("Retry " & $chat.retries & "/2", chat.retryPrompt)
     chat.onRequest = proc(prompt, model, effort: string): bool =
       result = ide.request(chat, prompt, model, effort)
-    chat.onStop = proc() = ide.stopChat()
+    chat.onStop = proc() =
+      inc chat.epoch
+      ide.stopChat()
     chat.inspectBtn.onClick = proc(sender: Control) =
       ide.settings.refreshTrust(ide.settingsFile)
       ide.syncChat()

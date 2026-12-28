@@ -320,7 +320,7 @@ proc handleResponse(p: var AcpProtocol, msg: JsonNode): string =
       return p.fail("ACP session/prompt missing stopReason")
     p.done = true
     p.step = asDone
-    if stopReason == "refusal" or stopReason == "cancelled":
+    if stopReason != "end_turn":
       p.error = "ACP prompt stopped: " & stopReason
     result = ""
   of asIdle, asDone:

@@ -49,7 +49,7 @@ proc markErrors(ide: IdeForm) =
 
 proc forRun(phase: BuildPhase): bool = phase in {bpCompilingForRun, bpRetryingForRun}
 
-proc compileDone(ide: IdeForm, ok: bool, exe: string)
+proc compileDone(ide: IdeForm, ok: bool, exe: string, allowImports: bool)
 
 proc recordLastRunProfile(ide: IdeForm, prof: BuildProfile, exe: string) =
   let p = ide.project
@@ -137,7 +137,8 @@ proc reportNoMainFile(ide: IdeForm) =
   ide.refreshActions()
 
 proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
-                force = false, saveFirst = true, profileId = ""): bool =
+                force = false, saveFirst = true, profileId = "",
+                valid: proc(): bool = nil): bool =
   ## Saves everything (unless `saveFirst` is false) and starts the compiler;
   ## `phase` is where the controller goes when it started.
   if ide.project == nil or ide.busy or ide.testDiscovering: return false
@@ -226,6 +227,8 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
     clearForRetry()
     ide.messages.feedLines(lines)
   let onDone = proc(ok: bool, exe: string) =
+    when not defined(nimradNoAi):
+      if valid != nil: ide.verifyingBuild = false
     if ide.project != built:               # another project is open now: this result is not its
       ide.buildPhase = bpIdle
       ide.setPart(spState, "Ready")
@@ -234,9 +237,13 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
       if startError().len == 0: clearForRetry()
       elif retrying:
         for n in notes: ide.messages.addNote(n)
-      ide.compileDone(ok, exe)
+      ide.compileDone(ok, exe, allowImports = valid == nil)
   var started = false
   try:
+    if valid != nil and not valid():
+      ide.buildPhase = beforePhase
+      ide.buildForce = beforeForce
+      return false
     started = compileProject(ide.project, prof, onLines, onDone, opts, mainPath = effectiveMain)
   except CatchableError as e:
     ide.buildPhase = bpIdle
@@ -282,10 +289,12 @@ proc compile*(ide: IdeForm): bool =
   ## background. Returns false when busy or without a project.
   ide.startBuild(bpCompiling)
 
-proc build*(ide: IdeForm): bool =
+proc build*(ide: IdeForm, valid: proc(): bool = nil): bool =
   ## Project > Build: like Compile, but the compiler is told to make everything
   ## again (`-f`).
-  ide.startBuild(bpCompiling, force = true)
+  result = ide.startBuild(bpCompiling, force = true, valid = valid)
+  when not defined(nimradNoAi):
+    if result and valid != nil: ide.verifyingBuild = true
 
 proc syntaxCheck*(ide: IdeForm): bool =
   ## Project > Syntax Check: `nim check` on the program file; the messages
@@ -408,7 +417,7 @@ proc checkDone(ide: IdeForm, ok: bool) =
     if first >= 0: ide.messages.jump first
   ide.refreshActions()
 
-proc compileDone(ide: IdeForm, ok: bool, exe: string) =
+proc compileDone(ide: IdeForm, ok: bool, exe: string, allowImports: bool) =
   let phase = ide.buildPhase
   ide.buildPhase = bpIdle
   let serr = startError()
@@ -456,7 +465,7 @@ proc compileDone(ide: IdeForm, ok: bool, exe: string) =
     if serr.len > 0:
       ide.messages.addNote("Cannot start build: " & serr, icError)
       ide.fail "Cannot start build: " & serr
-    elif phase in {bpCompiling, bpCompilingForRun}:
+    elif allowImports and phase in {bpCompiling, bpCompilingForRun}:
       let added = ide.autoAddImports()
       if added.len > 0:
         # building again, with the imports it added (`startBuild` saves first)
