@@ -12,12 +12,16 @@ type
   Custom* = object
     profile*: Profile
     name*, revision*, routes*, directory*, source*: string
+  Route* = object
+    ## Work of kind `task` goes to a saved profile. The only source of models for routing.
+    task*, name*: string
+    profile*: Profile
 
-func validName(name: string): bool =
+func validName*(name: string): bool =
   result = name.len in 1..48 and name.allCharsInSet(Letters + Digits + {'-', '_'}) and
     redactContext(name) == name
 
-proc require(ok: bool) =
+func require(ok: bool) =
   if not ok: raise newException(ValueError, "Invalid or unavailable AI preference or instruction")
 
 proc validate(p: Profile) =
@@ -77,26 +81,47 @@ proc update(path, previous, body: string, cancelled: var Atomic[bool]) =
     return
   raise newException(ValueError, "Already exists or changed. Load the latest version first.")
 
-proc editRoutes(c: var Custom, root, arg: string, edit: bool, cancelled: var Atomic[bool]): string =
-  let path = root / "preferences" / "routes.nif"
-  require(linkFree(path, 2))
-  let fields = arg.splitWhitespace()
-  if edit: require(fields.len == 2 and validName(fields[0]) and validName(fields[1]))
-  var body = ""
-  result = "Stored only · /route task profile · use - to remove\n"
-  proc add(task, profile: string, body, display: var string) =
-    require(validName(task) and validName(profile))
-    body.add("(route " & nifString(task) & " " & nifString(profile) & ")\n")
-    display.add(task & " → " & profile & "\n")
-  let before = if fileExists(path): readNote(path) else: ""
-  if edit and c.routes != before: raise newException(ValueError, "Read /routes before editing")
-  for line in before.splitLines():
+func parseRoutes(text: string): seq[tuple[task, name: string]] =
+  result = @[]
+  for line in text.splitLines():
     if line.len == 0: continue
     var pos = "(route ".len
     let task = readString(line, pos)
     inc pos
-    let profile = readString(line, pos)
-    require(line == "(route " & nifString(task) & " " & nifString(profile) & ")")
+    let name = readString(line, pos)
+    require(line == "(route " & nifString(task) & " " & nifString(name) & ")" and
+      validName(task) and validName(name))
+    result.add((task, name))
+
+func routesFile*(root: string): string =
+  result = root / "preferences" / "routes.nif"
+
+proc loadRoutes*(root: string): seq[Route] =
+  ## Empty without preferences. A broken or missing profile fails as a whole, so
+  ## work never falls through to a model the user did not choose for it.
+  result = @[]
+  let path = routesFile(root)
+  require(linkFree(path, 2) and not symlinkExists(root / "profiles"))
+  if not fileExists(path): return
+  for (task, name) in parseRoutes(readNote(path)):
+    let file = root / "profiles" / (name & ".nif")
+    if not fileExists(file):
+      raise newException(ValueError, "Route " & task & " needs the missing profile " & name)
+    result.add(Route(task: task, name: name, profile: decode(readNote(file))))
+
+proc editRoutes(c: var Custom, root, arg: string, edit: bool, cancelled: var Atomic[bool]): string =
+  let path = routesFile(root)
+  require(linkFree(path, 2))
+  let fields = arg.splitWhitespace()
+  if edit: require(fields.len == 2 and validName(fields[0]) and validName(fields[1]))
+  var body = ""
+  result = "/route task profile · use - to remove\n"
+  proc add(task, profile: string, body, display: var string) =
+    body.add("(route " & nifString(task) & " " & nifString(profile) & ")\n")
+    display.add(task & " → " & profile & "\n")
+  let before = if fileExists(path): readNote(path) else: ""
+  if edit and c.routes != before: raise newException(ValueError, "Read /routes before editing")
+  for (task, profile) in parseRoutes(before):
     if not edit or task != fields[0]: add(task, profile, body, result)
   if edit:
     if fields[1] != "-": add(fields[0], fields[1], body, result)
