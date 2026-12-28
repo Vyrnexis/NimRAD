@@ -5,10 +5,10 @@ when defined(nimradNoAi):
   {.error: "AI-free builds must not import aiedits".}
 
 import std/[algorithm, os, sets, strutils, tables, times]
-from std/unicode import Rune, toUTF8, validateUtf8
+from std/unicode import validateUtf8
 import nimvcl
 import ./[aicontext, aipaths, fileio, findinfiles, ideconfig, ideform, lspcmds,
-          project, replaceinfiles, uniteditor]
+          project, replaceinfiles, strictjson, uniteditor]
 
 const
   MaxScopeFiles = 8
@@ -236,133 +236,31 @@ proc validateEdits*(ide: IdeForm, scope: EditScope) =
       if disk.data != e.original:
         raise newException(ValueError, "File content changed on disk: " & e.relPath)
 
-proc parseHex4(s: string, pos: var int): int =
-  if pos + 4 > s.len:
-    raise newException(ValueError, "Incomplete unicode escape in edit reply")
-  result = 0
-  for _ in 0 ..< 4:
-    let c = s[pos]
-    inc pos
-    result = result shl 4
-    if c in '0'..'9': result = result or (ord(c) - ord('0'))
-    elif c in 'a'..'f': result = result or (ord(c) - ord('a') + 10)
-    elif c in 'A'..'F': result = result or (ord(c) - ord('A') + 10)
-    else: raise newException(ValueError, "Invalid hex digit in unicode escape")
-
-proc skipJsonWs(s: string, pos: var int) =
-  while pos < s.len and s[pos] in {' ', '\t', '\r', '\n'}:
-    inc pos
-
-proc parseStrictJsonString(s: string, pos: var int): string =
-  if pos >= s.len or s[pos] != '"':
-    raise newException(ValueError, "Expected JSON string in edit reply")
-  inc pos
-  result = ""
-  while pos < s.len:
-    let c = s[pos]
-    inc pos
-    if c == '"':
-      return
-    if ord(c) < 0x20:
-      raise newException(ValueError, "Unescaped control character in JSON string")
-    if c == '\\':
-      if pos >= s.len:
-        raise newException(ValueError, "Unterminated escape in JSON string")
-      let esc = s[pos]
-      inc pos
-      case esc
-      of '"': result.add('"')
-      of '\\': result.add('\\')
-      of '/': result.add('/')
-      of 'b': result.add('\b')
-      of 'f': result.add('\f')
-      of 'n': result.add('\n')
-      of 'r': result.add('\r')
-      of 't': result.add('\t')
-      of 'u':
-        let code = parseHex4(s, pos)
-        if code == 0:
-          raise newException(ValueError, "NUL escape not allowed in edit reply")
-        elif code in 0xD800..0xDBFF:
-          if pos + 2 > s.len or s[pos] != '\\' or s[pos + 1] != 'u':
-            raise newException(ValueError, "Unpaired high surrogate in edit reply")
-          pos += 2
-          let low = parseHex4(s, pos)
-          if low notin 0xDC00..0xDFFF:
-            raise newException(ValueError, "Invalid low surrogate in edit reply")
-          let cp = 0x10000 + ((code - 0xD800) shl 10) + (low - 0xDC00)
-          result.add(toUTF8(Rune(cp)))
-        elif code in 0xDC00..0xDFFF:
-          raise newException(ValueError, "Unpaired low surrogate in edit reply")
-        else:
-          result.add(toUTF8(Rune(code)))
-      else:
-        raise newException(ValueError, "Invalid escape sequence in JSON string")
-    else:
-      result.add(c)
-  raise newException(ValueError, "Unterminated JSON string in edit reply")
-
 proc parseHunks(reply: string): seq[RawHunk] =
   result = @[]
   if reply.len == 0 or reply.len > MaxReplyBytes:
     raise newException(ValueError, "Edit reply is empty or exceeds size limit")
   if '\0' in reply or validateUtf8(reply) != -1:
     raise newException(ValueError, "Edit reply must be valid UTF-8 without NUL bytes")
-  var pos = 0
-  skipJsonWs(reply, pos)
-  if pos >= reply.len or reply[pos] != '[':
+  let list = parseJson(reply)
+  if list.kind != jkArray:
     raise newException(ValueError, "Edit reply must be a JSON array")
-  inc pos
-  skipJsonWs(reply, pos)
-  if pos >= reply.len or reply[pos] == ']':
-    raise newException(ValueError, "Edit reply contains no hunks")
-  while true:
-    if result.len >= MaxHunks:
-      raise newException(ValueError, "Too many edit hunks in reply")
-    if pos >= reply.len or reply[pos] != '{':
-      raise newException(ValueError, "Each edit hunk must be a JSON object")
-    inc pos
-    skipJsonWs(reply, pos)
-    if pos >= reply.len or reply[pos] == '}':
-      raise newException(ValueError, "Edit hunk must contain 'path', 'old', and 'new'")
-    var hasPath, hasOld, hasNew = false
+  if list.elems.len notin 1..MaxHunks:
+    raise newException(ValueError, "Edit reply must contain 1 to " & $MaxHunks & " hunks")
+  for item in list.elems:
     var hunk = RawHunk()
-    while true:
-      let key = parseStrictJsonString(reply, pos)
-      skipJsonWs(reply, pos)
-      if pos >= reply.len or reply[pos] != ':':
-        raise newException(ValueError, "Expected ':' after key in edit hunk")
-      inc pos
-      skipJsonWs(reply, pos)
-      let val = parseStrictJsonString(reply, pos)
+    # Duplicate keys never parse, so three known keys are all three fields.
+    if item.kind != jkObject or item.keys.len != 3:
+      raise newException(ValueError, "Edit hunk must contain only 'path', 'old', and 'new'")
+    for i, key in item.keys:
+      let val = item.vals[i]
+      if val.kind != jkString:
+        raise newException(ValueError, "Edit hunk values must be strings")
       case key
-      of "path":
-        if hasPath: raise newException(ValueError, "Duplicate 'path' key in edit hunk")
-        hasPath = true
-        hunk.path = val
-      of "old":
-        if hasOld: raise newException(ValueError, "Duplicate 'old' key in edit hunk")
-        hasOld = true
-        hunk.oldText = val
-      of "new":
-        if hasNew: raise newException(ValueError, "Duplicate 'new' key in edit hunk")
-        hasNew = true
-        hunk.newText = val
-      else:
-        raise newException(ValueError, "Unexpected key in edit hunk: " & key)
-      skipJsonWs(reply, pos)
-      if pos >= reply.len:
-        raise newException(ValueError, "Unterminated edit hunk object")
-      if reply[pos] == ',':
-        inc pos
-        skipJsonWs(reply, pos)
-      elif reply[pos] == '}':
-        inc pos
-        break
-      else:
-        raise newException(ValueError, "Expected ',' or '}' in edit hunk")
-    if not (hasPath and hasOld and hasNew):
-      raise newException(ValueError, "Edit hunk must contain 'path', 'old', and 'new'")
+      of "path": hunk.path = val.sVal
+      of "old": hunk.oldText = val.sVal
+      of "new": hunk.newText = val.sVal
+      else: raise newException(ValueError, "Unexpected key in edit hunk: " & key)
     if '\0' in hunk.path or '\0' in hunk.oldText or '\0' in hunk.newText:
       raise newException(ValueError, "Edit hunk must not contain NUL bytes")
     if validateUtf8(hunk.path) != -1 or validateUtf8(hunk.oldText) != -1 or
@@ -375,22 +273,6 @@ proc parseHunks(reply: string): seq[RawHunk] =
     if hunk.oldText == hunk.newText:
       raise newException(ValueError, "Edit hunk makes no change")
     result.add(move hunk)
-    skipJsonWs(reply, pos)
-    if pos >= reply.len:
-      raise newException(ValueError, "Unterminated JSON array in edit reply")
-    if reply[pos] == ',':
-      inc pos
-      skipJsonWs(reply, pos)
-    elif reply[pos] == ']':
-      inc pos
-      break
-    else:
-      raise newException(ValueError, "Expected ',' or ']' in edit reply")
-  skipJsonWs(reply, pos)
-  if pos != reply.len:
-    raise newException(ValueError, "Trailing data after JSON array in edit reply")
-  if result.len == 0:
-    raise newException(ValueError, "Edit reply contains no hunks")
 
 proc advancePos(text: string, fromOff: int, fromPos: CodePos, targetOff: int): CodePos =
   var i = fromOff
