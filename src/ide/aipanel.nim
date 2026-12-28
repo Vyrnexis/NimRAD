@@ -348,7 +348,8 @@ proc updateView(chat: ChatPanel) =
   chat.transcript.visible = not setup
   chat.options.visible = chat.settingsOpen
   chat.heading.caption = if chat.ready(): "Settings" else: "Connect an AI to start"
-  chat.teamBox.visible = chat.teamList.count > 0 and not setup
+  # Both at once would leave no room for the conversation in a small window.
+  chat.teamBox.visible = chat.teamList.count > 0 and not setup and not chat.inspector.visible
   chat.statusLabel.visible = not setup  # The setup screen has its own copy.
   chat.modelCombo.visible = chat.modelCombo.count > 0
   chat.retryBtn.visible = chat.retryPrompt.len > 0
@@ -366,8 +367,14 @@ proc openSettings*(chat: ChatPanel, open: bool) =
   chat.settingsOpen = open
   chat.updateView()
 
+proc holdsFocus(chat: ChatPanel): bool =
+  let host = chat.root.host
+  let focus = if host of UiRoot: UiRoot(host).focusedControl() else: nil
+  result = focus != nil and chat.root.isAncestorOf(focus)
+
 proc syncEnabled(chat: ChatPanel) =
   let idle = not chat.busy
+  let held = chat.holdsFocus()
   chat.clearBtn.enabled = idle
   chat.historyBtn.enabled = idle
   chat.autoOnce.enabled = idle
@@ -395,6 +402,8 @@ proc syncEnabled(chat: ChatPanel) =
   chat.provider.enabled = idle
   for row in chat.directRows: row.enabled = idle
   chat.updateView()
+  # Send, Stop and Connect go away or turn grey when used from the keyboard.
+  if held and not chat.holdsFocus(): chat.composer.setFocus()
 
 proc setCheckpoint*(chat: ChatPanel, active: bool) =
   ## Offer Undo, Build and Tests while the last accepted change can be restored.
@@ -1318,8 +1327,26 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.transcript.followEnd = true
   chat.transcript.maxBlocks = MaxTranscriptBlocks
 
-  # The composer comes first. The other controls follow their creation order.
-  chat.composer.tabOrder = 0
+  # Screen readers use the component name of a control without a label or hint.
+  chat.composer.name = "Message"
+  chat.references.name = "Attached references"
+  chat.preview.name = "Text that will be sent"
+  chat.transcript.name = "Conversation"
+  chat.endpoint.name = "Local access address"
+  chat.teamList.name = "Agents"
+  chat.keyService.name = "Service"
+  chat.auth.name = "Key source"
+  chat.effortCombo.name = "Effort"
+  for inner in chat.apiUrl.children: inner.name = "Endpoint"
+  chat.claudeBtn.hint = "Connect to Claude Code"
+  chat.googleBtn.hint = "Connect to Antigravity"
+  chat.connectBtn.hint = "Connect to this agent"
+  chat.apiConnectBtn.hint = "Connect to this endpoint"
+  chat.accountBtn.hint = "Connect this account"
+
+  # The composer comes before its buttons. The other controls follow their creation
+  # order, all with a tab order of 0.
+  chat.composer.tabOrder = -1
 
   # Events.
   chat.discoverBtn.onClick = proc(sender: Control) =
@@ -1374,6 +1401,7 @@ proc newChatPanel*(parent: Control): ChatPanel =
     let pictures = chat.pictures
     for picture in pictures: discard showPicture(picture, attach = false)
     if pictures.len == 0 or chat.references.text.len > 0: inspector.visible = not inspector.visible
+    chat.updateView()
   chat.references.onChange = proc(sender: Control) =
     chat.preview.text = ""
     chat.inspected = ""
@@ -1396,6 +1424,7 @@ proc newChatPanel*(parent: Control): ChatPanel =
   discard chat.contextMenu.addSeparator()
   discard chat.contextMenu.addItem("Type a reference…", proc(item: MenuItem) =
     inspector.visible = true
+    chat.updateView()
     chat.references.setFocus())
   chat.contextBtn.onClick = proc(sender: Control) =
     chat.exploreItem.enabled = not chat.busy and chat.canExplore()
