@@ -757,7 +757,7 @@ question can use up to seven reads in eight messages. New chat, lost trust and
 changing accounts or providers turn exploration off. A stopped or failed
 exploration is never resumed.
 
-Exploration is read-only. Changes still need the target files attached.
+Exploration was read-only at first. See the follow-up after A8.
 
 A1 harness medians over five fresh processes, same Linux setup as above.
 
@@ -822,7 +822,7 @@ approval, because that approval already names its own billing source.
 
 Limitations:
 
-- Only attached Nim files can be edited. Form design stays with one agent.
+- Form design stays with one agent.
 - Profiles for local ACP agents cannot be routed to. Every other destination must be
   connected once per IDE session.
 - The phrase rules are English. Remaining plan quota is unknown to NimRAD.
@@ -848,6 +848,44 @@ Release overhead is 7.98%, leaving 396,602 bytes under the 10% limit. A8 added a
 Median `tapijob` Stop latency was 20.0 ms while streaming and 1.0 ms waiting for a reply.
 All 104 test programs and groups passed, plus 26 AI tests with trust enforced, three
 AI-free tests and a full AI-free check, both strict checks and the warning baseline.
+
+### A8 project editing follow-up
+
+**Explore project** is remembered per trusted project, and Chat and Edit can propose
+changes to the Nim files and NIF forms that the AI read by itself. The coordinator of
+an orchestrated job can choose unattached Nim files too. The [design](design-ai.md)
+has the consent and staleness rules. A closed form is opened in the designer, so its
+review and Undo are the same as for an attached pair.
+
+Gemini Neon reviewed the diff and found six defects, all fixed. They include a
+remembered choice that survived losing trust while AI was off, a stale trust snapshot
+when a coordinator added files, a settings switch that worked for local agents, and
+answers hidden because a line only resembled the proposal marker.
+
+Limitations:
+
+- A file must be read again in each question that changes it. A session that remembers
+  an older read is refused with a message.
+- One reply changes code or one form. Files cannot be created, renamed or deleted.
+- A file that was not open can be refused as changed if its form is opened mid-question.
+- Trust that is removed and given back while NimRAD does not have the project open
+  with AI on leaves the remembered choice in place. The first message still asks.
+- Reads are limited to 16 KiB per result, so large files may be edited from a part.
+- Tests used stand-ins. How reliably live models follow the format is untested.
+
+A1 harness medians over five fresh processes, same Linux setup as above.
+
+| Build | Startup (ms) | Idle CPU (ms/s) | Resident memory (KiB) | Release executable (bytes) |
+|---|---:|---:|---:|---:|
+| Standard, AI off | 342.0 | 6.9 | 118492 | 21224512 |
+| Standard, enabled idle | 342.3 | 6.9 | 118888 | 21224512 |
+| AI-free | 342.5 | 6.9 | 116648 | 19626664 |
+
+Release overhead is 8.14%, leaving 364,818 bytes under the 10% limit. The follow-up
+added about 32 KB. The longest UI pump was 21 ms in the new test, which opens a form in
+the designer, and 10 ms in the team test. All 105 test programs and groups passed, plus
+27 AI tests with trust enforced, a full AI-free check, the strict check and the warning
+baseline.
 
 ## A9. Inline assistance
 

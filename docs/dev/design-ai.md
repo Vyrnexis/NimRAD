@@ -100,7 +100,7 @@ editor and designer only when enabled and available in the user's keymap.
 
 | Mode | Default interaction |
 |---|---|
-| Chat (default) | Answer questions or review proposed edits to attached Nim sources or an open NIF form and unit |
+| Chat (default) | Answer questions or review proposed edits to Nim sources or a NIF form and unit, attached or read by exploring |
 | Ask | Explain or answer using approved context, read-only |
 | Plan | Explore, ask questions and propose steps, read-only |
 | Edit | Propose changes or fixes, apply approved edits and verify |
@@ -218,8 +218,10 @@ result before integration. Preserve unfinished work on cancellation.
 starts a separate conversation. An orchestrated job is approved once as a whole.
 The dialog lists every seat (role, profile, model, effort, destination, billing
 source) and the limits on tasks, requests, retries, concurrency, time and money.
-The coordinator's plan can only name those seats and the attached files, so its
-output confers nothing. Allow chat covers neither. A classifier can be allowed for
+The coordinator's plan can only name those seats and the attached files. With
+Explore project on, the dialog says that it can also choose other Nim files of the
+project, and each goes through the same checks as an attachment. Its output
+confers nothing else. Allow chat covers neither. A classifier can be allowed for
 the rest of the chat, because it gets only the message and its answer is only a
 route. A missing model, connection or price stops the request, or leaves that seat
 out of the job with a note in the dialog. Nothing falls back.
@@ -259,7 +261,19 @@ and instructions. Follow-up consent never grants permission to apply a change.
 When the user enables Explore project and approves chat-wide reads, each new
 question can request fresh project data within the same scope. Keep the native
 program's file and execution tools disabled. Resolve references through the
-IDE's read policy and show what was requested. New chat resets exploration.
+IDE's read policy and show what was requested.
+
+**Explore project is remembered per project** by an empty file beside the user's
+settings, named after a hash of the project path. Only the user's own click writes
+it, so nothing inside a project can enable it. Switching it off removes it, and so
+does losing trust in the open project while AI is on. It never replaces the
+approval at the start of each chat, which names the reads and the changes.
+
+**Changes to files the AI found.** In Chat and Edit it may propose changes to any
+Nim file or form that it read during the same question. NimRAD records each read with
+the state of that file. At the reply it refuses a path that was not read or that has
+changed since, captures the rest like an attachment and always shows the review.
+Automatic apply never covers such files.
 
 Allow session, project and user grants. Show the effective scope and support
 revocation. Full access requires deliberate user selection. Project files and

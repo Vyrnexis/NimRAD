@@ -222,18 +222,20 @@ AI Chat starts with these ways to connect:
   your own Claude Code read the open project. Its answers appear in the terminal.
 
 Once connected, type in **Chat**. Enter sends, Shift+Enter adds a line and Esc
-or **Stop** cancels. For example, choose **+ Context > Form and code** on an
-open NIF form. Ask “How does Save work?”, then “Add an email field” or
-“Update the validation in the unit”. Stay in the same chat and review each
-proposed change before applying it. For code alone, attach **Open unit**.
-Form changes need just the form and unit pair. Adding other context makes
-the form read-only, though eligible Nim files can still be edited.
+or **Stop** cancels. To work with the whole project, choose **+ Context >
+Explore project** once. Then ask “How does Save work?”, “Add an email field to
+the customer form” or “Update the validation”. The AI finds and reads the files,
+and you review each proposed change before it is applied.
+
+To share only chosen files instead, leave exploration off and attach **Open unit**
+or **Form and code**. Form changes then need just the form and unit pair. Adding
+other context makes the form read-only, though eligible Nim files can still be edited.
 
 | Mode | What it does |
 |---|---|
-| **Chat** (default) | Answer questions or propose changes to eligible attachments. Without attachments it only answers. |
+| **Chat** (default) | Answer questions or propose changes, to attachments or to files it read with **Explore project**. |
 | **Ask**, **Plan** | Answer questions. They never change files. |
-| **Edit** | Proposes changes to the attached Nim files and shows them first. |
+| **Edit** | Proposes changes the same way, for when you always want a change. |
 | **Design** | Proposes changes to the attached form and its unit, shown side by side. |
 
 - **+ Context** attaches the selected code, open unit, open form or problems. Click
@@ -259,12 +261,21 @@ the form read-only, though eligible Nim files can still be edited.
   events, account details and keys. Replies can repeat sensitive data. Filtering
   can miss secrets, so keep credentials out of chat.
 
-#### Explore without attaching files
+#### Let the AI read and change the project
 
 In a trusted project, choose **+ Context > Explore project**. Ask a question
-like “Where does this app save customer details?” and approve the read access.
-NimRAD shows each request in the chat. Open **Project ✓** to switch exploration
-off. **New chat** also turns it off. Turning it off cannot recall earlier data.
+like “Where does this app save customer details?” and approve the access.
+NimRAD shows each read in the chat. It remembers the choice for this project, in
+your own settings folder, until you switch it off under **Project ✓** or stop
+trusting the folder. Every new chat still asks before its first message. Turning
+it off cannot recall earlier data.
+
+- In **Chat** and **Edit** the AI can propose changes to the Nim files and NIF
+  forms it read for that question. You always review them, and **Undo** reverts
+  them. A form opens in the designer first. One reply changes either code (up to 8
+  files) or one form with its unit. It cannot create, rename or delete files.
+- A proposal is refused if the file changed after the AI read it, is excluded,
+  or contains text that looks like a secret. Ask again to try once more.
 
 - With **Antigravity** or a **Claude Code plan**, the model can request a list
   of indexed Nim files and forms, search text, look up symbols and references,
@@ -276,10 +287,10 @@ off. **New chat** also turns it off. Turning it off cannot recall earlier data.
   eight subscription messages including seven reads. This uses plan quota.
   A reported plan-limit warning stops further reads. Stopping mid-exploration
   drops the live conversation from NimRAD. The provider can retain its copy.
-- Use Chat without editable attachments, Ask or Plan. Subscription exploration
-  pauses for a staged summary, memory or instructions. Large files and project
-  lists can be truncated. The model chooses whether to request more context.
-  To change code or a form, attach the intended targets for review.
+- **Ask** and **Plan** can read but never change anything. **Design** and automatic
+  apply use only attachments. Subscription exploration pauses for a staged summary,
+  memory or instructions. Large files and project lists can be truncated. The model
+  chooses whether to request more context.
 - Direct API models with tool support use the same menu to toggle the read
   tools described in Settings. Offline ACP and metered Claude Code accounts
   cannot explore through this menu.
@@ -327,8 +338,8 @@ counts across profiles for the whole IDE session.
 
 - Profiles remember the provider, API address and key source, mode, model,
   effort, prices, reply limit, budget and preference for read tools. Keys,
-  account details, local agent commands and arguments are excluded. Loading
-  turns off read tools and automatic apply. Re-enable them yourself if needed.
+  account details, local agent commands and arguments are excluded. Loading turns
+  off automatic apply. Project access follows your choice for the open project.
 - Use `/save-profile daily review` to record a preferred skill. Activate it
   separately. Put instructions and test expectations in `daily.md` next to
   `daily.nif` to stage them when you load it.
@@ -400,8 +411,9 @@ is left of a plan. Agents cannot start other agents.
   **Agent** shows its instructions and output, stops it, or gives its task to
   another approved agent. **Pause** lets running replies finish. **Stop** ends
   everything and keeps finished work.
-- Agents can only change the Nim files you attached. Agents that share a file take
-  turns. Nothing is applied until you choose **Review**, and one **Undo** reverts it.
+- Agents can change the Nim files you attached. With **Explore project** on, the
+  coordinator can also choose others, up to 8 files in all. Forms are not changed by
+  orchestrated jobs. Agents that share a file take turns. Nothing is applied until you choose **Review**, and one **Undo** reverts it.
 - **Check…** builds the combined changes and runs your tests in a separate Git
   worktree, after asking. Your files stay as they are. It needs a repository with a
   commit, and projects that use folders outside the repository may not build there.
@@ -468,9 +480,9 @@ work here too. Remote servers need `https`. Requests are sent by the system's `c
   hold the request back. Check the provider's own billing page for actual charges.
 - A failed request is never sent again or to another provider by itself. The usage line
   separates tokens the provider reported from estimates.
-- **Let the model read more project files** applies to Ask, Plan and read-only Chat requests, under the same
-  exclusions as **+ Context**. Each read appears in the chat. One approval covers
-  up to 24 reads.
+- **Let the model read this project and propose changes to it** is the same switch as
+  **Explore project**. Each read appears in the chat. One approval covers up to 24 reads.
+  Turn it off for models without tool support.
 - A local server can forward requests elsewhere. Ollama cloud models are treated
   as remote, but NimRAD cannot detect every such setup.
 - **Local agent (ACP)** starts an ACP agent in a sandbox without

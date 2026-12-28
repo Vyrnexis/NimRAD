@@ -15,9 +15,10 @@
 - AI features take less space in optimised builds, and masking secrets in
   attached text is faster.
 
-- **+ Context > Explore project** lets Antigravity and Claude Code plans search
-  trusted projects and read Nim sources and NIF forms without attaching files.
-  Each read is visible in chat. The menu also controls direct API read tools.
+- **+ Context > Explore project** lets the AI search a trusted project, read its Nim
+  sources and NIF forms, and propose changes to them without attaching files. It works
+  with Antigravity, Claude Code plans and direct APIs. Each read is visible in chat,
+  every change is reviewed first, and the choice is remembered per project.
 
 - **Chat** now answers questions and proposes reviewed code or form changes in
   one conversation. Attach a NIF form and its unit with **Form and code**.
