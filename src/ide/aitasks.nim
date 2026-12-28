@@ -15,19 +15,16 @@ proc stillAllowed(ide: IdeForm, chat: ChatPanel, epoch: int): bool =
   ide.settings.refreshTrust(ide.settingsFile)
   result = ide.chat == chat and chat.epoch == epoch and ide.canRead()
 
-proc finishEdits*(ide: IdeForm, chat: ChatPanel, scope: EditScope, reply: string,
-                  auto: bool, epoch: int) =
-  ## Revalidate after modal review as well as on receipt.
+proc finishPlan*(ide: IdeForm, chat: ChatPanel, scope: EditScope, auto: bool, epoch: int,
+                 prepare: proc(): ReplacementPlan): bool =
+  ## Revalidate after modal review as well as on receipt. True once applied.
+  result = false
   template available(): bool =
     ide.stillAllowed(chat, epoch) and not ide.steppingHistory and
       ide.historyDialogs == 0 and modalForm() == nil
   if not available(): return
   try:
-    if reply.strip() == "[]":
-      chat.retryPrompt = ""
-      chat.setBusy(false, "No changes proposed")
-      return
-    let plan = ide.prepareEdits(scope, reply)
+    let plan = prepare()
     let review = plan.review
     for file in review.files:
       file.refresh()
@@ -55,9 +52,20 @@ proc finishEdits*(ide: IdeForm, chat: ChatPanel, scope: EditScope, reply: string
     chat.appendMessage("Checkpoint", "Applied " & $batch.count & " changes to " &
       $batch.targets.len & " files. Open files are not saved yet. Undo restores code only.")
     chat.setBusy(false, "Applied")
+    result = true
   except CatchableError as e:
     chat.setBusy(false, "Proposal rejected")
     chat.appendMessage("Conflict", redactContext(e.msg))
+
+proc finishEdits*(ide: IdeForm, chat: ChatPanel, scope: EditScope, reply: string,
+                  auto: bool, epoch: int) =
+  if reply.strip() == "[]":
+    if ide.stillAllowed(chat, epoch):
+      chat.retryPrompt = ""
+      chat.setBusy(false, "No changes proposed")
+    return
+  discard ide.finishPlan(chat, scope, auto, epoch,
+    proc(): ReplacementPlan = ide.prepareEdits(scope, reply))
 
 proc verify(ide: IdeForm, chat: ChatPanel, tests: bool) =
   let epoch = chat.epoch

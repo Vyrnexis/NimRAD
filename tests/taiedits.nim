@@ -434,6 +434,43 @@ when defined(linux) and not defined(nimradNoAi):
     doAssert readFile(closedPath) == closedOrig
     ide.aiCheckpoint = nil
 
+    # Several agents' edits are staged in memory, then planned as one change.
+    # Insertions only, line endings and a BOM must survive the line diff.
+    let bomPath = folder / "sub" / "bom.nim"
+    let bomOrig = "\xEF\xBB\xBFlet b = 1\r\nlet c = 2\r\n"
+    writeFile(bomPath, bomOrig)
+    let staged = ide.captureEdits("@file sub/bom.nim\n@file " & closed2Rel & "\n@file " & activeRel)
+    let unsaved = ed.code.text
+    var files = staged.files()
+    doAssert files[0] == ("sub/bom.nim", bomOrig) and files[2].text == unsaved
+    let allowed = ["sub/bom.nim"]
+    stageHunks(files, allowed, hunkJson([("sub/bom.nim", "let c = 2", "let x = 3\nlet c = 4")]))
+    doAssert files[0].text == "\xEF\xBB\xBFlet b = 1\r\nlet x = 3\r\nlet c = 4\r\n", files[0].text
+    let before = files
+    for reply in [hunkJson([(closed2Rel, closed2Orig, "x")]),       # Not its file.
+        hunkJson([("sub/bom.nim", "let b = 1", "let q = 1"), ("sub/bom.nim", "missing", "x")]),
+        hunkJson([("sub/bom.nim", "let b = 1", "let token = \"ghp_1234567890abcdefghij1234\"")]), "[]", "no"]:
+      let bad = reply
+      expectValueError(proc() = stageHunks(files, allowed, bad))
+      doAssert files == before
+    files[0].text = files[0].text.replace("let b", "# top\r\nlet b")
+    files[1].text = files[1].text & "# end\n"
+    files[2].text = "# first line\n" & unsaved & "# last line\n"
+    let combined = ide.prepareTexts(staged, files)
+    doAssert combined.review.files.len == 3
+    let merged = combined.selectedBatch()
+    doAssert ide.applyBatch(merged)
+    doAssert readFile(bomPath) == files[0].text, readFile(bomPath).escape()
+    doAssert readFile(closed2Path) == files[1].text and ed.code.text == files[2].text, ed.code.text
+    ide.aiCheckpoint = merged
+    doAssert ide.undoCheckpoint(merged) == ""
+    doAssert readFile(bomPath) == bomOrig and readFile(closed2Path) == closed2Orig and
+      ed.code.text == unsaved
+    ide.aiCheckpoint = nil
+    let changedSince = ide.captureEdits("@file sub/bom.nim")
+    writeFile(bomPath, bomOrig & "# mine\r\n")
+    expectValueError(proc() = discard ide.prepareTexts(changedSince, files[0..0]))
+
     # Trust revoked after capture.
     let sTrust = ide.captureEdits("@file " & closed2Rel)
     ide.trustFolder(folder, false)

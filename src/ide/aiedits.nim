@@ -8,7 +8,7 @@ import std/[algorithm, os, sets, strutils, tables, times]
 from std/unicode import validateUtf8
 import nimvcl
 import ./[aicontext, aipaths, fileio, findinfiles, ideconfig, ideform, lspcmds,
-          project, replaceinfiles, strictjson, uniteditor]
+          project, reloaddiff, replaceinfiles, strictjson, uniteditor]
 
 const
   MaxScopeFiles = 8
@@ -292,6 +292,31 @@ proc advancePos(text: string, fromOff: int, fromPos: CodePos, targetOff: int): C
     inc i
   (line, col)
 
+proc spanOf(src: string, h: RawHunk): FindSpan =
+  let first = src.find(h.oldText)
+  if first < 0:
+    raise newException(ValueError, "Hunk 'old' text not found in " & h.path)
+  if src.find(h.oldText, first + 1) >= 0:
+    raise newException(ValueError, "Hunk 'old' text is not unique in " & h.path)
+  let past = first + h.oldText.len
+  if (first == 0 and src.startsWith("\xEF\xBB\xBF")) or
+      (first > 0 and src[first - 1] == '\r' and src[first] == '\n') or
+      (past < src.len and src[past - 1] == '\r' and src[past] == '\n'):
+    raise newException(ValueError, "Cannot replace a BOM or split a line ending")
+  let ending = if "\r\n" in src: "\r\n" elif '\r' in src: "\r" else: "\n"
+  let replacement = h.newText.replace("\r\n", "\n").replace('\r', '\n').replace("\n", ending)
+  if first == 0 and replacement.startsWith("\xEF\xBB\xBF"):
+    raise newException(ValueError, "Cannot insert a BOM")
+  result = FindSpan(first: first, past: past, newText: replacement)
+
+proc sortSpans(spans: var seq[FindSpan], relPath: string) =
+  spans.sort(proc(a, b: FindSpan): int = cmp(a.first, b.first))
+  for i in 1 ..< spans.len:
+    if spans[i].first < spans[i - 1].past:
+      raise newException(ValueError, "Overlapping hunks in " & relPath)
+
+proc planSpans(ide: IdeForm, scope: EditScope, grouped: var seq[seq[FindSpan]]): ReplacementPlan
+
 proc prepareEdits*(ide: IdeForm, scope: EditScope, reply: string): ReplacementPlan =
   ## Parse a strict JSON array of `{path, old, new}` hunks against `scope` and
   ## return a native `ReplacementPlan` ready for `ChangeReview` and `selectedBatch`.
@@ -305,31 +330,71 @@ proc prepareEdits*(ide: IdeForm, scope: EditScope, reply: string): ReplacementPl
     let idx = indexByPath.getOrDefault(h.path, -1)
     if idx < 0:
       raise newException(ValueError, "Edit references file outside captured scope: " & h.path)
-    let src = scope.entries[idx].original
-    let first = src.find(h.oldText)
-    if first < 0:
-      raise newException(ValueError, "Hunk 'old' text not found in " & h.path)
-    if src.find(h.oldText, first + 1) >= 0:
-      raise newException(ValueError, "Hunk 'old' text is not unique in " & h.path)
-    let past = first + h.oldText.len
-    if (first == 0 and src.startsWith("\xEF\xBB\xBF")) or
-        (first > 0 and src[first - 1] == '\r' and src[first] == '\n') or
-        (past < src.len and src[past - 1] == '\r' and src[past] == '\n'):
-      raise newException(ValueError, "Cannot replace a BOM or split a line ending")
-    let ending = if "\r\n" in src: "\r\n" elif '\r' in src: "\r" else: "\n"
-    let replacement = h.newText.replace("\r\n", "\n").replace('\r', '\n').replace("\n", ending)
-    if first == 0 and replacement.startsWith("\xEF\xBB\xBF"):
-      raise newException(ValueError, "Cannot insert a BOM")
-    grouped[idx].add(FindSpan(first: first, past: past, newText: replacement))
+    grouped[idx].add(spanOf(scope.entries[idx].original, h))
+  result = ide.planSpans(scope, grouped)
 
+func files*(scope: EditScope): seq[tuple[path, text: string]] =
+  ## Every editable file with the text it had when captured.
+  result = @[]
+  for e in scope.entries: result.add((e.relPath, e.original))
+
+proc stageHunks*(files: var seq[tuple[path, text: string]], allowed: openArray[string],
+                 reply: string) =
+  ## Apply one agent's reply to the texts it was shown. All of it or, with a
+  ## ValueError, none of it. Nothing outside `files` in memory is touched.
+  let hunks = parseHunks(reply)
+  var next = files
+  for i in 0 ..< files.len:
+    var spans: seq[FindSpan] = @[]
+    for h in hunks:
+      if h.path notin allowed:
+        raise newException(ValueError, "Edit changes a file that belongs to another task: " & h.path)
+      if h.path == files[i].path: spans.add(spanOf(files[i].text, h))
+    spans.sortSpans(files[i].path)
+    for k in countdown(spans.high, 0):
+      next[i].text = next[i].text[0 ..< spans[k].first] & spans[k].newText &
+        next[i].text[spans[k].past .. ^1]
+    if spans.len > 0:
+      if next[i].text.len > MaxFileBytes:
+        raise newException(ValueError, "Edited file exceeds 16 KiB: " & files[i].path)
+      checkNoSecrets(next[i].text, files[i].path)
+  files = next
+
+proc prepareTexts*(ide: IdeForm, scope: EditScope,
+                   files: openArray[tuple[path, text: string]]): ReplacementPlan =
+  ## One reviewable plan from the captured texts to `files`, line by line. Fails
+  ## like `prepareEdits` when the user changed a file in the meantime.
+  ide.validateEdits(scope)
+  var grouped = newSeq[seq[FindSpan]](scope.entries.len)
+  for i, e in scope.entries:
+    if files[i].path != e.relPath: raise newException(ValueError, "Staged files do not match")
+    if files[i].text == e.original: continue
+    # Offsets of line starts, so a hunk covers whole lines with their endings.
+    let before = e.original.splitLines(keepEol = true)
+    let after = files[i].text.splitLines(keepEol = true)
+    var starts = newSeqOfCap[int](before.len + 1)
+    starts.add(0)
+    for line in before: starts.add(starts[^1] + line.len)
+    let diff = diffLines(before, after)
+    if diff.reason != frNone: raise newException(ValueError, "Too many changes in " & e.relPath)
+    for h in diff.hunks:
+      var span = FindSpan(first: starts[h.oldStart], past: starts[h.oldStart + h.oldCount],
+        newText: after[h.newStart ..< h.newStart + h.newCount].join())
+      if span.first == 0 and span.past >= 3 and e.original.startsWith("\xEF\xBB\xBF"):
+        # The mark belongs to the file, not to the change.
+        span.first = 3
+        span.newText.removePrefix("\xEF\xBB\xBF")
+      grouped[i].add(span)
+  result = ide.planSpans(scope, grouped)
+
+proc planSpans(ide: IdeForm, scope: EditScope, grouped: var seq[seq[FindSpan]]): ReplacementPlan =
   let snapshot = ReplaceSnapshot()
   var found = FindResult()
   var fileCount = 0
   var totalHunks = 0
   for i, e in scope.entries:
     if grouped[i].len == 0: continue
-    grouped[i].sort(proc(a, b: FindSpan): int = cmp(a.first, b.first))
-    var prevPast = 0
+    grouped[i].sortSpans(e.relPath)
     var spans = newSeqOfCap[FindSpan](grouped[i].len)
     var cursor = if e.editor == nil and e.original.startsWith("\xEF\xBB\xBF") and
                     grouped[i][0].first >= 3: 3 else: 0
@@ -337,9 +402,6 @@ proc prepareEdits*(ide: IdeForm, scope: EditScope, reply: string): ReplacementPl
     var prevLine = -1
     for item in grouped[i]:
       var s = item
-      if s.first < prevPast:
-        raise newException(ValueError, "Overlapping hunks in " & e.relPath)
-      prevPast = s.past
       let a = advancePos(e.original, cursor, pos, s.first)
       let b = advancePos(e.original, s.first, a, s.past)
       if e.editor != nil:
