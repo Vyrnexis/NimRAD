@@ -75,6 +75,7 @@ proc startLocalWork(ide: IdeForm, chat: ChatPanel, work: sink LocalWork,
                     done: proc(w: LocalWork)) =
   work.base = ide.settingsFile.parentDir()
   work.project = ide.project.dir
+  let runsCode = work.command == "trial"
   try:
     chat.localJob = startLocal(move work, proc(w: LocalWork) =
       chat.localJob = nil
@@ -85,6 +86,16 @@ proc startLocalWork(ide: IdeForm, chat: ChatPanel, work: sink LocalWork,
       elif ide.chat == chat: chat.setBusy(false, "Project changed"))
     chat.setBusy(true, "Working locally")
     if chat.localJob.saving: chat.stopBtn.enabled = false
+    if runsCode:
+      # Builds and tests take minutes, and another window can end the trust meanwhile.
+      let job = chat.localJob
+      let watch = newTimer(nil, 250)
+      watch.onTimer = proc(timer: Timer) =
+        if chat.localJob != job: timer.free()
+        else:
+          ide.settings.refreshTrust(ide.settingsFile)
+          ide.syncChat()
+      watch.enabled = true
   except ResourceExhaustedError:
     done(LocalWork(error: "Cannot start local worker"))
 

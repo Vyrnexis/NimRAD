@@ -664,6 +664,8 @@ proc check(ide: IdeForm, team: Team) =
     "\nCommand " & ($(%build)).replace(folder, "WORKTREE") & (if not again: "" else:
       "\nIf an edited file does not compile, the errors go to " & (if team.escalation >= 0: helper.about
         else: "the agent that edited it") & " for one more attempt within the approved limits.")))
+  # Another window can have changed the trust while the dialog was open.
+  ide.settings.refreshTrust(ide.settingsFile)
   if not approved or ide.aiTeam != team or chat.isBusy() or ide.project != team.project or
       not ide.canRead() or command() != build or not team.finished or team.changed() != changed: return
   team.hooks.local(LocalWork(command: "trial", files: files, build: build, arg: ide.project.mainPath()),

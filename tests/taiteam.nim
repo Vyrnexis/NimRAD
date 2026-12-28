@@ -2,7 +2,7 @@
 when not defined(nimradNoAi) and defined(posix):
   import std/[algorithm, assertions, json, monotimes, os, osproc, strutils, times]
   import nimvcl
-  import ide/[aihistory, aipanel, aiworktree, ideform, project, trustcmds]
+  import ide/[aihistory, aipanel, aiworktree, ideconfig, ideform, project, session, trustcmds]
   import ./faketeam
 
   when defined(checkAiTrust):
@@ -265,6 +265,46 @@ when not defined(nimradNoAi) and defined(posix):
     allow = true
     send("/worktrees remove " & ids[0])
     doAssert trials(base, folder).len == 0, chat.transcriptText()
+
+    # A proposed test file is run too. Trust that another window ends stops the check,
+    # while the question is open as well as during a build.
+    proc distrust() =
+      var window = loadSettings(prefs)
+      window.setTrust(folder, false)
+      doAssert window.saveSettings(prefs)
+    writeFile(root / "nim", "#!/bin/sh\necho \"$@\" >> " & quoteShell(root / "calls") & "\n" &
+      "if [ -f " & quoteShell(root / "long") & " ]; then sleep 30; fi\n")
+    reset()
+    chat.readTools.checked = true
+    reply("light", plan(task("a", "coordinator", "edit", "A", @["tests/tnew.nim"])),
+      $(%*[{"path": "tests/tnew.nim", "new": "doAssert true\n"}]))
+    send("add a test")
+    doAssert chat.checkBtn.enabled, chat.transcriptText() & rows()
+    chat.checkBtn.onClick(chat.checkBtn)
+    pump()
+    doAssert "Check passed" in chat.transcriptText(), chat.transcriptText()
+    doAssert "tests/tnew.nim" in text("calls") and "--run:on" in text("calls"), text("calls")
+    doAssert not fileExists(folder / "tests" / "tnew.nim")
+    removeFile(root / "calls")
+    let ask = ide.askVerification
+    ide.askVerification = proc(details: string): bool =
+      distrust()
+      result = true
+    chat.checkBtn.onClick(chat.checkBtn)
+    ide.askVerification = ask
+    pump()
+    doAssert not fileExists(root / "calls")
+    ide.trustFolder(folder)
+    writeFile(root / "long", "")
+    doAssert chat.checkBtn.enabled
+    chat.checkBtn.onClick(chat.checkBtn)
+    pump(proc(): bool = fileExists(root / "calls"))
+    distrust()
+    let since = getMonoTime()
+    pump()
+    doAssert (getMonoTime() - since).inSeconds < 15
+    ide.trustFolder(folder)
+    removeFile(root / "long")
 
   withTeam(proc() =
     orchestrated()

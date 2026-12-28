@@ -110,18 +110,23 @@ proc local(w: var LocalWork, cancelled: var Atomic[bool]) =
   of "routes": w.routes = loadRoutes(root)
   of "trial":
     # Build first, then run each test file as the Test Explorer does.
-    var commands = @[w.build]
-    for file in discoverTests(canonicalPath(w.project), addr cancelled).files:
-      var command = w.build
-      for arg in command.mitems():
-        if arg == w.arg: arg = file.path
-        elif arg == "--run:off": arg = "--run:on"
-      commands.add(command)
-    w.trial = runTrial(w.base, w.project, w.files, commands, 10, addr cancelled)
+    let build = w.build
+    let main = w.arg
+    let stop = addr cancelled
+    w.trial = runTrial(w.base, w.project, w.files, @[build], 10, stop,
+      proc(folder: string): seq[seq[string]] =
+        result = @[]
+        for file in discoverTests(folder, stop).files:
+          var command = build
+          for arg in command.mitems():
+            if arg == main: arg = file.path
+            elif arg == "--run:off": arg = "--run:on"
+          result.add(command))
   of "/worktrees":
     let args = w.arg.splitWhitespace()
     if args.len > 1 and args[0] == "remove":
       for id in args[1..^1]:
+        if cancelled.load(): break
         # Forced only after the user agreed to lose what is inside.
         let failure = removeTrial(w.base, w.project, id, force = w.prompt == "confirmed")
         w.output.add(if failure.len == 0: "Removed worktree " & id & "\n"
