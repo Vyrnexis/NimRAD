@@ -2,6 +2,10 @@
 
 ## Unreleased on the AI integration branch
 
+- AI Chat can use your own signed-in Claude Code, billed to your Claude plan. It
+  remembers the conversation and works in all four modes. It runs without tools,
+  so Edit and Design changes still come to you for review.
+
 - AI Chat has a new layout. It opens with three ways to connect (a model on this
   computer, an API key, or Claude Code in a terminal) and then gives the space to
   the conversation. Ask, Plan, Edit and Design share one menu, **+ Context** offers

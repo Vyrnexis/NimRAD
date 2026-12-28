@@ -551,6 +551,29 @@ the AI-free chat test and both strict checks. The release build is 20,862,072
 bytes, so AI adds 6.4%. The A6 table below was measured before this change. The
 layout was rendered offscreen in both themes. No live service was used.
 
+### Claude Code accounts
+
+`claudecli` holds the protocol, `acpjob` runs one process per message and
+`tclaudecli` and `taiclaude` cover both with a stand-in program.
+
+- NimRAD starts the unmodified program with `-p` and stream-json. `--tools=`,
+  `--restricted`, `--safe-mode` and `--strict-mcp-config` turn off tools and all
+  customisation. A run whose first report still lists a tool is ended.
+- The `initialize` control request returns the account and models without a model
+  request. The prompt is written only if that account matches the approved one.
+  Authentication variables are left alone, because Anthropic does not allow
+  products to restrict its sign-in methods. They are named as the billing source.
+- `--resume` continues a conversation. The process gets up to five seconds to save it.
+- `--name` is set because an inherited Claude Code environment otherwise made the
+  program send a second request to invent a session title.
+- Version 2.1.358 was checked against a loopback server with a dummy key and an
+  empty profile. It made one model request per message and none for connecting,
+  with no tools and no `CLAUDE.md`. **No prompt has been sent to a real account.**
+- [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance),
+  read on 28 December 2026, let users sign in to the unmodified program with their
+  own plan. They also bar products from offering claude.ai login or routing requests
+  through plan credentials, and do not name this case. Ask Anthropic before a release.
+
 ### A6 measurements
 
 The A1 Linux host, sibling nimvcl revision and offscreen configuration were

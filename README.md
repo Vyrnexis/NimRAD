@@ -207,8 +207,11 @@ Each group is covered in the [user guide](docs/user-guide.md).
 Enabling it adds **View > AI Chat**. Nothing is contacted or sent until you
 approve it. Open a project and trust it before connecting.
 
-AI Chat starts with three ways to connect:
+AI Chat starts with four ways to connect:
 
+- **Claude Code** uses your own installed and signed-in Claude Code, so messages
+  count toward your Claude plan. If you are not signed in, run `claude auth login`
+  in a terminal first. NimRAD never sees your sign-in.
 - **Model on this computer** looks for a local Ollama server. It is free, and
   NimRAD says what to do if Ollama is not running or has no models.
 - **API key** is paid by use. Pick Anthropic, Gemini, OpenAI or OpenRouter, enter
@@ -216,7 +219,7 @@ AI Chat starts with three ways to connect:
 - **Claude Code in a terminal** (Linux, needs `socat`) copies a command that lets
   your own Claude Code read the open project. Its answers appear in the terminal.
 
-Signing in with a Claude or Google account is not available yet.
+Using a Google account through Antigravity is not available yet.
 
 Once connected, choose a mode and type. Enter sends, Shift+Enter adds a line
 and Esc or **Stop** cancels.
@@ -236,9 +239,12 @@ and Esc or **Stop** cancels.
   Filtering and redaction can miss secrets.
 - **Every request asks first.** The dialog shows where it goes, who bills it and
   the highest estimated cost. **Details** has the rest.
-- Each request is sent on its own. The model does not see earlier messages, and the
-  chat, provider choice, prices and limit are forgotten when NimRAD closes.
-  Stored keys stay in the credential store.
+- Claude Code remembers the conversation until you choose **New chat**, change
+  provider or project, or close NimRAD. With every other choice each request is sent
+  on its own, without earlier messages.
+- The chat, provider choice, prices and limit are forgotten when NimRAD closes.
+  Stored keys stay in the credential store. Claude Code keeps its own copy of its
+  conversations on this computer.
 
 #### Code changes
 
@@ -304,6 +310,23 @@ work here too. Remote servers need `https`. Requests are sent by the system's `c
   as remote, but NimRAD cannot detect every such setup.
 - **Local agent (ACP)** starts an ACP agent in a sandbox without
   network access (Linux x86-64), so agents that need a sign-in or a cloud model cannot work there.
+
+#### Claude Code
+
+NimRAD starts the unmodified `claude` program once per message and nothing keeps
+running in between. Its tools, settings files, hooks, skills, `CLAUDE.md` and MCP
+servers are off, so it sees only your message, attached context and the
+conversation, plus the date, your system and the path of the empty folder it runs in.
+
+- The approval names who is billed. If `ANTHROPIC_API_KEY` is set, Claude Code
+  uses that key instead of your plan. The account is read again before every
+  message, and nothing is sent if it changed.
+- Plan messages do not count against NimRAD's spending limit. Past your plan's
+  limits, Claude can charge usage credits if you turned those on in your account.
+  Accounts billed by use need a spending limit, which Claude Code applies itself.
+- Anthropic decides how plans may be used with other programs. Its
+  [rules](https://code.claude.com/docs/en/legal-and-compliance) let you sign in to
+  the unmodified Claude Code, but do not mention an IDE like this one.
 
 #### Claude Code in a terminal
 
