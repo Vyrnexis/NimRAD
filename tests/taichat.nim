@@ -59,7 +59,8 @@ proc exercise() =
     doAssert consents == 0 and not ide.ai.active()
     ide.trustFolder(folder)
     chat.submitPrompt()
-    doAssert consents == 1 and ide.chatJob == nil
+    # Only Linux on x86-64 has the sandbox. Elsewhere it is refused without a question.
+    doAssert consents == ord(defined(linux) and defined(amd64)) and ide.chatJob == nil
     doAssert chat.composer.text == "keep this draft"
     # Revoke trust while the confirmation dialog is still open.
     ide.askAgentLaunch = proc(details: string): bool =
