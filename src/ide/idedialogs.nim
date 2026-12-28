@@ -721,6 +721,7 @@ type
     styleCheck*, checkOnSave*, formatOnSave*, notices*: CheckBox
     formatter*: ComboBox
     # privacy
+    when not defined(nimradNoAi): aiEnabled*: CheckBox
     recordTerminal*, recordClipboard*: CheckBox
     clipLimit*: SpinEdit        ## KiB
     # recovery and local history
@@ -820,6 +821,7 @@ proc load*(d: OptionsDialog, o: EditorOptions) =
   d.formatter.itemIndex = max(FormatterChoices.find(normalizeFormatter(o.formatter)), 0)
   d.formatOnSave.checked = o.formatOnSave
   d.notices.checked = o.showNotices
+  when not defined(nimradNoAi): d.aiEnabled.checked = o.aiEnabled
   d.recordTerminal.checked = o.recordTerminalHistory
   d.recordClipboard.checked = o.recordClipboardHistory
   d.clipLimit.value = max(o.clipboardMaxBytes div 1024, 1)
@@ -862,6 +864,7 @@ proc collect*(d: OptionsDialog): EditorOptions =
   result.formatter = FormatterChoices[fi]
   result.formatOnSave = d.formatOnSave.checked
   result.showNotices = d.notices.checked
+  when not defined(nimradNoAi): result.aiEnabled = d.aiEnabled.checked
   result.recordTerminalHistory = d.recordTerminal.checked
   result.recordClipboardHistory = d.recordClipboard.checked
   result.clipboardMaxBytes = d.clipLimit.value * 1024
@@ -1143,7 +1146,9 @@ proc syncOptionsLayout(d: OptionsDialog) =
     y += lblH + 4'f32
     d.clipLimit.setBounds(36'f32, y, pvSpinW, ctrlH)
     y += rowStep + 4'f32
-  discard placeNote(l.pvNote, pad, y, innerW)
+  y += placeNote(l.pvNote, pad, y, innerW) + gap
+  when not defined(nimradNoAi):
+    d.aiEnabled.setBounds(pad, y, max(innerW, checkboxWidth(d.aiEnabled)), checkH)
 
   # ------------------------------------------------- Recovery & History
   y = pad
@@ -1338,6 +1343,9 @@ proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil): 
   pvNote.wordWrap = true
   pvNote.muted = true
   l.pvNote = pvNote
+  when not defined(nimradNoAi):
+    d.aiEnabled = newCheckBox(pv, "Enable AI integration", false, 16, 180, 540)
+    d.aiEnabled.hint = "Offline development build. No providers are connected."
 
   # ------------------------------------------------- Recovery & History
   let rh = pageScroll(newTabSheet(pc, "Recovery && History"), OptionsPageRecovery)

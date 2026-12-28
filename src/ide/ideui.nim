@@ -1,6 +1,7 @@
 ## Menus, toolbars, docking and the wiring of the actions of the window.
 
 import nimvcl
+when not defined(nimradNoAi): import ./aibackend
 import nimvcl/controls/inspector
 import std/[options, os, strutils, tables]
 import nimvcl/dsl/[props, props_std]
@@ -21,7 +22,8 @@ proc setDark*(ide: IdeForm, dark: bool) =
   ide.refreshActions()
 
 proc applyPrivacy*(ide: IdeForm) =
-  ## The recording settings reach the panels (visibility is separate).
+  ## Apply privacy choices at startup and after accepting Options.
+  when not defined(nimradNoAi): ide.ai.setEnabled(ide.settings.aiEnabled)
   if ide.terminal != nil: ide.terminal.recording = ide.settings.recordTerminalHistory
   if ide.clipboard != nil: ide.clipboard.recording = ide.settings.recordClipboardHistory
   if ide.clipboard != nil: ide.clipboard.maxBytes = ide.settings.clipboardMaxBytes
@@ -29,7 +31,7 @@ proc applyPrivacy*(ide: IdeForm) =
 proc currentEditorOptions*(ide: IdeForm): EditorOptions =
   ## The settings as the Options dialog shows them.
   let s = ide.settings
-  EditorOptions(fontFamily: s.editorFontFamily, fontSize: s.editorFontSize,
+  result = EditorOptions(fontFamily: s.editorFontFamily, fontSize: s.editorFontSize,
                 tabWidth: s.editorTabWidth, insertSpaces: s.editorInsertSpaces,
                 lineNumbers: s.editorLineNumbers,
                 showIndentGuides: s.editorShowIndentGuides, showWhitespace: s.editorShowWhitespace,
@@ -50,6 +52,7 @@ proc currentEditorOptions*(ide: IdeForm): EditorOptions =
                 recoveryEnabled: s.recoveryEnabled, historyEnabled: s.historyEnabled,
                 historyMaxVersions: s.historyMaxVersions, historyMaxDays: s.historyMaxDays,
                 historyMaxMB: s.historyMaxMB)
+  when not defined(nimradNoAi): result.aiEnabled = s.aiEnabled
 
 proc editorOptions*(ide: IdeForm, initialPage = 0): bool {.discardable.} =
   ## Tools > Options: the dialog gives the new values, which are kept in the
@@ -88,6 +91,7 @@ proc editorOptions*(ide: IdeForm, initialPage = 0): bool {.discardable.} =
   s.formatter = normalizeFormatter(o.formatter)
   s.formatOnSave = o.formatOnSave
   s.showNotices = o.showNotices
+  when not defined(nimradNoAi): s.aiEnabled = o.aiEnabled
   s.recordTerminalHistory = o.recordTerminalHistory
   s.recordClipboardHistory = o.recordClipboardHistory
   s.clipboardMaxBytes = clamp(o.clipboardMaxBytes, MinClipboardMaxBytes, MaxClipboardMaxBytes)

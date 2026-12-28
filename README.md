@@ -201,6 +201,14 @@ Each group is covered in the [user guide](docs/user-guide.md).
 - **Instant file watching**: changes made by another editor, `git checkout` or a
   coding agent are noticed at once; deleted files offer Recreate, Locate or Close.
 
+### AI integration branch
+
+**Tools > Options > Privacy > Enable AI integration** is off by default.
+This first milestone only exercises the offline request lifecycle. It has no
+chat panel, provider connections or background agents. Build with
+`nim c -d:nimradNoAi src/nimrad.nim` to omit the backend and checkbox.
+See the [integration roadmap](docs/dev/roadmap-ai.md).
+
 ### Safety nets
 
 - **Folder trust**: opening somebody else's folder runs nothing in it until you say that

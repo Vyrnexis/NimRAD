@@ -3,6 +3,7 @@
 ## hook, `styleCheck` in the build options and the dialog's live preview.
 import std/[unittest, os, strutils, tables, times, sequtils]
 import nimvcl
+when not defined(nimradNoAi): import ide/aibackend
 import ide/[mainform, session, project, ideconfig, uniteditor, actions, colorschemes,
             formatter, formatjob, builder, messagespanel, messages, lspclient,
             anchoreditor, findinfiles, idedialogs, ideui]
@@ -441,6 +442,36 @@ suite "options":
     check now.editorShowIndentGuides and not now.editorShowWhitespace and now.lspEnabled
     check not ed.code.hasCustomSyntaxStyles and ed.code.parentColor
 
+  when defined(nimradNoAi):
+    static:
+      doAssert not compiles(ide.ai)
+      doAssert not compiles(defaultEditorOptions().aiEnabled)
+      doAssert not compiles(default(OptionsDialog).aiEnabled)
+  else:
+    test "AI requires confirmation and disabling cancels outstanding work":
+      check not ide.ai.enabled()
+      ide.askEditorOptions = proc(o: var EditorOptions): bool =
+        o.aiEnabled = true
+        result = false
+      check not ide.editorOptions()
+      check not ide.ai.enabled()
+      ide.askEditorOptions = proc(o: var EditorOptions): bool =
+        o.aiEnabled = true
+        result = true
+      check ide.editorOptions()
+      check loadSettings(settingsFile).aiEnabled
+      check ide.ai.enabled() and not ide.ai.active()
+      let id = ide.ai.start(AgentRequest(prompt: "test"))
+      check ide.ai.active()
+      ide.askEditorOptions = proc(o: var EditorOptions): bool =
+        check o.aiEnabled
+        o = defaultEditorOptions()
+        result = true
+      check ide.editorOptions()
+      check not ide.ai.enabled() and not ide.ai.active()
+      check not ide.ai.deliver(AgentEvent(id: id, kind: aeCompleted))
+      check not loadSettings(settingsFile).aiEnabled
+
   test "the privacy options reach the panels and the settings":
     ide.askEditorOptions = proc(o: var EditorOptions): bool =
       check o.recordTerminalHistory and o.recordClipboardHistory
@@ -616,6 +647,10 @@ suite "options":
     d.formatter.itemIndex = 1
     d.styleCheck.checked = true
     check d.recordTerminal.checked and d.recordClipboard.checked
+    when not defined(nimradNoAi):
+      check not d.aiEnabled.checked
+      d.aiEnabled.checked = true
+      check d.collect().aiEnabled
     d.recordTerminal.checked = false
     check d.clipLimit.value == DefaultClipboardMaxBytes div 1024
     d.clipLimit.value = 128
@@ -629,6 +664,7 @@ suite "options":
     let back = d.collect()
     check back.colorScheme == "default" and back.formatter == "nimpretty" and not back.styleCheck
     check back.fontSize == DefaultFontSize and back.lspEnabled and back.nimPath == "nim"
+    when not defined(nimradNoAi): check not back.aiEnabled
     check back.recordTerminalHistory and back.recordClipboardHistory
     check back.clipboardMaxBytes == DefaultClipboardMaxBytes
     check not d.preview.hasCustomSyntaxStyles

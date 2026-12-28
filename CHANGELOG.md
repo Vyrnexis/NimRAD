@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased on the AI integration branch
+
+- Added the default-off **Enable AI integration** preference under **Tools >
+  Options > Privacy** and an offline request test harness. Compile with
+  `-d:nimradNoAi` to exclude the backend and its settings UI.
+
 ## 0.14.1 - 2026-12-27
 
 Requires nimvcl 0.11.4 or later in the 0.11 series. With it, printing on Windows stops

@@ -1488,6 +1488,15 @@ available on Windows).
 
 ## Privacy
 
+**Enable AI integration** is a user preference under **Tools > Options > Privacy**.
+It starts off, including when upgrading. Press OK to save your choice. Cancel
+leaves it unchanged. Reset Defaults followed by OK turns it off. Other open
+windows pick up the choice when activated. Projects cannot enable it.
+
+The current development branch only has an offline test backend. Enabling the
+preference starts no agent and sends no data. Builds compiled with
+`-d:nimradNoAi` omit the checkbox and backend and preserve any previous choice.
+
 Two histories can hold sensitive text, so recording is a setting of its own,
 separate from whether the list is shown (**Tools > Options > Privacy**; both on
 by default, saved in `settings.json` as `recordTerminalHistory`,

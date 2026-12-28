@@ -27,6 +27,7 @@ from ./builder import shutdownBuilder
 from ./formatjob import shutdownFormatJob
 from ./findjob import shutdownFindJob
 from ./nimsuggest import stopSuggest
+when not defined(nimradNoAi): import ./aibackend
 from ./terminalpanel import shutdown
 from ./gitdiff import GitHeadReply, deliverGitHead, GitDiffReply, GitBranchReply, setGitPosters, deliverGitDiff,
                       deliverGitBranch, shutdownGitDiff
@@ -358,6 +359,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
     if not (ide.saveEditors(chosen) and ide.trySaveProject(closing = true)):
       canClose = false                   # a failed save counts as Cancel
       return
+    when not defined(nimradNoAi): ide.ai.setEnabled(false)
     ide.programReset()
     ide.stopFileWatch(shutdown = true)
     if ide.terminal != nil: ide.terminal.shutdown()

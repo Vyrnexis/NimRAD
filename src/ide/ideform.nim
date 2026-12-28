@@ -9,6 +9,7 @@
 ## * `ideui`: menus, toolbars, docking, the action wiring.
 
 import nimvcl
+when not defined(nimradNoAi): import ./aibackend
 import nimvcl/controls/inspector
 import std/[monotimes, os, sequtils, tables, strutils]
 import ./[project, builder, ideconfig, actions, palette, projecttree,
@@ -140,6 +141,7 @@ type
     formatOnSave*: bool = false
     showNotices*: bool = true
     # privacy
+    when not defined(nimradNoAi): aiEnabled*: bool
     recordTerminalHistory*: bool = true
     recordClipboardHistory*: bool = true
     clipboardMaxBytes*: int = DefaultClipboardMaxBytes
@@ -264,6 +266,7 @@ type
     paths*: seq[string]
 
   IdeForm* = ref object of Form
+    when not defined(nimradNoAi): ai*: AgentBackend
     settings*: Settings
     trustUnknown*: bool        ## folders without an answer count as trusted (only in test builds)
     settingsFile*: string

@@ -118,6 +118,9 @@ type
     showHints*: bool               ## compiler hints are requested and listed
     lockControls*: bool            ## Edit > Lock Controls, for every form designer
     terminalHistory*: bool         ## the Terminal shows its history list
+    when not defined(nimradNoAi):
+      aiEnabled*: bool  ## User opt-in, independent of project trust.
+      aiBase: bool      # Last saved choice in this window.
     recordTerminalHistory*: bool   ## commands are remembered (and saved), shown or not
     terminalKeys*: string          ## while a program runs in the Terminal: "shared" or "program" (all keys)
     recordClipboardHistory*: bool  ## clipboard texts are remembered (in memory), shown or not
@@ -395,22 +398,30 @@ proc parseTrust(j: JsonNode): seq[FolderTrust] =
       result.add (normalizedPath(e["folder"].getStr),   # `trustOf` compares lengths
                   e["trusted"].getBool)
 
-proc trustOnDisk(s: Settings, path: string): seq[FolderTrust] =
+proc sharedSettings(s: Settings, path: string): tuple[trust: seq[FolderTrust], ai: bool] =
   ## The answers in the file; those last known when it has none. Raises when the
   ## file is there but cannot be read: what it says is not known then.
-  result = s.trustBase
+  result = (s.trustBase, false)
   if not fileExists(path): return
   let text = readFile(path)
   try:
     let j = parseJson(text)
-    if j.kind == JObject and j.hasKey("folderTrust"): result = parseTrust(j["folderTrust"])
+    if j.kind == JObject:
+      if j.hasKey("folderTrust"): result.trust = parseTrust(j["folderTrust"])
+      result.ai = j{"aiEnabled"}.getBool(false)
   except CatchableError: discard
 
 proc refreshTrust*(s: var Settings, path = settingsPath()) =
   ## Takes over the answers other windows wrote since. Answers of this window
   ## that could not be saved yet stay.
   var disk: seq[FolderTrust] = @[]
-  try: disk = s.trustOnDisk(path)
+  try:
+    let shared = s.sharedSettings(path)
+    disk = shared.trust
+    when not defined(nimradNoAi):
+      if s.aiEnabled == s.aiBase:
+        s.aiEnabled = shared.ai
+        s.aiBase = shared.ai
   except CatchableError: return
   s.folderTrust = mergeTrust(s.folderTrust, s.trustBase, disk)
   s.trustBase = disk
@@ -641,6 +652,9 @@ proc loadSettings*(path = settingsPath()): Settings =
           not sameDestination(real, resolveDestination(getTempDir())):
         result.setTrust(dir, trusted = true)
   result.trustBase = result.folderTrust
+  when not defined(nimradNoAi):
+    result.aiEnabled = j{"aiEnabled"}.getBool(false)
+    result.aiBase = result.aiEnabled
   if j.hasKey("window") and j["window"].kind == JObject:
     let w = j["window"]
     proc num(k: string, lo, hi: int): int =
@@ -674,7 +688,8 @@ proc saveSettings*(s: var Settings, path = settingsPath()): bool =
     createDir(parentDir(path))
     var lock = lockSettings(path)
     defer: lock.release()
-    let trust = mergeTrust(s.folderTrust, s.trustBase, s.trustOnDisk(path))
+    let shared = s.sharedSettings(path)
+    let trust = mergeTrust(s.folderTrust, s.trustBase, shared.trust)
     let j = %*{"recentProjects": s.recentProjects, "theme": s.theme,
                "editorFontSize": s.editorFontSize, "editorFontFamily": s.editorFontFamily,
                "editorTabWidth": s.editorTabWidth, "editorInsertSpaces": s.editorInsertSpaces,
@@ -709,7 +724,13 @@ proc saveSettings*(s: var Settings, path = settingsPath()): bool =
                "inspectorNameWidth": s.inspectorNameWidth,
                "window": {"x": s.window.x, "y": s.window.y, "w": s.window.w, "h": s.window.h,
                           "maximized": s.window.maximized}}
+    # An unrelated save in a stale window must never restore revoked consent.
+    var optIn = shared.ai
+    when not defined(nimradNoAi):
+      if s.aiEnabled != s.aiBase: optIn = s.aiEnabled
+    if optIn: j["aiEnabled"] = %true
     writeFileAtomic(path, j.pretty & "\n")
+    when not defined(nimradNoAi): s.aiBase = s.aiEnabled
     s.trustBase = s.folderTrust
     true
   except CatchableError:
