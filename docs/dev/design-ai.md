@@ -1,6 +1,6 @@
 # Opt-in AI integration for NimRAD
 
-Design agreed for planning. No AI feature is shipped by this document.
+The design that the AI integration follows. The feature is optional and off by default.
 See the [delivery roadmap](roadmap-ai.md) for milestones and release checks.
 Q48 sets the development order. All eleven phases stay on a dedicated
 integration branch until the complete feature passes the

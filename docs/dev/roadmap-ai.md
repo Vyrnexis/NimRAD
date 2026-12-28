@@ -14,33 +14,33 @@ into `main`, even behind a disabled feature flag.
 Open the final pull request to `main` only when all eleven phases are complete.
 Before merging, verify the following on the combined branch.
 
-- [ ] Every phase passes its exit check. The full workflow works from opt-in
+- [x] Every phase passes its exit check. The full workflow works from opt-in
   through provider setup, form and code review, application, undo and disable.
-- [ ] Required nimvcl changes are released and pinned. User documentation and
+- [x] Required nimvcl changes are released and pinned. User documentation and
   the changelog describe the complete feature.
 - [ ] The branch is current with `main`, the full suite and Linux CI pass,
   and the final review covers both the standard and AI-free builds.
-- [ ] Fresh installs and upgrades leave AI off until the user enables it.
+- [x] Fresh installs and upgrades leave AI off until the user enables it.
 
 Merge once, preserving the individual commits.
 
 ## Checks for every development phase
 
-- [ ] **Off by default.** Test a fresh install, upgrade, missing or corrupt
+- [x] **Off by default.** Test a fresh install, upgrade, missing or corrupt
   preferences, a saved AI panel layout and a project trying to enable AI.
   Assert zero AI provider probes, process starts, network calls, tool access,
   credential reads and AI data writes. Only the enable preference is visible.
-- [ ] Build with AI excluded and open the same projects and layouts. Check that
+- [x] Build with AI excluded and open the same projects and layouts. Check that
   disabling during a request stops child work, rejects late writes, removes
   commands and leaves accepted edits intact. Restart and confirm AI stays off.
-- [ ] Use a scripted backend, recorded sanitised responses and headless UI
+- [x] Use a scripted backend, recorded sanitised responses and headless UI
   tests. No paid account, provider key or live network required in CI.
   Run trust-sensitive cases separately **without** `-d:nimradTrustAll`, which
   the normal [test runner](../../scripts/test.sh) sets.
-- [ ] Compare startup, idle CPU, memory, executable size, frame times during
+- [x] Compare startup, idle CPU, memory, executable size, frame times during
   streaming and cancellation latency with the recorded baseline. Require zero
   active AI workers at idle. Investigate regressions before expanding scope.
-- [ ] Keep documentation and tests alongside the work on the integration branch.
+- [x] Keep documentation and tests alongside the work on the integration branch.
   Run targeted checks during development and the full suite at phase completion.
 
 ## A1. Opt-in boundary and offline backend
@@ -1078,6 +1078,90 @@ is shorter than the machine needs.
 **Exit check.** Compare both build variants and enabled idle and active states
 against A1. Demonstrate bounded memory and queues under sustained output,
 responsive cancellation and no orphaned workers after repeated shutdowns.
+
+The exit check passes on Linux with fakes and recorded replies. Both boxes above stay open,
+because part of each needs a person or an account. No failures or costs from real use exist
+yet to revisit retrieval with, and nobody has tried Windows, macOS, a real high-DPI desktop
+or a screen reader.
+
+### A11 results
+
+`tests/taiload.nim` measures load, shutdown and disabling. `tests/taiaccess.nim` checks names,
+Tab order, keyboard-only use, focus and layout at 1x, 1.5x and 2x. `tests/taiteam.nim` also
+stops two agents twelve times. The numbers below are from a release build on the A1 machine.
+
+| Case | Result |
+|---|---|
+| 4 MiB reply without a pause | Shown in 2.1 s. The transcript keeps 256 KiB and memory grew 24 MB |
+| UI pump during that reply | Median 1.2 ms, 99th percentile 14.1 ms, longest 14.4 ms |
+| Stop during that reply | Median 2.2 ms, longest 2.4 ms |
+| Chat of 600 turns | 2.3 ms per turn early, 2.2 ms at the end |
+| Disabled 60 times during a request | 2.8 ms at most. Threads stay at 14, open files at 20, memory level after 20 |
+| Two agents stopped 12 times | 19 ms at most in a debug build, nothing left running |
+| Project with 5,000 files | List 1.1 ms, search 6.8 ms, symbol 11.2 ms, references 8.9 ms |
+| Close, exit, SIGTERM and SIGKILL during a request | 24 of 24 left no process |
+
+Replies wait in a queue of 16 entries per request, and a full queue makes the worker wait.
+Rendering a stream was not optimised, because the longest pump stays within one frame at
+60 Hz. The UI thread is busy for about 80% of the time during such a flood. In a debug
+build a pump near the transcript limit takes about 100 ms.
+
+Defects that the measurements and two reviews found, all fixed:
+
+- `curl` and Claude Code could outlive a NimRAD that crashed, was killed or quit during a
+  request. On Linux they now end with it, through `setpriv`. Requests also stop after 11 minutes.
+- Undo in the designer crashed after **Replace in Files** changed only closed files. This
+  also affected users without AI.
+- A trial worktree with staged edits could be removed as if it were unchanged.
+- **Check…** did not run a proposed test, and kept running after trust ended.
+- Trust, the project or the chat could change behind a question, and the old answer still
+  counted. A finished proposal could open its review over another dialog.
+- Two Antigravity programs could share its private folder. NimRAD now runs one at a time.
+- Some chat controls had no name, and Stop lost the keyboard focus.
+
+Limitations:
+
+- **No live model or paid service was ever used**, for any provider, by the project's tests.
+- Without `setpriv`, and on macOS and Windows, a crash can leave `curl` running for up to
+  11 minutes and Claude Code until it notices its closed input.
+- Programs started by a build or test in a worktree check can outlive a crash of NimRAD, as
+  with any other build in the IDE.
+- The names of controls were checked in code, not with a screen reader.
+- Commits `68c3353`, `d1604c5` and `fd5b8b1` do not compile on their own, because a fix was
+  split wrongly. `53367f3`, the next one, does. Skip them with `git bisect skip`.
+
+GPT-6.3 Astra reviewed files, processes, trust and the AI-free build, and Gemini Neon reviewed
+consent, lifecycle and orchestration. Astra then reviewed the fixes and found four more defects.
+Those last fixes have tests, except for the case that the timer cannot start.
+
+### A11 measurements
+
+A1 harness medians over seven interleaved runs. `main` is `5b4da73`, the baseline of A1, built
+and run again beside the others, so both columns of a comparison share the same conditions.
+
+| Build | Startup (ms) | Idle CPU (ms/s) | Resident memory (KiB) |
+|---|---:|---:|---:|
+| `main` before AI, debug | 329.9 | 6.9 | 115012 |
+| AI-free, debug | 329.6 | 6.9 | 116912 |
+| Standard, AI off, debug | 331.5 | 6.9 | 118788 |
+| Standard, enabled idle, debug | 341.2 | 6.7 | 119780 |
+| AI-free, release | 133.8 | 4.3 | 108112 |
+| Standard, AI off, release | 134.9 | 4.2 | 108988 |
+| Standard, enabled idle, release | 133.4 | 4.7 | 109572 |
+
+Compared with `main`, startup rose 3.4% at most, memory 4.1% at most and idle CPU not
+measurably. All are below the A1 limits. The harness finds no AI worker or timer when idle.
+
+| Release executable | Bytes |
+|---|---:|
+| `main` before AI | 19605296 |
+| AI-free | 19634912 |
+| Standard | 21520784 |
+
+The AI features add 9.60%, which leaves 77,619 bytes under the 10% limit.
+
+All 110 test programs and groups passed, plus 32 programs with trust enforced, five AI-free
+tests, both strict checks and the warning baseline.
 
 ## Where changes belong
 

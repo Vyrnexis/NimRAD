@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased on the AI integration branch
+## Unreleased
+
+- **Optional AI integration.** Everything below about AI is off until you turn on
+  **Tools > Options > Privacy > Enable AI integration**, and `-d:nimradNoAi` builds without it.
+
+- Undo or redo in the form designer no longer crashes after **Replace in Files** changed
+  only files that were not open.
+
+- AI Chat works with the keyboard alone, every control has a name for screen readers, and
+  requests end with NimRAD even when it crashes (on Linux, for direct API requests and Claude Code).
 
 - Describe an application with `/app`, approve the plan and let the AI build it with
   `/step`, one reviewed step at a time, from storage and forms to tests and documentation.

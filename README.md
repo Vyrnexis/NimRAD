@@ -201,7 +201,7 @@ Each group is covered in the [user guide](docs/user-guide.md).
 - **Instant file watching**: changes made by another editor, `git checkout` or a
   coding agent are noticed at once; deleted files offer Recreate, Locate or Close.
 
-### AI integration branch
+### AI integration
 
 **Tools > Options > Privacy > Enable AI integration** is off by default.
 Enabling it adds **View > AI Chat**. Nothing is contacted or sent until you
@@ -625,9 +625,9 @@ unsaved text, whatever is attached in the chat. The client can copy or forward
 results. **End access**, disconnecting, switching projects, changing trust or
 disabling AI ends it. Reconnecting requires fresh approval.
 
-This development build has been checked with local test servers only, not with a
-paid service. Details are in the
-[AI roadmap](docs/dev/roadmap-ai.md#a8-task-routing-and-subagents).
+The AI features have been checked with local test servers and stand-in programs only, not
+with a paid service or a live model. Details are in the
+[AI roadmap](docs/dev/roadmap-ai.md#a11-performance-and-advanced-automation).
 Never enter keys in prompts. Build with `nim c -d:nimradNoAi src/nimrad.nim` to
 omit AI entirely.
 
