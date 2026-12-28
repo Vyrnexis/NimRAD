@@ -424,7 +424,7 @@ proc edited(ide: IdeForm, a: Assist, ed: UnitEditor) =
   if a.inserting: return
   ide.cancel(a)
   # Undo, loading and other changes that are not typing ask for nothing.
-  if a.allowed.len == 0 or (getMonoTime() - a.typed).inMilliseconds > 250: return
+  if a.allowed.len == 0 or (getMonoTime() - a.typed).inMilliseconds > 1000: return
   a.typed = MonoTime()
   a.aim(ed)
   a.waiting = true

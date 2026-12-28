@@ -169,7 +169,8 @@ when not defined(nimradNoAi) and defined(posix):
     chat.routesRead = false
     byHand()
     typed("ho")
-    rest(500)
+    pump(proc(): bool = chat.routesRead and not chat.isBusy())
+    rest(100)
     doAssert chat.routesRead and server.requests().len == 0 and ide.inlineIdle()
 
     # Several lines, painted over the text without changing it.

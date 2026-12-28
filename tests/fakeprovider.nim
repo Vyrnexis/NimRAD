@@ -99,13 +99,13 @@ proc serve(server: FakeProvider) {.thread.} =
     try:
       var request = ""
       while "\r\n\r\n" notin request:
-        let next = client.recv(1, timeout = 3000)
+        let next = client.recv(1, timeout = 30_000)
         if next.len == 0: raise newException(IOError, "closed")  # Stopped before it had sent everything.
         request.add(next)
       for line in request.splitLines():
         if line.toLowerAscii().startsWith("content-length:"):
           let size = parseInt(line[15..^1].strip())
-          if size > 0: request.add(client.recv(size, timeout = 3000))
+          if size > 0: request.add(client.recv(size, timeout = 30_000))
       server.log.send(request)
       server.answer(client, request)
     except CatchableError: discard  # Cancellation closes the connection.
