@@ -340,7 +340,7 @@ proc checkPropAllowedForEdit(ci: ClassInfo, propName: string): PropInfo =
   result = info
 
 proc checkFloatBounds(propName: string, info: PropInfo, f: float) =
-  if classify(f) in {fcNaN, fcInf, fcNegInf} or not info.takesFloat(f):
+  if classify(f) in {fcNan, fcInf, fcNegInf} or not info.takesFloat(f):
     raise newException(ValueError, "Property '" & propName & "' requires a finite number")
   if propName in NonNegativeFloatProps and f < 0.0:
     raise newException(ValueError, "Property '" & propName & "' cannot be negative")
@@ -911,7 +911,7 @@ func sameNfmValue(a, b: NfmValue): bool =
     try:
       let fa = if a.kind == nvInt: float(parseSafeInt(a.text)) else: parseFloat(a.text)
       let fb = if b.kind == nvInt: float(parseSafeInt(b.text)) else: parseFloat(b.text)
-      if classify(fa) notin {fcNaN, fcInf, fcNegInf} and fa == fb:
+      if classify(fa) notin {fcNan, fcInf, fcNegInf} and fa == fb:
         return true
     except ValueError:
       discard

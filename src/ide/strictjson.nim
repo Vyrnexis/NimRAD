@@ -146,7 +146,7 @@ proc parseJsonNumber(s: string, pos: var int): JVal =
     let f = try: parseFloat(raw)
             except ValueError:
               raise newException(ValueError, "Invalid floating-point number: " & raw)
-    if classify(f) in {fcNaN, fcInf, fcNegInf}:
+    if classify(f) in {fcNan, fcInf, fcNegInf}:
       raise newException(ValueError, "Non-finite number: " & raw)
     result = JVal(kind: jkFloat, fVal: f)
   else:

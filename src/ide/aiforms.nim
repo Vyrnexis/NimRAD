@@ -62,7 +62,7 @@ func floatToJson(f: float): JsonNode =
   case classify(f)
   of fcNormal, fcSubnormal, fcZero, fcNegZero:
     result = %f
-  of fcNaN, fcInf, fcNegInf:
+  of fcNan, fcInf, fcNegInf:
     result = %($f)
 
 func spacingToJson(s: Spacing): JsonNode =
