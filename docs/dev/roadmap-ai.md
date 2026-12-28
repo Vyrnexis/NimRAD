@@ -172,15 +172,84 @@ These measure the small fixture response, not sustained large output.
 
 ## A3. Project context and read-only MCP
 
-- [ ] Add the context inspector, references, unsaved snapshots, symbols,
+- [x] Add the context inspector, references, unsaved snapshots, symbols,
   diagnostics, form schemas and sensitive-file exclusions. Measure retrieval
   quality before considering an optional semantic index.
-- [ ] Share read tools between the IDE and a separately authorised local MCP
+- [x] Share read tools between the IDE and a separately authorised local MCP
   client. Bind each grant to the selected client, project and session.
 
 **Exit check.** A client reads an unsaved selection and resolves its symbols.
 Ignored files, symlink escapes, unauthorised clients and access after a trust
 change or project switch are denied. No write tools are available yet.
+
+### A3 scope and verification
+
+Use [AI Chat](../../README.md#ai-integration-branch) to inspect explicit references.
+The dispatcher powers the inspector and the Linux MCP endpoint. Ask and Plan
+attach only the inspected text, rechecked after confirmation. Discovery gets no
+context. The ACP sandbox still has no MCP server, workspace, network or shell.
+
+On Linux the user opens a private, single-connection Unix socket with a
+60-second pairing window. MCP uses newline-delimited JSON-RPC, protocol
+`2025-06-18`. The panel shows an optional stdio relay command. Approval binds
+to the same-user socket peer, project object, root, folder trust and connection.
+Verify the kernel-reported PID and executable. A relay is the peer, and the
+client name is self-reported. This does not authenticate software behind a
+relay. Disconnect, End MCP, close, trust changes, project switch and disable
+discard pending responses. There is no public listener or idle MCP worker.
+
+- The offscreen Demo fixture found the expected result in **8 of 8** explicit
+  queries covering selection, file, symbol, references, text, diagnostics,
+  form and schema. This measures fixture coverage only. Style-insensitive
+  lexical matching skips comments and strings for references. It cannot
+  disambiguate overloads or shadowing. No semantic index was added.
+- Search checks the active tab, open editors and project Nim sources in that
+  order. It stops after 48 paths or after consuming a 256 KiB budget.
+  Reads use up to 64 KiB of disk text. Larger open buffers can be unavailable.
+  Results are normally limited to 16 KiB, schemas to 64 KiB and inspected
+  attachments to eight references totalling 24 KiB. Large designer trees
+  can omit trailing components. Schemas are rebuilt on demand as stand-in
+  registrations can change. Closed forms return NIF text.
+- POSIX path checks reject symlinks below the project root, hard-linked
+  files, special files, sensitive names and excluded paths. Nested
+  `.aiignore` uses the Git matcher with extra validation. Unreadable,
+  oversized and unsupported rules such as POSIX character classes block
+  retrieval. Non-POSIX file reads fail closed. Masking common secrets cannot
+  guarantee detection. The client may retain data already sent.
+- The fixture exercises the socket directly, including rejected consent,
+  calls before initialization, ignored buffers, symlink escapes, unavailable
+  write tools and revocation. No commercial provider or third-party MCP
+  client was tested. All retrieval runs on demand on the UI thread. Large
+  projects and slow filesystems may cause pauses.
+
+```sh
+export SDL_VIDEO_DRIVER=offscreen SDL_RENDER_DRIVER=software
+for test in taipaths taiforms taicontext taichat tfoldertrust; do
+  nim c --undef:nimradTrustAll -d:checkAiTrust -r tests/$test.nim
+done
+nim c -d:nimradNoAi --undef:nimradTrustAll -d:checkAiTrust -r tests/taichat.nim
+scripts/test.sh
+```
+
+All 87 programs and groups passed in the full Linux run. The separate
+trust-enforced runs above also passed, including the AI-free layout check.
+
+### A3 measurements
+
+Same Linux host, Nim 2.4.4 debug build, nimvcl revision and five-process
+median as A1. All increases stayed below the investigation thresholds.
+The idle checks found no chat job, chat timer, MCP client or MCP timer.
+
+| Build | Startup (ms) | Idle CPU (ms/s) | Resident memory (KiB) | Executable (bytes) |
+|---|---:|---:|---:|---:|
+| Standard, AI off | 339.1 | 7.1 | 116916 | 30934232 |
+| Standard, enabled idle | 341.4 | 8.2 | 117248 | 30934232 |
+| AI-free | 346.0 | 8.7 | 116576 | 30188336 |
+
+The standard executable grew 2.5% from A1. In five trust-enforced ACP runs
+with an inspected attachment, the longest message pump took 3.49 ms. Median
+cancellation times were 1.19 ms for Stop, 1.74 ms for trust revocation and
+0.91 ms for disable. These samples use the small offline fixture.
 
 ## A4. Reviewed code changes and recovery
 

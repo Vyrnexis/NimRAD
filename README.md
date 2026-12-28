@@ -212,8 +212,26 @@ reasoning choices. Confirm each launch separately.
 
 Choose **Ask** or **Plan** and press Enter to send, Shift+Enter for a new line,
 or Esc to stop from the composer. Each request starts a fresh offline session
-with only the mode and current prompt. The transcript stays in memory.
+with the mode, current prompt and any inspected attachments. The transcript stays in memory.
 **Stop** ends the process. Disabling AI removes the panel and cancels work.
+
+**Context** opens the inspector. Enter one reference per line and choose
+**Inspect** to preview the text. For example, use `@selection`, `@file src/app.nim`,
+`@symbol saveCustomer`, `@references saveCustomer`, `@search TODO`, `@diagnostics`,
+`@form customer.nif` or `@schema Button`. Remove a line to exclude it and inspect
+again. Closing the inspector keeps the references for subsequent prompts.
+Changes to the resolved text block sending until you inspect again.
+Use project-relative paths. POSIX file reads respect nested `.aiignore` files
+with Git-style patterns. Filtering and redaction can miss secrets.
+
+On Linux, **MCP** opens a one-use local connection for a separate read-only
+client. Configure your client to run the displayed command within one minute
+(the optional `socat` relay forwards stdio). Verify the process and project
+before approving. When using a relay, the PID belongs to the relay and the
+client name is self-reported. Approval covers all permitted project reads,
+including unsaved text, independently of the chat attachment list. The client
+can copy or forward results. **End MCP**, disconnecting, switching projects,
+changing trust or disabling AI ends access. Reconnecting requires fresh approval.
 
 This development build supports [restricted offline ACP on Linux x86-64](docs/dev/roadmap-ai.md#a2-native-chat-and-acp).
 Discovery checks names on PATH only. A listed agent may require unavailable

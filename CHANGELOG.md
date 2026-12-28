@@ -2,6 +2,10 @@
 
 ## Unreleased on the AI integration branch
 
+- AI Chat can preview and attach project context, including unsaved code and
+  forms. Linux users can separately approve one local read-only MCP connection.
+  Sensitive paths and `.aiignore` exclusions apply to both.
+
 - Added **View > AI Chat** for opted-in users, with streaming Markdown, Ask
   and Plan, model-specific reasoning choices and Stop. Offline ACP launches
   require a trusted project, confirmation and a supported Linux sandbox.
