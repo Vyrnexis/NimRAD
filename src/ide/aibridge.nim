@@ -12,7 +12,7 @@ proc revokeMcp*(ide: IdeForm) =
   if ide.mcpClient == nil: return
   ide.mcpClient.close()
   ide.mcpClient = nil
-  ide.mcpTimer.free()
+  if ide.mcpTimer != nil: ide.mcpTimer.free()  # None yet when opening failed halfway.
   ide.mcpTimer = nil
   ide.mcpProject = nil
   ide.mcpTrust = @[]
@@ -71,7 +71,8 @@ proc toggleMcp*(ide: IdeForm) =
   if ide.mcpClient != nil:
     ide.revokeMcp()
     return
-  if not ide.canRead() or ide.chat == nil: return
+  # Opening shows its instructions as the status, which would end a running request there.
+  if not ide.canRead() or ide.chat == nil or ide.chat.isBusy(): return
   try:
     let client = listenLocal()
     ide.mcpClient = client

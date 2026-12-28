@@ -391,6 +391,7 @@ proc syncEnabled(chat: ChatPanel) =
   chat.googleBtn.enabled = idle
   chat.accountRow.enabled = idle
   chat.addKeyBtn.enabled = idle
+  chat.mcpBtn.enabled = idle or chat.mcpBar.visible  # Ending access is always possible.
   chat.discoverBtn.enabled = idle
   chat.strategy.enabled = idle
   chat.command.enabled = idle
