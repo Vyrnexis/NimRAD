@@ -48,7 +48,7 @@ Merge once, preserving the individual commits.
 - [x] Record baseline measurements on a fixed project, build mode and host.
   Add the build exclusion, user preference and lifecycle tests before any
   real transport.
-- [ ] Confirm the proposed regression limits below before A2.
+- [x] Agree on investigation thresholds for all subsequent milestones.
 - [x] Implement the smallest request, capability, event and cancellation
   contract. Script success, partial replies, errors, timeouts and late events.
 
@@ -82,10 +82,22 @@ nim c --out:build/bench/bench_ai scripts/bench_ai.nim
 for i in 1 2 3 4 5; do build/bench/bench_ai; done
 ```
 
-Repeat with `-d:nimradNoAi` on both compiler commands. Proposed investigation
-thresholds against a same-host baseline are 10% more startup time, 5 ms/s
-more idle CPU, 5% more RSS or 5% larger executable. Any idle AI worker is
-a failure. A1 handles cancellation synchronously. Frame timing during output
+Repeat with `-d:nimradNoAi` on both compiler commands.
+
+For every subsequent milestone, compare each variant with its A1 baseline
+under the same conditions. Investigate any increase above these limits before
+expanding scope.
+
+| Metric | Increase that triggers investigation |
+|---|---:|
+| Startup time | > 10% |
+| Idle CPU time | > 5 ms per second |
+| Resident memory (RSS) | > 5% |
+| Executable size | > 5% |
+
+**Any idle AI worker is a failure.**
+
+A1 handles cancellation synchronously. Frame timing during output
 and transport cancellation latency need the panel and agent in A2.
 
 ## A2. Native chat and ACP
