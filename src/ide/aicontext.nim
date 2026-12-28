@@ -1,0 +1,166 @@
+## One read surface for explicit chat attachments and local MCP sessions.
+import std/[os, sets, strutils, unicode]
+import nimvcl
+import ./[aibackend, aiforms, aipaths, fastsyms, ideconfig, ideform, messages,
+          messagespanel, nimsource, occurrences, project, uniteditor]
+
+const
+  ReadTools* = [
+    ("@selection", "get_selection", "", "Current editor selection"),
+    ("@file", "read_file", "path", "Project-relative text file, preferring open buffers"),
+    ("@symbol", "read_symbol", "name", "Nim declarations by identifier"),
+    ("@references", "find_references", "name", "Lexical Nim identifier occurrences"),
+    ("@search", "search_text", "text", "Literal text in project Nim sources"),
+    ("@diagnostics", "get_diagnostics", "", "Located live and build diagnostics"),
+    ("@form", "get_form", "path", "Project-relative native .nif form"),
+    ("@schema", "component_schema", "name", "Registered component class")]
+  MaxResult = 16384
+
+proc canRead*(ide: IdeForm): bool =
+  ## Caller refreshes shared preferences before entering the read boundary.
+  result = ide.settings.aiEnabled and ide.ai.enabled() and ide.programsAllowed()
+
+proc permitted(ide: IdeForm, path: string): bool =
+  result = path.len > 0 and allowedPath(ide.project.dir(), path) and
+    ide.fileTrusted(absolutePath(path, ide.project.dir()))
+
+proc snapshot(ide: IdeForm, path: string, empty = ""): string =
+  result = ""
+  if not ide.permitted(path): return
+  let root = ide.project.dir()
+  let full = normalizedPath(absolutePath(path, root))
+  if full.endsWith(".nif"):
+    result = ide.formSnapshot(full)
+    if result.len > 0: return
+  for ed in ide.editors:
+    let files = ed.watchedFiles()
+    if files.len > 0 and normalizedPath(files[0]) == full:
+      if ed.code.model.charCount() > 65536: return
+      let text = ed.code.text
+      return if text.len == 0: empty else: text
+    # Never fall back to stale form text if a live snapshot failed.
+    if files.len > 1 and normalizedPath(files[1]) == full: return
+  result = readContextFile(root, full, empty)
+
+iterator sources(ide: IdeForm): string =
+  let active = ide.activeEditor()
+  if active != nil:
+    let files = active.watchedFiles()
+    if files.len > 0: yield files[0]
+  for ed in ide.editors:
+    let files = ed.watchedFiles()
+    if files.len > 0: yield files[0]
+  let p = ide.project
+  if p.hasMainFile(): yield p.mainPath()
+  for unit in p.units: yield p.nimPathOf(unit)
+  for path in p.folderIndex.nimFiles: yield absolutePath(path, p.dir())
+
+proc search(ide: IdeForm, tool, arg: string): string =
+  result = ""
+  if arg.len == 0 or (tool != "search_text" and not isValidNimIdent(arg)): return
+  var seen = initHashSet[string]()
+  var budget = 256 * 1024
+  for path in ide.sources():
+    if seen.len >= 48 or budget <= 0: break
+    if not path.endsWith(".nim") or seen.containsOrIncl(path): continue
+    let src = redactContext(ide.snapshot(path))
+    budget -= src.len
+    if src.len == 0: continue
+    let label = relativePath(path, ide.project.dir())
+    let lines = splitSourceLines(src)
+    template hit(i: int) =
+      result.add(label & ":" & $(i + 1) & " " & lines[i] & "\n")
+      if result.len > MaxResult: return
+    case tool
+    of "read_symbol":
+      for sym in extractNimSyms(src).syms:
+        if sameIdent(sym.name, arg) and sym.line in 0..<lines.len:
+          hit(sym.line)
+    of "find_references":
+      for span in findIdentSpans(src, arg): hit(span.line)
+    else:
+      for i, line in lines:
+        if arg in line: hit(i)
+
+  if result.len == 0: result = "[no matches]"
+
+proc collect(ide: IdeForm, tool, arg: string): string =
+  result = ""
+  case tool
+  of "get_selection":
+    let ed = ide.activeEditor()
+    if ed == nil or not ed.code.hasSelection(): return
+    let files = ed.watchedFiles()
+    if files.len == 0 or not ide.permitted(files[0]): return
+    # A selection may omit the key name or the PEM header. Reject ranges
+    # touching masked lines instead of applying offsets to rewritten text.
+    if ed.code.model.charCount() > MaxContextBytes: return
+    let source = ed.code.text
+    let masked = redactContext(source)
+    if masked != source:
+      let before = splitSourceLines(source)
+      let after = splitSourceLines(masked)
+      let sel = ed.code.selection()
+      if before.len != after.len: return
+      for i in sel.startPos().line..sel.endPos().line:
+        if i notin 0..<before.len or before[i] != after[i]: return
+    result = relativePath(files[0], ide.project.dir()) & "\n" & ed.code.selectedText()
+  of "read_file", "get_form":
+    if tool == "get_form" and not arg.endsWith(".nif"): return
+    result = ide.snapshot(arg, "[empty file]")
+  of "read_symbol", "find_references", "search_text":
+    result = ide.search(tool, arg)
+  of "component_schema": result = ide.componentSchema(arg)
+  of "get_diagnostics":
+    template appendMessages(items: untyped) =
+      for i, msg in items:
+        if i >= 128: break
+        if msg.line > 0 and ide.permitted(msg.file):
+          let root = ide.project.dir()
+          result.add(relativePath(absolutePath(msg.file, root), root) & ":" & $msg.line &
+            ":" & $msg.col & " " & $msg.kind & " " & msg.text.split('\n', 1)[0] & "\n")
+          if result.len > MaxResult: return
+    appendMessages(ide.messages.liveDiags)
+    appendMessages(ide.messages.msgs)
+    if result.len == 0: result = "[no visible diagnostics]"
+  else: discard
+
+proc readTool*(ide: IdeForm, tool: string, arg = ""): string =
+  ## Empty means denied or unavailable. Never expose filesystem errors.
+  result = ""
+  if not ide.canRead() or arg.len > 1024 or '\0' in arg: return
+  try:
+    let raw = ide.collect(tool, arg)
+    if '\0' in raw or validateUtf8(raw) >= 0: return
+    if tool == "component_schema":
+      return if raw.len <= 65536: raw else: ""
+    result = redactContext(raw)
+    if result.len > MaxResult:
+      var stop = MaxResult
+      while (ord(result[stop]) and 0xc0) == 0x80: dec stop
+      result.setLen(stop)
+      result.add("\n[truncated]")
+  except CatchableError:
+    result = ""
+
+proc inspectContext*(ide: IdeForm, input: string): tuple[ok: bool, text: string] =
+  ## Resolve one reference per line. A failed item blocks the entire attachment.
+  result = (false, "")
+  if input.len > 4096: return
+  var count = 0
+  for raw in input.splitLines():
+    let line = strutils.strip(raw)
+    if line.len == 0: continue
+    inc count
+    if count > 8: return
+    let parts = line.split(' ', 1)
+    let arg = if parts.len == 2: strutils.strip(parts[1]) else: ""
+    var content = ""
+    for (tag, tool, key, _) in ReadTools:
+      if parts[0] == tag and (key.len == 0) == (arg.len == 0):
+        content = ide.readTool(tool, arg)
+        break
+    if content.len == 0: return
+    result.text.add(redactContext(line) & "\n" & content & "\n")
+    if result.text.len > 24576: return
+  result.ok = true
