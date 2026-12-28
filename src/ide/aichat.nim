@@ -47,7 +47,7 @@ proc continueDirect(ide: IdeForm, run: DirectRun) =
     stopJob(ide.chatJob)
     ide.chatJob = ide.beginTurn(ide.chatId, run, nil)
     ide.chat.usage.caption = ide.aiLedger.summary()
-    ide.chat.setBusy(true, "Working · " & run.plan.endpoint.origin)
+    ide.chat.setBusy(true, "Working · " & run.destination())
   except CatchableError as e:
     discard ide.ai.cancel(ide.chatId)
     ide.chatTimer.free()
@@ -89,7 +89,9 @@ proc pumpChat(ide: IdeForm, edit: PendingEdit, run: DirectRun) =
       ide.stopChat()
       if reply.event.kind == aeCompleted:
         if run == nil: ide.chat.setConfig(reply.config)
-        elif run.plan.task == dtModels: ide.chat.setApiModels(reply.models)
+        elif run.plan.task == dtModels:
+          ide.chat.setApiModels(reply.models)
+          if run.agent(): ide.chat.setAccount(reply.agent.billing)
         if edit != nil:
           ide.chat.setBusy(true, "Reviewing proposal")
           if edit.design != nil:
@@ -106,7 +108,8 @@ proc pumpChat(ide: IdeForm, edit: PendingEdit, run: DirectRun) =
             else: "Connected, but this account offers no usable models")
         else:
           ide.chat.setBusy(false, case run.plan.task
-            of dtModels: "Connected · " & $reply.models.len & " models · " & run.billing()
+            of dtModels: "Connected · " & $reply.models.len & " models · " &
+              (if run.agent(): reply.agent.billing else: run.billing())
             of dtChat: "Ready · " & used
             of dtStoreKey: (if run.plan.newKey.len > 0: "Key stored for "
                             else: "No stored key for ") & run.plan.endpoint.origin)
@@ -304,10 +307,10 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
     chat.autoOnce.checked = false
   if editing or (direct and prompt.len > 0):
     chat.appendMessage("Approved", grant & " · " & chat.selectedMode() & " · " &
-      (if direct: run.plan.endpoint.origin else: "offline ACP"))
+      (if direct: run.destination() else: "offline ACP"))
   let check: ReplyCheck = if designing: checkDesignReply else: nil
   result = ide.launch(chat, (if prompt.len == 0: action else: prompt), context.text,
-    if direct: "Working · " & run.plan.endpoint.origin else: "Working · Offline · No tools",
+    if direct: "Working · " & run.destination() else: "Working · Offline · No tools",
     edit, run, proc(id: RequestId): AcpJob =
       result = if direct: ide.beginTurn(id, run, check)
                else: startJob(id, command.path, args.args, payload, model, effort, check))

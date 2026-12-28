@@ -29,7 +29,8 @@ const
     "opencode", "goose"
   ]
   ChatModes = ["Ask", "Plan", "Edit", "Design"]
-  Providers = ["Local agent (ACP)", "OpenAI-compatible", "Anthropic", "Gemini"]
+  Providers = ["Local agent (ACP)", "OpenAI-compatible", "Anthropic", "Gemini", "Claude Code"]
+  ClaudeProvider = 4
   OpenAiBases = ["http://localhost:11434/v1", "http://localhost:1234/v1",
                  "https://api.openai.com/v1", "https://openrouter.ai/api/v1"]
   KeyServices = ["Anthropic", "Gemini", "OpenAI", "OpenRouter"]
@@ -68,6 +69,12 @@ type
     keyBtn*, apiConnectBtn*: Button
     maxOutput*, budget*, priceIn*, priceOut*: Edit
     readTools*: CheckBox
+    account*: string   ## How Claude Code bills, as read when connecting.
+    session*: string   ## Claude Code's name for the conversation it remembers.
+    sessionTurns*: int
+    claudeBtn*, claudeConnectBtn*: Button
+    claudeAccount: Label
+    claudeRow: Panel
     usage*: Label
     localBtn*, addKeyBtn*, settingsBtn*, endMcpBtn*: Button
     keyService*: ComboBox
@@ -79,7 +86,7 @@ type
     chips: seq[Button]
     contextMenu: PopupMenu
     settingsOpen: bool
-    agentRows, directRows: seq[Panel]
+    agentRows, directRows, addressRows: seq[Panel]
     apiModels: seq[ApiModel]
     busy: bool
     streaming: bool
@@ -223,6 +230,10 @@ func directMode*(chat: ChatPanel): bool =
   ## False for the sandboxed ACP agent.
   result = chat.provider.itemIndex > 0
 
+func claudeMode*(chat: ChatPanel): bool =
+  ## The user's own Claude Code answers.
+  result = chat.provider.itemIndex == ClaudeProvider
+
 func apiKind*(chat: ChatPanel): ApiKind =
   result = case chat.provider.itemIndex
     of 2: akAnthropic
@@ -277,6 +288,8 @@ proc syncEnabled(chat: ChatPanel) =
   chat.stopBtn.enabled = chat.busy
   chat.connectBtn.enabled = idle
   chat.localBtn.enabled = idle
+  chat.claudeBtn.enabled = idle
+  chat.claudeRow.enabled = idle
   chat.addKeyBtn.enabled = idle
   chat.discoverBtn.enabled = idle
   chat.command.enabled = idle
@@ -398,6 +411,8 @@ proc clearTranscript*(chat: ChatPanel) =
   chat.transcriptBytes = 0
   chat.streaming = false
   chat.truncated = false
+  chat.session = ""
+  chat.sessionTurns = 0
   chat.transcript.clear()
   chat.updateView()
 
@@ -496,6 +511,20 @@ proc setApiModels*(chat: ChatPanel, models: seq[ApiModel]) =
   if chat.modelCombo.itemIndex < 0 and models.len > 0: chat.modelCombo.itemIndex = 0
   chat.showApiModel()
 
+proc setAccount*(chat: ChatPanel, billing: string) =
+  ## A remembered conversation belongs to the account that started it.
+  if chat.account != billing:
+    chat.session = ""
+    chat.sessionTurns = 0
+  chat.account = billing
+  chat.claudeAccount.caption = if billing.len > 0: "Billing " & billing
+                               else: "Uses the sign-in of your own Claude Code"
+
+proc keepSession*(chat: ChatPanel, session: string) =
+  ## Later messages continue `session`. Empty starts a new conversation.
+  chat.session = session
+  chat.sessionTurns = if session.len > 0: chat.sessionTurns + 1 else: 0
+
 proc endpointChanged(chat: ChatPanel) =
   ## Models, prices and the key source never carry over to another endpoint.
   chat.setApiModels(@[])
@@ -509,8 +538,16 @@ proc endpointChanged(chat: ChatPanel) =
 proc selectProvider(chat: ChatPanel) =
   let direct = chat.directMode()
   for row in chat.agentRows: row.visible = not direct
+  let claude = chat.claudeMode()
   for row in chat.directRows: row.visible = direct
-  chat.options.height = float32(28 * (3 + (if direct: chat.directRows.len else: chat.agentRows.len)))
+  for row in chat.addressRows: row.visible = direct and not claude
+  chat.claudeRow.visible = claude
+  chat.readTools.parent.visible = not claude  # Claude Code runs without tools.
+  chat.maxOutput.enabled = not claude
+  let rows = if claude: chat.directRows.len - chat.addressRows.len + 3  # Provider, account and auto-apply.
+             else: 3 + (if direct: chat.directRows.len else: chat.agentRows.len)
+  chat.options.height = float32(30 * rows)
+  chat.setAccount("")
   chat.updatingConfig = true
   chat.apiUrl.clear()
   if chat.apiKind() == akOpenAi:
@@ -812,6 +849,11 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.note = newLabel(setupView, "", width = 100, height = 40)
   chat.note.align = alTop
   chat.note.wordWrap = true
+  let setupPanel = newPanel(setupView)
+  chat.options = setupPanel
+  setupPanel.align = alTop
+  setupPanel.borderStyle = pbNone
+  setupPanel.margins = spacing(0, 0, 0, 8)
   proc card(title, about: string): Panel =
     result = newPanel(setupView)
     result.align = alTop
@@ -833,6 +875,9 @@ proc newChatPanel*(parent: Control): ChatPanel =
   proc place(control: Control) =
     control.align = alRight
     control.margins = spacing(6, 8, 0, 8)
+  let claudeCard = card("Claude Code", "Uses your Claude plan and sign-in")
+  chat.claudeBtn = newButton(claudeCard, "Connect", width = 88)
+  place(chat.claudeBtn)
   let localCard = card("Model on this computer", "Free and private, through Ollama")
   chat.localBtn = newButton(localCard, "Set up", width = 88)
   place(chat.localBtn)
@@ -847,11 +892,6 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.mcpBtn = newButton(mcpCard, "Copy command", width = 116)
   place(chat.mcpBtn)
   when not defined(linux): mcpCard.visible = false
-
-  let setupPanel = newPanel(setupView)
-  chat.options = setupPanel
-  setupPanel.align = alTop
-  setupPanel.borderStyle = pbNone
 
   let providerRow = newRow(setupPanel, 30)
   providerRow.padding = spacing(0, 1, 0, 1)
@@ -904,6 +944,15 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.apiUrl.align = alClient
   urlLabel.focusControl = chat.apiUrl
 
+  chat.claudeRow = newRow(setupPanel, 30)
+  chat.claudeRow.padding = spacing(0, 1, 0, 1)
+  chat.claudeConnectBtn = newButton(chat.claudeRow, "Connect", width = 76, height = 28)
+  chat.claudeConnectBtn.align = alRight
+  chat.claudeAccount = newLabel(chat.claudeRow, "")
+  chat.claudeAccount.align = alClient
+  chat.claudeAccount.layout = vaCenter
+  chat.claudeAccount.ellipsisPosition = epEndEllipsis
+
   let limitRow = newRow(setupPanel, 30)
   limitRow.padding = spacing(0, 1, 0, 1)
   let priceRow = newRow(setupPanel, 30)
@@ -929,6 +978,7 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.usage.muted = true
   chat.usage.ellipsisPosition = epEndEllipsis
   chat.directRows = @[urlRow, limitRow, priceRow, usageRow]
+  chat.addressRows = @[urlRow, priceRow]
   proc option(caption: string): CheckBox =
     result = newCheckBox(newRow(setupPanel, 30), caption, height = 28)
     result.align = alClient
@@ -974,6 +1024,12 @@ proc newChatPanel*(parent: Control): ChatPanel =
     chat.clearTranscript()
   chat.settingsBtn.onClick = proc(sender: Control) =
     chat.openSettings(not chat.settingsOpen)
+  chat.claudeBtn.onClick = proc(sender: Control) =
+    if not chat.claudeMode():
+      chat.provider.itemIndex = ClaudeProvider
+      chat.selectProvider()
+    chat.requestRefresh()
+  chat.claudeConnectBtn.onClick = proc(sender: Control) = chat.requestRefresh()
   chat.localBtn.onClick = proc(sender: Control) =
     chat.chooseService("")
     chat.requestRefresh()

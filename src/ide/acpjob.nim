@@ -1,7 +1,7 @@
 ## One short-lived ACP session or direct provider exchange per explicit action.
 ## The UI owns the job until join, including when cancellation races a full queue.
 import std/[atomics, monotimes, os, strutils, times]
-import ./[aibackend, acpprotocol, aihttp, aipaths, apiprotocol]
+import ./[aibackend, acpprotocol, aihttp, aipaths, apiprotocol, claudecli]
 
 type
   AcpReply* = object
@@ -10,6 +10,7 @@ type
     models*: seq[ApiModel]
     turn*: ApiTurn
     unbilled*: bool  ## A direct request that the provider did not process.
+    agent*: ClaudeStream  ## Account, session and limits after a Claude Code run.
 
   DirectTask* = enum dtModels, dtChat, dtStoreKey
 
@@ -20,6 +21,8 @@ type
     endpoint*: Endpoint
     source*: KeySource
     model*, body*, newKey*: string
+    program*, folder*: string  ## The user's Claude Code, and an empty folder to run it in.
+    claude*: ClaudeTask
 
   Mailbox = object
     stop: Atomic[bool]
@@ -207,11 +210,54 @@ proc listModels(a: Launch, key: string, cancel: Cancel, reply: var AcpReply) =
     if get(d.endpoint.origin & "/api/tags", body).len == 0: reply.models.markForwarded(body)
   reply.event.kind = aeCompleted
 
+proc claude(a: Launch, cancel: Cancel, reply: var AcpReply) =
+  ## One process per message, so nothing runs between them.
+  let d = a.direct
+  var stream = initClaude(d.claude)
+  var proposal = ""
+  let ended = converse(d.program, claudeArgs(d.claude), d.folder, greeting(), cancel,
+    proc(line: string, done: var bool): string =
+      var chunk = ""
+      result = stream.receive(line, chunk)
+      done = stream.done
+      if chunk.len == 0: return
+      if a.check == nil:
+        a.post(AcpReply(event: AgentEvent(id: a.id, kind: aeText, text: chunk)), cancel.deadline)
+      elif proposal.len + chunk.len > MaxProposal:
+        stream.error = "Proposal exceeded 64 KiB"
+        done = true
+      else: proposal.add(chunk))
+  reply.agent = stream
+  reply.models = stream.models
+  reply.turn.usage = stream.usage
+  reply.unbilled = not stream.sent
+  reply.event.text = if stream.error.len > 0: stream.error
+    elif ended == "too large": "Claude Code exceeded the response limit"
+    elif ended == "stopped": "Claude Code timed out"
+    elif ended.len > 0 and stream.billing.len == 0:
+      "Claude Code did not start. Run \"claude update\" in a terminal, then try again."
+    elif ended.len > 0: "Claude Code ended before finishing the reply"
+    else: ""
+  if reply.event.text.len > 0: return
+  if a.check != nil:
+    try: a.check(proposal)
+    except CatchableError:
+      reply.event.text = "Invalid design JSON or native NIF. Revise the proposal."
+      return
+    a.post(AcpReply(event: AgentEvent(id: a.id, kind: aeText, text: proposal)), cancel.deadline)
+  reply.event.kind = aeCompleted
+
 proc direct(a: Launch, reply: var AcpReply) =
   let d = a.direct
   let cancel = Cancel(flag: addr a.box.stop,
     deadline: getMonoTime() + initDuration(minutes = (if d.task == dtChat: 10 else: 1)))
   reply.unbilled = true
+  if d.program.len > 0:
+    try: a.claude(cancel, reply)
+    except OSError: reply.event.text = "Cannot start Claude Code"
+    except ValueError: reply.event.text = "Claude Code sent an unexpected reply. Update it and try again."
+    reply.event.text = providerText(reply.event.text, "")
+    return
   if d.task == dtStoreKey:
     try:
       if storeKey(d.endpoint, d.newKey, cancel): reply.event.kind = aeCompleted

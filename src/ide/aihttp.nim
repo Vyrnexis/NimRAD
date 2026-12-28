@@ -5,7 +5,7 @@
 when defined(nimradNoAi):
   {.error: "AI-free builds must not import aihttp".}
 
-import std/[atomics, monotimes, os, strutils]
+import std/[atomics, monotimes, os, strutils, times]
 import ./[apiprotocol, proctree]
 when defined(windows): import std/winlean
 
@@ -31,6 +31,7 @@ type
 const
   Service = "NimRAD AI"
   MaxResponse = 4 * 1024 * 1024
+  MaxDialog = 16 * 1024 * 1024  # Agents repeat a reply in several forms.
 
 proc expired(c: Cancel): bool =
   result = c.flag[].load() or getMonoTime() >= c.deadline
@@ -66,6 +67,64 @@ proc run(exe: string, args: seq[string], input: string, cancel: Cancel, sink: Si
     if not ended: killTree(child)
     let code = child.waitChild()
     if ended: result = code
+
+type Talk* = proc(line: string, done: var bool): string {.closure, gcsafe.}
+  ## Handle one output line. Returns text to write next. Set `done` to finish.
+
+proc converse*(exe: string, args: seq[string], dir, opening: string, cancel: Cancel,
+               talk: Talk): string =
+  ## Exchange lines with a program that stays open between messages. Returns an
+  ## empty string once `talk` is done, and a reason otherwise. The process always ends here.
+  result = "stopped"
+  if cancel.expired(): return
+  var child = startChildPiped(exe, args, dir)
+  var ended = false
+  proc finish() =
+    # The program saves its conversation while it shuts down, so give it time.
+    child.closeStdin()
+    var buffer = newString(16384)
+    let last = getMonoTime() + initDuration(seconds = 5)
+    while not ended and not cancel.expired() and getMonoTime() < last:
+      if child.readable(20) and child.readSome(buffer) <= 0:
+        while not ended and not cancel.expired() and getMonoTime() < last:
+          ended = child.hasExited()
+          if not ended: sleep(1)
+        break
+  try:
+    var outgoing = opening
+    var pending = ""
+    var received, sent = 0
+    var buffer = newString(16384)
+    while not cancel.expired():
+      if sent < outgoing.len:
+        let n = child.offer(outgoing, sent)
+        if n < 0: return "closed"
+        sent += n
+        if n > 0: continue
+      if not child.readable(if sent < outgoing.len: 1 else: 20): continue
+      let n = child.readSome(buffer)
+      if n <= 0: return "closed"
+      received += n
+      if received > MaxDialog: return "too large"
+      pending.add(buffer[0..<n])
+      var start = 0
+      while true:
+        let stop = pending.find('\n', start)
+        if stop < 0: break
+        var done = false
+        let more = talk(pending[start..<stop], done)
+        if done:
+          finish()
+          return ""
+        if more.len > 0:
+          outgoing = outgoing[sent..^1] & more
+          sent = 0
+        start = stop + 1
+      if start > 0: pending = pending[start..^1]
+      if pending.len > MaxResponse: return "too large"
+  finally:
+    if not ended: killTree(child)
+    discard child.waitChild()
 
 # --------------------------------------------------------------------- HTTP
 
