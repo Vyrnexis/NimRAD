@@ -712,6 +712,37 @@ The combined integration after 7B adds 7.79% over AI-free, leaving 40,813 bytes 
 Recheck the budget before extending the integration. No live services,
 paid requests, real sign-ins or Windows and macOS runtime tests.
 
+### A7 chat usability follow-up
+
+Chat is the default. With an eligible attached unit or native form and unit,
+the same request can return a normal answer or a marked proposal. An array
+goes to code review and an object to form review after worker validation.
+Chat never applies changes automatically. The earlier mode indices still work
+in profiles. Answers with editable attachments wait for the complete reply
+(up to 64 KiB) so partial proposals cannot reach review.
+
+**Allow chat** reuses consent only for unchanged follow-ups in the same live
+Antigravity or Claude plan conversation in Chat, Ask or Plan. **Just once**
+keeps per-message approval. A local summary, memory, command or skill always
+requires approval. New chat, lost trust and changing providers end the grant.
+A reported plan-limit warning requires approval on the next send. If extra
+attachments rule out a form proposal, Chat explains the restriction and
+still offers review for eligible Nim files. No grant is saved to a profile
+or transcript.
+
+A1 harness medians over five fresh processes, same Linux setup as above.
+
+| Build | Startup (ms) | Idle CPU (ms/s) | Resident memory (KiB) | Release executable (bytes) |
+|---|---:|---:|---:|---:|
+| Standard, AI off | 341.0 | 7.3 | 117356 | 21162208 |
+| Standard, enabled idle | 338.2 | 6.9 | 117884 | 21162208 |
+| AI-free | 336.9 | 6.7 | 116656 | 19622568 |
+
+Release overhead is 7.85%, leaving 30,165 bytes under the 8% limit.
+All 100 test programs and groups passed, plus 21 trust-enforced and four
+AI-free tests, both strict checks and the warning baseline. Subscription
+tests used fake programs. The three-button dialog was not exercised manually.
+
 ## A8. Task routing and subagents
 
 - [ ] Deliver Single agent, Auto and Orchestrated strategies. Add local rules,

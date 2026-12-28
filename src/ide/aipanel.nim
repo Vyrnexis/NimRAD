@@ -28,7 +28,7 @@ const
     "gemini", "antigravity",
     "opencode", "goose"
   ]
-  ChatModes = ["Ask", "Plan", "Edit", "Design"]
+  ChatModes = ["Ask", "Plan", "Edit", "Design", "Chat"]
   Providers = ["Local agent (ACP)", "OpenAI-compatible", "Anthropic", "Gemini", "Claude Code",
                "Antigravity"]
   ClaudeProvider = 4
@@ -80,6 +80,8 @@ type
     account*: string   ## How the user's own agent program bills, as read when connecting.
     session*: string   ## That program's name for the conversation it remembers.
     sessionTurns*: int
+    offerFollowups*, rememberFollowups*: bool
+    followupScope*: string  ## In-memory consent for one native conversation only.
     claudeBtn*, googleBtn*, accountBtn*, signOutBtn*: Button
     accountLabel: Label
     accountRow: Panel
@@ -429,6 +431,7 @@ proc clearTranscript*(chat: ChatPanel) =
   chat.streaming = false
   chat.truncated = false
   chat.session = ""
+  chat.followupScope = ""
   chat.sessionTurns = 0
   chat.transcript.clear()
   chat.updateView()
@@ -552,6 +555,7 @@ proc setAccount*(chat: ChatPanel, billing: string) =
   ## A remembered conversation belongs to the account that started it.
   if chat.account != billing:
     chat.session = ""
+    chat.followupScope = ""
     chat.sessionTurns = 0
   chat.account = billing
   chat.accountLabel.caption = if billing.len > 0: "Billing " & billing
@@ -562,6 +566,7 @@ proc setAccount*(chat: ChatPanel, billing: string) =
 proc keepSession*(chat: ChatPanel, session: string) =
   ## Later messages continue `session`. Empty starts a new conversation.
   chat.session = session
+  chat.followupScope = ""
   chat.sessionTurns = if session.len > 0: chat.sessionTurns + 1 else: 0
 
 proc endpointChanged(chat: ChatPanel) =
@@ -704,7 +709,8 @@ proc submitPrompt*(chat: ChatPanel) =
     chat.refuse(chat.statusLabel.caption)
     return
   let mode = chat.selectedMode()
-  let prompt = formatModePrompt(mode, raw)
+  let prompt = formatModePrompt(if mode == "Chat" and chat.references.text.len == 0: "Ask"
+                                else: mode, raw)
   if chat.onRequest == nil: return
   if chat.onRequest(prompt, chat.selectedModel(), chat.selectedEffort()):
     chat.composer.text = ""
@@ -808,6 +814,7 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.settingsBtn.align = alRight
   chat.clearBtn = newButton(headerBar, "New chat", width = 76, height = 30)
   chat.clearBtn.align = alRight
+  chat.clearBtn.hint = "Start over and end follow-up approval"
   chat.historyBtn = newButton(headerBar, "History", width = 78, height = 30)
   chat.historyBtn.align = alRight
   chat.historyBtn.onClick = proc(sender: Control) =
@@ -857,8 +864,8 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.modeControl = newComboBox(actionBar, style = csDropDownList, width = 84, height = 28)
   chat.modeControl.align = alLeft
   for mode in ChatModes: discard chat.modeControl.addItem(mode)
-  chat.modeControl.itemIndex = 0
-  chat.modeControl.hint = "Ask and Plan only read. Edit and Design propose changes for review."
+  chat.modeControl.itemIndex = ChatModes.high
+  chat.modeControl.hint = "Chat answers or proposes changes for review. Ask and Plan only read."
   chat.modelCombo = newComboBox(actionBar, style = csDropDownList)
   chat.modelCombo.align = alClient
   chat.modelCombo.hint = "Model"
@@ -869,7 +876,7 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.composer.wantReturns = true
   chat.composer.wantTabs = false
   chat.composer.scrollBars = msVertical
-  chat.composer.placeholder = "Ask about your project. Enter sends, Shift+Enter adds a line."
+  chat.composer.placeholder = "Ask a question or attach code and a form with + Context to request changes."
 
   chat.mcpBar = newRow(chat.root, 32)
   chat.mcpBar.align = alBottom
@@ -1068,7 +1075,7 @@ proc newChatPanel*(parent: Control): ChatPanel =
   proc option(caption: string): CheckBox =
     result = newCheckBox(newRow(setupPanel, 30), caption, height = 28)
     result.align = alClient
-  chat.readTools = option("Let the model read more project files in Ask and Plan")
+  chat.readTools = option("Let the model read more project files in read-only requests")
   chat.autoOnce = option("Apply the next Edit without showing me the changes first")
 
   chat.transcript = newRichView(chat.root)
@@ -1138,7 +1145,8 @@ proc newChatPanel*(parent: Control): ChatPanel =
       if chat.onAttach != nil: chat.onAttach(what))
   contextItem("Selected code", "@selection")
   contextItem("Open unit", "@file")
-  contextItem("Open form", "@form")
+  contextItem("Form and code", "design")
+  contextItem("Open form (read only)", "@form")
   contextItem("Problems", "@diagnostics")
   discard chat.contextMenu.addSeparator()
   discard chat.contextMenu.addItem("Type a reference…", proc(item: MenuItem) =

@@ -62,6 +62,10 @@ proc captureDesign*(ide: IdeForm, refs: string): DesignScope =
   result = DesignScope(ed: ed, edits: edits, refs: refs, context: context.text,
     nif: nif, code: ed.code.text, key: ed.changeKey())
 
+func codeScope*(scope: DesignScope): EditScope =
+  ## Chat can propose a code-only change against the same captured unit.
+  result = scope.edits
+
 proc codeChanges(before, after: string): string =
   result = ""
   let a = before.splitLines()
@@ -100,8 +104,9 @@ proc finishDesign*(ide: IdeForm, chat: ChatPanel, scope: DesignScope, reply: str
   ## A modal preview can process unrelated edits, trust changes and project switches.
   proc validate() =
     requireDesign(ide.chat == chat and chat.epoch == epoch and not ide.steppingHistory and
-      ide.historyDialogs == 0 and modalForm() == nil and not chat.autoOnce.checked and
-      chat.selectedMode() == "Design" and chat.inspected == scope.context and
+      ide.historyDialogs == 0 and modalForm() == nil and
+      (chat.selectedMode() == "Chat" or not chat.autoOnce.checked) and
+      chat.selectedMode() in ["Chat", "Design"] and chat.inspected == scope.context and
       chat.references.text == scope.refs, "Design approval expired")
     ide.validateEdits(scope.edits)
     let now = ide.captureDesign(scope.refs)

@@ -62,8 +62,8 @@ proc finishEdits*(ide: IdeForm, chat: ChatPanel, scope: EditScope, reply: string
 proc verify(ide: IdeForm, chat: ChatPanel, tests: bool) =
   let epoch = chat.epoch
   if not ide.stillAllowed(chat, epoch) or chat.isBusy() or ide.busy() or
-      chat.selectedMode() notin ["Edit", "Design"] or ide.verifyTask == nil:
-    chat.refuse("Building and testing need a trusted project, Edit or Design mode and an idle IDE")
+      chat.selectedMode() notin ["Chat", "Edit", "Design"] or ide.verifyTask == nil:
+    chat.refuse("Building and testing need a trusted project, Chat, Edit or Design mode and an idle IDE")
     return
   let project = ide.project
   let folder = project.dir()
@@ -91,7 +91,7 @@ proc verify(ide: IdeForm, chat: ChatPanel, tests: bool) =
       project.dir() == folder and project.activeBuildProfile() == profile and
       ide.settings.nimPath == compiler and command() == args and
       project.profileWorkingDir(profile) == workingDir and
-      ide.settings.folderTrust == trust and chat.selectedMode() in ["Edit", "Design"]
+      ide.settings.folderTrust == trust and chat.selectedMode() in ["Chat", "Edit", "Design"]
   if not valid(): return
   chat.appendMessage(if approved: "Approved" else: "Denied", redactContext(details))
   if approved:

@@ -329,6 +329,14 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
       dialog.commonButtons = {}
       dialog.buttons = @["Allow", "Cancel"]
       dialog.defaultButton = 1
+      let chat = ide.chat
+      if chat.offerFollowups:
+        dialog.text = "Allow chat sends follow-ups without asking while the model, billing and context stay the same.\n" & dialog.text
+        dialog.buttons = @["Allow chat", "Just once", "Cancel"]
+        dialog.defaultButton = 2
+        result = dialog.execute() and dialog.buttonIndex in [0, 1]
+        chat.rememberFollowups = result and dialog.buttonIndex == 0
+        return
       result = dialog.execute() and dialog.buttonIndex == 0
     ide.askKey = proc(origin: string, key: var string): bool =
       result = inputPassword("Key for " & origin, "Leave empty to remove the stored key", key)

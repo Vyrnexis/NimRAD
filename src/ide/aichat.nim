@@ -5,6 +5,7 @@ import ./[acpjob, aibackend, aicontext, aicustom, aidesign, aidirect, aiedits, a
           aihistory, aipaths, aisessions,
           apiprotocol, fileio, ideconfig, ideform, messagespanel, project]
 
+from ./claudecli import usesPlan
 when defined(linux): import ./aibridge
 
 proc stopChat*(ide: IdeForm, clear = false) =
@@ -37,7 +38,7 @@ proc syncChat*(ide: IdeForm)
 type PendingEdit = ref object
   scope: EditScope
   design: DesignScope
-  auto: bool
+  auto, flexible: bool
   epoch: int
   reply: string
 
@@ -227,6 +228,32 @@ proc localCommand(ide: IdeForm, chat: ChatPanel, raw: string) =
 type Exchange = ref object
   prompt, answer: string
 
+const ChatInstructions = """
+
+Answer questions normally in Markdown. Only when asked to change attached files,
+start with NIMRAD_CHANGE alone on the first line, then output one JSON value without fences.
+For code use an array [{"path":"relative.nim","old":"exact unique text","new":"replacement"}].
+Use only attached @file Nim sources, non-overlapping edits and nonempty old strings.
+"""
+const ChatFormInstructions = """
+For form changes instead use {"edits":[{"add":"Edit","parent":"Form1","name":"Email","props":{"left":20,"top":40,"onChange":"emailChanged"}},{"name":"Email","props":{"top":60}}]} or {"nif":"complete native NIF text"}.
+Use inspected names and preserve existing bindings. NimRAD generates missing handler stubs.
+"""
+
+func proposalBody(text: string): string =
+  # Worker validation and UI dispatch must agree on the exact proposal boundary.
+  result = ""
+  let clean = text.strip()
+  let first = clean.find('\n')
+  if first >= 0 and clean[0..<first].strip() == "NIMRAD_CHANGE":
+    result = clean[first+1..^1].strip()
+    if result.endsWith("\n```") and (result.startsWith("```json\n") or result.startsWith("```\n")):
+      result = result[result.find('\n')+1..^5].strip()
+
+proc checkChatDesign(text: string) {.gcsafe.} =
+  let body = proposalBody(text)
+  if body.startsWith("{"): checkDesignReply(body)
+
 proc completeReply(ide: IdeForm, edit: PendingEdit, run: DirectRun, reply: AcpReply, used: string) =
   ide.stopChat()
   if reply.event.kind == aeCompleted:
@@ -235,11 +262,30 @@ proc completeReply(ide: IdeForm, edit: PendingEdit, run: DirectRun, reply: AcpRe
       ide.chat.setApiModels(reply.models)
       if run.agent(): ide.chat.setAccount(reply.account)
     if edit != nil:
+      let chat = ide.chat
+      let checkpoint = ide.aiCheckpoint
+      if edit.flexible:
+        let body = proposalBody(edit.reply)
+        if body.len == 0:
+          ide.chat.appendMessage("Assistant", edit.reply)
+          ide.chat.setBusy(false, if run == nil: "Ready · Offline · No tools" else: "Ready · " & used)
+          return
+        if body.startsWith("["): edit.design = nil
+        elif edit.design == nil or not body.startsWith("{"):
+          ide.chat.appendMessage("Unsupported change proposal", edit.reply)
+          ide.chat.setBusy(false, "No changes applied")
+          return
+        edit.reply = body
       ide.chat.setBusy(true, "Reviewing proposal")
       if edit.design != nil:
         ide.finishDesign(ide.chat, edit.design, edit.reply, edit.epoch)
       else:
         ide.finishEdits(ide.chat, edit.scope, edit.reply, edit.auto, edit.epoch)
+      # A reviewed change invalidates the old preview. Refresh it for the
+      # next send, which still needs fresh consent for the changed bytes.
+      if edit.flexible and ide.chat == chat and ide.aiCheckpoint != checkpoint and
+          ide.aiCheckpoint != nil and chat.inspectBtn.onClick != nil:
+        chat.inspectBtn.onClick(chat.inspectBtn)
       if ide.chat != nil and ide.chatJob == nil and ide.chat.isBusy():
         ide.chat.setBusy(false, "Proposal expired")
     elif run == nil: ide.chat.setBusy(false, "Ready · Offline · No tools")
@@ -429,29 +475,44 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
     chat.setBusy(false, "The attached context changed. Choose View to check it, then send again.")
     return
   let mode = chat.selectedMode()
-  let designing = prompt.len > 0 and mode == "Design"
-  if designing and chat.autoOnce.checked:
+  let automatic = chat.autoOnce.checked
+  if prompt.len > 0 and mode == "Design" and automatic:
     chat.setBusy(false, "Design always needs your review. Turn off automatic apply in Settings.")
     return
-  let editing = prompt.len > 0 and mode in ["Edit", "Design"]
-  if retry and (designing or not editing or chat.retries >= 2 or context.text == chat.lastContext):
+  if retry and (mode != "Edit" or chat.retries >= 2 or context.text == chat.lastContext):
     chat.setBusy(false, "Retry limit reached or no change in inspected context")
     return
   var edit: PendingEdit = nil
-  if editing:
+  let flexible = mode == "Chat"
+  var limitation = ""
+  if prompt.len > 0 and (mode == "Design" or
+      (flexible and "@form " in refs and "@file " in refs)):
     try:
-      if designing:
-        edit = PendingEdit(design: ide.captureDesign(refs), epoch: chat.epoch)
-      else:
-        var files = ""
-        for line in refs.splitLines():
-          if line.strip().startsWith("@file "): files.add(line & "\n")
-        edit = PendingEdit(scope: ide.captureEdits(files), auto: chat.autoOnce.checked,
-                         epoch: chat.epoch)
+      let design = ide.captureDesign(refs)
+      edit = PendingEdit(design: design, scope: design.codeScope(), epoch: chat.epoch,
+                         flexible: flexible)
     except CatchableError as e:
-      chat.setBusy(false, e.msg)
-      return
-  let task = if designing: prompt & DesignInstructions
+      if not flexible:
+        chat.setBusy(false, e.msg)
+        return
+      limitation = "Form is read-only. Attach just Form and code from an eligible NIF designer."
+  if prompt.len > 0 and edit == nil and (mode == "Edit" or (flexible and "@file " in refs)):
+    var files = ""
+    for line in refs.splitLines():
+      if line.strip().startsWith("@file "): files.add(line & "\n")
+    try:
+      edit = PendingEdit(scope: ide.captureEdits(files), auto: not flexible and automatic,
+                         epoch: chat.epoch, flexible: flexible)
+    except CatchableError as e:
+      if not flexible:
+        chat.setBusy(false, e.msg)
+        return
+      limitation = "Attachments are read-only. Attach eligible Nim sources to propose changes."
+  let editing = edit != nil
+  let designing = editing and edit.design != nil
+  let task = if flexible and editing:
+               prompt & ChatInstructions & (if designing: ChatFormInstructions else: "")
+             elif designing: prompt & DesignInstructions
              elif editing: prompt & EditInstructions
              else: prompt
   let source = chat.conversation.source
@@ -474,8 +535,11 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
   let grant = if not editing: "Read only"
               elif edit.auto: "Automatically apply this reply once"
               else: "Review before applying"
-  let scope = grant & (if designing: " to this form and unit in " & folder & "\n" & refs
-                       elif editing: " to attached Nim files in " & folder & "\n" & refs else: "")
+  let target = if designing: " to this form and unit in " & folder
+               elif editing: " to attached Nim files in " & folder
+               else: ""
+  let scope = grant & target & (if limitation.len > 0: " · " & limitation else: "") &
+              (if editing: "\n" & refs else: "")
   let sessionEpoch = chat.epoch
   let privacy = chat.conversation.private
   let consent = scope & (if prompt.len == 0: "" elif privacy:
@@ -484,7 +548,7 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
     (if extra.len > 0: "\nExact context to send\n" & extra else: "")
   proc plan(): DirectRun =
     result = ide.planDirect(chat, if prompt.len == 0: "" else: payload, model, effort,
-      allowTools = chat.selectedMode() in ["Ask", "Plan"])
+      allowTools = not editing and mode in ["Ask", "Plan", "Chat"])
     if prompt.len > 0: ide.checkBudget(result)
   var run: DirectRun = nil
   if direct:
@@ -499,7 +563,25 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
     "Executable and arguments " & $(%(@[command.path] & args.args)) & "\n" &
     "Model " & (if model.len > 0: model else: "agent default") &
     " · Effort " & (if effort.len > 0: effort else: "agent default") & "\n\n" & consent
-  if ide.askAgentLaunch == nil or not ide.askAgentLaunch(details):
+  # Consent covers only the exact inspected bytes in this live subscription chat.
+  # New inputs from history, memory or commands always get a separate preview.
+  let session = chat.session
+  let followup = if run.agent() and prompt.len > 0 and usesPlan(run.billing()) and
+      mode in ["Chat", "Ask", "Plan"] and extra.len == 0 and not retry:
+      $(%[folder, run.plan.program, run.plan.folder, run.destination(), run.billing(),
+          model, effort, mode, refs, context.text, consent])
+    else: ""
+  let reuse = followup.len > 0 and followup == chat.followupScope and session.len > 0 and
+    run.plan.agent.session == session and ide.aiLedger.billing == run.billing()
+  chat.followupScope = ""
+  chat.offerFollowups = followup.len > 0
+  chat.rememberFollowups = false
+  let approved = reuse or (ide.askAgentLaunch != nil and ide.askAgentLaunch(details))
+  if reuse or (approved and chat.offerFollowups and chat.rememberFollowups):
+    run.followupScope = followup
+  chat.offerFollowups = false
+  chat.rememberFollowups = false
+  if not approved:
     if ide.chat == chat: chat.setBusy(false, "Launch cancelled")
     return
   # A modal dialog pumps messages. Consent belongs only to this project and panel.
@@ -507,7 +589,8 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
   ide.syncChat()
   if ide.chat != chat or ide.project != project or ide.project.dir != folder or
       not ide.programsAllowed() or ide.chatJob != nil or chat.isBusy() or
-      chat.epoch != sessionEpoch or privacy != chat.conversation.private or
+      chat.epoch != sessionEpoch or chat.session != session or chat.selectedMode() != mode or
+      privacy != chat.conversation.private or
       (prompt.len > 0 and (extra != chat.staged() or source != chat.conversation.source or
         not ide.instructionAllowed(source))): return
   if refs.len > 0 and (chat.references.text != refs or chat.inspected != context.text or
@@ -523,13 +606,18 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
       chat.setBusy(false, e.msg)
       return
   if editing:
-    if edit.epoch != chat.epoch or chat.autoOnce.checked != edit.auto or
-        chat.selectedMode() != mode: return
-    chat.autoOnce.checked = false
-  if editing or (direct and prompt.len > 0):
-    chat.appendMessage("Approved", grant & " · " & chat.selectedMode() & " · " &
+    if edit.epoch != chat.epoch or chat.autoOnce.checked != automatic: return
+    if mode == "Edit": chat.autoOnce.checked = false
+  if not reuse and (editing or (direct and prompt.len > 0)):
+    let approval = if run != nil and run.followupScope.len > 0:
+                     "Follow-ups allowed for unchanged context · New chat resets this"
+                   else: "Approved"
+    if limitation.len > 0: chat.appendMessage("Context", limitation)
+    chat.appendMessage(approval, grant & " · " & mode & " · " &
       (if direct: run.destination() else: "offline ACP"))
-  let check: ReplyCheck = if designing: checkDesignReply else: nil
+  let check: ReplyCheck = if designing and flexible: checkChatDesign
+                          elif designing: checkDesignReply
+                          else: nil
   result = ide.launch(chat, (if prompt.len == 0: action else: prompt), context.text,
     if direct: "Working · " & run.destination() else: "Working · Offline · No tools",
     edit, run, proc(id: RequestId): AcpJob =
@@ -540,7 +628,7 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
     chat.conversation.source = ""
     chat.conversation.summary = ""
     chat.conversation.notes = ""
-    chat.retryPrompt = if editing and not designing: prompt else: ""
+    chat.retryPrompt = if mode == "Edit": prompt else: ""
     chat.lastContext = if editing: context.text else: ""
     chat.retries = if retry: chat.retries + 1 else: 0
 

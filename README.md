@@ -221,11 +221,17 @@ AI Chat starts with these ways to connect:
 - **Claude Code in a terminal** (Linux, needs `socat`) copies a command that lets
   your own Claude Code read the open project. Its answers appear in the terminal.
 
-Once connected, choose a mode and type. Enter sends, Shift+Enter adds a line
-and Esc or **Stop** cancels.
+Once connected, type in **Chat**. Enter sends, Shift+Enter adds a line and Esc
+or **Stop** cancels. For example, choose **+ Context > Form and code** on an
+open NIF form. Ask “How does Save work?”, then “Add an email field” or
+“Update the validation in the unit”. Stay in the same chat and review each
+proposed change before applying it. For code alone, attach **Open unit**.
+Form changes need just the form and unit pair. Adding other context makes
+the form read-only, though eligible Nim files can still be edited.
 
 | Mode | What it does |
 |---|---|
+| **Chat** (default) | Answer questions or propose changes to eligible attachments. Without attachments it only answers. |
 | **Ask**, **Plan** | Answer questions. They never change files. |
 | **Edit** | Proposes changes to the attached Nim files and shows them first. |
 | **Design** | Proposes changes to the attached form and its unit, shown side by side. |
@@ -237,8 +243,16 @@ and Esc or **Stop** cancels.
   changed since you last saw it, NimRAD shows it again before sending.
   POSIX file reads respect nested `.aiignore` files with Git-style patterns.
   Filtering and redaction can miss secrets.
-- **Every request asks first.** The dialog shows where it goes, who bills it and
-  the highest estimated cost. **Details** has the rest.
+- With **Antigravity** or a **Claude Code plan**, choose **Allow chat** on the
+  first message to send ordinary follow-ups directly in Chat, Ask or Plan.
+  **Just once** asks again next time. **New chat** ends the approval.
+  Changing the model, effort, mode, provider, billing source or attached text
+  needs fresh approval. So do summaries, memory, instructions and the next
+  message after a reported Claude plan-limit warning. Removing an
+  attachment cannot erase what the provider already saw.
+- Edit, Design, metered accounts, direct APIs and offline agents still ask
+  before each request. Check the destination and billing in the dialog.
+  **Details** has the rest.
 - **History** works offline in a trusted project. After each successful reply
   NimRAD saves the prompt and answer under `ai/ai-history` beside your settings.
   This includes proposed code. It excludes attachments as separate records, tool
@@ -323,9 +337,9 @@ the local management commands until you start a new chat.
 
 #### Code changes
 
-- Attach the files to change, then choose **Edit**. Select files or individual
+- Attach the Nim files to change in **Chat** or **Edit**. Select files or individual
   edits in Review Changes. Apply with everything checked to accept all, or
-  Cancel to reject all. To skip the review once, tick **Apply the next Edit
+  Cancel to reject all. Only **Edit** can skip review once. Tick **Apply the next Edit
   without showing me the changes first** in **Settings**.
 - Open files stay unsaved. Closed files change on disk. After a change, **Undo**
   restores the last accepted batch in the current project session without Git.
@@ -334,7 +348,7 @@ the local management commands until you start a new chat.
   verification workflow. These can run arbitrary project code. Undo cannot reverse
   saves or external effects. Use Program Reset to stop a running command. Results
   appear in Messages.
-- **Retry** needs approval and updated context, at most twice per prompt.
+- **Retry** in Edit needs approval and updated context, at most twice per prompt.
   No command output is automatically sent to a model.
 - **Fix with AI…** in the Messages context menu drafts an Edit for a located
   diagnostic. Clear any existing draft and attachments first.
@@ -378,7 +392,7 @@ work here too. Remote servers need `https`. Requests are sent by the system's `c
   hold the request back. Check the provider's own billing page for actual charges.
 - A failed request is never retried or sent to another provider. The usage line
   separates tokens the provider reported from estimates.
-- **Let the model read more project files** applies to Ask and Plan, under the same
+- **Let the model read more project files** applies to Ask, Plan and read-only Chat requests, under the same
   exclusions as **+ Context**. Each read appears in the chat. One approval covers
   up to 24 reads.
 - A local server can forward requests elsewhere. Ollama cloud models are treated

@@ -108,7 +108,8 @@ when not defined(nimradNoAi):
     doAssert requests.len == 1
     doAssert "JSON array" in chat.statusLabel.caption
 
-    # Valid prompt in Ask mode and Plan mode.
+    # Unattached Chat is read-only.
+    doAssert chat.selectedMode() == "Chat"
     chat.arguments.text = """["--stdio"]"""
     chat.composer.text = "Explain MainForm"
     chat.sendBtn.click()

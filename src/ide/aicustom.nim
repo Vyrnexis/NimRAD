@@ -24,7 +24,7 @@ proc validate(p: Profile) =
   require(p[pfTools] in ["off", "read"] and
     (p[pfSkill].len == 0 or validName(p[pfSkill])))
   require(p[pfProvider] in ["0", "1", "2", "3", "4", "5"] and
-    p[pfMode] in ["0", "1", "2", "3"] and p[pfSource] in ["0", "1", "2"])
+    p[pfMode] in ["0", "1", "2", "3", "4"] and p[pfSource] in ["0", "1", "2"])
   if p[pfProvider] in ["1", "2", "3"]:
     require(parseEndpoint(p[pfUrl]).ok)
   else: require(p[pfUrl].len == 0)

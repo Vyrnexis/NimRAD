@@ -66,8 +66,11 @@ esac; done
     ide.chatItem.click()
     var asked, links: seq[string] = @[]
     var allow = true
+    var once = false
     ide.askAgentLaunch = proc(details: string): bool =
       asked.add(details)
+      chat.rememberFollowups = chat.offerFollowups
+      if once: chat.rememberFollowups = false
       result = allow
     ide.openLink = proc(url: string): bool =
       links.add(url)
@@ -129,9 +132,30 @@ esac; done
     doAssert ide.aiLedger.spent == 0 and ide.aiLedger.input == 70 and ide.aiLedger.unpriced == 0
     doAssert "[Ask] what is this?" in readFile(home / "input")
     doAssert "acp --agent nimrad" in readFile(home / "args") and "what is" notin readFile(home / "args")
+    let confirmations = asked.len
     send("and then?")
+    doAssert asked.len == confirmations
     doAssert "session/resume" in readFile(home / "input"), readFile(home / "input")
-    doAssert "1 earlier message." in asked[^1] and "a second time" notin asked[^1]
+    chat.onAttach("@file")
+    send("explain this file")
+    doAssert asked.len == confirmations + 1 and "2 earlier messages." in asked[^1]
+    doAssert "Review before applying" in asked[^1] and "Ready" in chat.statusLabel.caption
+    send("which line?")
+    doAssert asked.len == confirmations + 1
+    chat.references.text = ""
+    send("without the attachment")
+    doAssert asked.len == confirmations + 2
+    chat.clearBtn.onClick(chat.clearBtn)
+    once = true
+    send("start over")
+    doAssert asked.len == confirmations + 3 and "a second time" in asked[^1]
+
+    once = false
+    send("just once expired")
+    doAssert asked.len == confirmations + 4 and "1 earlier message." in asked[^1]
+    chat.effortCombo.selectedValue = "high"
+    send("different effort")
+    doAssert asked.len == confirmations + 5 and "Effort high" in asked[^1]
 
     # One tool call ends the reply, and the conversation is not continued from it.
     writeFile(home / "tool", "")

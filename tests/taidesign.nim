@@ -87,7 +87,8 @@ when defined(linux) and defined(amd64) and not defined(nimradNoAi):
       " --out:" & quoteShell(fixture) & " " & quoteShell(source)) == 0
     chat.command.text = fixture
     chat.arguments.text = $(%["fixture", prefs])
-    ide.askAgentLaunch = proc(details: string): bool = "this form and unit" in details
+    ide.askAgentLaunch = proc(details: string): bool =
+      result = "this form and unit" in details or "Form is read-only" in details
     proc send(prompt: string) =
       chat.composer.text = prompt
       chat.submitPrompt()
@@ -99,10 +100,31 @@ when defined(linux) and defined(amd64) and not defined(nimradNoAi):
     send("invalid event")
     doAssert reviews == 0 and ed.designNfmText() == original and ed.code.text == code
     doAssert "onImaginary" in chat.transcriptText(), chat.transcriptText()
+    chat.modeControl.itemIndex = 4
+    chat.references.text = ""
+    chat.onAttach("design")
+    doAssert chat.references.text == refs and chat.selectedMode() == "Chat"
+    var codeReviews = 0
+    ide.reviewChanges = proc(review: ChangeReview): bool =
+      inc codeReviews
+      result = false
+    send("explain this form")
+    doAssert "Ready" in chat.statusLabel.caption and reviews == 0 and codeReviews == 0
+    chat.autoOnce.checked = true
+    send("code only")
+    doAssert codeReviews == 1 and reviews == 0 and ed.code.text == code, chat.statusLabel.caption & chat.transcriptText()
+    chat.references.text = refs & "\n@schema Button"
+    chat.inspectBtn.click()
+    send("code only")
+    doAssert codeReviews == 2 and "Form is read-only" in chat.transcriptText()
+    chat.onAttach("design")
     send("Add email")
     doAssert reviews == 1 and "emailEdit" in chat.composer.text, chat.transcriptText()
     send(chat.composer.text & "move down")
     doAssert reviews == 2 and chat.undoBtn.enabled, chat.transcriptText()
+    doAssert chat.autoOnce.checked
+    chat.autoOnce.checked = false
+    doAssert "emailEdit" in chat.inspected and chat.selectedMode() == "Chat"
     let accepted = ed.designNfmText()
     let acceptedCode = ed.code.text
     doAssert "116" in accepted and "emailChanged" in accepted and "Customer draft" in accepted

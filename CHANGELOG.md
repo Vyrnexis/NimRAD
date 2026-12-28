@@ -2,6 +2,11 @@
 
 ## Unreleased on the AI integration branch
 
+- **Chat** now answers questions and proposes reviewed code or form changes in
+  one conversation. Attach a NIF form and its unit with **Form and code**.
+  On Antigravity or a Claude Code plan, **Allow chat** skips repeat send
+  dialogs while the conversation, settings and shared context stay the same.
+
 - Save and load AI provider profiles, prices and budgets. Review project
   instructions, skills and reusable Markdown commands before a single request.
   Routing preferences can be edited now and take effect in a later phase.
@@ -12,7 +17,7 @@
   Claude Code and Antigravity still keep their own copies.
 
 - AI Chat can use your own signed-in Claude Code, billed to your Claude plan. It
-  remembers the conversation and works in all four modes. It runs without tools,
+  remembers the conversation and works in all modes. It runs without tools,
   so Edit and Design changes still come to you for review.
 
 - On Linux, AI Chat can use your Google account through your own Antigravity. You

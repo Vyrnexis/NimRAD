@@ -48,19 +48,21 @@ proc fakeAgent*() =
         respond(%*{"jsonrpc":"2.0","method":meth,"params":{},"id":"blocked"})
         doAssert parseJson(stdin.readLine())["error"]["code"].getInt() == -32601
       let prompt = message["params"]["prompt"][0]["text"].getStr()
-      if prompt.startsWith("[Ask] check attachment"):
+      if prompt.startsWith("[Chat] check attachment"):
         doAssert prompt.endsWith("@file attached.txt\ninspected value\n")
       if prompt == "oversize":
         echo newString(65537)
         stdout.flushFile()
         return
-      if prompt.startsWith("[Design]"):
+      let chat = prompt.startsWith("[Chat]") and "NIMRAD_CHANGE" in prompt
+      if prompt.startsWith("[Design]") or (chat and not prompt.startsWith("[Chat] explain") and
+          not prompt.startsWith("[Chat] code only") and "@form " in prompt):
         doAssert "@form " in prompt and "Customer draft" in prompt and "# unsaved" in prompt
         let event = if "invalid event" in prompt: "onImaginary" else: "onChange"
         var props = %*{"left":32, "top":(if "move down" in prompt: 116 else: 76),
                        "width":180, "height":28}
         props[event] = %"emailChanged"
-        let proposal = $(%*{"edits":[{"add":"Edit","parent":"Form1","name":"emailEdit",
+        let proposal = (if chat: "NIMRAD_CHANGE\n" else: "") & $(%*{"edits":[{"add":"Edit","parent":"Form1","name":"emailEdit",
                                       "props":props}]})
         respond(%*{"jsonrpc":"2.0","method":"session/update","params":{
           "sessionId":"sandbox","update":{"sessionUpdate":"agent_message_chunk",
@@ -68,12 +70,15 @@ proc fakeAgent*() =
         response["stopReason"] = %"end_turn"
         respond(%*{"jsonrpc":"2.0","id":id,"result":response})
         continue
-      if prompt.startsWith("[Edit]"):
-        let patch = $(%*[{"path":"task.nim","old":"before","new":"after"}])
+      if prompt.startsWith("[Edit]") or (chat and prompt.startsWith("[Chat] code only")):
+        let patch = if chat:
+                      "\nNIMRAD_CHANGE\r\n```json\n" &
+                        $(%*[{"path":"unit1.nim","old":"# unsaved","new":"# updated"}]) & "\n```"
+                    else: $(%*[{"path":"task.nim","old":"before","new":"after"}])
         respond(%*{"jsonrpc":"2.0","method":"session/update","params":{
           "sessionId":"sandbox","update":{"sessionUpdate":"agent_message_chunk",
           "content":{"type":"text","text":patch}}}})
-        response["stopReason"] = %(if "truncate" in prompt: "max_tokens" else: "end_turn")
+        response["stopReason"] = %(if prompt.startsWith("[Edit] truncate"): "max_tokens" else: "end_turn")
         respond(%*{"jsonrpc":"2.0","id":id,"result":response})
         continue
       for i in 0..<100:

@@ -100,6 +100,7 @@ editor and designer only when enabled and available in the user's keymap.
 
 | Mode | Default interaction |
 |---|---|
+| Chat (default) | Answer questions or review proposed edits to attached Nim sources or an open NIF form and unit |
 | Ask | Explain or answer using approved context, read-only |
 | Plan | Explore, ask questions and propose steps, read-only |
 | Edit | Propose changes or fixes, apply approved edits and verify |
@@ -231,6 +232,12 @@ context. Users can still draft a question without project context.
 | Modify code or forms | Review before applying |
 | Build or test | Ask initially for the scoped action |
 | Run arbitrary commands, install dependencies, access outside the project, delete files, commit or push | Ask explicitly for the operation and target |
+
+In Chat, Ask and Plan, allow the user to approve ordinary follow-ups within a
+single live subscription conversation. Bind approval to the trusted project,
+program, billing source, model, effort, mode, privacy and exact attachments.
+New chat ends that grant. Always preview transfers from local history, memory
+and instructions. Follow-up consent never grants permission to apply a change.
 
 Allow session, project and user grants. Show the effective scope and support
 revocation. Full access requires deliberate user selection. Project files and

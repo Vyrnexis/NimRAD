@@ -56,6 +56,7 @@ read -r line; sleep 0.2; echo saved >> $d/ends
     var allow = true
     ide.askAgentLaunch = proc(details: string): bool =
       asked.add(details)
+      chat.rememberFollowups = chat.offerFollowups
       result = allow
     var slowest = 0'i64
     proc pump(untilText = "") =
@@ -120,8 +121,9 @@ read -r line; sleep 0.2; echo saved >> $d/ends
     doAssert "--resume" notin args and "what is this?" notin args and folder notin args
     let sent = parseJson(readFile(root / "input").splitLines()[1])
     doAssert sent["message"]["content"].getStr() == "[Ask] what is this?"
+    let firstApproval = asked.len
     send("and then?")
-    doAssert "--resume=s-1" in readFile(root / "args") and "1 earlier message." in asked[^1]
+    doAssert "--resume=s-1" in readFile(root / "args") and asked.len == firstApproval
 
     let original = chat.conversation.history.id
     let store = prefs.parentDir() / "ai"
@@ -164,6 +166,13 @@ read -r line; sleep 0.2; echo saved >> $d/ends
     doAssert searchHistory(store, folder, "unique private").len == 0
     send("/remember personal private fact")
     doAssert not fileExists(store / "memory" / "personal.md")
+    let privateApproval = asked.len
+    writeFile(root / "result", """{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","utilization":0.85}}""" & "\n" & Good)
+    send("how much is left?")
+    doAssert asked.len == privateApproval and "85% used" in chat.statusLabel.caption
+    writeFile(root / "result", Good)
+    send("confirm again")
+    doAssert asked.len == privateApproval + 1
     send("/clear")
     doAssert not chat.conversation.private
     doAssert chat.localJob == nil
@@ -204,6 +213,7 @@ read -r line; sleep 0.2; echo saved >> $d/ends
     doAssert "BILLING SOURCE CHANGES" in asked[^1] and "--max-budget-usd=1.0000" in readFile(root / "args")
     doAssert ide.aiLedger.spent == 250_000, $ide.aiLedger.spent
     send("hello")
+    doAssert asked.len == prompts + 2
     doAssert "--max-budget-usd=0.7500" in readFile(root / "args") and ide.aiLedger.spent == 500_000
     writeFile(root / "account", Plan)
     chat.accountBtn.onClick(chat.accountBtn)

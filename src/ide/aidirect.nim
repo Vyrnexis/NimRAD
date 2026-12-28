@@ -19,6 +19,7 @@ type DirectRun* = ref object
   remote*: bool         ## Leaves this computer, as far as NimRAD can tell.
   messages, tools: JsonNode
   turns, used: int
+  followupScope*: string  ## Publish only on a successful native reply.
   isolated: bool        # One-shot instructions must not survive native resume.
   connectNext*: bool    ## Read the models once the key is stored.
   worst: int64          # Reservation of the current turn, negative when unpriced.
@@ -251,7 +252,10 @@ proc settleTurn*(ide: IdeForm, chat: ChatPanel, run: DirectRun, reply: AcpReply)
            else: "usage unavailable"
   if run.agent():
     if run.isolated or reply.event.text.startsWith("No conversation found"): chat.keepSession("")
-    elif reply.event.kind == aeCompleted: chat.keepSession(reply.session)
+    elif reply.event.kind == aeCompleted:
+      chat.keepSession(reply.session)
+      if reply.session.len > 0 and reply.notice.len == 0:
+        chat.followupScope = run.followupScope
     if reply.notice.len > 0: result.add(" · " & reply.notice)
 
 func answering*(run: DirectRun): bool =
