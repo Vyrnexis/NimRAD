@@ -94,6 +94,8 @@ when defined(windows):
     {.stdcall, dynlib: "kernel32", importc: "OpenProcess".}
   proc terminateProcess(process: Handle, exitCode: cuint): WINBOOL
     {.stdcall, dynlib: "kernel32", importc: "TerminateProcess".}
+  proc setNamedPipeHandleState(pipe: Handle, mode, maxCollect, timeout: ptr int32): WINBOOL
+    {.stdcall, dynlib: "kernel32", importc: "SetNamedPipeHandleState".}
 
 proc findLaunchExe*(exe: string): string {.gcsafe.} =
   ## The program `startChild` runs for `exe`, "" when there is none. A bare
@@ -231,7 +233,7 @@ when defined(posix):
     while waitid(cPPID, Id(c.pid), info, cWEXITED or cWNOWAIT) < 0:
       if errno != EINTR: return
 
-  proc hasExited*(c: Child): bool =
+  proc hasExited*(c: Child | PipedChild): bool =
     ## Whether the child has ended (not reaped), without waiting. A descendant
     ## that still holds the output pipe does not matter here.
     if c.pid <= 0: return true
@@ -240,14 +242,17 @@ when defined(posix):
       if errno != EINTR: return true
     info.si_pid != 0
 
-  proc readable*(c: Child, ms: int): bool =
-    ## Whether a read would not block within `ms` milliseconds (the end counts).
-    if c.fd < 0: return true
-    var pfd = TPollfd(fd: c.fd, events: POLLIN)
+  proc fdReadable(fd: cint, ms: int): bool =
+    if fd < 0: return true
+    var pfd = TPollfd(fd: fd, events: POLLIN)
     while true:
       let r = poll(addr pfd, 1, cint(ms))
       if r < 0 and errno == EINTR: continue
       return r != 0
+
+  proc readable*(c: Child | PipedChild, ms: int): bool =
+    ## Whether a read would not block within `ms` milliseconds (the end counts).
+    result = fdReadable(when c is Child: c.fd else: c.outFd, ms)
 
   const KillGraceMs = 300
 
@@ -391,6 +396,19 @@ when defined(posix):
       if n == 0: return false
       off += int(n)
     true
+
+  proc offer*(c: var PipedChild, data: string, start: int): int =
+    ## Writes what fits of `data[start..^1]` without waiting for the child.
+    ## 0 = the pipe is full, -1 = stdin is closed. Do not mix with `writeAll`.
+    if c.inFd < 0: return -1
+    if start == 0:
+      let flags = fcntl(c.inFd, F_GETFL)
+      if flags < 0 or fcntl(c.inFd, F_SETFL, flags or O_NONBLOCK) < 0: return -1
+    while true:
+      result = posix.write(c.inFd, unsafeAddr data[start], data.len - start)
+      if result >= 0: return
+      if errno == EINTR: continue
+      return (if errno == EAGAIN: 0 else: -1)
 
   proc readSome*(c: var PipedChild, buf: var string): int =
     ## Blocks until stdout data is available; 0 = EOF, -1 = error.
@@ -709,12 +727,12 @@ elif defined(windows):
     if c.pid <= 0: return
     waitProcess(c.procHandle, c.exitFlag, c.exitStatus)
 
-  proc hasExited*(c: Child): bool =
+  proc hasExited*(c: Child | PipedChild): bool =
     ## Whether the child has ended, without waiting.
     if c.pid <= 0 or c.exitFlag or not validHandle(c.procHandle): return true
     waitForSingleObject(c.procHandle, 0) == 0
 
-  proc readable*(c: Child, ms: int): bool =
+  proc readable*(c: Child | PipedChild, ms: int): bool =
     ## Whether a read would not block within `ms` milliseconds (the end and a
     ## broken pipe count): polls `PeekNamedPipe` in short sleeps.
     if not validHandle(c.outHandle): return true
@@ -820,6 +838,18 @@ elif defined(windows):
       off += int(written)
     true
 
+  proc offer*(c: var PipedChild, data: string, start: int): int =
+    ## Writes what fits of `data[start..^1]` without waiting for the child.
+    ## 0 = the pipe is full, -1 = stdin is closed. Do not mix with `writeAll`.
+    if not validHandle(c.inHandle): return -1
+    var mode = 1'i32                                         # PIPE_NOWAIT
+    if start == 0 and setNamedPipeHandleState(c.inHandle, addr mode, nil, nil) == 0: return -1
+    # Small pieces, because a full pipe can refuse a large one entirely.
+    var written: int32 = 0
+    if winlean.writeFile(c.inHandle, unsafeAddr data[start], int32(min(data.len - start, 1024)),
+                         addr written, nil) == 0: return -1
+    result = int(written)
+
   proc readSome*(c: var PipedChild, buf: var string): int =
     readHandle(c.outHandle, buf)
 
@@ -862,9 +892,9 @@ else:
   proc waitExited*(c: var Child) =
     if c.process != nil: discard c.process.waitForExit()
 
-  proc readable*(c: Child, ms: int): bool = true      # a read simply blocks
+  proc readable*(c: Child | PipedChild, ms: int): bool = true      # a read simply blocks
 
-  proc hasExited*(c: Child): bool = false             # the read ends with the pipe
+  proc hasExited*(c: Child | PipedChild): bool = false             # the read ends with the pipe
 
   proc waitChild*(c: var Child): int =
     if c.process == nil: return -1
@@ -894,6 +924,9 @@ else:
       true
     except CatchableError:
       false
+
+  proc offer*(c: var PipedChild, data: string, start: int): int =
+    result = if c.writeAll(data[start..^1]): data.len - start else: -1
 
   proc readSome*(c: var PipedChild, buf: var string): int =
     if c.outClosed or c.process == nil or buf.len == 0: return 0
