@@ -3,6 +3,7 @@
 ## model and tell the window to refresh; the dialogs come from the hooks.
 
 import nimvcl
+when not defined(nimradNoAi): import ./aichat
 from nimvcl/dsl/props import removeStandIns
 import std/[options, os, sets, strutils, sequtils]
 when defined(posix): import std/posix
@@ -115,6 +116,7 @@ proc closeProject*(ide: IdeForm): bool =
   ide.projectLock.release()
   discard ide.persistProfileState(modal = false)   # the fingerprint of the last run must survive the close
   ide.changeHistory.setLen 0
+  when not defined(nimradNoAi): ide.stopChat(clear = true)
   ide.project = nil
   if ide.starterStrip != nil: ide.starterStrip.visible = false
   ide.restoreStarterMessages()

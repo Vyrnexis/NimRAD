@@ -1,0 +1,251 @@
+when not defined(nimradNoAi):
+  ## Targeted headless tests for the native nimvcl AI chat panel (`aipanel.nim`).
+
+  import std/[assertions, os, strutils]
+  import nimvcl
+  import ide/[acpprotocol, aipanel]
+
+  if not existsEnv("SDL_VIDEO_DRIVER"):
+    putEnv("SDL_VIDEO_DRIVER", "offscreen")
+  putEnv("SDL_RENDER_DRIVER", "software")
+
+  Application.init()
+
+  proc countCodeBlocks(doc: RichDocument): int =
+    result = 0
+    for blk in doc.blocks:
+      if blk.kind == rbCodeBlock:
+        inc result
+
+  block argument_parsing_and_path_validation:
+    let empty = parseArguments("")
+    doAssert empty.ok
+    doAssert empty.args.len == 0
+
+    let blanks = parseArguments("   \t ")
+    doAssert blanks.ok
+    doAssert blanks.args.len == 0
+
+    let valid = parseArguments("""["--acp", "--model", "alpha beta", ""]""")
+    doAssert valid.ok
+    doAssert valid.args == @["--acp", "--model", "alpha beta", ""]
+
+    let notArray = parseArguments("""{"flag": true}""")
+    doAssert not notArray.ok
+    doAssert notArray.error.len > 0
+
+    let nonString = parseArguments("""["--acp", 42]""")
+    doAssert not nonString.ok
+    doAssert nonString.error.len > 0
+
+    let badJson = parseArguments("""["--unterminated""" )
+    doAssert not badJson.ok
+
+    let relPath = validateCommandPath("claude")
+    doAssert not relPath.ok
+    doAssert "absolute" in relPath.error
+
+    let missingPath = validateCommandPath(getTempDir() / "nimrad-no-such-agent-bin")
+    doAssert not missingPath.ok
+
+    let tmpDir = getTempDir() / ("nimrad-aipanel-test-" & $getCurrentProcessId())
+    removeDir(tmpDir)
+    createDir(tmpDir)
+    defer:
+      removeDir(tmpDir)
+    let fakeExe = tmpDir / "fake-agent"
+    writeFile(fakeExe, "#!/bin/sh\n")
+    let okPath = validateCommandPath(fakeExe)
+    doAssert okPath.ok
+    doAssert okPath.path == fakeExe
+    let dirErr = validateCommandPath(tmpDir)
+    doAssert not dirErr.ok
+
+  block init_has_no_discovery_and_handles_modes_and_requests:
+    let host = newForm(nil, 640, 560)
+    host.show()
+    let chat = newChatPanel(host)
+    host.syncMetrics()
+
+    # Zero probes on construction.
+    doAssert chat.command.text == ""
+    doAssert chat.discoveredCombo.count == 0
+    doAssert not chat.stopBtn.enabled
+    doAssert chat.sendBtn.enabled
+    doAssert not chat.effortCombo.visible
+    doAssert not chat.effortLabel.visible
+    doAssert not chat.sendBtn.isDefault
+
+    var requests: seq[tuple[prompt, model, effort: string]] = @[]
+    var stops = 0
+    chat.onRequest = proc(prompt, model, effort: string): bool =
+      requests.add((prompt, model, effort))
+      result = true
+    chat.onStop = proc() =
+      inc stops
+
+    # Connect sends an empty prompt.
+    chat.connectBtn.click()
+    doAssert requests.len == 1
+    doAssert requests[0].prompt == ""
+
+    # Invalid custom path or invalid JSON args blocks request and reports status.
+    chat.command.text = "relative-agent"
+    chat.connectBtn.click()
+    doAssert requests.len == 1
+    doAssert "absolute" in chat.statusLabel.caption
+
+    chat.command.text = ""
+    chat.arguments.text = "not-json"
+    chat.composer.text = "Hello"
+    chat.sendBtn.click()
+    doAssert requests.len == 1
+    doAssert "JSON array" in chat.statusLabel.caption
+
+    # Valid prompt in Ask mode and Plan mode.
+    chat.arguments.text = """["--stdio"]"""
+    chat.composer.text = "Explain MainForm"
+    chat.sendBtn.click()
+    doAssert requests.len == 2
+    doAssert requests[1].prompt == "[Ask] Explain MainForm"
+    doAssert chat.composer.text == ""
+
+    chat.modeControl.itemIndex = 1
+    chat.composer.text = "Add email validation"
+    chat.sendBtn.click()
+    doAssert requests.len == 3
+    doAssert requests[2].prompt == "[Plan] Add email validation"
+
+    # setConfig updates models and efforts without firing onRequest.
+    chat.setConfig(AcpConfig(
+      models: @[AcpChoice(id: "m1", name: "Model One"), AcpChoice(id: "m2", name: "Model Two")],
+      efforts: @[AcpChoice(id: "low", name: "Low"), AcpChoice(id: "high", name: "High")],
+      model: "m1",
+      effort: "low"))
+    doAssert requests.len == 3
+    doAssert chat.modelCombo.count == 2
+    doAssert chat.selectedModel() == "m1"
+    doAssert chat.effortCombo.visible
+    doAssert chat.effortLabel.visible
+    doAssert chat.selectedEffort() == "low"
+
+    # User switching model triggers empty-prompt refresh with the new model id.
+    chat.modelCombo.itemIndex = 1
+    chat.modelCombo.onSelect(chat.modelCombo)
+    doAssert requests.len == 4
+    doAssert requests[3].prompt == ""
+    doAssert requests[3].model == "m2"
+    doAssert requests[3].effort == ""
+
+    # Config with no efforts hides reasoning controls.
+    chat.setConfig(AcpConfig(
+      models: @[AcpChoice(id: "m2", name: "Model Two")],
+      efforts: @[],
+      model: "m2",
+      effort: ""))
+    doAssert not chat.effortCombo.visible
+    doAssert not chat.effortLabel.visible
+    doAssert chat.selectedEffort() == ""
+    doAssert requests.len == 4
+
+    # Keyboard navigation: Enter sends, Shift+Enter inserts newline, Esc stops when busy.
+    chat.composer.setFocus()
+    chat.composer.text = "Line one"
+    var k = keyEnter
+    chat.composer.onKeyDown(chat.composer, k, {ssShift})
+    doAssert k == keyEnter
+    doAssert requests.len == 4
+
+    k = keyEnter
+    chat.composer.onKeyDown(chat.composer, k, {})
+    doAssert k == Key(0)
+    doAssert requests.len == 5
+    doAssert requests[4].prompt == "[Plan] Line one"
+
+    chat.setBusy(true, "Streaming")
+    doAssert not chat.sendBtn.enabled
+    doAssert chat.stopBtn.enabled
+    doAssert chat.statusLabel.caption == "Streaming"
+    k = keyEscape
+    chat.composer.onKeyDown(chat.composer, k, {})
+    doAssert k == Key(0)
+    doAssert stops == 1
+    chat.stopBtn.click()
+    doAssert stops == 2
+
+    chat.setBusy(false, "Idle")
+    doAssert chat.sendBtn.enabled
+    doAssert not chat.stopBtn.enabled
+    host.close()
+
+  block streaming_code_blocks_and_bounds:
+    let host = newForm(nil, 640, 480)
+    host.show()
+    let chat = newChatPanel(host)
+    host.syncMetrics()
+
+    chat.appendText("Here is Nim:\n\n```nim\necho 1\n")
+    doAssert countCodeBlocks(chat.transcript.document) == 1
+    chat.appendText("echo 2\n```\n\nDone.")
+    let doc = chat.transcript.document
+    doAssert countCodeBlocks(doc) == 1
+    var foundEcho2 = false
+    for blk in doc.blocks:
+      if blk.kind == rbCodeBlock and "echo 2" in blk.code:
+        foundEcho2 = true
+    doAssert foundEcho2
+
+    # Bound transcript memory under sustained streaming output.
+    let bigChunk = "0123456789abcdef".repeat(1024) & "\n"
+    for _ in 1 .. 30:
+      chat.appendText(bigChunk)
+    doAssert chat.transcriptTruncated()
+    doAssert chat.transcriptText().len <= MaxTranscriptBytes
+    doAssert chat.transcript.blockCount <= MaxTranscriptBlocks
+
+    # Single oversized chunk with multi-byte UTF-8 stays valid and bounded.
+    chat.clearTranscript()
+    let utf8Chunk = "é".repeat((MaxTranscriptBytes div 2) + 50)
+    chat.appendText(utf8Chunk)
+    doAssert chat.transcriptTruncated()
+    doAssert chat.transcriptText().len <= MaxTranscriptBytes
+    doAssert chat.transcriptText().len mod 2 == 0
+
+    # Also bound block count across many short messages.
+    chat.clearTranscript()
+    doAssert not chat.transcriptTruncated()
+    for i in 1 .. (MaxTranscriptBlocks + 20):
+      chat.appendMessage("Assistant", "msg " & $i)
+    doAssert chat.transcript.blockCount <= MaxTranscriptBlocks
+    doAssert chat.transcriptTruncated()
+    host.close()
+
+  block on_demand_discovery:
+    let host = newForm(nil, 640, 480)
+    host.show()
+    let chat = newChatPanel(host)
+    host.syncMetrics()
+
+    # Fake PATH entry so discovery is deterministic and never probes real agents.
+    let tmpDir = getTempDir() / ("nimrad-discover-" & $getCurrentProcessId())
+    removeDir(tmpDir)
+    createDir(tmpDir)
+    defer:
+      removeDir(tmpDir)
+    let fakeBin = tmpDir / ("nimrad-fake-acp-agent" & ExeExt)
+    writeFile(fakeBin, "#!/bin/sh\n")
+    setFilePermissions(fakeBin, {fpUserRead, fpUserWrite, fpUserExec})
+    let oldPath = getEnv("PATH")
+    putEnv("PATH", tmpDir & PathSep & oldPath)
+    defer:
+      putEnv("PATH", oldPath)
+
+    let found = chat.discover(["nimrad-fake-acp-agent", "nimrad-missing-acp-agent"])
+    doAssert found.len == 1
+    doAssert found[0].id == fakeBin
+    doAssert chat.discoveredCombo.count == 1
+    doAssert chat.command.text == fakeBin
+    host.close()
+
+  Application.shutdown()
+  echo "taipanel passed"

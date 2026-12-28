@@ -27,7 +27,7 @@ from ./builder import shutdownBuilder
 from ./formatjob import shutdownFormatJob
 from ./findjob import shutdownFindJob
 from ./nimsuggest import stopSuggest
-when not defined(nimradNoAi): import ./aibackend
+when not defined(nimradNoAi): import ./[aibackend, aichat]
 from ./terminalpanel import shutdown
 from ./gitdiff import GitHeadReply, deliverGitHead, GitDiffReply, GitBranchReply, setGitPosters, deliverGitDiff,
                       deliverGitBranch, shutdownGitDiff
@@ -304,6 +304,10 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
       if ide.gitTrusted: ide.refreshGitBranch()
       else: ide.acts[aFolderTrust].execute()
 
+  when not defined(nimradNoAi):
+    ide.askAgentLaunch = proc(details: string): bool =
+      result = messageDlg(details, mtWarning, {mbYes, mbCancel}, mbCancel,
+                          "Launch restricted ACP agent?") == mrYes
   ide.buildDocking()
   ide.palette.onPick = proc(cls: string) =
     let ed = ide.activeEditor
@@ -334,6 +338,8 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
     if "\"gitchanges\"" notin ide.settings.layout: ide.pnlGitChanges.hide()
     if "\"terminal\"" notin ide.settings.layout: ide.pnlTerminal.hide()
     if "\"clipboard\"" notin ide.settings.layout: ide.pnlClipboard.hide()
+    when not defined(nimradNoAi):
+      if ide.pnlChat != nil and "\"aichat\"" notin ide.settings.layout: ide.pnlChat.hide()
     if "\"explorer\"" notin ide.settings.layout: ide.pnlExplorer.hide()
     # ... and before the Tool Palette: the site would make it a tab of the editors
     if "\"palette\"" notin ide.settings.layout:
@@ -359,7 +365,9 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
     if not (ide.saveEditors(chosen) and ide.trySaveProject(closing = true)):
       canClose = false                   # a failed save counts as Cancel
       return
-    when not defined(nimradNoAi): ide.ai.setEnabled(false)
+    when not defined(nimradNoAi):
+      ide.stopChat()
+      ide.ai.setEnabled(false)
     ide.programReset()
     ide.stopFileWatch(shutdown = true)
     if ide.terminal != nil: ide.terminal.shutdown()
@@ -383,6 +391,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
     ide.saveLayout()
     ide.projectLock.release()
   ide.onClose = proc(sender: Form, action: var CloseAction) =
+    when not defined(nimradNoAi): ide.stopChat()
     shutdownFindJob()
     ide.stopFileWatch(shutdown = true)
     for name in ["ide-sync", "ide-outline", "ide-lsp", "ide-disk",

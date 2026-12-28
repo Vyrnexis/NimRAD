@@ -9,7 +9,7 @@
 ## * `ideui`: menus, toolbars, docking, the action wiring.
 
 import nimvcl
-when not defined(nimradNoAi): import ./aibackend
+when not defined(nimradNoAi): import ./[aibackend, acpjob, aipanel]
 import nimvcl/controls/inspector
 import std/[monotimes, os, sequtils, tables, strutils]
 import ./[project, builder, ideconfig, actions, palette, projecttree,
@@ -266,7 +266,15 @@ type
     paths*: seq[string]
 
   IdeForm* = ref object of Form
-    when not defined(nimradNoAi): ai*: AgentBackend
+    when not defined(nimradNoAi):
+      ai*: AgentBackend
+      chat*: ChatPanel
+      pnlChat*: DockPanel
+      viewMenu*, chatItem*: MenuItem
+      chatJob*: AcpJob
+      chatTimer*: Timer
+      chatId*: RequestId
+      askAgentLaunch*: proc(details: string): bool
     settings*: Settings
     trustUnknown*: bool        ## folders without an answer count as trusted (only in test builds)
     settingsFile*: string

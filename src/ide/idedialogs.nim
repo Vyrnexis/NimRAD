@@ -1345,7 +1345,7 @@ proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil): 
   l.pvNote = pvNote
   when not defined(nimradNoAi):
     d.aiEnabled = newCheckBox(pv, "Enable AI integration", false, 16, 180, 540)
-    d.aiEnabled.hint = "Offline development build. No providers are connected."
+    d.aiEnabled.hint = "Adds View > AI Chat. Each restricted agent launch requires confirmation."
 
   # ------------------------------------------------- Recovery & History
   let rh = pageScroll(newTabSheet(pc, "Recovery && History"), OptionsPageRecovery)

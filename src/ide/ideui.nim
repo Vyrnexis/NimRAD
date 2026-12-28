@@ -1,7 +1,7 @@
 ## Menus, toolbars, docking and the wiring of the actions of the window.
 
 import nimvcl
-when not defined(nimradNoAi): import ./aibackend
+when not defined(nimradNoAi): import ./aichat
 import nimvcl/controls/inspector
 import std/[options, os, strutils, tables]
 import nimvcl/dsl/[props, props_std]
@@ -23,7 +23,7 @@ proc setDark*(ide: IdeForm, dark: bool) =
 
 proc applyPrivacy*(ide: IdeForm) =
   ## Apply privacy choices at startup and after accepting Options.
-  when not defined(nimradNoAi): ide.ai.setEnabled(ide.settings.aiEnabled)
+  when not defined(nimradNoAi): ide.syncChat()
   if ide.terminal != nil: ide.terminal.recording = ide.settings.recordTerminalHistory
   if ide.clipboard != nil: ide.clipboard.recording = ide.settings.recordClipboardHistory
   if ide.clipboard != nil: ide.clipboard.maxBytes = ide.settings.clipboardMaxBytes
@@ -201,9 +201,11 @@ proc connectClipPaste(ide: IdeForm, row: int) =
 
 proc cyclePanel(ide: IdeForm, step: int) =
   ## Visit visible workspace panels without changing docking or tab selection.
-  let panels = [ide.pnlEditors, ide.pnlTree, ide.pnlInspector, ide.pnlProject,
+  var panels = @[ide.pnlEditors, ide.pnlTree, ide.pnlInspector, ide.pnlProject,
                 ide.pnlPalette, ide.pnlMessages, ide.pnlTerminal, ide.pnlTodo,
                 ide.pnlGitChanges, ide.pnlExplorer, ide.pnlClipboard]
+  when not defined(nimradNoAi):
+    if ide.pnlChat != nil: panels.add(ide.pnlChat)
   let current = ide.activeControl
   var start = if step > 0: panels.high else: 0
   for i, panel in panels:
@@ -236,6 +238,8 @@ proc cyclePanel(ide: IdeForm, step: int) =
       of SearchPage: target = m.searchList
       of TestsPage: target = m.tests.tree
       else: target = m.list
+    when not defined(nimradNoAi):
+      if panel == ide.pnlChat: target = ide.chat.composer
     if target == nil or not target.focusTarget.canTakeFocus(): continue
     target.setFocus()
     if ide.activeControl == nil or not panel.isAncestorOf(ide.activeControl): continue
@@ -520,6 +524,7 @@ proc buildMenu*(ide: IdeForm) =
     toggles.addAct a[ActId(ord(aToggleBookmark0) + i)]
     gotos.addAct a[ActId(ord(aGotoBookmark0) + i)]
   let view = m.addItem("&View")
+  when not defined(nimradNoAi): ide.viewMenu = view
   for id in [aViewProjectMgr, aViewInspector, aViewTree, aViewMessages, aViewTodo, aViewGitChanges, aViewTerminal, aViewTerminalHistory, aViewClipboard, aViewExplorer, aViewPalette]: view.addAct a[id]
   view.addAct a[aNextPanel]
   view.addAct a[aPreviousPanel]
@@ -1139,6 +1144,7 @@ proc buildDocking*(ide: IdeForm) =
   site.dock(ide.pnlExplorer, ide.pnlTree)
   ide.pnlExplorer.hide()
   ide.pnlEditors.activate()
+  when not defined(nimradNoAi): ide.syncChat()
   ide.defaultLayout = site.saveLayout()
   site.onPanelStateChanged = proc(s: DockSite, p: DockPanel) =
     ide.actionsDirty = true      # the View menu's checks

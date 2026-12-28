@@ -521,8 +521,10 @@ proc showPanel*(ide: IdeForm, p: DockPanel) =
 proc toggleMaximizeEditor*(ide: IdeForm) =
   ## Shift+Ctrl+F12: hides every docked panel (Focus Mode); again restores the
   ## exact prior docking layout (splits, proportions, and visibility).
-  let panels = [ide.pnlProject, ide.pnlPalette, ide.pnlInspector, ide.pnlTree,
+  var panels = @[ide.pnlProject, ide.pnlPalette, ide.pnlInspector, ide.pnlTree,
                 ide.pnlMessages, ide.pnlTodo, ide.pnlGitChanges, ide.pnlTerminal, ide.pnlClipboard, ide.pnlExplorer]
+  when not defined(nimradNoAi):
+    if ide.pnlChat != nil: panels.add(ide.pnlChat)
   if not ide.focusMode:
     ide.focusSavedLayout = ide.site.saveLayout()
     ide.focusSavedPanels.setLen(0)
@@ -662,6 +664,10 @@ proc resetLayout*(ide: IdeForm) =
   ide.focusSavedPanels.setLen(0)
   discard ide.site.loadLayoutEx(ide.defaultLayout)
   for p in ide.site.panels:
+    when not defined(nimradNoAi):
+      if p == ide.pnlChat:
+        p.hide()
+        continue
     if p.state == dpHidden and p notin [ide.pnlTodo, ide.pnlGitChanges, ide.pnlTerminal, ide.pnlClipboard, ide.pnlExplorer]: p.show()   # these stay closed until asked for
   ide.syncDesignerChrome()
 

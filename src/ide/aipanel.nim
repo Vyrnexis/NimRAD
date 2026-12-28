@@ -1,0 +1,620 @@
+## Native nimvcl chat panel for ACP agents (A2 UI layer only).
+##
+## No subprocesses, sockets, consent prompts or automatic probes run here.
+## `newChatPanel` performs no filesystem or PATH lookups; executable discovery
+## happens strictly on demand via `discover` or the Discover button.
+##
+## Arguments use a JSON array of strings in the single-line `arguments` Edit
+## (for example `["--acp", "--verbose"]`; empty means no arguments).
+
+when defined(nimradNoAi):
+  {.error: "AI-free builds must not import aipanel".}
+
+import std/[json, os, strutils]
+import nimvcl
+import ./acpprotocol
+
+const
+  MaxTranscriptBytes* = 256 * 1024
+    ## Upper bound on raw transcript text kept in memory.
+  MaxTranscriptBlocks* = 400
+    ## Upper bound on rendered RichView blocks kept in memory.
+  MaxTranscriptMessages* = 200
+    ## Upper bound on transcript message entries kept in memory.
+  TruncationNotice = "[... older transcript truncated ...]"
+  DefaultAgentExecutables* = [
+    "claude-agent-acp", "claude",
+    "codex-acp", "codex",
+    "gemini", "antigravity",
+    "opencode", "goose"
+  ]
+  ChatModes = ["Ask", "Plan"]
+
+type
+  ChatMessage = object
+    role: string
+    text: string
+    blocks: seq[RichBlock]
+
+  ChatPanel* = ref object
+    root*: Panel
+    command*: Edit
+    arguments*: Edit
+    composer*: Memo
+    modeControl*: SegmentedControl
+    discoverBtn*, connectBtn*, refreshBtn*: Button
+    discoveredCombo*, modelCombo*, effortCombo*: ComboBox
+    effortLabel*: Label
+    transcript*: RichView
+    statusLabel*: Label
+    sendBtn*, stopBtn*, clearBtn*: Button
+    onRequest*: proc(prompt, model, effort: string): bool {.closure.}
+    onStop*: proc() {.closure.}
+    optionsBar: Panel
+    busy: bool
+    streaming: bool
+    updatingConfig: bool
+    messages: seq[ChatMessage]
+    transcriptBytes: int
+    truncated: bool
+    discovered: seq[AcpChoice]
+
+# --------------------------------------------------------- pure helpers
+
+func utf8BoundaryAtOrAfter(s: string, start: int): int =
+  result = clamp(start, 0, s.len)
+  while result < s.len and (ord(s[result]) and 0xC0) == 0x80:
+    inc result
+
+func trimFrontBounded(s: string, maxBytes: int): tuple[text: string, dropped: bool] =
+  ## Keep the newest tail of `s` within `maxBytes` without splitting UTF-8.
+  if s.len <= maxBytes:
+    result = (s, false)
+    return
+  if maxBytes <= 0:
+    result = ("", s.len > 0)
+    return
+  var cut = s.len - maxBytes
+  cut = utf8BoundaryAtOrAfter(s, cut)
+  let nl = s.find('\n', cut)
+  if nl >= 0 and nl + 1 < s.len:
+    cut = nl + 1
+  if cut >= s.len:
+    cut = utf8BoundaryAtOrAfter(s, s.len - maxBytes)
+  result = (s[cut .. ^1], cut > 0)
+
+func formatModePrompt*(mode, prompt: string): string =
+  ## Prefix a non-empty prompt with the active interaction mode (`Ask`/`Plan`).
+  let body = prompt.strip()
+  if body.len == 0:
+    result = ""
+  else:
+    let cleanMode = if mode == "Plan": "Plan" else: "Ask"
+    result = "[" & cleanMode & "] " & body
+
+proc parseArguments*(text: string): tuple[ok: bool, args: seq[string], error: string] =
+  ## Parse `arguments` as a JSON array of strings (empty text yields `@[]`).
+  result = (false, @[], "")
+  let trimmed = text.strip()
+  if trimmed.len == 0:
+    result = (true, @[], "")
+    return
+  var node: JsonNode = nil
+  try:
+    node = parseJson(trimmed)
+  except CatchableError:
+    result.error = "Arguments must be a JSON array of strings"
+    return
+  if node == nil or node.kind != JArray:
+    result.error = "Arguments must be a JSON array of strings"
+    return
+  var parsed: seq[string] = @[]
+  for item in node.items:
+    if item.kind != JString:
+      result.error = "Each argument in the JSON array must be a string"
+      return
+    if '\0' in item.getStr():
+      result.error = "Arguments cannot contain NUL"
+      return
+    parsed.add(item.getStr())
+  result = (true, parsed, "")
+
+proc validateCommandPath*(path: string): tuple[ok: bool, path: string, error: string] =
+  ## Validate a custom executable path locally without executing it.
+  result = (false, "", "")
+  let trimmed = path.strip()
+  if trimmed.len == 0:
+    result.error = "Agent executable path is required"
+    return
+  if '\0' in trimmed or not isAbsolute(trimmed):
+    result.error = "Agent executable path must be absolute"
+    return
+  if dirExists(trimmed):
+    result.error = "Agent executable path is a directory"
+    return
+  if not fileExists(trimmed):
+    result.error = "Agent executable not found"
+    return
+  try:
+    result = (true, expandFilename(trimmed), "")
+  except OSError:
+    result.error = "Cannot resolve agent executable"
+
+proc discoverAgents*(names: openArray[string] = DefaultAgentExecutables): seq[AcpChoice] =
+  ## Discover local agent executables on PATH without launching any process.
+  result = @[]
+  var seen: seq[string] = @[]
+  for name in names:
+    let trimmed = name.strip()
+    if trimmed.len > 0:
+      let found = findExe(trimmed)
+      if found.len > 0:
+        let absPath = absolutePath(found)
+        if fileExists(absPath) and not dirExists(absPath) and absPath notin seen:
+          seen.add(absPath)
+          result.add(AcpChoice(id: absPath, name: trimmed & " (" & absPath.extractFilename() & ")"))
+
+# ------------------------------------------------------- state accessors
+
+func isBusy*(chat: ChatPanel): bool =
+  result = chat.busy
+
+func selectedMode*(chat: ChatPanel): string =
+  let idx = chat.modeControl.itemIndex
+  if idx in 0 ..< ChatModes.len:
+    result = ChatModes[idx]
+  else:
+    result = "Ask"
+
+func selectedModel*(chat: ChatPanel): string =
+  result = chat.modelCombo.selectedValue
+
+func selectedEffort*(chat: ChatPanel): string =
+  if not chat.effortCombo.visible or chat.effortCombo.count == 0:
+    result = ""
+  else:
+    result = chat.effortCombo.selectedValue
+
+func transcriptText*(chat: ChatPanel): string =
+  ## Joined raw markdown currently retained in the bounded transcript buffer.
+  result = ""
+  for i, msg in chat.messages:
+    if i > 0:
+      result.add("\n\n")
+    result.add(msg.text)
+
+func transcriptTruncated*(chat: ChatPanel): bool =
+  result = chat.truncated
+
+proc parsedArguments*(chat: ChatPanel): tuple[ok: bool, args: seq[string], error: string] =
+  result = parseArguments(chat.arguments.text)
+
+proc setStatus(chat: ChatPanel, text: string) =
+  chat.statusLabel.caption = text
+
+proc syncEnabled(chat: ChatPanel) =
+  let idle = not chat.busy
+  chat.sendBtn.enabled = idle
+  chat.stopBtn.enabled = chat.busy
+  chat.connectBtn.enabled = idle
+  chat.refreshBtn.enabled = idle
+  chat.discoverBtn.enabled = idle
+  chat.command.enabled = idle
+  chat.arguments.enabled = idle
+  chat.modeControl.enabled = idle
+  chat.discoveredCombo.enabled = idle and chat.discoveredCombo.count > 0
+  chat.modelCombo.enabled = idle and chat.modelCombo.count > 0
+  chat.effortCombo.enabled = idle and chat.effortCombo.count > 0
+
+proc validateInputsIfPresent(chat: ChatPanel): bool =
+  ## When custom command/args fields are populated, validate them before calling `onRequest`.
+  if chat.command.text.strip().len > 0:
+    let cmd = validateCommandPath(chat.command.text)
+    if not cmd.ok:
+      chat.setStatus(cmd.error)
+      return false
+  let args = parseArguments(chat.arguments.text)
+  if not args.ok:
+    chat.setStatus(args.error)
+    return false
+  result = true
+
+# ----------------------------------------------------------- transcript
+
+proc parseMessageBlocks(role, text: string): seq[RichBlock] =
+  let header = RichBlock(
+    kind: rbParagraph,
+    runs: @[RichRun(text: role, styles: {rsBold})])
+  let body = parseMarkdown(text)
+  result = newSeqOfCap[RichBlock](1 + body.blocks.len)
+  result.add(header)
+  for blk in body.blocks:
+    result.add(blk)
+
+proc enforceTranscriptBounds(chat: ChatPanel) =
+  while chat.messages.len > MaxTranscriptMessages:
+    chat.transcriptBytes -= chat.messages[0].text.len
+    chat.messages.delete(0)
+    chat.truncated = true
+  while chat.messages.len > 1 and chat.transcriptBytes > MaxTranscriptBytes:
+    chat.transcriptBytes -= chat.messages[0].text.len
+    chat.messages.delete(0)
+    chat.truncated = true
+  if chat.messages.len > 0 and chat.messages[^1].text.len > MaxTranscriptBytes:
+    let trimmed = trimFrontBounded(chat.messages[^1].text, MaxTranscriptBytes)
+    if trimmed.dropped:
+      chat.transcriptBytes -= chat.messages[^1].text.len - trimmed.text.len
+      chat.messages[^1].text = trimmed.text
+      chat.truncated = true
+  if chat.transcriptBytes < 0:
+    chat.transcriptBytes = 0
+
+proc renderTranscript(chat: ChatPanel) =
+  var blocks: seq[RichBlock] = @[]
+  if chat.truncated:
+    blocks.add(RichBlock(
+      kind: rbParagraph,
+      runs: @[RichRun(text: TruncationNotice, styles: {rsItalic})]))
+  for msg in chat.messages:
+    for blk in msg.blocks:
+      blocks.add(blk)
+  if blocks.len > MaxTranscriptBlocks:
+    let dropCount = blocks.len - MaxTranscriptBlocks
+    blocks = blocks[dropCount .. ^1]
+    chat.truncated = true
+    if blocks.len > 0:
+      blocks[0] = RichBlock(
+        kind: rbParagraph,
+        runs: @[RichRun(text: TruncationNotice, styles: {rsItalic})])
+  let prevY = chat.transcript.scrollPosY
+  let wasAtEnd = prevY >= chat.transcript.maxScrollY - 1
+  chat.transcript.document = RichDocument(blocks: blocks)
+  if not wasAtEnd:
+    chat.transcript.scrollTo(0, min(prevY, chat.transcript.maxScrollY))
+
+proc appendMessage*(chat: ChatPanel, role, text: string) =
+  ## Append a complete role message to the bounded transcript.
+  if text.len == 0:
+    return
+  chat.streaming = false
+  var body = text
+  if body.len > MaxTranscriptBytes:
+    let trimmed = trimFrontBounded(body, MaxTranscriptBytes)
+    body = trimmed.text
+    chat.truncated = chat.truncated or trimmed.dropped
+  chat.messages.add(ChatMessage(
+    role: role,
+    text: body,
+    blocks: parseMessageBlocks(role, body)))
+  chat.transcriptBytes += body.len
+  chat.enforceTranscriptBounds()
+  chat.renderTranscript()
+
+proc clearTranscript*(chat: ChatPanel) =
+  ## Clear all transcript messages and reset truncation state.
+  chat.messages.setLen(0)
+  chat.transcriptBytes = 0
+  chat.streaming = false
+  chat.truncated = false
+  chat.transcript.clear()
+
+proc appendText*(chat: ChatPanel, chunk: string) =
+  ## Append streamed assistant markdown text to the bounded transcript.
+  if chunk.len == 0:
+    return
+  if not chat.streaming or chat.messages.len == 0 or chat.messages[^1].role != "Assistant":
+    chat.messages.add(ChatMessage(role: "Assistant", text: "", blocks: @[]))
+    chat.streaming = true
+  if chunk.len >= MaxTranscriptBytes:
+    let trimmed = trimFrontBounded(chunk, MaxTranscriptBytes)
+    chat.messages.setLen(0)
+    chat.messages.add(ChatMessage(role: "Assistant", text: trimmed.text, blocks: @[]))
+    chat.transcriptBytes = trimmed.text.len
+    chat.truncated = true
+  else:
+    chat.messages[^1].text.add(chunk)
+    chat.transcriptBytes += chunk.len
+    chat.enforceTranscriptBounds()
+  if chat.messages.len > 0:
+    chat.messages[^1].blocks = parseMessageBlocks(
+      chat.messages[^1].role, chat.messages[^1].text)
+  chat.renderTranscript()
+
+# ------------------------------------------------------------- actions
+
+proc setBusy*(chat: ChatPanel, busy: bool, status: string) =
+  ## Update busy state, control enablement, and status text.
+  if chat.busy and not busy:
+    chat.streaming = false
+  chat.busy = busy
+  if status.len > 0:
+    chat.setStatus(status)
+  else:
+    chat.setStatus(if busy: "Working..." else: "Idle")
+  chat.syncEnabled()
+
+proc setConfig*(chat: ChatPanel, config: AcpConfig) =
+  ## Populate advertised models and reasoning efforts without firing `onRequest`.
+  chat.updatingConfig = true
+  defer:
+    chat.updatingConfig = false
+
+  chat.modelCombo.clear()
+  for m in config.models:
+    let label = if m.name.len > 0: m.name else: m.id
+    discard chat.modelCombo.addItem(label, value = m.id)
+  if config.model.len > 0:
+    chat.modelCombo.selectedValue = config.model
+  if chat.modelCombo.itemIndex < 0 and config.models.len > 0:
+    chat.modelCombo.itemIndex = 0
+
+  chat.effortCombo.clear()
+  for e in config.efforts:
+    let label = if e.name.len > 0: e.name else: e.id
+    discard chat.effortCombo.addItem(label, value = e.id)
+  if config.effort.len > 0:
+    chat.effortCombo.selectedValue = config.effort
+  if chat.effortCombo.itemIndex < 0 and config.efforts.len > 0:
+    chat.effortCombo.itemIndex = 0
+
+  let hasEfforts = config.efforts.len > 0
+  chat.effortLabel.visible = hasEfforts
+  chat.effortCombo.visible = hasEfforts
+  chat.optionsBar.requestLayout()
+  chat.syncEnabled()
+
+proc discover*(chat: ChatPanel,
+    names: openArray[string] = DefaultAgentExecutables): seq[AcpChoice] =
+  ## Discover local executables on demand and update the picker without launching.
+  chat.discovered = discoverAgents(names)
+  chat.updatingConfig = true
+  try:
+    chat.discoveredCombo.clear()
+    for item in chat.discovered:
+      discard chat.discoveredCombo.addItem(item.name, value = item.id)
+    if chat.discovered.len > 0:
+      chat.discoveredCombo.itemIndex = 0
+      if chat.command.text.strip().len == 0:
+        chat.command.text = chat.discovered[0].id
+      chat.setStatus("Found " & $chat.discovered.len & " local agent(s)")
+    else:
+      chat.setStatus("No local agent executables found on PATH")
+  finally:
+    chat.updatingConfig = false
+  chat.syncEnabled()
+  result = chat.discovered
+
+proc requestRefresh*(chat: ChatPanel) =
+  ## Request Connect or model/effort capability refresh (`prompt == ""`).
+  if chat.busy:
+    return
+  if not chat.validateInputsIfPresent():
+    return
+  if chat.onRequest != nil:
+    discard chat.onRequest("", chat.selectedModel(), "")
+
+proc requestStop*(chat: ChatPanel) =
+  ## Request cancellation of the active operation.
+  if chat.onStop != nil:
+    chat.onStop()
+
+proc submitPrompt*(chat: ChatPanel) =
+  ## Submit the current composer text prefixed with the active mode (`Ask`/`Plan`).
+  if chat.busy:
+    return
+  let raw = chat.composer.text.strip()
+  if raw.len == 0:
+    return
+  if not chat.validateInputsIfPresent():
+    return
+  let mode = chat.selectedMode()
+  let prompt = formatModePrompt(mode, raw)
+  if chat.onRequest != nil and chat.onRequest(prompt, chat.selectedModel(), chat.selectedEffort()):
+    chat.composer.text = ""
+    chat.appendMessage("You (" & mode & ")", raw)
+
+# --------------------------------------------------------- construction
+
+proc bindStopEscape(chat: ChatPanel, c: Control) =
+  c.onKeyDown = proc(sender: Control, key: var Key, shift: ShiftState) =
+    if key == keyEscape and shift * {ssCtrl, ssAlt, ssSuper} == {} and chat.busy:
+      key = Key(0)
+      chat.requestStop()
+
+proc bindSetupKeys(chat: ChatPanel, c: Control) =
+  c.onKeyDown = proc(sender: Control, key: var Key, shift: ShiftState) =
+    if shift * {ssCtrl, ssAlt, ssSuper} != {}:
+      return
+    if key == keyEnter:
+      key = Key(0)
+      chat.requestRefresh()
+    elif key == keyEscape and chat.busy:
+      key = Key(0)
+      chat.requestStop()
+
+proc newRow(parent: Container, height: float32): Panel =
+  result = newPanel(parent)
+  result.align = alTop
+  result.height = height
+  result.borderStyle = pbNone
+
+proc newFieldLabel(parent: Container, caption: string, width: float32,
+    focusTarget: Control): Label =
+  result = newLabel(parent, caption, width = width, height = 24)
+  result.align = alLeft
+  result.layout = vaCenter
+  result.focusControl = focusTarget
+
+proc newChatPanel*(parent: Control): ChatPanel =
+  ## Build the native AI chat panel without probing executables or starting workers.
+  let container = if parent != nil and parent of Container: Container(parent) else: nil
+  result = ChatPanel(
+    root: newPanel(container))
+  let chat = result
+  chat.root.align = alClient
+  chat.root.borderStyle = pbNone
+
+  let headerBar = newRow(chat.root, 26)
+  headerBar.padding = spacing(6, 2, 6, 2)
+  let titleLabel = newLabel(headerBar, "AI Chat", width = 60, height = 22)
+  titleLabel.align = alLeft
+  titleLabel.layout = vaCenter
+  titleLabel.font = titleLabel.font.bold
+  chat.statusLabel = newLabel(headerBar, "Offline · No tools · Each launch requires approval")
+  chat.statusLabel.align = alClient
+  chat.statusLabel.layout = vaCenter
+  chat.statusLabel.muted = true
+  chat.statusLabel.ellipsisPosition = epEndEllipsis
+
+  let setupPanel = newPanel(chat.root)
+  setupPanel.align = alTop
+  setupPanel.height = 92
+  setupPanel.borderStyle = pbNone
+  setupPanel.padding = spacing(6, 2, 6, 2)
+
+  let cmdRow = newRow(setupPanel, 28)
+  cmdRow.padding = spacing(0, 2, 0, 2)
+  chat.discoverBtn = newButton(cmdRow, "Discover", width = 76, height = 24)
+  chat.discoverBtn.align = alRight
+  let cmdLabel = newFieldLabel(cmdRow, "&Agent", 46, nil)
+  chat.command = newEdit(cmdRow)
+  chat.command.align = alClient
+  chat.command.placeholder = "/absolute/path/to/agent"
+  cmdLabel.focusControl = chat.command
+
+  let foundRow = newRow(setupPanel, 28)
+  foundRow.padding = spacing(0, 2, 0, 2)
+  chat.connectBtn = newButton(foundRow, "Co&nnect", width = 76, height = 24)
+  chat.connectBtn.align = alRight
+  let foundLabel = newFieldLabel(foundRow, "&Found", 46, nil)
+  chat.discoveredCombo = newComboBox(foundRow, style = csDropDownList)
+  chat.discoveredCombo.align = alClient
+  foundLabel.focusControl = chat.discoveredCombo
+
+  let argsRow = newRow(setupPanel, 28)
+  argsRow.padding = spacing(0, 2, 0, 2)
+  let argsLabel = newFieldLabel(argsRow, "Ar&gs", 46, nil)
+  chat.arguments = newEdit(argsRow)
+  chat.arguments.align = alClient
+  chat.arguments.placeholder = """["--acp"]"""
+  argsLabel.focusControl = chat.arguments
+
+  let optionsBar = newRow(chat.root, 32)
+  optionsBar.padding = spacing(6, 4, 6, 4)
+  chat.optionsBar = optionsBar
+
+  chat.modeControl = newSegmentedControl(
+    optionsBar, @ChatModes, itemIndex = 0, width = 104, height = 24)
+  chat.modeControl.align = alLeft
+
+  chat.refreshBtn = newButton(optionsBar, "&Refresh", width = 68, height = 24)
+  chat.refreshBtn.align = alRight
+  chat.effortCombo = newComboBox(optionsBar, style = csDropDownList, width = 108, height = 24)
+  chat.effortCombo.align = alRight
+  chat.effortCombo.visible = false
+  chat.effortLabel = newLabel(optionsBar, " &Effort ", width = 48, height = 24)
+  chat.effortLabel.align = alRight
+  chat.effortLabel.layout = vaCenter
+  chat.effortLabel.focusControl = chat.effortCombo
+  chat.effortLabel.visible = false
+
+  let modelLabel = newLabel(optionsBar, " &Model ", width = 48, height = 24)
+  modelLabel.align = alLeft
+  modelLabel.layout = vaCenter
+  chat.modelCombo = newComboBox(optionsBar, style = csDropDownList)
+  chat.modelCombo.align = alClient
+  modelLabel.focusControl = chat.modelCombo
+
+  let composerPanel = newPanel(chat.root)
+  composerPanel.align = alBottom
+  composerPanel.height = 108
+  composerPanel.borderStyle = pbNone
+  composerPanel.padding = spacing(6, 4, 6, 6)
+
+  let actionBar = newPanel(composerPanel)
+  actionBar.align = alBottom
+  actionBar.height = 28
+  actionBar.borderStyle = pbNone
+  actionBar.padding = spacing(0, 4, 0, 0)
+
+  chat.clearBtn = newButton(actionBar, "Clear", width = 56, height = 24)
+  chat.clearBtn.align = alRight
+  chat.stopBtn = newButton(actionBar, "Stop", width = 56, height = 24)
+  chat.stopBtn.align = alRight
+  chat.sendBtn = newButton(actionBar, "Send", width = 64, height = 24)
+  chat.sendBtn.align = alRight
+  chat.sendBtn.isDefault = false
+
+  let hintLabel = newLabel(actionBar, "Enter: Send · Shift+Enter: New line · Esc: Stop")
+  hintLabel.align = alClient
+  hintLabel.layout = vaCenter
+  hintLabel.muted = true
+  hintLabel.ellipsisPosition = epEndEllipsis
+
+  chat.composer = newMemo(composerPanel)
+  chat.composer.align = alClient
+  chat.composer.wordWrap = true
+  chat.composer.wantReturns = true
+  chat.composer.wantTabs = false
+  chat.composer.scrollBars = msVertical
+  chat.composer.placeholder = "Ask or plan..."
+
+  chat.transcript = newRichView(chat.root)
+  chat.transcript.align = alClient
+  chat.transcript.followEnd = true
+  chat.transcript.maxBlocks = MaxTranscriptBlocks
+
+  # Logical keyboard tab order across setup, pickers, transcript and composer.
+  chat.command.tabOrder = 0
+  chat.discoverBtn.tabOrder = 1
+  chat.discoveredCombo.tabOrder = 2
+  chat.connectBtn.tabOrder = 3
+  chat.arguments.tabOrder = 4
+  chat.modeControl.tabOrder = 5
+  chat.modelCombo.tabOrder = 6
+  chat.effortCombo.tabOrder = 7
+  chat.refreshBtn.tabOrder = 8
+  chat.transcript.tabOrder = 9
+  chat.composer.tabOrder = 10
+  chat.sendBtn.tabOrder = 11
+  chat.stopBtn.tabOrder = 12
+  chat.clearBtn.tabOrder = 13
+
+  # Events.
+  chat.discoverBtn.onClick = proc(sender: Control) =
+    discard chat.discover()
+  chat.discoveredCombo.onSelect = proc(sender: Control) =
+    if not chat.updatingConfig and chat.discoveredCombo.selectedValue.len > 0:
+      chat.command.text = chat.discoveredCombo.selectedValue
+  chat.command.onChange = proc(sender: Control) = chat.setConfig(AcpConfig())
+  chat.arguments.onChange = proc(sender: Control) = chat.setConfig(AcpConfig())
+  chat.connectBtn.onClick = proc(sender: Control) =
+    chat.requestRefresh()
+  chat.refreshBtn.onClick = proc(sender: Control) =
+    chat.requestRefresh()
+  chat.modelCombo.onSelect = proc(sender: Control) =
+    if not chat.updatingConfig and not chat.busy:
+      chat.effortCombo.clear()
+      chat.effortCombo.visible = false
+      chat.effortLabel.visible = false
+      chat.requestRefresh()
+  chat.sendBtn.onClick = proc(sender: Control) =
+    chat.submitPrompt()
+  chat.stopBtn.onClick = proc(sender: Control) =
+    chat.requestStop()
+  chat.clearBtn.onClick = proc(sender: Control) =
+    chat.clearTranscript()
+
+  chat.bindSetupKeys(chat.command)
+  chat.bindSetupKeys(chat.arguments)
+  chat.bindStopEscape(chat.transcript)
+  chat.composer.onKeyDown = proc(sender: Control, key: var Key, shift: ShiftState) =
+    if key == keyEnter and (shift * {ssAlt, ssSuper} == {}):
+      if ssShift notin shift:
+        key = Key(0)
+        chat.submitPrompt()
+    elif key == keyEscape and shift * {ssCtrl, ssAlt, ssSuper} == {} and chat.busy:
+      key = Key(0)
+      chat.requestStop()
+
+  chat.syncEnabled()
