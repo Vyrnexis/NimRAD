@@ -185,6 +185,7 @@ when not defined(nimradNoAi) and defined(posix):
     doAssert "Saved separately" notin chat.transcriptText(), chat.transcriptText()
     ide.askVerification = ask
     ide.trustFolder(folder)
+    doAssert ide.aiTeam != nil and chat.reviewBtn.enabled  # The work is still there.
 
     # Revoked trust stops every agent.
     reset()

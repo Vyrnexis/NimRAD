@@ -512,11 +512,16 @@ proc mayDrop*(ide: IdeForm): bool =
   if team == nil: return true
   let chat = team.chat
   let files = team.changed()
+  let trusted = ide.canRead()
   result = files.len == 0 or (ide.askVerification != nil and ide.askVerification(
     "Discard the unreviewed AI changes to " & $files.len & (if files.len == 1: " file" else: " files") &
     "? Your project files are not affected."))
   # The dialog pumps messages, so the panel can be gone or busy by now.
   if ide.aiTeam != team or ide.chat != chat or chat.isBusy(): return false
+  if trusted and result:
+    # The caller gives up when the trust ended meanwhile, so the work must survive.
+    ide.settings.refreshTrust(ide.settingsFile)
+    if not ide.canRead(): return false
   if result: ide.dropTeam()
 
 # ---------------------------------------------------------------- control
