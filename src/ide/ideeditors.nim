@@ -925,6 +925,8 @@ proc bindActive*(ide: IdeForm) =
   let ed = ide.activeEditor
   if ide.bound != ed:
     dismissPopups()   # they belong to the editor left
+    when not defined(nimradNoAi):
+      if ide.inlineLeave != nil: ide.inlineLeave()
     if ide.onCancelAutoComplete != nil: ide.onCancelAutoComplete()
   if ide.bound != nil and ide.bound != ed:
     if ide.bound.hasDesigner: ide.bound.designer.cancelCreate()
@@ -1446,6 +1448,8 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
     let nfm = if o.hasDesigner: o.designNfmText else: ""
     (true, nfm, o.code.text)
   ed.code.onCaretMove = proc(s: Control, line, col: int) =
+    when not defined(nimradNoAi):
+      if ide.inlineCaret != nil: ide.inlineCaret(ed)
     ide.updateStatus()
     # CodeEdit reports the change first, then the resulting caret move.
     if ed notin ide.pendingScans:
@@ -1467,6 +1471,11 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
     # CodeEdit handles these before menu shortcuts.
     let c = CodeEdit(s)
     if ssSuper in shift: return
+    when not defined(nimradNoAi):
+      # The text view of a form shares this handler and gets no suggestions.
+      if ide.inlineKey != nil and c == ed.code:
+        ide.inlineKey(ed, key, shift)
+        if key == Key(0): return
     let sc = shortcut(normalizeKey(key), shift)
     let undo = ide.acts[aUndo].hasShortcut(sc)
     let redo = ide.acts[aRedo].hasShortcut(sc) or
@@ -1520,6 +1529,8 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
     ide.pendingScans[ed] = getMonoTime()
     ed.code.clearDecorations(OccurrencesLayer)
     if ide.onCodeEdit != nil: ide.onCodeEdit(ed)
+    when not defined(nimradNoAi):
+      if ide.inlineEdit != nil: ide.inlineEdit(ed)
   ed.code.onGutterClick = proc(s: Control, line: int, area: GutterArea,
                                button: MouseButton, handled: var bool) =
     if area == gaMarkers and button == mbLeft and
@@ -2415,6 +2426,8 @@ proc closeEditor*(ide: IdeForm, ed: UnitEditor, promptSave = true): bool =
       ide.gitChangesDirty = true
   let i = ide.editors.find(ed)     # only now: tabs can open and close behind the questions
   if i < 0: return true
+  when not defined(nimradNoAi):
+    if ide.inlineLeave != nil: ide.inlineLeave()
   if ide.bound == ed:
     dismissPopups()
     if ed.hasDesigner: ed.designer.cancelCreate()

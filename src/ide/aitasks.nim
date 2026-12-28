@@ -2,7 +2,7 @@
 import std/[json, os, strutils]
 import nimvcl
 import ./[aicontext, aidesign, aiedits, aipanel, aipaths, builder, changebatch, ideconfig, ideform,
-          messages, messagespanel, project, replaceinfiles]
+          messages, messagespanel, project, replaceinfiles, uniteditor]
 
 const EditInstructions* = """
 
@@ -107,6 +107,36 @@ proc verify(ide: IdeForm, chat: ChatPanel, tests: bool) =
     if ide.chat == chat:
       chat.statusLabel.caption = if started: "See Messages for results"
                                  else: "Verification did not start"
+
+proc draftCode*(ide: IdeForm, chat: ChatPanel, instruction: string, edit: bool) =
+  ## Prepare a message about the code at the caret. The user still sends it, so
+  ## routing, consent and review stay those of any other message.
+  if not ide.stillAllowed(chat, chat.epoch) or chat.isBusy():
+    ide.say("AI needs a trusted project and an idle chat for this")
+    return
+  let ed = ide.activeEditor()
+  let files = if ed == nil: @[] else: ed.watchedFiles()
+  if files.len == 0 or not files[0].endsWith(".nim"): return
+  ide.chatItem.click()
+  if chat.composer.text.len > 0 or chat.references.text.len > 0:
+    chat.refuse("Clear the message and its context before starting on this code")
+    return
+  let path = relativePath(files[0], ide.project.dir())
+  if '\n' in path or '\r' in path or ide.readTool("read_file", path).len == 0:
+    chat.refuse("This file is excluded from AI, empty or too large")
+    return
+  var refs = "@file " & path
+  var place = ":" & $(ed.code.caretPos().line + 1)
+  if ed.code.hasSelection():
+    let sel = ed.code.selection()
+    refs.add("\n@selection")
+    place = ":" & $(sel.startPos().line + 1) & "-" & $(sel.endPos().line + 1)
+  chat.modeControl.itemIndex = if edit: 2 else: 0
+  chat.references.text = refs
+  chat.inspector.visible = true
+  chat.composer.text = instruction & " " & path & place & ". "
+  chat.inspectBtn.onClick(chat.inspectBtn)
+  chat.composer.setFocus()
 
 proc draftFix(ide: IdeForm, chat: ChatPanel) =
   if not ide.stillAllowed(chat, chat.epoch) or chat.isBusy(): return

@@ -240,6 +240,14 @@ proc reportDesign*(ide: IdeForm) =
   except CatchableError as e:
     ide.say(e.msg)
 
+proc addDesignCommands*(ide: IdeForm, chat: ChatPanel, menu: MenuItem) =
+  discard menu.addItem("Review form locally", proc(item: MenuItem) = ide.reportDesign())
+  proc command(prompt: string): MenuItemEvent =
+    result = proc(item: MenuItem) = ide.draftDesign(chat, prompt)
+  for label in ["Improve layout", "Add validation", "Improve naming", "Check accessibility",
+                "Generate handlers", "Explain", "Custom instruction"]:
+    discard menu.addItem(label & "…", command(label & " for the selected controls. "))
+
 proc bindDesign*(ide: IdeForm, chat: ChatPanel) =
   ## Register only for the lifetime of the enabled panel.
   ide.reviewDesignProposal = previewDesign
@@ -256,9 +264,4 @@ proc bindDesign*(ide: IdeForm, chat: ChatPanel) =
   if ide.designerMenu == nil: return
   let menu = ide.designerMenu.addItem("AI Design")
   ide.designItem = menu
-  discard menu.addItem("Review form locally", proc(item: MenuItem) = ide.reportDesign())
-  proc command(prompt: string): MenuItemEvent =
-    result = proc(item: MenuItem) = ide.draftDesign(chat, prompt)
-  for label in ["Improve layout", "Add validation", "Improve naming", "Check accessibility",
-                "Generate handlers", "Explain", "Custom instruction"]:
-    discard menu.addItem(label & "…", command(label & " for the selected controls. "))
+  ide.addDesignCommands(chat, menu)

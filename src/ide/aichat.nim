@@ -1,7 +1,7 @@
 ## Glue between the native panel, folder trust and the per-request worker.
 import std/[json, monotimes, os, strutils, times]
 import nimvcl
-import ./[acpjob, aibackend, aicontext, aicustom, aidesign, aidirect, aiedits, aihttp, aipanel, aitasks,
+import ./[acpjob, aibackend, aicontext, aicustom, aidesign, aidirect, aiedits, aihttp, aiinline, aipanel, aitasks,
           aihistory, aipaths, airoute, aisessions, aiteam,
           apiprotocol, fileio, ideconfig, ideform, messagespanel, project]
 
@@ -19,6 +19,7 @@ proc stopChat*(ide: IdeForm, clear = false) =
     ide.chatTimer = nil
     stopJob(ide.chatJob)
     ide.chat.setBusy(false, "Stopped")
+  if clear: ide.stopInline()
   if clear: ide.dropTeam()
   else: ide.stopTeam()
   if clear and ide.chat != nil:
@@ -773,6 +774,21 @@ proc hooks(ide: IdeForm, chat: ChatPanel): TeamHooks =
           chat.appendMessage("History not saved", w.error & ". Use /fork or /export to recover.")
         chat.setBusy(false, status)))
 
+proc readRoutes(ide: IdeForm, chat: ChatPanel, done: proc()): bool =
+  ## True when there are none to read. Otherwise a worker reads them and `done` follows.
+  chat.routes = @[]
+  result = not fileExists(routesFile(ide.settingsFile.parentDir() / "ai"))
+  if result: return
+  ide.startLocalWork(chat, LocalWork(command: "routes"), proc(w: LocalWork) =
+    if w.error.len > 0:
+      chat.setBusy(false, "")
+      chat.refuse("Routing stopped. " & w.error & ". Correct it with /route, or choose Single agent.")
+      return
+    chat.routes = w.routes
+    chat.routesRead = true
+    chat.setBusy(false, "Routes read")
+    done())
+
 proc dispatch(ide: IdeForm, chat: ChatPanel, prompt: string, selected: AiChoice): bool =
   ## Decide who answers, on this computer whenever a rule or a saved route is enough.
   result = false
@@ -787,19 +803,7 @@ proc dispatch(ide: IdeForm, chat: ChatPanel, prompt: string, selected: AiChoice)
     ## Sends what the user sent, unless it was edited meanwhile.
     if chat.composer.text == raw: chat.submitPrompt()
     else: chat.setBusy(false, "Your message changed. Send it again.")
-  if not chat.routesRead:
-    chat.routes = @[]
-    if fileExists(routesFile(ide.settingsFile.parentDir() / "ai")):
-      ide.startLocalWork(chat, LocalWork(command: "routes"), proc(w: LocalWork) =
-        if w.error.len > 0:
-          chat.setBusy(false, "")
-          chat.refuse("Routing stopped. " & w.error & ". Correct it with /route, or choose Single agent.")
-          return
-        chat.routes = w.routes
-        chat.routesRead = true
-        chat.setBusy(false, "Routes read")
-        again())
-      return
+  if not chat.routesRead and not ide.readRoutes(chat, again): return
   let goal = prompt[prompt.find("] ") + 2 .. ^1]
   let mode = chat.selectedMode()
   let epoch = chat.epoch
@@ -866,6 +870,7 @@ proc syncChat*(ide: IdeForm) =
   ## Register the panel only after opt-in. Restoring it never launches an agent.
   ide.ai.setEnabled(ide.settings.aiEnabled)
   when defined(linux): ide.checkMcp()
+  ide.checkInline()
   if ide.chat != nil and not ide.instructionAllowed(ide.chat.conversation.source):
     ide.chat.conversation.instructions = ""
     ide.chat.conversation.source = ""
@@ -897,6 +902,7 @@ proc syncChat*(ide: IdeForm) =
   if not ide.ai.enabled():
     if ide.chat != nil:
       ide.dropTeam()
+      ide.unbindInline()
       ide.aiCheckpoint = nil
       let items = ide.messages.list.popupMenu.items
       items.delete(items.indexOf(ide.fixItem))
@@ -942,6 +948,9 @@ proc syncChat*(ide: IdeForm) =
     ide.bindTasks(chat)
     ide.bindDesign(chat)
     ide.bindTeam(chat)
+    ide.bindInline(chat, proc() =
+      ide.settings.refreshTrust(ide.settingsFile)
+      ide.syncChat(), proc(done: proc()): bool = ide.readRoutes(chat, done))
     chat.mayClear = proc(): bool = ide.mayDrop()
     chat.remembered = proc(): bool = ide.exploreRemembered()
     chat.onExplore = proc(on: bool) = ide.rememberExplore(on)

@@ -179,6 +179,39 @@ proc readTool*(ide: IdeForm, tool: string, arg = ""): string =
   except CatchableError:
     result = ""
 
+proc caretContext*(ide: IdeForm, ed: UnitEditor, before, after: int): tuple[path, before, after: string] =
+  ## Whole lines around the caret, up to so many bytes on each side, under the rules
+  ## of an attachment. An empty path means that nothing here may be sent.
+  result = ("", "", "")
+  if not ide.canRead() or ed.code.model.charCount() > 65536: return
+  let files = ed.watchedFiles()
+  if files.len == 0 or not files[0].endsWith(".nim") or not ide.permitted(files[0]): return
+  let path = relativePath(files[0], ide.project.dir())
+  let source = ed.code.text
+  if '\n' in path or '\r' in path or '\0' in source or validateUtf8(source) >= 0: return
+  # Mask the whole file, because a cut could separate a secret from its name.
+  let lines = splitSourceLines(redactContext(source))
+  let caret = ed.code.caretPos()
+  if lines.len != ed.code.lineCount or lines[caret.line] != ed.code.lineAt(caret.line): return
+  let line = lines[caret.line]
+  # Other control characters would grow the request past its approved cost.
+  for c in source:
+    if c < ' ' and c notin {'\t', '\n', '\r'}: return
+  if line.len > before or redactContext(path) != path: return
+  var first = caret.line
+  var size = line.len
+  while first > 0 and size + lines[first - 1].len < before:
+    dec first
+    size += lines[first].len + 1
+  result.before = lines[first ..< caret.line].join("\n")
+  if first < caret.line: result.before.add("\n")
+  result.before.add(line[0 ..< caret.col])
+  result.after = line[caret.col .. ^1]
+  for i in caret.line + 1 ..< lines.len:
+    if result.after.len + lines[i].len >= after: break
+    result.after.add("\n" & lines[i])
+  result.path = path
+
 proc toolDefinitions*(): JsonNode =
   ## The MCP shape. Direct providers translate it to their own.
   result = newJArray()

@@ -170,7 +170,7 @@ proc connect*() =
 proc saveProfiles*() =
   for name in ["light", "helium", "neon", "strong"]: saveProfile(name, name)
 
-proc withTeam*(exercise: proc()) =
+proc withTeam*(exercise: proc(), jobs = true) =
   if fileExists("/usr/bin/claude") or fileExists("/bin/claude"):
     echo "skipped: a system-wide claude is installed"
     return
@@ -181,6 +181,7 @@ proc withTeam*(exercise: proc()) =
     removeDir(root)
   setup()
   exercise()
+  if not jobs: return
   # Disabling ends a running job and leaves no timer or worker behind.
   reset()
   for name in ["light", "neon"]: writeFile(root / ("hang." & name), "")

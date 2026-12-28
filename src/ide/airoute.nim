@@ -13,7 +13,8 @@ const
   Classifier* = "classifier"
   Escalation* = "escalate"
   Fallback* = "default"
-  Reserved = [Coordinator, Classifier, Escalation, Fallback, "chat", "ask", "plan", "edit"]
+  Inline* = "inline"     ## Suggestions in the editor. Never chosen for a message.
+  Reserved = [Coordinator, Classifier, Escalation, Fallback, "chat", "ask", "plan", "edit", Inline]
   MaxTasks* = 6
   MaxClearWords = 40
   # A route also matches when all words of its own name are in the request. A

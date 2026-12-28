@@ -72,6 +72,8 @@ proc answer(server: FakeProvider, client: Socket, request: string) =
     client.send(Stream & (if "/deny/" in path: Call.multiReplace(("NAME", "delete_file"), ("PATH", "a"))
                           else: Call.multiReplace(("NAME", "read_file"), ("PATH", "attached.txt"))) &
       "data: [DONE]\n\n")
+  elif "/lines/" in path:
+    client.send(Stream & "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\\n  echo 1\\n  echo 2\"}}]}\n\n" & Done & Usage)
   else:
     # Split inside a UTF-8 character.
     client.send(Stream & Hello)

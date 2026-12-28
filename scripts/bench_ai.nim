@@ -4,6 +4,7 @@ import std/[monotimes, os, tempfiles, times]
 when defined(linux): import std/strutils
 import nimvcl
 import ide/[mainform, ideconfig, session]
+when not defined(nimradNoAi): import ide/aiinline
 
 proc main() =
   let root = createTempDir("nimrad-bench-", "")
@@ -32,6 +33,7 @@ proc main() =
   when not defined(nimradNoAi):
     doAssert ide.chatJob == nil and ide.chatTimer == nil and ide.aiTeam == nil
     if ide.chat != nil: doAssert ide.chat.localJob == nil
+    doAssert ide.inlineIdle() and (ide.aiInline != nil) == settings.aiEnabled
     when defined(linux): doAssert ide.mcpClient == nil and ide.mcpTimer == nil
     doAssert (ide.chat != nil) == settings.aiEnabled
   ide.close()

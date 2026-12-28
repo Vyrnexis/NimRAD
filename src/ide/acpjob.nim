@@ -28,7 +28,7 @@ type
     agent*: AgentTask
 
   Mailbox = object
-    stop: Atomic[bool]
+    stop, done: Atomic[bool]
     replies: Channel[AcpReply]
 
   ReplyCheck* = proc(text: string) {.nimcall, gcsafe.}
@@ -392,6 +392,7 @@ proc run(a: Launch) {.thread.} =
       except CatchableError:
         reply.event.text = "Invalid agent response"
   a.post(reply, high(MonoTime))
+  a.box.done.store(true)
 
 proc launch(plan: Launch): AcpJob =
   result = AcpJob()
@@ -418,6 +419,10 @@ proc startDirect*(id: RequestId, plan: DirectLaunch, check: ReplyCheck = nil): A
 proc requestStop*(job: AcpJob) =
   ## Signal without waiting, so several jobs can end at the same time.
   if job != nil: job.box.stop.store(true)
+
+proc ended*(job: AcpJob): bool =
+  ## The worker has posted its last reply, so `stopJob` does not wait.
+  result = job.box.done.load()
 
 proc stopJob*(job: var AcpJob) =
   ## Nonblocking socket operations and cancellable sends bound the join.

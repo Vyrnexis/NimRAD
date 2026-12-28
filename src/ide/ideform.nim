@@ -294,7 +294,12 @@ type
       verifyingBuild*: bool
       cancelVerification*: proc()
       verifyTask*: proc(tests: bool, valid: proc(): bool): bool
-      fixItem*, designItem*: MenuItem
+      fixItem*, designItem*, codeItem*: MenuItem
+      # Set only while AI is enabled, so editing costs one nil check otherwise.
+      aiInline*: RootRef           ## Suggestions in the editor, owned by `aiinline`.
+      inlineKey*: proc(ed: UnitEditor, key: var Key, shift: ShiftState)
+      inlineEdit*, inlineCaret*: proc(ed: UnitEditor)
+      inlineLeave*: proc()        ## The code view is left or about to be freed.
       reviewDesignProposal*: proc(before, after, summary, codeDiff: string): string
       aiCheckpoint*: ChangeBatch
     settings*: Settings
