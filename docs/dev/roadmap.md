@@ -40,8 +40,9 @@ then add project tools, reviewable changes and designer integration. Route
 routine work directly to a suitable model. Delegation is optional.
 
 The [AI design](design-ai.md) covers permissions, providers, task routing and
-NIF scope. The [delivery roadmap](roadmap-ai.md) defines the eleven phases,
-acceptance checks and possible nimvcl work.
+NIF scope. All eleven [development phases](roadmap-ai.md) stay on a dedicated
+integration branch. Merge the complete feature into `main` once, after all
+[final checks](roadmap-ai.md#branch-and-merge-policy) pass.
 
 ---
 

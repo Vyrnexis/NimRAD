@@ -1,10 +1,30 @@
 # AI integration roadmap
 
 All phases are planned. The [design](design-ai.md) records the decisions and
-defaults. Each phase should be independently useful or testable. Keep unfinished
-capabilities unavailable. A later phase never enables AI for an existing user.
+defaults. A1–A11 are internal development milestones. Users of `main` receive
+the complete, opt-in integration in one merge.
 
-## Release checks for every phase
+## Branch and merge policy
+
+Keep all NimRAD AI implementation work on a dedicated integration branch.
+Target that branch for any phase-specific pull requests. Bring changes from
+`main` into the integration branch regularly. Do not merge individual phases
+into `main`, even behind a disabled feature flag.
+
+Open the final pull request to `main` only when all eleven phases are complete.
+Before merging, verify the following on the combined branch.
+
+- [ ] Every phase passes its exit check. The full workflow works from opt-in
+  through provider setup, form and code review, application, undo and disable.
+- [ ] Required nimvcl changes are released and pinned. User documentation and
+  the changelog describe the complete feature.
+- [ ] The branch is current with `main`, the full suite and Linux CI pass,
+  and the final review covers both the standard and AI-free builds.
+- [ ] Fresh installs and upgrades leave AI off until the user enables it.
+
+Merge once, preserving the individual commits.
+
+## Checks for every development phase
 
 - [ ] **Off by default.** Test a fresh install, upgrade, missing or corrupt
   preferences, a saved AI panel layout and a project trying to enable AI.
@@ -20,8 +40,8 @@ capabilities unavailable. A later phase never enables AI for an existing user.
 - [ ] Compare startup, idle CPU, memory, executable size, frame times during
   streaming and cancellation latency with the recorded baseline. Require zero
   active AI workers at idle. Investigate regressions before expanding scope.
-- [ ] Update user documentation and the changelog for delivered behaviour.
-  Run targeted checks during development and the full suite before delivery.
+- [ ] Keep documentation and tests alongside the work on the integration branch.
+  Run targeted checks during development and the full suite at phase completion.
 
 ## A1. Opt-in boundary and offline backend
 

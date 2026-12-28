@@ -2,8 +2,10 @@
 
 Design agreed for planning. No AI feature is shipped by this document.
 See the [delivery roadmap](roadmap-ai.md) for milestones and release checks.
-Question numbers refer to the planning decisions. Q48 sets the delivery order
-in the roadmap.
+Q48 sets the development order. All eleven phases stay on a dedicated
+integration branch until the complete feature passes the
+[final merge checks](roadmap-ai.md#branch-and-merge-policy). Users of `main`
+receive the full integration in one merge.
 
 **AI is off by default, including after an upgrade.** A user can build, design,
 edit and test Nim programs without enabling AI, installing an agent or
