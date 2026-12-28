@@ -180,6 +180,16 @@ removeDir(dir)
     chat.undoBtn.onClick(chat.undoBtn)
     doAssert "unsaved changes" in chat.transcriptText() and fileExists(folder / "lib" / "tools.nim")
     discard ed.code.undo()
+    # Neither is one that changed on disk, or whose way out is blocked.
+    let tools = folder / "lib" / "tools.nim"
+    doAssert ide.closeEditor(ed, promptSave = false)
+    let made = readFile(tools)
+    for (path, text) in [(tools, made & "# theirs\n"), (tools & ".nimrad-undo", "theirs")]:
+      writeFile(path, text)
+      chat.undoBtn.onClick(chat.undoBtn)
+      doAssert readFile(path) == text and fileExists(folder / "customerform.nif") and
+        ide.project.findUnit("tools") >= 0, chat.transcriptText()
+      if path == tools: writeFile(tools, made) else: removeFile(path)
     doAssert ide.openUnit("customerform") != nil
     chat.undoBtn.onClick(chat.undoBtn)
     doAssert tree() == before and not dirExists(folder / "lib"), $tree() & chat.transcriptText()

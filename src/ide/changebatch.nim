@@ -340,11 +340,15 @@ proc writeClosedFile(t: ChangeTarget, text, expected: string) =
       # program saves a new file under this name right now.
       let aside = t.path & ".nimrad-undo"
       if not fileHolds(t.path, expected): raise newException(IOError, "file changed on disk")
-      if not renameFileNew(t.path, aside): raise newException(IOError, aside & " is in the way")
-      if not fileHolds(aside, expected):
-        if not renameFileNew(aside, t.path): raise newException(IOError, "the changed file is now " & aside)
-        raise newException(IOError, "file changed on disk")
-      removeFile(aside)
+      if fileExists(aside) or symlinkExists(aside): raise newException(IOError, aside & " is in the way")
+      moveFile(t.path, aside)   # A plain rename, so there is no moment with two names.
+      var problem = "file changed on disk"
+      if fileHolds(aside, expected):
+        if tryRemoveFile(aside): problem = ""
+        else: problem = "cannot delete the file"
+      if problem.len > 0:
+        if not renameFileNew(aside, t.path): problem.add(". It is now " & aside)
+        raise newException(IOError, problem)
       t.dropMadeDirs()
       return
   writeFileAtomicIfUnchanged(t.path, text, expected)
