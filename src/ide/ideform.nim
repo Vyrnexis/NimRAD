@@ -78,6 +78,8 @@ type
     formText*: bool
     when not defined(nimradNoAi):
       liveDesign*, designCode*: bool
+      fresh*: bool                 ## The change creates this file, and its undo deletes it.
+      madeDirs*: seq[string]       ## Folders made for it, outermost first.
     folderTarget*: bool            ## allow non-unit sources inside the project folder
   ChangeBatch* = ref object of RootObj
     project*: Project
@@ -87,6 +89,8 @@ type
     replacement*, diskOnly*: bool
     anchor*: CodeModel             ## native undo boundary for a disk-only selection
     anchorId*: int
+    when not defined(nimradNoAi):
+      moved*: proc(applied: bool)  ## After a whole apply or redo (true) or undo (false).
 
   SaveChoice* = enum scSave, scDiscard, scCancel
   TrustAnswer* = enum taLater, taBrowseOnly, taTrust, taTrustParent
@@ -300,6 +304,9 @@ type
       inlineKey*: proc(ed: UnitEditor, key: var Key, shift: ShiftState)
       inlineEdit*, inlineCaret*: proc(ed: UnitEditor)
       inlineLeave*: proc()        ## The code view is left or about to be freed.
+      askPlan*: proc(details: string): bool
+      reviewPicture*: proc(encoded, about: string): bool
+        ## Base64 of the picture that would be sent.
       reviewDesignProposal*: proc(before, after, summary, codeDiff: string): string
       aiCheckpoint*: ChangeBatch
     settings*: Settings

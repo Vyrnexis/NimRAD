@@ -70,6 +70,12 @@ proc checkTarget(ide: IdeForm, t: ChangeTarget, expected: string, strict: bool) 
           (strict and t.model.version != t.version):
         raise newException(IOError, "live design changed")
       return
+    if t.fresh and expected.len == 0:
+      if fileExists(t.path) or dirExists(t.path) or symlinkExists(t.path):
+        raise newException(IOError, "the file already exists")
+      if canonicalPath(t.path) != t.path or not t.path.isInside(ide.project.dir):
+        raise newException(IOError, "not inside the project")
+      return
   if t.editor == nil or strict:
     if ide.projectEditor(t.path, t.folderTarget) != t.editor:
       raise newException(IOError, "editor opened or closed")
@@ -302,6 +308,37 @@ proc atBoundary(t: ChangeTarget, redo: bool): bool =
 
 proc detachHistory*(ide: IdeForm, ed: UnitEditor, closing = false, formText = false)
 
+when not defined(nimradNoAi):
+  proc dropMadeDirs(t: ChangeTarget) =
+    ## Only folders that this change made, and only while they are empty.
+    while t.madeDirs.len > 0 and removeEmptyDir(t.madeDirs[^1]): t.madeDirs.setLen(t.madeDirs.len - 1)
+    t.madeDirs = @[]
+
+proc writeClosedFile(t: ChangeTarget, text, expected: string) =
+  when not defined(nimradNoAi):
+    if t.fresh and expected.len == 0:
+      # Never over a file that appeared meanwhile.
+      var dir = t.path.parentDir()
+      var missing: seq[string] = @[]
+      while not dirExists(dir):
+        missing.add(dir)
+        dir = dir.parentDir()
+      try:
+        for i in countdown(missing.high, 0):
+          if not existsOrCreateDir(missing[i]): t.madeDirs.add(missing[i])
+        if canonicalPath(t.path) != t.path or not writeFileAtomicNew(t.path, text):
+          raise newException(IOError, "the file already exists")
+      except CatchableError:
+        t.dropMadeDirs()
+        raise
+      return
+    if t.fresh and text.len == 0:
+      if not fileHolds(t.path, expected): raise newException(IOError, "file changed on disk")
+      removeFile(t.path)
+      t.dropMadeDirs()
+      return
+  writeFileAtomicIfUnchanged(t.path, text, expected)
+
 proc runBatch(ide: IdeForm, batch: ChangeBatch, action: BatchAction, failure: var string,
               writeClosed: ChangeWriter = nil): bool =
   ## Nothing is left half done: on failure every file is restored (or named in
@@ -328,7 +365,7 @@ proc runBatch(ide: IdeForm, batch: ChangeBatch, action: BatchAction, failure: va
         current = t
         ide.checkTarget(t, t.source(action), true)
         if writeClosed == nil:
-          writeFileAtomicIfUnchanged(t.path, t.destination(action), t.source(action))
+          t.writeClosedFile(t.destination(action), t.source(action))
         else:
           try: writeClosed(t.path, t.destination(action))
           except CatchableError:
@@ -361,7 +398,7 @@ proc runBatch(ide: IdeForm, batch: ChangeBatch, action: BatchAction, failure: va
         try:
           ide.checkTarget(t, t.destination(action), false)
           if t.editor == nil:
-            writeFileAtomicIfUnchanged(t.path, t.source(action), t.destination(action))
+            t.writeClosedFile(t.source(action), t.destination(action))
           else:
             t.moveBuffer(if action == baUndo: baRedo else: baUndo)
             if action == baApply: t.dropRedo()
@@ -378,6 +415,8 @@ proc runBatch(ide: IdeForm, batch: ChangeBatch, action: BatchAction, failure: va
       elif written.len > 0: failure.add "; the files already written were restored"
   finally:
     ide.steppingHistory = prevStepping
+  when not defined(nimradNoAi):
+    if result and batch.moved != nil: batch.moved(action != baUndo)
   if action == baApply:
     # Any open editor touched by `editBuffer` cleared its redo stack.
     for t in written:

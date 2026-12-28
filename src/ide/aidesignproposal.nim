@@ -1335,7 +1335,7 @@ proc checkDesignReply*(reply: string) {.gcsafe.} =
       raise newException(ValueError, "Expected 1 to 64 edits")
   else: raise newException(ValueError, "Unknown design proposal")
 
-proc prepareDesign*(originalNif, originalCode, reply: string):
+proc prepareDesign*(originalNif, originalCode: string, payload: JVal):
     tuple[nif, code, summary: string] =
   ## Validate a native NIF design proposal (`{"nif": "..."}` or `{"edits": [...]}`)
   ## against `originalNif`, `originalCode`, and registered `nimvcl` metadata.
@@ -1352,7 +1352,6 @@ proc prepareDesign*(originalNif, originalCode, reply: string):
       "' does not match form root '" & origRoot.name & "'")
   let formType = if codeInfo.hasLoadForm: codeInfo.loadFormType else: origRoot.name
 
-  let payload = parseStrictJson(reply)
   if payload.keys.len != 1:
     raise newException(ValueError,
       "Design reply must contain exactly one top-level key: 'nif' or 'edits'")
@@ -1384,3 +1383,7 @@ proc prepareDesign*(originalNif, originalCode, reply: string):
   if outCode.len > MaxCodeBytes:
     raise newException(ValueError, "Generated unit code exceeds size limit")
   result = (nif: outNif, code: outCode, summary: formatSummary(change))
+
+proc prepareDesign*(originalNif, originalCode, reply: string):
+    tuple[nif, code, summary: string] =
+  result = prepareDesign(originalNif, originalCode, parseStrictJson(reply))

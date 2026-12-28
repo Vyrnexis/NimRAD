@@ -10,7 +10,7 @@ when defined(nimradNoAi):
 
 import std/[sets, strutils, tables]
 from std/unicode import validateUtf8
-from sdl3 import createSoftwareRenderer, destroyRenderer
+from sdl3 import createSoftwareRenderer, destroyRenderer, flushRenderer
 import nimvcl
 import nimvcl/dsl/[nfm, props]
 from nimvcl/platform/events import ensureTtf
@@ -41,6 +41,9 @@ const
     "TextView", "RichView", "ColorPicker", "ColorSwatchGrid", "DockSite",
     "DockPanel", "Timer", "Validator", "DataSource", "ImageList", "MainMenu",
     "PopupMenu", "MenuItem", "ActionList", "Action"]
+
+func formClasses*(): string = SafeClasses.join(", ")
+  ## What a proposed form may contain.
 
 type
   DesignFinding* = tuple[component, message: string]
@@ -242,6 +245,29 @@ proc reviewDesign*(nif, code: string): seq[DesignFinding] =
   ## Run local review without retaining the normalized preview.
   var canonical = ""
   result = reviewDesign(nif, code, canonical)
+
+proc renderDesign*(nif: string): Image =
+  ## The form at its design size, painted without a window from a detached copy. A
+  ## very large form is scaled down. UI thread only. Raises like `previewDesign`.
+  let form = buildDetached(parseDesign(nif))
+  defer: Control(form).free()
+  ensureTtf()
+  let scale = min(1'f32, 1568 / max(form.width, form.height))
+  result = newImage(max(int(form.width * scale), 1), max(int(form.height * scale), 1))
+  let renderer = createSoftwareRenderer(result.surface)
+  if renderer == nil: raise newException(IOError, "cannot create a renderer for the picture")
+  defer: destroyRenderer(renderer)
+  let ctx = newRenderContext(renderer, scale)
+  defer: ctx.close()
+  form.ui.ctx = ctx
+  defer: form.ui.ctx = nil
+  form.relayoutAll()
+  form.layout()
+  let cv = ctx.beginFrame()
+  cv.fillRect(form.clientRect, form.color)
+  form.paintTree(cv)
+  cv.endFrame()
+  discard flushRenderer(renderer)
 
 # ------------------------------------------------------------------- dialog
 
