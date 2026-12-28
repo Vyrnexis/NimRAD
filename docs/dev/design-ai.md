@@ -1,0 +1,274 @@
+# Opt-in AI integration for NimRAD
+
+Design agreed for planning. No AI feature is shipped by this document.
+See the [delivery roadmap](roadmap-ai.md) for milestones and release checks.
+Question numbers refer to the planning decisions. Q48 sets the delivery order
+in the roadmap.
+
+**AI is off by default, including after an upgrade.** A user can build, design,
+edit and test Nim programs without enabling AI, installing an agent or
+creating an account. The main use case for enabling it is working with a live
+nimvcl form and its Nim code together.
+
+## Enabling and disabling AI (Q34, Q43, Q47)
+
+| State | Observable behaviour |
+|---|---|
+| AI-free build | A compile-time option excludes AI modules, dependencies, resources and settings UI. Existing projects and layouts still open. |
+| Standard build, off | Only an **Enable AI integration** preference in Tools > Options is available. No AI commands, panel, shortcuts, restored tabs, provider probes, credential reads, skills scans, workers, listeners, network activity or AI storage. |
+| Enabled, idle | Native UI is available. No background agent, polling, model request or active AI worker. A saved conversation can be read locally. |
+| Active | A user action starts only the required work. Show the destination, context, activity, approvals and Stop control. Release workers and child processes when work ends. |
+
+Keep the opt-in bit in the user's existing IDE preferences. Missing or invalid
+means off. No project, model installation, environment variable, restored session
+or external client can grant consent. Check the preference before loading AI
+configuration. Enabling alone sends nothing. Opening provider setup can discover
+installed executables locally. Launch or authenticate only on an explicit connect
+or request. External MCP access and automatic inline requests need separate opt-ins.
+
+Turning AI off immediately blocks new work, revokes tool access, cancels requests
+and queued tasks, stops owned processes, discards late events and removes AI UI
+and bindings. Preserve accepted edits. Offer explicit deletion of local history
+and memory. Disabling cannot recall data already sent to a provider.
+
+## What working with a form looks like (Q1–4, Q24–33)
+
+A user selects a customer form with unsaved changes and asks for an email field,
+validation and a Save handler. NimRAD shows the selected form and relevant Nim
+symbols in the context inspector. The agent proposes controls and a handler
+against that snapshot. The user compares the two renders and the Nim diff,
+refines the placement, accepts the related edits together and runs a build.
+One Undo restores the original unsaved form and code.
+
+1. **Describe the live design.** Use the Tool Palette and Object Inspector's
+   component registrations and published metadata. Include parent constraints,
+   align, anchors, margins, padding, tab order, events and signatures. Account
+   for frames, inherited forms, overrides and project-defined controls. Cache
+   schemas by registration version. Never instantiate arbitrary project code
+   just to discover properties.
+2. **Propose a complete native NIF form or structured edits.** Resolve operations
+   against stable targets in a versioned snapshot. Preserve custom properties,
+   existing handlers and unrelated code. Check names, classes, parents, property
+   types, event bindings and handler resolution against the proposed unit.
+   Report unsupported constructs without silently removing them.
+3. **Validate before mutation.** Parse and check data away from the UI thread.
+   Use the IDE thread for live controls and isolated preview surfaces. Check
+   overlap, clipping, alignment, resizing, focus order, labels and contrast
+   locally first. Test representative sizes and both themes. Return actionable
+   diagnostics for a bounded revision or let the user refine the proposal.
+4. **Review together.** Show current and proposed forms side by side, component
+   and property changes, and the code diff. Group dependent edits such as a
+   button and its new handler. Revalidate after partial acceptance. Apply only
+   the reviewed result through the designer and coordinated editor history.
+5. **Verify.** Offer permission-checked builds and tests. A Fix action in
+   Messages can feed relevant diagnostics into a bounded repair cycle. Stop
+   on success, cancellation, budget exhaustion or lack of progress.
+
+**Design review** runs independently of editing. Group findings by layout,
+accessibility, resizing, consistency, naming, handlers and runtime risk in
+Messages. Navigate to the affected control and offer a separate fix proposal.
+Selected controls support layout, validation, naming, accessibility, handler
+generation, explanation and free-form instructions.
+
+**Optional visual input** includes screenshots, sketches, wireframes and mockups.
+Preview the exact image before sharing it with a vision-capable model. A rendered
+form may expose live data. Prefer sample data. Produce editable native controls.
+For a missing component, try composition, a reusable project component, then a
+separate package. Changing nimvcl or proposing an upstream contribution requires
+explicit approval.
+
+**Whole applications** start with a reviewable plan for forms, navigation,
+storage, dependencies, business logic, configuration, tests and documentation.
+Show the files and commands involved before implementing in verifiable steps.
+
+**Scope decision Q31.** Target Nim today and keep future Nimony support in view.
+The sole form format for AI is native NIF (`.nif`). Exclude foreign RAD imports,
+Pascal translation, legacy form writers and converter dependencies. Retiring
+the current `.nfm` converter is [separate work](roadmap.md#project--delivery-workflows).
+
+## Interaction and sessions (Q6, Q10, Q19–23, Q39–42)
+
+Use a native dockable chat panel with project conversations, streaming Markdown,
+highlighted code, collapsible tool output, progress, approvals, task lists and
+changed files. Keep provider, model, reasoning, mode and permissions visible by
+the composer. Show keyboard-accessible actions for steering, queuing, answering
+questions, pausing, resuming and cancelling individual tasks or the whole run.
+Hide unsupported controls and explain unavailable actions. Bind Ctrl+K in the
+editor and designer only when enabled and available in the user's keymap.
+
+| Mode | Default interaction |
+|---|---|
+| Ask | Explain or answer using approved context, read-only |
+| Plan | Explore, ask questions and propose steps, read-only |
+| Agent | Propose changes, apply approved edits and verify |
+| Design | Work with selected controls, forms and handlers |
+| Review | Report findings and navigate to affected code or controls, read-only |
+| Debug | Inspect diagnostics and propose reproduction steps or fixes |
+
+Each mode can select its own profile. For example, use a fast model with
+minimal effort for inline completion, a balanced model for a form, and higher
+effort for a difficult review. Show the effective choice before sending and
+allow an override for a single request.
+
+**Read-only, review before applying (default) and
+automatic** determine how work proceeds within the user's grants. A mode or
+profile cannot widen a permission. Inline completion is separately enabled,
+cancellable and subordinate to normal editor completion. Discard stale results.
+
+Profiles combine instructions, preferred model and effort, permitted tools,
+skills and test expectations. Discover compatible `AGENTS.md` and `SKILL.md`
+files in trusted projects and user-selected skill directories. Show sources,
+conflicts and activation in a skills manager. Use the same mechanism for
+Markdown workflows and slash commands such as `/plan`, `/grill-me`, `/review`,
+`/design`, `/test`, `/debug`, `/commit` and `/release`. Commands still require
+normal approvals. Provide local `/compact` and `/clear` actions.
+
+Keep multiple local conversations per project, associated with a branch or
+worktree where relevant. Support search, resume, fork from a message, Markdown
+export and deletion. Switching providers requires review of the context being
+transferred. Start a fresh session with an approved summary if native resume is
+unavailable. A private session writes no NimRAD transcript or durable memory.
+Explain provider retention separately. Recovery of accepted file changes follows
+normal IDE policy.
+
+Memory has three scopes. Keep temporary decisions in the session. Save explicit
+user-approved facts in editable project or personal Markdown. Never promote a
+conversation to permanent instructions automatically.
+
+## Provider boundary and IDE tools (Q2, Q5, Q7, Q17–18, Q44–46)
+
+Keep provider-specific details behind a small `AgentBackend` contract. Start
+a request with an immutable context snapshot and policy, cancel by request ID
+and deliver typed events for text, tool calls, approval, proposals, usage,
+errors and completion. Tag events by session and request. End each request once.
+A scripted backend exercises the same path offline.
+
+| Path | Responsibility |
+|---|---|
+| Agent Client Protocol (ACP) | Launch an approved external command over stdio. The agent owns sign-in. Target Claude, Codex and Gemini or Antigravity through compatible adapters, plus user-configured commands. Verify subscription eligibility per adapter. |
+| Direct API | Start with OpenAI-compatible endpoints, including compatible local Ollama and LM Studio servers. Add Anthropic Messages and Gemini support. Use the platform credential store or environment variables for keys. |
+| Model Context Protocol (MCP) | Expose permitted NimRAD tools to an agent. Separately authorised external clients such as T3 Code may connect to a selected running IDE instance. |
+
+Support multiple configured providers. Display authentication method, billing
+source, model and actual capabilities. Discover models and supported reasoning
+values per selection. Use ACP `thought_level` when advertised. Respect provider
+defaults, refresh choices on model change and omit unsupported settings. Never
+hardcode model IDs or equate effort labels across providers.
+
+Define each tool once. Direct providers receive matching tool definitions.
+ACP agents can use a session-scoped MCP bridge. Prefer local stdio with explicit
+client and workspace binding, revocable access and no public listener. External
+access ends on disconnect, project switch, trust revocation or disable.
+
+| Tools | IDE source and effect |
+|---|---|
+| `get_selection`, `read_symbol`, `find_references`, `get_diagnostics` | Current buffers, LSP or nimsuggest, symbol index and Messages |
+| `get_form`, `component_schema`, `render_form` | Snapshot the live designer, describe registered controls or return an approved preview |
+| `edit_code`, `apply_form` | Stage versioned proposals through the same review and permission checks as the UI |
+| `build_project`, `run_tests` | Use the existing build and test controllers with cancellation and bounded output |
+
+Start retrieval with selection, open buffers, symbol lookup, ordinary text
+search and diagnostic locations. Support `@file`, `@symbol`, `@form` and
+`@diagnostics`. Let users inspect, add and exclude context before sending.
+Prefer unsaved snapshots over stale disk text. Reuse unchanged context when
+supported, bound tool output and summarise long sessions visibly. Consider
+optional embeddings only after measuring retrieval failures.
+
+Use NIF for AI configuration, agent profiles, routing rules and session metadata.
+Keep bounded, append-friendly transcripts in user-local storage. Use Markdown
+for portable instructions and JSON where protocols require it. Keep prompts,
+credentials and transcripts out of project files and diagnostic logs.
+
+## Routing and delegation (Q8–16)
+
+NimRAD owns routing. **Auto** is the default execution strategy after opt-in.
+**Single agent** pins execution to one agent. **Orchestrated** uses a configured
+coordinator and eligible specialists. Execution strategy is independent of
+permission level. A single configured model must suffice for ordinary use.
+
+1. Honour a manual selection. Otherwise classify clear tasks locally using
+   user rules. For uncertain work, allow a lightweight classifier within budget.
+2. Match required capabilities, task fit, permitted billing source, available
+   quota and user preferences. Avoid an orchestration call for routine work.
+3. Escalate only on evidence such as failed verification, within retry, cost,
+   time and concurrency limits. Ask before switching to a more expensive billing
+   source. Stop and explain when no authorised route remains.
+4. Show each task's owner, effort, reason for routing, status, output and usage.
+   Let the user inspect, cancel, pause where supported or reassign pending work.
+   Bound delegation depth and propagate cancellation and permission limits.
+
+Example preferences, applicable only when the user has those models and levels:
+
+| Request | Route |
+|---|---|
+| Bump a version | Helium Low directly. Review the diff and verify metadata. |
+| Explore symbols or generate tests | Helium Low for lookup, Medium for tests. |
+| Design a form and implement storage | Neon Medium may coordinate design and delegate a bounded storage task to Helium High. |
+| Investigate repeated failures | Escalate effort or request a configured debugging specialist. Use independent review for risky changes. |
+
+Share read-only exploration. Permit disjoint small writes in a shared workspace.
+Use isolated Git worktrees for independent writers when available. Identify
+the starting commit and account for unsaved changes explicitly. Otherwise run
+writes sequentially. Review each diff, resolve conflicts and test the combined
+result before integration. Preserve unfinished work on cancellation.
+
+Track session and project tokens, context remaining, estimated costs and
+subscription limits when available. Label estimates and unknowns. Enforce
+configured budgets across descendants. When a hard cap cannot be verified,
+pause for a decision before incurring unknown charges.
+
+## Trust, privacy and recovery (Q34–38)
+
+Reuse [folder trust](modules.md). Recheck trust and scope at execution time,
+including for subagents, MCP, slash commands and builds. Untrusted projects
+cannot start agents, run tools, activate project instructions or supply automatic
+context. Users can still draft a question without project context.
+
+| Operation in a trusted project | Default |
+|---|---|
+| Read in-scope project files | Allow subject to exclusions and context visibility |
+| Modify code or forms | Review before applying |
+| Build or test | Ask initially for the scoped action |
+| Run arbitrary commands, install dependencies, access outside the project, delete files, commit or push | Ask explicitly for the operation and target |
+
+Allow session, project and user grants. Show the effective scope and support
+revocation. Full access requires deliberate user selection. Project files and
+model output cannot confer privileges. Resolve paths including symlinks before
+access. Apply sensitive-file exclusions and `.aiignore` to automatic retrieval,
+attachments, subprocess output and tool responses. Redact secrets from previews
+and logs. Explain that filtering cannot detect every secret.
+
+**External processes have their own permissions.** Verify that an adapter can
+enforce the selected restrictions before giving it workspace access. Use an
+isolated environment or refuse incompatible modes when an agent can bypass
+IDE tools through its own filesystem or shell. A Git worktree isolates edits
+only. Show what the IDE can actually monitor and stop.
+
+Before mutation capture affected buffers, designer state and disk versions,
+including newly created paths. Reuse [change review](design-review-changes.md)
+and [recovery and local history](design-recovery-history.md). Support Accept All,
+Reject All, file and hunk choices, independent form changes and task rollback
+without Git. Recheck versions before applying or restoring. Preserve newer user
+edits, report conflicts and identify any incomplete rollback. External side
+effects such as a push or package installation cannot be undone by a checkpoint.
+
+## Implementation constraints and references
+
+Prefer Nim and existing nimvcl controls. Keep live UI objects on the UI thread.
+Run transport and expensive processing on demand behind bounded channels.
+Coalesce streamed text once per frame and preserve ordered tool and terminal
+events. No required browser, Node.js, Python, database service or embedding
+engine. Optional external agents may have their own prerequisites.
+
+- [Drift](https://github.com/drift-editor/drift/blob/main/README.md#ai-assistant)
+  combines ACP and direct HTTP with model routing. Adopt the choice of transport
+  and keep routing rules editable.
+- [Kosmo](https://github.com/elcritch/kosmo/blob/main/docs/agent-sessions.md)
+  groups sessions by project and supports reading history offline. Keep local
+  review independent of provider sign-in.
+- [Nev](https://github.com/Nimaoth/Nev/blob/main/docs/docs.md#agent-chat-providers)
+  describes configurable stdio agents with no automatic startup. Follow that
+  lifecycle and allow custom commands.
+
+Use these projects for design ideas only. Follow the [licensing guidance](roadmap.md)
+when evaluating libraries such as [ACPort](https://github.com/elcritch/ACPort).
