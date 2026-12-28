@@ -357,6 +357,7 @@ proc runBatch(ide: IdeForm, batch: ChangeBatch, action: BatchAction, failure: va
               writeClosed: ChangeWriter = nil): bool =
   ## Nothing is left half done: on failure every file is restored (or named in
   ## `failure`) and the step can be tried again.
+  result = false
   let prevStepping = ide.steppingHistory
   ide.steppingHistory = true
   var current: ChangeTarget

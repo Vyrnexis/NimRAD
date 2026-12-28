@@ -92,6 +92,7 @@ func markdown*(app: AppPlan): string =
   if app.library.len > 0: result.add("- Asks for a change of nimvcl. " & app.library & "\n")
 
 func madesForm*(step: AppStep): bool =
+  result = false
   for file in step.files:
     if file.endsWith(".nif"): return true
 

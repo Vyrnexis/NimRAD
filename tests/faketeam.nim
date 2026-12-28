@@ -48,7 +48,8 @@ proc pump*(done: proc(): bool = nil) =
     if done != nil:
       if done(): return
     elif not chat.isBusy() and ide.chatJob == nil and chat.localJob == nil: return
-    doAssert getMonoTime() < deadline, chat.statusLabel.caption & "\n" & chat.transcriptText()
+    doAssert getMonoTime() < deadline, chat.statusLabel.caption & "\n" &
+      ide.status.panels[ord spMessage].text & "\n" & chat.transcriptText()
     sleep(1)
 
 proc submit*(prompt: string) =

@@ -54,6 +54,7 @@ proc encoded(image: Image): Picture =
 
 proc decodePicture*(data: string): Picture =
   ## Worker only. Raises ValueError with a message to show.
+  result = Picture()
   need(data.len in 1..MaxSourceBytes, "Choose a picture up to 20 MB")
   let (w, h) = headerSize(data)
   need(w > 0 and h > 0, "Only PNG and JPEG pictures can be attached")
@@ -63,6 +64,7 @@ proc decodePicture*(data: string): Picture =
 
 proc readPicture*(path: string): Picture =
   ## Worker only. Raises ValueError with a message to show.
+  result = Picture()
   try:
     let info = getFileInfo(path)
     need(info.kind == pcFile and not info.isSpecial, "Choose a regular picture file")
@@ -97,6 +99,7 @@ proc pixels*(image: Image): string =
 
 proc packPicture*(width, height: int, pixels: string): Picture =
   ## Worker only.
+  result = Picture()
   need(width > 0 and height > 0 and width <= MaxPixels div height, "The picture has more than 40 million pixels")
   try: result = encoded(imageFromRgba(width, height, pixels.toOpenArrayByte(0, pixels.high)))
   except ImageError: raise newException(ValueError, "The picture cannot be used")
