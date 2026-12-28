@@ -245,6 +245,26 @@ Clear any existing draft and references first.
   starts a fresh offline request. The limit is two retries per prompt.
   No command output is automatically sent to an agent.
 
+For a form change select the controls, right-click the designer and choose a
+command under **AI Design**. This opens **Design** mode with the form and its unit attached.
+Edit the prompt, keep **Review** selected and send.
+
+- NimRAD checks the reply against the registered components, properties, events
+  and handler signatures, then opens the current and proposed forms side by
+  side. Switch size and theme, and read the summary and code diff.
+- **Accept** applies the form and its generated handlers together, unsaved.
+  One Undo or **Undo task** restores both. **Refine** returns the proposal to
+  the prompt for another round. **Reject** or closing changes nothing.
+- Proposals can add controls and change properties. They cannot remove, rename
+  or move existing controls between parents, or replace existing handlers.
+  Inherited forms, linked frames, data modules and your own component classes
+  are read-only here. The form and unit can be up to 16 KiB each.
+- Accepting rebuilds the form, so earlier designer undo steps are lost. Editing
+  in the designer between two accepted designs ends the first one's group Undo.
+- **Review form locally** needs no agent. It lists layout, accessibility,
+  resizing, naming and handler findings in Messages. Double-click one to select
+  the control, or choose **Fix with AI…** to draft a proposal.
+
 On Linux, **MCP** opens a one-use local connection for a separate read-only
 client. Configure your client to run the displayed command within one minute
 (the optional `socat` relay forwards stdio). Verify the process and project

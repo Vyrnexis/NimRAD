@@ -334,15 +334,110 @@ interactive desktop testing.
 
 ## A5. Native NIF designer integration
 
-- [ ] Deliver Design mode, component selection commands, complete NIF proposals,
+- [x] Deliver Design mode, component selection commands, complete NIF proposals,
   incremental changes, handler generation, side-by-side preview and coordinated
   undo. Add deterministic design review and Messages navigation.
-- [ ] Check inherited forms, frames, custom controls and layouts across sizes
+- [x] Check inherited forms, frames, custom controls and layouts across sizes
   and themes. Keep foreign form importers outside this work.
 
 **Exit check.** Add an email field and handler to a modified customer form.
 Reject an invalid event, refine a valid preview and accept it. One Undo restores
 both unsaved originals. Reopening the saved result preserves unrelated properties.
+
+### A5 scope and verification
+
+Design reuses the A4 transport, one-shot approval and in-memory checkpoint.
+The restricted offline ACP session returns text and the IDE owns every change.
+There is no new permission, tool, network access, background worker or paid
+request. Design always needs Review. Auto once is refused.
+
+The request covers exactly one active pair, inspected as `@form` then `@file`.
+The reply is one JSON object, either a complete form in `{"nif":"..."}` or up to
+64 operations in `{"edits":[...]}`. An operation adds a named component to a
+parent or sets properties on a named component. Only `(.nif27)` native forms are
+accepted. Strict JSON and NIF syntax are checked on the request thread. Component
+metadata, the unit and live state are checked on the UI thread, which owns them.
+
+- **Preservation.** Every component, class, parent, event binding and stored
+  property must survive. Removal, renaming and reparenting are refused.
+  A complete form cannot add unnamed components or change existing ones. The
+  reviewed text is the normalised text the designer will write.
+- **Inheritance, frames and custom controls** are left untouched by refusing
+  the request. A proposal cannot be validated against an ancestor, a linked
+  source or a project class without resolving code outside the inspected pair.
+  This narrows the design's goal of editing them. Data modules, image
+  properties, dialogs, shell views and `FormStorage` are refused too.
+- **Handlers.** NimRAD writes the stubs and imports. A handler that exists
+  must match the event signature. This check is lexical and does not see type
+  aliases, included files or macro-generated code. A new handler name can still
+  clash with a constant, variable or type, which the build reports.
+- **Preview.** Both forms are detached copies of allowlisted stock controls,
+  with timers and events inert. The dialog offers the design size, 80% and
+  150%, in light and dark. Enter alone never accepts. Trust, project, mode,
+  context, both buffers and both files are checked again after it closes.
+- **Undo.** The code is applied first and the form last, so a form that cannot
+  be built rolls the code back. A conflict is reported and changes nothing.
+  Accepting rebuilds the designer and drops its earlier undo steps. A designer
+  edit after Undo discards the group's Redo. A designer edit between two
+  designs detaches the first. Undo then says so in the designer, and the code
+  view offers to split the group. As with ordinary designer Undo, a form stays
+  marked modified after Undo until it is saved.
+- **Limits.** The form and unit are up to 16 KiB each, before and after, with
+  at most 512 components and a 64 KiB reply. Secret-like text that would be
+  masked blocks the request.
+- **Design review** runs on demand without an agent and also annotates each
+  proposal. Findings cover layout, accessibility, resizing, consistency,
+  naming, handlers and enabled timers without a handler. It does not judge
+  visual quality.
+
+The customer-form fixture runs the exit check through the sandboxed agent. An
+invalid event is rejected before review. A valid proposal is refined, accepted
+and undone once, restoring both unsaved originals. The saved result is reopened
+and compared. It also covers trust revocation, Stop and an edit made during
+review, bookmarks across an accept, conflicts, stale Redo, a failed form build,
+consecutive designs, Messages navigation, re-enabling AI, and refusal of
+inherited forms and project controls. No commercial agent or model was used,
+so the quality of real proposals is unmeasured.
+
+```sh
+export SDL_VIDEO_DRIVER=offscreen SDL_RENDER_DRIVER=software
+for test in taidesign taidesignpreview taidesignproposal; do
+  nim c --undef:nimradTrustAll -d:checkAiTrust -r tests/$test.nim
+done
+scripts/test.sh
+```
+
+All 91 programs and groups passed with `scripts/test.sh`. The three programs
+above and the A3 and A4 trust checks passed with trust enforced, as did the
+AI-free chat layout test. The strict project check passed for both build
+variants with existing warnings in unrelated code.
+
+### A5 measurements
+
+The A1 Linux host, sibling nimvcl revision and debug/offscreen configuration
+were unchanged. Five fresh processes per variant produced these medians.
+
+| Build | Startup (ms) | Idle CPU (ms/s) | Resident memory (KiB) | Executable (bytes) |
+|---|---:|---:|---:|---:|
+| Standard, AI off | 345.2 | 7.1 | 117288 | 31799824 |
+| Standard, enabled idle | 348.1 | 7.3 | 117800 | 31799824 |
+| AI-free | 345.7 | 7.5 | 117036 | 30196928 |
+
+**The standard executable is 5.3% larger than A1, above the 5% investigation
+threshold.** Startup, idle CPU and memory stayed within theirs. By symbol size,
+the A5 modules hold about 400 KB. The proposal checker accounts for 282 KB, the
+preview for 76 KB and the request handling for 45 KB. It is ordinary validation
+code in a debug build, with no new dependency. Sharing one raise site across
+187 checks did not reduce the size and was not kept. In a release build all AI
+features add 4.7% (20530760 bytes against 19610224 for AI-free). Agree on a new
+size budget before A6 adds provider code.
+
+The harness found no idle chat job, chat timer, MCP connection or MCP timer.
+Across five trust-enforced chat runs the longest pump during the 100-chunk
+response was 3.54 ms and the maximum across all requests was 5.09 ms. Median
+cancellation took 0.98 ms for Stop, 2.35 ms for trust revocation and 0.70 ms
+for disable. Proposal metadata checks and the preview run on the UI thread and
+were not timed separately. These figures cover the small offline fixture.
 
 ## A6. Direct and local providers
 

@@ -2,6 +2,12 @@
 
 ## Unreleased on the AI integration branch
 
+- Design proposes changes to an open form and its unit. Compare the current and
+  proposed forms side by side, in both themes and three sizes, then accept,
+  refine or reject. One Undo restores the unsaved form and code together.
+  **AI Design** in the designer's right-click menu has commands for the selected controls and a local
+  form review that lists findings in Messages.
+
 - Agent and Debug can propose edits to inspected Nim files. Review files and
   hunks before applying, or approve automatic application once. Undo a batch
   without Git, draft a fix from Messages and approve builds and tests separately.
