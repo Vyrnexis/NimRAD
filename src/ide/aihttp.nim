@@ -36,11 +36,22 @@ const
 proc expired(c: Cancel): bool =
   result = c.flag[].load() or getMonoTime() >= c.deadline
 
+proc startTied(exe: string, args: seq[string], dir: string): PipedChild =
+  ## On Linux the child also ends when NimRAD crashes or is killed. The signal is bound
+  ## to the thread that starts it, here the request worker, which outlives the child.
+  when defined(linux):
+    const Tool = "/usr/bin/setpriv"
+    let program = findLaunchExe(exe)
+    # BusyBox has a setpriv without this option.
+    if program.isAbsolute() and fileExists(Tool) and not symlinkExists(Tool):
+      return startChildPiped(Tool, @["--pdeathsig", "TERM", "--", program] & args, dir)
+  result = startChildPiped(exe, args, dir)
+
 proc run(exe: string, args: seq[string], input: string, cancel: Cancel, sink: Sink): int =
   ## Exit code, or -1 when stopped by `cancel` or `sink`.
   result = -1
   if cancel.expired(): return
-  var child = startChildPiped(exe, args, "")
+  var child = startTied(exe, args, "")
   var ended = false
   try:
     var sent = 0
@@ -81,7 +92,7 @@ proc converse*(exe: string, args: seq[string], dir, opening: string, cancel: Can
   ## empty string once `talk` is done, and a reason otherwise. The process always ends here.
   result = "stopped"
   if cancel.expired(): return
-  var child = startChildPiped(exe, args, dir)
+  var child = startTied(exe, args, dir)
   var ended = false
   proc finish() =
     # The program saves its conversation while it shuts down, so give it time.
@@ -139,9 +150,10 @@ func quoted(value: string): string =
 
 func curlConfig*(url: string, headers: openArray[string], body: string, local: bool): string =
   ## Redirects stay off. A local request also ignores every configured proxy, so
-  ## a failure cannot move its content to another host.
+  ## a failure cannot move its content to another host. The time limit only matters
+  ## after a crash of NimRAD, because `Cancel` ends a request earlier.
   result = "silent\ninclude\nno-buffer\ngloboff\nsuppress-connect-headers\n" &
-    "connect-timeout = 15\nheader = \"Expect:\"\n" &
+    "connect-timeout = 15\nmax-time = 660\nheader = \"Expect:\"\n" &
     "proto = " & quoted(if local: "=http,https" else: "=https") & "url = " & quoted(url)
   if local: result.add("noproxy = \"*\"\n")
   for header in headers: result.add("header = " & quoted(header))

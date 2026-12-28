@@ -54,6 +54,18 @@ proc answer(server: FakeProvider, client: Socket, request: string) =
       try:
         if client.recv(1, timeout = 20).len == 0: break
       except TimeoutError: discard
+  elif "/sustained/" in path:
+    # Small pieces of a Markdown answer, as fast as they are read, until the client leaves.
+    var part = 0
+    client.send(Stream)
+    while not server.quit.load():
+      var block4k = ""
+      while block4k.len < 4096:
+        inc part
+        block4k.add("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"" &
+          (if part mod 40 == 0: "\\n\\n## Part " & $part & "\\n\\n" elif part mod 8 == 0: "\\n- `item`"
+           else: " a **few** words of text") & "\"}}]}\n\n")
+      if not client.trySend(block4k): break  # `send` ignores a client that left.
   elif "/flood/" in path:
     client.send(Stream)
     let line = ": " & repeat('x', 65536) & "\n\n"
