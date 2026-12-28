@@ -485,6 +485,31 @@ block folderAndFormText:
   ide.editUndo()
   unchanged()
 
+block closedFilesOnlyFromFormText:
+  # The step is recorded in the form text's history, but changes only files on disk.
+  ide.changeHistory.setLen 0
+  let extra = dir / "extra.nim"
+  writeFile(extra, "OnlyHere\n")
+  doAssert ed.viewFormAsText()
+  ide.activeControl = ed.formText
+  ide.reviewChanges = proc(review: ChangeReview): bool = true
+  run(FindOptions(text: "OnlyHere", scope: fsFolder), "Elsewhere")
+  doAssert readFile(extra) == "Elsewhere\n" and ide.changeHistory[0].diskOnly
+  doAssert ed.viewFormAsForm() and ed.designerVisible() and not ed.designer.canUndo
+  ide.refreshActions()
+  discard ide.diskStepReady(false)
+  ide.editUndo()
+  doAssert ed.viewFormAsText()
+  ide.activeControl = ed.formText
+  ide.refreshActions()
+  ide.editUndo()
+  doAssert readFile(extra) == "OnlyHere\n"
+  doAssert ed.viewFormAsForm()
+  ide.refreshActions()
+  writeFile(extra, "TestMarker\r\n")
+  ide.changeHistory.setLen 0
+  ed.showCode()
+
 block severalMatchesOnOneLine:
   # Checked and unchecked matches interleave on a single line of an editor.
   let line = "echo token token token\n"

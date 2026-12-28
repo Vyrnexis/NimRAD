@@ -550,8 +550,9 @@ proc boundary(ide: IdeForm, ed: UnitEditor, redo: bool): tuple[batch: ChangeBatc
     if ed != nil and ed.designerVisible() and ed.formText() != nil and
         not (if redo: ed.designer.canRedo else: ed.designer.canUndo):
       let step = ide.boundaryIn(ed.formText(), redo)
-      if step.batch != nil and step.batch.participant(ed.formText()).liveDesign:
-        return step
+      # A disk-only step can sit in this history without changing the form.
+      let target = if step.batch != nil: step.batch.participant(ed.formText()) else: nil
+      if target != nil and target.liveDesign: return step
   result = ide.boundaryIn(if ed == nil: nil else: ed.activeCode, redo)
 
 proc blockedBy(ide: IdeForm, batch: ChangeBatch, redo: bool): tuple[at: ChangeTarget, step: ChangeBatch] =
