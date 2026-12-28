@@ -269,6 +269,7 @@ const ChatInstructions = """
 
 Answer questions normally in Markdown. Only when asked to change attached files,
 start with NIMRAD_CHANGE alone on the first line, then output one JSON value without fences.
+  later: proc()  # A finished reply that waits for the user to close a dialog.
 For code use an array [{"path":"relative.nim","old":"exact unique text","new":"replacement"}].
 Use only attached @file Nim sources, non-overlapping edits and nonempty old strings.
 """
@@ -506,6 +507,11 @@ proc pumpChat(ide: IdeForm, edit: PendingEdit, run: DirectRun, pair: Exchange) =
   if run != nil: ide.openSignIn(run)
   var text = ""
   var reply = AcpReply()
+  if pair.later != nil:
+    let next = pair.later
+    pair.later = nil
+    next()
+    return
   for i in 0..<16:
     if not ide.chatJob.nextReply(reply): break
     if not ide.ai.deliver(reply.event): continue
@@ -547,10 +553,16 @@ proc pumpChat(ide: IdeForm, edit: PendingEdit, run: DirectRun, pair: Exchange) =
           prompt: pair.prompt, answer: pair.answer), proc(w: LocalWork) =
           if ide.chatJob == nil: return
           if w.error.len == 0 or w.history.unsaved: chat.conversation.history = w.history
+      proc finish() =
+        # A proposal opens dialogs and editors, which must not happen over an open dialog.
+        if edit != nil and modalForm() != nil:
+          pair.later = finish
+          ide.chatTimer.enabled = true
+        else: ide.completeReply(edit, run, reply, used)
           if w.error.len > 0:
             chat.appendMessage("History not saved", w.error & ". Use /fork or /export to recover.")
-          ide.completeReply(edit, run, reply, used))
-      else: ide.completeReply(edit, run, reply, used)
+          finish())
+      else: finish()
       break
   if text.len > 0: ide.chat.appendText(text)
 
@@ -1065,7 +1077,8 @@ proc dispatch(ide: IdeForm, chat: ChatPanel, prompt: string, selected: AiChoice)
   let raw = chat.composer.text
   proc again() =
     ## Sends what the user sent, unless it was edited meanwhile.
-    if chat.composer.text == raw: chat.submitPrompt()
+    if modalForm() != nil: chat.setBusy(false, "Another dialog was open. Send your message again.")
+    elif chat.composer.text == raw: chat.submitPrompt()
     else: chat.setBusy(false, "Your message changed. Send it again.")
   if not chat.routesRead and not ide.readRoutes(chat, again): return
   let goal = prompt[prompt.find("] ") + 2 .. ^1]
