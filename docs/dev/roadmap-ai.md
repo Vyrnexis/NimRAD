@@ -464,7 +464,7 @@ library dependency, idle worker or stored conversation.
 - **Formats.** OpenAI Chat Completions, Anthropic Messages (`2026-10-21`) and
   Gemini `streamGenerateContent`. OpenAI's Responses API is not implemented. Its
   documentation says some GPT-6 models accept tools only there, so leave
-  **Read tools** off for those. Gemini's newer Interactions API is not used.
+  the read tools off for those. Gemini's newer Interactions API is not used.
 - **Models and effort** come from the endpoint's own list. The effort picker
   appears only for Anthropic and OpenRouter models that advertise levels.
 - **Local servers** may use plain HTTP on a loopback address without a proxy.
@@ -491,7 +491,7 @@ library dependency, idle worker or stored conversation.
   a price. Without a price, a nonzero
   budget and an explicit COST UNKNOWN approval are required.
 - **Tools** are the read-only MCP definitions and policy, offered only in Ask
-  and Plan with **Read tools** on. One approval covers at most 8 turns, 24 reads
+  and Plan with the read tools setting on. One approval covers at most 8 turns, 24 reads
   and 512 KiB. Each turn reserves its own maximum again. Edits and designs use
   the A4 and A5 text proposals and review.
 - **Not kept.** Provider, prices and budget reset with the IDE. Spending is
@@ -525,6 +525,31 @@ All 94 programs and groups passed with `scripts/test.sh`. The A2 to A6 AI
 programs passed with trust enforced, and the AI-free layout test passed. The
 strict project check passed for both build variants without warnings from the
 AI modules.
+
+### A6 layout
+
+The panel was reworked after the first hands-on trial, where the connection
+steps and the reason a prompt was refused were hard to find.
+
+- The conversation fills the panel. Setup shows until a model is loaded, and
+  provider details, prices and limits sit behind **Settings**.
+- Agent and Debug had the same permissions, so both became **Edit**. Mode names
+  in the A4 and A5 notes predate this. Auto once is a checkbox in Settings that
+  still clears after one use and is still refused in Design.
+- Undo, Build, Run tests and Retry appear only when they apply. Refusals are
+  written in the chat, and a refused prompt stays in the composer.
+- The approval dialog folds everything after its first blank line under Details.
+  The full text is still what gets compared after the dialog closes. Destination,
+  billing source and its changes, cost and model are never folded.
+- The MCP pairing window is three minutes instead of one, since the user now
+  pastes a command into a terminal. The copied command names one random, private
+  socket that accepts a single client, and access still needs approval.
+- The setup dialog offers a $1 limit. The panel's own default is still $0.
+
+All 94 programs and groups passed, as did the 15 AI programs with trust enforced,
+the AI-free chat test and both strict checks. The release build is 20,862,072
+bytes, so AI adds 6.4%. The A6 table below was measured before this change. The
+layout was rendered offscreen in both themes. No live service was used.
 
 ### A6 measurements
 

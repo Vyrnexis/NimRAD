@@ -2,6 +2,13 @@
 
 ## Unreleased on the AI integration branch
 
+- AI Chat has a new layout. It opens with three ways to connect (a model on this
+  computer, an API key, or Claude Code in a terminal) and then gives the space to
+  the conversation. Ask, Plan, Edit and Design share one menu, **+ Context** offers
+  a list to pick from, and Undo, Build, Run tests and Retry appear after a change.
+  Less common options moved to **Settings**. Approval dialogs are shorter, with
+  the rest under **Details**. Agent and Debug are now both **Edit**.
+
 - AI Chat can use a local model server such as Ollama or LM Studio, or call
   OpenAI-compatible, Anthropic and Gemini services directly. Every request shows
   its destination, billing source and highest estimated cost before you approve
@@ -15,7 +22,7 @@
   **AI Design** in the designer's right-click menu has commands for the selected controls and a local
   form review that lists findings in Messages.
 
-- Agent and Debug can propose edits to inspected Nim files. Review files and
+- **Edit** can propose edits to inspected Nim files. Review files and
   hunks before applying, or approve automatic application once. Undo a batch
   without Git, draft a fix from Messages and approve builds and tests separately.
 

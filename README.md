@@ -204,108 +204,122 @@ Each group is covered in the [user guide](docs/user-guide.md).
 ### AI integration branch
 
 **Tools > Options > Privacy > Enable AI integration** is off by default.
-Enabling it adds **View > AI Chat**. You can draft a question without trusting
-a folder. To connect, open a trusted project, choose **Discover** or enter an
-absolute executable path, and supply any arguments as a JSON array of strings.
-**Connect** requests the agent’s model list. Selecting a model refreshes its
-reasoning choices. Confirm each launch separately.
+Enabling it adds **View > AI Chat**. Nothing is contacted or sent until you
+approve it. Open a project and trust it before connecting.
 
-Choose **Ask** or **Plan** and press Enter to send, Shift+Enter for a new line,
-or Esc to stop from the composer. Each request starts a fresh offline session
-with the mode, current prompt and any inspected attachments. The transcript stays in memory.
-**Stop** ends the process. Disabling AI removes the panel and cancels work.
+AI Chat starts with three ways to connect:
 
-**Context** opens the inspector. Enter one reference per line and choose
-**Inspect** to preview the text. For example, use `@selection`, `@file src/app.nim`,
-`@symbol saveCustomer`, `@references saveCustomer`, `@search TODO`, `@diagnostics`,
-`@form customer.nif` or `@schema Button`. Remove a line to exclude it and inspect
-again. Closing the inspector keeps the references for subsequent prompts.
-Changes to the resolved text block sending until you inspect again.
-Use project-relative paths. POSIX file reads respect nested `.aiignore` files
-with Git-style patterns. Filtering and redaction can miss secrets.
+- **Model on this computer** looks for a local Ollama server. It is free, and
+  NimRAD says what to do if Ollama is not running or has no models.
+- **API key** is paid by use. Pick Anthropic, Gemini, OpenAI or OpenRouter, enter
+  the key and a spending limit for this session, then approve the connection.
+- **Claude Code in a terminal** (Linux, needs `socat`) copies a command that lets
+  your own Claude Code read the open project. Its answers appear in the terminal.
 
-For a code change choose **Agent** or **Debug** and inspect one or more
-`@file path.nim` attachments. Only those existing sources can change.
-**Fix with AI…** in the Messages context menu prepares a Debug draft for a
-located diagnostic and shows the file and visible diagnostics before sending.
-Clear any existing draft and references first.
+Signing in with a Claude or Google account is not available yet.
 
-- **Review** is the default. Select files or individual edits in Review Changes.
-  Apply with everything checked to accept all, or Cancel to reject all.
-  **Auto once** skips the review for one explicitly approved edit request.
-  **Read only** keeps replies as text. Ask and Plan always stay read-only.
-- Open files stay unsaved. Closed files change on disk. **Undo task** restores
-  the last accepted batch in the current project session without Git. Resolve
-  conflicts such as a newer edit first. Earlier steps use normal Undo.
-- **Build** and **Tests** each ask before running the IDE’s Save All and
-  verification workflow outside the ACP sandbox. These can run arbitrary
-  project code. Undo cannot reverse saves or external effects. Use Program
-  Reset to stop a running command. Results appear in Messages.
-- Inspect updated context before **Retry**. Each retry needs approval and
-  starts a fresh offline request. The limit is two retries per prompt.
-  No command output is automatically sent to an agent.
+Once connected, choose a mode and type. Enter sends, Shift+Enter adds a line
+and Esc or **Stop** cancels.
 
-For a form change select the controls, right-click the designer and choose a
-command under **AI Design**. This opens **Design** mode with the form and its unit attached.
-Edit the prompt, keep **Review** selected and send.
+| Mode | What it does |
+|---|---|
+| **Ask**, **Plan** | Answer questions. They never change files. |
+| **Edit** | Proposes changes to the attached Nim files and shows them first. |
+| **Design** | Proposes changes to the attached form and its unit, shown side by side. |
+
+- **+ Context** attaches the selected code, open unit, open form or problems. Click
+  an attached item to remove it. **View** shows the exact text that will be sent
+  and lets you type other references, one per line, such as `@symbol saveCustomer`,
+  `@references saveCustomer`, `@search TODO` or `@schema Button`. If the text has
+  changed since you last saw it, NimRAD shows it again before sending.
+  POSIX file reads respect nested `.aiignore` files with Git-style patterns.
+  Filtering and redaction can miss secrets.
+- **Every request asks first.** The dialog shows where it goes, who bills it and
+  the highest estimated cost. **Details** has the rest.
+- Each request is sent on its own. The model does not see earlier messages, and the
+  chat, provider choice, prices and limit are forgotten when NimRAD closes.
+  Stored keys stay in the credential store.
+
+#### Code changes
+
+- Attach the files to change, then choose **Edit**. Select files or individual
+  edits in Review Changes. Apply with everything checked to accept all, or
+  Cancel to reject all. To skip the review once, tick **Apply the next Edit
+  without showing me the changes first** in **Settings**.
+- Open files stay unsaved. Closed files change on disk. After a change, **Undo**
+  restores the last accepted batch in the current project session without Git.
+  Resolve conflicts such as a newer edit first.
+- **Build** and **Run tests** each ask before running the IDE's Save All and
+  verification workflow. These can run arbitrary project code. Undo cannot reverse
+  saves or external effects. Use Program Reset to stop a running command. Results
+  appear in Messages.
+- **Retry** needs approval and updated context, at most twice per prompt.
+  No command output is automatically sent to a model.
+- **Fix with AI…** in the Messages context menu drafts an Edit for a located
+  diagnostic. Clear any existing draft and attachments first.
+
+#### Form changes
+
+Select the controls, right-click the designer and choose a command under
+**AI Design**. This opens **Design** mode with the form and its unit attached.
+Edit the prompt and send.
 
 - NimRAD checks the reply against the registered components, properties, events
   and handler signatures, then opens the current and proposed forms side by
   side. Switch size and theme, and read the summary and code diff.
 - **Accept** applies the form and its generated handlers together, unsaved.
-  One Undo or **Undo task** restores both. **Refine** returns the proposal to
-  the prompt for another round. **Reject** or closing changes nothing.
+  One Undo restores both. **Refine** returns the proposal to the prompt for
+  another round. **Reject** or closing changes nothing.
 - Proposals can add controls and change properties. They cannot remove, rename
   or move existing controls between parents, or replace existing handlers.
   Inherited forms, linked frames, data modules and your own component classes
   are read-only here. The form and unit can be up to 16 KiB each.
 - Accepting rebuilds the form, so earlier designer undo steps are lost. Editing
   in the designer between two accepted designs ends the first one's group Undo.
-- **Review form locally** needs no agent. It lists layout, accessibility,
+- **Review form locally** needs no AI connection. It lists layout, accessibility,
   resizing, naming and handler findings in Messages. Double-click one to select
   the control, or choose **Fix with AI…** to draft a proposal.
 
-To use a model without an agent, set **Provider** to OpenAI-compatible,
-Anthropic or Gemini. The first suggested endpoint is a local Ollama server.
-LM Studio, OpenAI and OpenRouter are also listed, or enter your own base URL.
-Remote endpoints need `https`. Requests are sent by the system's `curl`.
+#### Settings
+
+**Settings** in the chat header has the provider, server address, keys, spending
+limit, prices and longest reply. LM Studio and other OpenAI-compatible servers
+work here too. Remote servers need `https`. Requests are sent by the system's `curl`.
 
 - **Keys** come from `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`
   or `GEMINI_API_KEY`, each for its own service only, or from the system
-  credential store through **Key…** (`secret-tool` on Linux). A stored key is
-  used only for the server it was entered for. Changing one needs a trusted
-  project open. NimRAD never saves keys itself.
-- **Every request asks first.** The dialog shows whether the destination is
-  local or remote, the billing source and any change to it, the highest
-  estimated cost, the model and the tools. A failed request is never retried
-  or sent to another provider.
-- **Budget $** limits estimated spending on remote requests in this IDE session
-  and starts at 0, which refuses them. Prices are per million tokens. They are
-  filled in if the provider lists them, otherwise enter them yourself. Without
-  prices the dialog says **COST UNKNOWN** and the budget cannot limit the
-  request. Check the provider's own billing page for actual charges.
-- The usage line separates tokens the provider reported from estimates and from
-  requests counted at their maximum because no usage arrived.
-- **Read tools** lets the model read more of the project in Ask and Plan, under
-  the same exclusions as **Context**. Each read appears in the chat. One approval
-  covers up to 24 reads.
+  credential store (`secret-tool` on Linux). A stored key is used only for the
+  server it was entered for. NimRAD never saves keys itself.
+- **The spending limit** covers estimated remote spending in this IDE session and
+  is $0 until you set one, which refuses remote requests. Prices are per million
+  tokens. They are filled in if the provider lists them, otherwise enter them
+  yourself. Without prices the dialog says **COST UNKNOWN** and the limit cannot
+  hold the request back. Check the provider's own billing page for actual charges.
+- A failed request is never retried or sent to another provider. The usage line
+  separates tokens the provider reported from estimates.
+- **Let the model read more project files** applies to Ask and Plan, under the same
+  exclusions as **+ Context**. Each read appears in the chat. One approval covers
+  up to 24 reads.
 - A local server can forward requests elsewhere. Ollama cloud models are treated
   as remote, but NimRAD cannot detect every such setup.
+- **Local agent (ACP)** starts an ACP agent in a sandbox without
+  network access (Linux x86-64), so agents that need a sign-in or a cloud model cannot work there.
 
-On Linux, **MCP** opens a one-use local connection for a separate read-only
-client. Configure your client to run the displayed command within one minute
-(the optional `socat` relay forwards stdio). Verify the process and project
-before approving. When using a relay, the PID belongs to the relay and the
-client name is self-reported. Approval covers all permitted project reads,
-including unsaved text, independently of the chat attachment list. The client
-can copy or forward results. **End MCP**, disconnecting, switching projects,
-changing trust or disabling AI ends access. Reconnecting requires fresh approval.
+#### Claude Code in a terminal
 
-This development build supports [restricted offline ACP on Linux x86-64](docs/dev/roadmap-ai.md#a2-native-chat-and-acp)
-and [direct providers](docs/dev/roadmap-ai.md#a6-direct-and-local-providers), which have not yet been tried with a live service.
-Discovery checks names on PATH only. A listed agent may require unavailable
-libraries, sign-in or network access. Never enter keys in arguments or prompts.
-Build with `nim c -d:nimradNoAi src/nimrad.nim` to omit AI entirely.
+**Copy command** opens a one-use, read-only local connection and copies a
+`claude` command. Paste it into a terminal within three minutes, then approve the
+request that NimRAD shows. The PID belongs to the `socat` relay and the client
+name is self-reported. Approval covers all permitted project reads, including
+unsaved text, whatever is attached in the chat. The client can copy or forward
+results. **End access**, disconnecting, switching projects, changing trust or
+disabling AI ends it. Reconnecting requires fresh approval.
+
+This development build has been checked with local test servers only, not with a
+paid service. Details are in the
+[AI roadmap](docs/dev/roadmap-ai.md#a6-direct-and-local-providers).
+Never enter keys in prompts. Build with `nim c -d:nimradNoAi src/nimrad.nim` to
+omit AI entirely.
 
 ### Safety nets
 

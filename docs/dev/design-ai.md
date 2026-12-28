@@ -102,10 +102,9 @@ editor and designer only when enabled and available in the user's keymap.
 |---|---|
 | Ask | Explain or answer using approved context, read-only |
 | Plan | Explore, ask questions and propose steps, read-only |
-| Agent | Propose changes, apply approved edits and verify |
+| Edit | Propose changes or fixes, apply approved edits and verify |
 | Design | Work with selected controls, forms and handlers |
 | Review | Report findings and navigate to affected code or controls, read-only |
-| Debug | Inspect diagnostics and propose reproduction steps or fixes |
 
 Each mode can select its own profile. For example, use a fast model with
 minimal effort for inline completion, a balanced model for a form, and higher
