@@ -27,7 +27,9 @@ from ./builder import shutdownBuilder
 from ./formatjob import shutdownFormatJob
 from ./findjob import shutdownFindJob
 from ./nimsuggest import stopSuggest
-when not defined(nimradNoAi): import ./[aibackend, aichat]
+when not defined(nimradNoAi):
+  import ./[aibackend, aichat]
+  from ./apiprotocol import parseAmount, validKey
 from ./terminalpanel import shutdown
 from ./gitdiff import GitHeadReply, deliverGitHead, GitDiffReply, GitBranchReply, setGitPosters, deliverGitDiff,
                       deliverGitBranch, shutdownGitDiff
@@ -313,10 +315,30 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
       result = messageDlg(details, mtWarning, {mbYes, mbCancel}, mbCancel,
                           "Approve external effects?") == mrYes
     ide.askAgentLaunch = proc(details: string): bool =
-      result = messageDlg(details, mtWarning, {mbYes, mbCancel}, mbCancel,
-                          "Approve this AI request?") == mrYes
+      # Question, then what matters, then after a blank line everything else.
+      let parts = details.split("\n\n", 1)
+      let lines = parts[0].split('\n', 1)
+      let dialog = newTaskDialog()
+      dialog.caption = "Approve this AI request?"
+      dialog.title = lines[0]
+      dialog.text = if lines.len > 1: lines[1].strip() else: ""
+      dialog.expandedText = if parts.len > 1: parts[1].strip() else: ""
+      dialog.mainIcon = tdiWarning
+      dialog.commonButtons = {}
+      dialog.buttons = @["Allow", "Cancel"]
+      dialog.defaultButton = 1
+      result = dialog.execute() and dialog.buttonIndex == 0
     ide.askKey = proc(origin: string, key: var string): bool =
       result = inputPassword("Key for " & origin, "Leave empty to remove the stored key", key)
+    ide.askSetup = proc(service, key, budget: string): tuple[ok: bool, key, budget: string] =
+      var fields = @[InputField(prompt: "Spending limit for this session, in dollars", value: budget)]
+      if key.len > 0: fields.insert(InputField(prompt: key, password: true), 0)
+      let ok = inputQuery("Connect to " & service, fields, proc(entered: seq[InputField]): string =
+        let typed = if key.len > 0: entered[0].value.strip() else: ""
+        result = if parseAmount(entered[^1].value) < 0: "Enter a dollar amount such as 1 or 0.50"
+                 elif typed.len > 0 and not validKey(typed): "The key contains unsupported characters"
+                 else: "")
+      result = (ok, if key.len > 0: fields[0].value.strip() else: "", fields[^1].value.strip())
   ide.buildDocking()
   ide.palette.onPick = proc(cls: string) =
     let ed = ide.activeEditor

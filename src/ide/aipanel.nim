@@ -28,10 +28,13 @@ const
     "gemini", "antigravity",
     "opencode", "goose"
   ]
-  ChatModes = ["Ask", "Plan", "Agent", "Debug", "Design"]
+  ChatModes = ["Ask", "Plan", "Edit", "Design"]
   Providers = ["Local agent (ACP)", "OpenAI-compatible", "Anthropic", "Gemini"]
   OpenAiBases = ["http://localhost:11434/v1", "http://localhost:1234/v1",
                  "https://api.openai.com/v1", "https://openrouter.ai/api/v1"]
+  KeyServices = ["Anthropic", "Gemini", "OpenAI", "OpenRouter"]
+  MaxChips = 5
+  SetupNote = "Nothing is sent until you approve it."
 
 type
   ChatMessage = object
@@ -44,14 +47,14 @@ type
     command*: Edit
     arguments*: Edit
     composer*: Memo
-    modeControl*, permission*: SegmentedControl
+    modeControl*: ComboBox
+    autoOnce*: CheckBox           ## Skip the review of one approved edit, then reset.
     buildBtn*, testsBtn*, undoBtn*, retryBtn*: Button
     inspector*: Panel
     retryPrompt*, lastContext*: string
     retries*, epoch*: int
-    discoverBtn*, connectBtn*, refreshBtn*: Button
+    discoverBtn*, connectBtn*: Button
     discoveredCombo*, modelCombo*, effortCombo*: ComboBox
-    effortLabel*: Label
     transcript*: RichView
     statusLabel*: Label
     sendBtn*, stopBtn*, clearBtn*: Button
@@ -66,9 +69,18 @@ type
     maxOutput*, budget*, priceIn*, priceOut*: Edit
     readTools*: CheckBox
     usage*: Label
+    localBtn*, addKeyBtn*, settingsBtn*, endMcpBtn*: Button
+    keyService*: ComboBox
+    onAttach*: proc(what: string) {.closure.}
+      ## Add "@selection", "@file", "@form", "@diagnostics" or the "design" pair.
+    setupView: ScrollBox
+    options, changeBar, contextBar, composerPanel, mcpBar: Panel
+    heading, note: Label
+    chips: seq[Button]
+    contextMenu: PopupMenu
+    settingsOpen: bool
     agentRows, directRows: seq[Panel]
     apiModels: seq[ApiModel]
-    optionsBar: Panel
     busy: bool
     streaming: bool
     updatingConfig: bool
@@ -226,19 +238,46 @@ func apiModel*(chat: ChatPanel, id: string): ApiModel =
 func chatPrice*(value: float): string =
   result = "$" & formatFloat(value, ffDecimal, 4)
 
+func ready*(chat: ChatPanel): bool =
+  ## Whether something could answer a prompt.
+  result = if chat.directMode(): chat.modelCombo.count > 0
+           else: chat.command.text.strip().len > 0
+
 proc setStatus(chat: ChatPanel, text: string) =
   chat.statusLabel.caption = text
+  chat.note.caption = text
+
+proc updateView(chat: ChatPanel) =
+  ## Setup takes the place of the conversation until there is something to talk to.
+  let setup = chat.settingsOpen or (chat.messages.len == 0 and not chat.ready())
+  chat.setupView.visible = setup
+  chat.transcript.visible = not setup
+  chat.options.visible = chat.settingsOpen
+  chat.heading.caption = if chat.ready(): "Settings" else: "Connect an AI to start"
+  chat.statusLabel.visible = not setup  # The setup screen has its own copy.
+  chat.modelCombo.visible = chat.modelCombo.count > 0
+  chat.retryBtn.visible = chat.retryPrompt.len > 0
+  chat.settingsBtn.caption = if chat.settingsOpen: "Back to chat" else: "Settings"
+  chat.sendBtn.caption = if chat.ready(): "Send" else: "Connect"
+  chat.sendBtn.visible = not chat.busy
+  chat.stopBtn.visible = chat.busy
+  chat.changeBar.visible = chat.undoBtn.enabled or chat.retryPrompt.len > 0
+
+proc openSettings*(chat: ChatPanel, open: bool) =
+  chat.settingsOpen = open
+  chat.updateView()
 
 proc syncEnabled(chat: ChatPanel) =
   let idle = not chat.busy
-  chat.permission.enabled = idle
+  chat.autoOnce.enabled = idle
   chat.buildBtn.enabled = idle
   chat.testsBtn.enabled = idle
   chat.retryBtn.enabled = idle and chat.retryPrompt.len > 0 and chat.retries < 2
   chat.sendBtn.enabled = idle
   chat.stopBtn.enabled = chat.busy
   chat.connectBtn.enabled = idle
-  chat.refreshBtn.enabled = idle
+  chat.localBtn.enabled = idle
+  chat.addKeyBtn.enabled = idle
   chat.discoverBtn.enabled = idle
   chat.command.enabled = idle
   chat.arguments.enabled = idle
@@ -248,6 +287,21 @@ proc syncEnabled(chat: ChatPanel) =
   chat.effortCombo.enabled = idle and chat.effortCombo.count > 0
   chat.provider.enabled = idle
   for row in chat.directRows: row.enabled = idle
+  chat.updateView()
+
+proc setCheckpoint*(chat: ChatPanel, active: bool) =
+  ## Offer Undo, Build and Tests while the last accepted change can be restored.
+  chat.undoBtn.enabled = active
+  chat.updateView()
+
+func changeShown*(chat: ChatPanel): bool =
+  result = chat.changeBar.visible
+
+proc showMcp*(chat: ChatPanel, text: string) =
+  ## Empty when no local connection is open.
+  chat.endpoint.text = text
+  chat.mcpBar.visible = text.len > 0
+  chat.mcpBtn.caption = if text.len > 0: "End access" else: "Copy command"
 
 proc validateInputsIfPresent(chat: ChatPanel): bool =
   ## When custom command/args fields are populated, validate them before calling `onRequest`.
@@ -333,6 +387,7 @@ proc appendMessage*(chat: ChatPanel, role, text: string) =
   chat.transcriptBytes += body.len
   chat.enforceTranscriptBounds()
   chat.renderTranscript()
+  chat.updateView()
 
 proc clearTranscript*(chat: ChatPanel) =
   ## Clear all transcript messages and reset truncation state.
@@ -344,6 +399,7 @@ proc clearTranscript*(chat: ChatPanel) =
   chat.streaming = false
   chat.truncated = false
   chat.transcript.clear()
+  chat.updateView()
 
 proc appendText*(chat: ChatPanel, chunk: string) =
   ## Append streamed assistant markdown text to the bounded transcript.
@@ -398,16 +454,13 @@ proc setConfig*(chat: ChatPanel, config: AcpConfig) =
   chat.effortCombo.clear()
   for e in config.efforts:
     let label = if e.name.len > 0: e.name else: e.id
-    discard chat.effortCombo.addItem(label, value = e.id)
+    discard chat.effortCombo.addItem(label & " effort", value = e.id)
   if config.effort.len > 0:
     chat.effortCombo.selectedValue = config.effort
   if chat.effortCombo.itemIndex < 0 and config.efforts.len > 0:
     chat.effortCombo.itemIndex = 0
 
-  let hasEfforts = config.efforts.len > 0
-  chat.effortLabel.visible = hasEfforts
-  chat.effortCombo.visible = hasEfforts
-  chat.optionsBar.requestLayout()
+  chat.effortCombo.visible = config.efforts.len > 0
   chat.syncEnabled()
 
 proc showApiModel(chat: ChatPanel) =
@@ -415,10 +468,9 @@ proc showApiModel(chat: ChatPanel) =
   let model = chat.apiModel(chat.selectedModel())
   chat.effortCombo.clear()
   if model.efforts.len > 0:
-    discard chat.effortCombo.addItem("Default", value = "")
-    for effort in model.efforts: discard chat.effortCombo.addItem(effort, value = effort)
+    discard chat.effortCombo.addItem("Default effort", value = "")
+    for effort in model.efforts: discard chat.effortCombo.addItem(effort & " effort", value = effort)
     chat.effortCombo.itemIndex = 0
-  chat.effortLabel.visible = model.efforts.len > 0
   chat.effortCombo.visible = model.efforts.len > 0
   let known = model.id.len > 0 and priced(model.priceIn, model.priceOut)
   func field(value: float): string =
@@ -428,7 +480,6 @@ proc showApiModel(chat: ChatPanel) =
       result.trimZeros()
   chat.priceIn.text = field(model.priceIn)
   chat.priceOut.text = field(model.priceOut)
-  chat.optionsBar.requestLayout()
   chat.syncEnabled()
 
 proc setApiModels*(chat: ChatPanel, models: seq[ApiModel]) =
@@ -459,6 +510,7 @@ proc selectProvider(chat: ChatPanel) =
   let direct = chat.directMode()
   for row in chat.agentRows: row.visible = not direct
   for row in chat.directRows: row.visible = direct
+  chat.options.height = float32(28 * (3 + (if direct: chat.directRows.len else: chat.agentRows.len)))
   chat.updatingConfig = true
   chat.apiUrl.clear()
   if chat.apiKind() == akOpenAi:
@@ -468,8 +520,18 @@ proc selectProvider(chat: ChatPanel) =
   chat.updatingConfig = false
   chat.setConfig(AcpConfig())
   chat.endpointChanged()
-  chat.setStatus(if direct: "Not connected · Each request requires approval"
-                 else: "Offline · No tools · Each launch requires approval")
+  chat.setStatus(SetupNote)
+
+proc chooseService*(chat: ChatPanel, name: string) =
+  ## One of `KeyServices`, or empty for a model server on this computer.
+  let kind = case name
+    of "Anthropic": akAnthropic
+    of "Gemini": akGemini
+    else: akOpenAi
+  chat.provider.itemIndex = 1 + ord(kind)
+  chat.selectProvider()
+  if name in ["OpenAI", "OpenRouter"]:
+    chat.apiUrl.text = OpenAiBases[if name == "OpenAI": 2 else: 3]
 
 proc discover*(chat: ChatPanel,
     names: openArray[string] = DefaultAgentExecutables): seq[AcpChoice] =
@@ -506,12 +568,13 @@ proc requestStop*(chat: ChatPanel) =
   if chat.onStop != nil:
     chat.onStop()
 
-proc showRefusal(chat: ChatPanel) =
+proc refuse*(chat: ChatPanel, reason: string) =
   ## The status line is easy to miss, so say in the chat why nothing was sent.
-  let reason = chat.statusLabel.caption
-  if chat.messages.len == 0 or chat.messages[^1].role != "Not sent" or
+  chat.setStatus(reason)
+  if not chat.ready(): return  # The setup screen shows it.
+  if chat.messages.len == 0 or chat.messages[^1].role != "Not done" or
       chat.messages[^1].text != reason:
-    chat.appendMessage("Not sent", reason)
+    chat.appendMessage("Not done", reason)
 
 proc submitPrompt*(chat: ChatPanel) =
   ## Submit the current composer text prefixed with the active mode.
@@ -520,8 +583,13 @@ proc submitPrompt*(chat: ChatPanel) =
   let raw = chat.composer.text.strip()
   if raw.len == 0:
     return
+  if not chat.ready():
+    chat.settingsOpen = false
+    chat.setStatus("Connect an AI first. Your message is kept.")
+    chat.updateView()
+    return
   if not chat.validateInputsIfPresent():
-    chat.showRefusal()
+    chat.refuse(chat.statusLabel.caption)
     return
   let mode = chat.selectedMode()
   let prompt = formatModePrompt(mode, raw)
@@ -530,7 +598,51 @@ proc submitPrompt*(chat: ChatPanel) =
     chat.composer.text = ""
     chat.appendMessage("You (" & mode & ")", raw)
   elif chat.onRequest != nil and not chat.busy:  # Cleared when AI was disabled meanwhile.
-    chat.showRefusal()
+    chat.refuse(chat.statusLabel.caption)
+
+# -------------------------------------------------------- attached context
+
+func referenceLines(chat: ChatPanel): seq[string] =
+  result = @[]
+  for line in chat.references.text.splitLines():
+    if line.strip().len > 0: result.add(line.strip())
+
+func chipCaption(reference: string): string =
+  let parts = reference.split(' ', 1)
+  result = case parts[0]
+    of "@selection": "Selection"
+    of "@diagnostics": "Problems"
+    of "@form", "@file": (if parts.len > 1: extractFilename(parts[1]) else: reference)
+    else: reference
+  if result.len > 24: result = result[0..<utf8BoundaryAtOrAfter(result, 22)] & "…"
+  result.add(" ×")
+
+proc showContext(chat: ChatPanel) =
+  ## A fixed pool of buttons, because a click can change the list it belongs to.
+  let refs = chat.referenceLines()
+  for i, chip in chat.chips:
+    chip.visible = i < refs.len
+    if i < refs.len: chip.caption = chipCaption(refs[i])
+  chat.contextBar.visible = refs.len > 0
+  chat.composerPanel.height = if refs.len > 0: 162 else: 130
+
+proc removeReference(chat: ChatPanel, index: int) =
+  var refs = chat.referenceLines()
+  if index >= refs.len: return
+  refs.delete(index)
+  chat.references.text = refs.join("\n")
+  if refs.len > 0 and chat.inspectBtn.onClick != nil: chat.inspectBtn.onClick(chat.inspectBtn)
+
+proc modeChosen(chat: ChatPanel) =
+  ## Edits need their source attached, so start with what is open.
+  if chat.onAttach == nil: return
+  case chat.selectedMode()
+  of "Design": chat.onAttach("design")
+  of "Edit":
+    for line in chat.referenceLines():
+      if line.startsWith("@file "): return
+    chat.onAttach("@file")
+  else: discard
 
 # --------------------------------------------------------- construction
 
@@ -559,7 +671,7 @@ proc newRow(parent: Container, height: float32): Panel =
 
 proc newFieldLabel(parent: Container, caption: string, width: float32,
     focusTarget: Control): Label =
-  result = newLabel(parent, caption, width = width, height = 24)
+  result = newLabel(parent, caption, width = width, height = 28)
   result.align = alLeft
   result.layout = vaCenter
   result.focusControl = focusTarget
@@ -573,170 +685,103 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.root.align = alClient
   chat.root.borderStyle = pbNone
 
-  let headerBar = newRow(chat.root, 26)
-  headerBar.padding = spacing(6, 2, 6, 2)
-  let titleLabel = newLabel(headerBar, "AI Chat", width = 60, height = 22)
-  titleLabel.align = alLeft
+  let headerBar = newRow(chat.root, 32)
+  headerBar.padding = spacing(6, 1, 6, 1)
+  let titleLabel = newLabel(headerBar, "AI Chat")
+  titleLabel.align = alClient
   titleLabel.layout = vaCenter
   titleLabel.font = titleLabel.font.bold
-  chat.statusLabel = newLabel(headerBar, "Offline · No tools · Each launch requires approval")
-  chat.statusLabel.align = alClient
+  # nimvcl buttons lower than 30 cut off the tail of a "g".
+  chat.settingsBtn = newButton(headerBar, "Settings", width = 96, height = 30)
+  chat.settingsBtn.align = alRight
+  chat.clearBtn = newButton(headerBar, "New chat", width = 76, height = 30)
+  chat.clearBtn.align = alRight
+
+  # The bottom rows come first, so the conversation gets the rest.
+  let composerPanel = newPanel(chat.root)
+  chat.composerPanel = composerPanel
+  composerPanel.align = alBottom
+  composerPanel.height = 130
+  composerPanel.borderStyle = pbNone
+  composerPanel.padding = spacing(6, 2, 6, 6)
+
+  chat.statusLabel = newLabel(composerPanel, "", width = 100, height = 20)
+  chat.statusLabel.align = alTop
   chat.statusLabel.layout = vaCenter
   chat.statusLabel.muted = true
   chat.statusLabel.ellipsisPosition = epEndEllipsis
 
-  let setupPanel = newPanel(chat.root)
-  setupPanel.align = alTop
-  setupPanel.height = 120
-  setupPanel.borderStyle = pbNone
-  setupPanel.padding = spacing(6, 2, 6, 2)
+  chat.contextBar = newRow(composerPanel, 32)
+  chat.contextBar.padding = spacing(0, 1, 0, 3)
+  chat.contextBar.visible = false
+  let viewBtn = newButton(chat.contextBar, "View", width = 52, height = 28)
+  viewBtn.align = alRight
+  viewBtn.hint = "Show exactly what will be sent"
+  for i in 0..<MaxChips:
+    let chip = newButton(chat.contextBar, "", width = 118, height = 28)
+    chip.align = alLeft
+    chip.hint = "Remove from the message"
+    chip.tag = i
+    chip.onClick = proc(sender: Control) = chat.removeReference(int(sender.tag))
+    chat.chips.add(chip)
 
-  let providerRow = newRow(setupPanel, 28)
-  providerRow.padding = spacing(0, 2, 0, 2)
-  let providerLabel = newFieldLabel(providerRow, "Pro&vider", 64, nil)
-  chat.provider = newComboBox(providerRow, style = csDropDownList)
-  chat.provider.align = alClient
-  for name in Providers: discard chat.provider.addItem(name)
-  chat.provider.itemIndex = 0
-  providerLabel.focusControl = chat.provider
-
-  let cmdRow = newRow(setupPanel, 28)
-  cmdRow.padding = spacing(0, 2, 0, 2)
-  chat.discoverBtn = newButton(cmdRow, "Discover", width = 76, height = 24)
-  chat.discoverBtn.align = alRight
-  let cmdLabel = newFieldLabel(cmdRow, "&Agent", 46, nil)
-  chat.command = newEdit(cmdRow)
-  chat.command.align = alClient
-  chat.command.placeholder = "/absolute/path/to/agent"
-  cmdLabel.focusControl = chat.command
-
-  let foundRow = newRow(setupPanel, 28)
-  foundRow.padding = spacing(0, 2, 0, 2)
-  chat.connectBtn = newButton(foundRow, "Co&nnect", width = 76, height = 24)
-  chat.connectBtn.align = alRight
-  let foundLabel = newFieldLabel(foundRow, "&Found", 46, nil)
-  chat.discoveredCombo = newComboBox(foundRow, style = csDropDownList)
-  chat.discoveredCombo.align = alClient
-  foundLabel.focusControl = chat.discoveredCombo
-
-  let argsRow = newRow(setupPanel, 28)
-  argsRow.padding = spacing(0, 2, 0, 2)
-  let argsLabel = newFieldLabel(argsRow, "Ar&gs", 46, nil)
-  chat.arguments = newEdit(argsRow)
-  chat.arguments.align = alClient
-  chat.arguments.placeholder = """["--acp"]"""
-  argsLabel.focusControl = chat.arguments
-  chat.agentRows = @[cmdRow, foundRow, argsRow]
-
-  let urlRow = newRow(setupPanel, 28)
-  urlRow.padding = spacing(0, 2, 0, 2)
-  chat.apiConnectBtn = newButton(urlRow, "Connect", width = 76, height = 24)
-  chat.apiConnectBtn.align = alRight
-  chat.keyBtn = newButton(urlRow, "Key…", width = 52, height = 24)
-  chat.keyBtn.align = alRight
-  chat.auth = newComboBox(urlRow, style = csDropDownList, width = 128, height = 24)
-  chat.auth.align = alRight
-  for source in KeySource: discard chat.auth.addItem($source)
-  let urlLabel = newFieldLabel(urlRow, "En&dpoint", 64, nil)
-  chat.apiUrl = newComboBox(urlRow)
-  chat.apiUrl.align = alClient
-  urlLabel.focusControl = chat.apiUrl
-
-  let limitRow = newRow(setupPanel, 28)
-  limitRow.padding = spacing(0, 2, 0, 2)
-  proc amount(caption: string, labelWidth, width: float32, value, hint: string): Edit =
-    let label = newFieldLabel(limitRow, caption, labelWidth, nil)
-    result = newEdit(limitRow, width = width, height = 24)
-    result.align = alLeft
-    result.text = value
-    result.placeholder = hint
-    label.focusControl = result
-  chat.budget = amount("Budget $", 64, 48, "0", "")
-  chat.priceIn = amount(" $/M in", 50, 54, "", "unknown")
-  chat.priceOut = amount(" $/M out", 58, 54, "", "unknown")
-  chat.maxOutput = amount(" Max out", 60, 54, "16384", "")
-
-  let usageRow = newRow(setupPanel, 28)
-  usageRow.padding = spacing(0, 2, 0, 2)
-  chat.readTools = newCheckBox(usageRow, "Read tools", width = 100, height = 24)
-  chat.readTools.align = alRight
-  chat.usage = newLabel(usageRow, "No usage reported in this session")
-  chat.usage.align = alClient
-  chat.usage.layout = vaCenter
-  chat.usage.muted = true
-  chat.usage.ellipsisPosition = epEndEllipsis
-  chat.directRows = @[urlRow, limitRow, usageRow]
-
-  let optionsBar = newRow(chat.root, 32)
-  optionsBar.padding = spacing(6, 4, 6, 4)
-  chat.optionsBar = optionsBar
-
-  chat.modeControl = newSegmentedControl(
-    optionsBar, @ChatModes, itemIndex = 0, width = 276, height = 24)
-  chat.modeControl.align = alLeft
-
-  chat.refreshBtn = newButton(optionsBar, "&Refresh", width = 68, height = 24)
-  chat.refreshBtn.align = alRight
-  chat.effortCombo = newComboBox(optionsBar, style = csDropDownList, width = 108, height = 24)
-  chat.effortCombo.align = alRight
-  chat.effortCombo.visible = false
-  chat.effortLabel = newLabel(optionsBar, " &Effort ", width = 48, height = 24)
-  chat.effortLabel.align = alRight
-  chat.effortLabel.layout = vaCenter
-  chat.effortLabel.focusControl = chat.effortCombo
-  chat.effortLabel.visible = false
-
-  let modelLabel = newLabel(optionsBar, " &Model ", width = 48, height = 24)
-  modelLabel.align = alLeft
-  modelLabel.layout = vaCenter
-  chat.modelCombo = newComboBox(optionsBar, style = csDropDownList)
-  chat.modelCombo.align = alClient
-  modelLabel.focusControl = chat.modelCombo
-
-  let taskRow = newRow(chat.root, 32)
-  taskRow.padding = spacing(6, 4, 6, 4)
-  chat.permission = newSegmentedControl(taskRow, @["Read only", "Review", "Auto once"],
-    itemIndex = 1, width = 244, height = 24)
-  chat.permission.align = alLeft
-  chat.undoBtn = newButton(taskRow, "Undo task", width = 86)
-  chat.undoBtn.align = alRight
-  chat.undoBtn.enabled = false
-  chat.testsBtn = newButton(taskRow, "Tests", width = 56)
-  chat.testsBtn.align = alRight
-  chat.buildBtn = newButton(taskRow, "Build", width = 56)
-  chat.buildBtn.align = alRight
-  chat.retryBtn = newButton(taskRow, "Retry", width = 56)
-  chat.retryBtn.align = alRight
-
-  let composerPanel = newPanel(chat.root)
-  composerPanel.align = alBottom
-  composerPanel.height = 108
-  composerPanel.borderStyle = pbNone
-  composerPanel.padding = spacing(6, 4, 6, 6)
-
-  let actionBar = newPanel(composerPanel)
+  let actionBar = newRow(composerPanel, 34)
   actionBar.align = alBottom
-  actionBar.height = 28
-  actionBar.borderStyle = pbNone
-  actionBar.padding = spacing(0, 4, 0, 0)
-
-  chat.clearBtn = newButton(actionBar, "Clear", width = 56, height = 24)
-  chat.clearBtn.align = alRight
-  chat.stopBtn = newButton(actionBar, "Stop", width = 56, height = 24)
-  chat.stopBtn.align = alRight
-  chat.sendBtn = newButton(actionBar, "Send", width = 64, height = 24)
+  actionBar.padding = spacing(0, 6, 0, 0)
+  chat.sendBtn = newButton(actionBar, "Send", width = 72, height = 28)
   chat.sendBtn.align = alRight
   chat.sendBtn.isDefault = false
-
-  chat.contextBtn = newButton(actionBar, "Context", width = 74, height = 24)
+  chat.stopBtn = newButton(actionBar, "Stop", width = 72, height = 28)
+  chat.stopBtn.align = alRight
+  chat.effortCombo = newComboBox(actionBar, style = csDropDownList, width = 118, height = 28)
+  chat.effortCombo.align = alRight
+  chat.effortCombo.visible = false
+  chat.contextBtn = newButton(actionBar, "+ Context", width = 80, height = 28)
   chat.contextBtn.align = alLeft
-  when defined(linux):
-    chat.mcpBtn = newButton(actionBar, "MCP", width = 86, height = 24)
-    chat.mcpBtn.align = alLeft
-    chat.endpoint = newEdit(chat.root)
-    chat.endpoint.align = alBottom
-    chat.endpoint.readOnly = true
-    chat.endpoint.visible = false
+  chat.modeControl = newComboBox(actionBar, style = csDropDownList, width = 84, height = 28)
+  chat.modeControl.align = alLeft
+  for mode in ChatModes: discard chat.modeControl.addItem(mode)
+  chat.modeControl.itemIndex = 0
+  chat.modeControl.hint = "Ask and Plan only read. Edit and Design propose changes for review."
+  chat.modelCombo = newComboBox(actionBar, style = csDropDownList)
+  chat.modelCombo.align = alClient
+  chat.modelCombo.hint = "Model"
+
+  chat.composer = newMemo(composerPanel)
+  chat.composer.align = alClient
+  chat.composer.wordWrap = true
+  chat.composer.wantReturns = true
+  chat.composer.wantTabs = false
+  chat.composer.scrollBars = msVertical
+  chat.composer.placeholder = "Ask about your project. Enter sends, Shift+Enter adds a line."
+
+  chat.mcpBar = newRow(chat.root, 32)
+  chat.mcpBar.align = alBottom
+  chat.mcpBar.padding = spacing(6, 2, 6, 2)
+  chat.mcpBar.visible = false
+  chat.endMcpBtn = newButton(chat.mcpBar, "End access", width = 88, height = 28)
+  chat.endMcpBtn.align = alRight
+  chat.endpoint = newEdit(chat.mcpBar)
+  chat.endpoint.align = alClient
+  chat.endpoint.readOnly = true
+
+  chat.changeBar = newRow(chat.root, 32)
+  chat.changeBar.align = alBottom
+  chat.changeBar.padding = spacing(6, 2, 6, 2)
+  chat.changeBar.visible = false
+  let changeLabel = newLabel(chat.changeBar, "Last change", width = 90, height = 28)
+  changeLabel.align = alLeft
+  changeLabel.layout = vaCenter
+  changeLabel.muted = true
+  chat.undoBtn = newButton(chat.changeBar, "Undo", width = 60, height = 28)
+  chat.undoBtn.align = alLeft
+  chat.undoBtn.enabled = false
+  chat.buildBtn = newButton(chat.changeBar, "Build", width = 60, height = 28)
+  chat.buildBtn.align = alLeft
+  chat.testsBtn = newButton(chat.changeBar, "Run tests", width = 80, height = 28)
+  chat.testsBtn.align = alLeft
+  chat.retryBtn = newButton(chat.changeBar, "Retry", width = 60, height = 28)
+  chat.retryBtn.align = alLeft
 
   let inspector = newPanel(chat.root)
   chat.inspector = inspector
@@ -744,7 +789,7 @@ proc newChatPanel*(parent: Control): ChatPanel =
   inspector.height = 155
   inspector.visible = false
   let refs = newRow(inspector, 60)
-  chat.inspectBtn = newButton(refs, "Inspect", width = 74)
+  chat.inspectBtn = newButton(refs, "Refresh", width = 74)
   chat.inspectBtn.align = alRight
   chat.references = newMemo(refs)
   chat.references.align = alClient
@@ -754,59 +799,149 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.preview.align = alClient
   chat.preview.readOnly = true
   chat.preview.scrollBars = msBoth
-  chat.preview.placeholder = "Remove a reference to exclude it. Inspect again after changes."
-  chat.contextBtn.onClick = proc(sender: Control) =
-    inspector.visible = not inspector.visible
-    if inspector.visible: chat.references.setFocus()
-  chat.references.onChange = proc(sender: Control) =
-    chat.preview.text = ""
-    chat.inspected = ""
-    chat.contextBtn.caption = if chat.references.text.len > 0: "Context +" else: "Context"
+  chat.preview.placeholder = "The exact text that will be sent appears here after Refresh."
 
-  let hintLabel = newLabel(actionBar, "Enter: Send · Shift+Enter: New line · Esc: Stop")
-  hintLabel.align = alClient
-  hintLabel.layout = vaCenter
-  hintLabel.muted = true
-  hintLabel.ellipsisPosition = epEndEllipsis
+  let setupView = newScrollBox(chat.root)
+  chat.setupView = setupView
+  setupView.align = alClient
+  setupView.padding = spacing(10, 8, 10, 8)
+  let heading = newLabel(setupView, "", width = 100, height = 28)
+  chat.heading = heading
+  heading.align = alTop
+  heading.font = heading.font.bold
+  chat.note = newLabel(setupView, "", width = 100, height = 40)
+  chat.note.align = alTop
+  chat.note.wordWrap = true
+  proc card(title, about: string): Panel =
+    result = newPanel(setupView)
+    result.align = alTop
+    result.height = 58
+    result.margins = spacing(0, 0, 0, 8)
+    result.padding = spacing(10, 7, 10, 7)
+    result.borderStyle = pbSingle
+    let texts = newPanel(result)
+    texts.align = alClient
+    texts.borderStyle = pbNone
+    let name = newLabel(texts, title, width = 100, height = 21)
+    name.align = alTop
+    name.font = name.font.bold
+    name.ellipsisPosition = epEndEllipsis
+    let detail = newLabel(texts, about, width = 100, height = 21)
+    detail.align = alTop
+    detail.muted = true
+    detail.ellipsisPosition = epEndEllipsis
+  proc place(control: Control) =
+    control.align = alRight
+    control.margins = spacing(6, 8, 0, 8)
+  let localCard = card("Model on this computer", "Free and private, through Ollama")
+  chat.localBtn = newButton(localCard, "Set up", width = 88)
+  place(chat.localBtn)
+  let keyCard = card("API key", "Paid by use")
+  chat.addKeyBtn = newButton(keyCard, "Add key…", width = 88)
+  place(chat.addKeyBtn)
+  chat.keyService = newComboBox(keyCard, style = csDropDownList, width = 112)
+  place(chat.keyService)
+  for name in KeyServices: discard chat.keyService.addItem(name)
+  chat.keyService.itemIndex = 0
+  let mcpCard = card("Claude Code in a terminal", "Reads this project, answers there")
+  chat.mcpBtn = newButton(mcpCard, "Copy command", width = 116)
+  place(chat.mcpBtn)
+  when not defined(linux): mcpCard.visible = false
 
-  chat.composer = newMemo(composerPanel)
-  chat.composer.align = alClient
-  chat.composer.wordWrap = true
-  chat.composer.wantReturns = true
-  chat.composer.wantTabs = false
-  chat.composer.scrollBars = msVertical
-  chat.composer.placeholder = "Ask, plan or describe a change..."
+  let setupPanel = newPanel(setupView)
+  chat.options = setupPanel
+  setupPanel.align = alTop
+  setupPanel.borderStyle = pbNone
+
+  let providerRow = newRow(setupPanel, 30)
+  providerRow.padding = spacing(0, 1, 0, 1)
+  let providerLabel = newFieldLabel(providerRow, "Pro&vider", 64, nil)
+  chat.provider = newComboBox(providerRow, style = csDropDownList)
+  chat.provider.align = alClient
+  for name in Providers: discard chat.provider.addItem(name)
+  chat.provider.itemIndex = 0
+  providerLabel.focusControl = chat.provider
+
+  let cmdRow = newRow(setupPanel, 30)
+  cmdRow.padding = spacing(0, 1, 0, 1)
+  chat.discoverBtn = newButton(cmdRow, "Discover", width = 76, height = 28)
+  chat.discoverBtn.align = alRight
+  let cmdLabel = newFieldLabel(cmdRow, "&Agent", 46, nil)
+  chat.command = newEdit(cmdRow)
+  chat.command.align = alClient
+  chat.command.placeholder = "/absolute/path/to/agent"
+  cmdLabel.focusControl = chat.command
+
+  let foundRow = newRow(setupPanel, 30)
+  foundRow.padding = spacing(0, 1, 0, 1)
+  chat.connectBtn = newButton(foundRow, "Co&nnect", width = 76, height = 28)
+  chat.connectBtn.align = alRight
+  let foundLabel = newFieldLabel(foundRow, "&Found", 46, nil)
+  chat.discoveredCombo = newComboBox(foundRow, style = csDropDownList)
+  chat.discoveredCombo.align = alClient
+  foundLabel.focusControl = chat.discoveredCombo
+
+  let argsRow = newRow(setupPanel, 30)
+  argsRow.padding = spacing(0, 1, 0, 1)
+  let argsLabel = newFieldLabel(argsRow, "Ar&gs", 46, nil)
+  chat.arguments = newEdit(argsRow)
+  chat.arguments.align = alClient
+  chat.arguments.placeholder = """["--acp"]"""
+  argsLabel.focusControl = chat.arguments
+  chat.agentRows = @[cmdRow, foundRow, argsRow]
+
+  let urlRow = newRow(setupPanel, 30)
+  urlRow.padding = spacing(0, 1, 0, 1)
+  chat.apiConnectBtn = newButton(urlRow, "Connect", width = 76, height = 28)
+  chat.apiConnectBtn.align = alRight
+  chat.keyBtn = newButton(urlRow, "Key…", width = 52, height = 28)
+  chat.keyBtn.align = alRight
+  chat.auth = newComboBox(urlRow, style = csDropDownList, width = 128, height = 28)
+  chat.auth.align = alRight
+  for source in KeySource: discard chat.auth.addItem($source)
+  let urlLabel = newFieldLabel(urlRow, "En&dpoint", 64, nil)
+  chat.apiUrl = newComboBox(urlRow)
+  chat.apiUrl.align = alClient
+  urlLabel.focusControl = chat.apiUrl
+
+  let limitRow = newRow(setupPanel, 30)
+  limitRow.padding = spacing(0, 1, 0, 1)
+  let priceRow = newRow(setupPanel, 30)
+  priceRow.padding = spacing(0, 1, 0, 1)
+  proc amount(row: Panel, caption: string, labelWidth, width: float32, value, hint: string): Edit =
+    let label = newFieldLabel(row, caption, labelWidth, nil)
+    result = newEdit(row, width = width, height = 28)
+    result.align = alLeft
+    result.text = value
+    result.placeholder = hint
+    label.focusControl = result
+  chat.budget = amount(limitRow, "Spending limit for this session $", 212, 60, "0", "")
+  chat.maxOutput = amount(limitRow, "  Longest reply", 96, 60, "16384", "")
+  chat.maxOutput.hint = "In tokens"
+  chat.priceIn = amount(priceRow, "Price per million tokens, sent $", 212, 60, "", "?")
+  chat.priceOut = amount(priceRow, "  received $", 96, 60, "", "?")
+
+  let usageRow = newRow(setupPanel, 30)
+  usageRow.padding = spacing(0, 1, 0, 1)
+  chat.usage = newLabel(usageRow, "No usage reported in this session")
+  chat.usage.align = alClient
+  chat.usage.layout = vaCenter
+  chat.usage.muted = true
+  chat.usage.ellipsisPosition = epEndEllipsis
+  chat.directRows = @[urlRow, limitRow, priceRow, usageRow]
+  proc option(caption: string): CheckBox =
+    result = newCheckBox(newRow(setupPanel, 30), caption, height = 28)
+    result.align = alClient
+  chat.readTools = option("Let the model read more project files in Ask and Plan")
+  chat.autoOnce = option("Apply the next Edit without showing me the changes first")
 
   chat.transcript = newRichView(chat.root)
   chat.transcript.align = alClient
   chat.transcript.followEnd = true
   chat.transcript.maxBlocks = MaxTranscriptBlocks
 
-  # Logical keyboard tab order across setup, pickers, transcript and composer.
-  chat.provider.tabOrder = 0
-  chat.command.tabOrder = 1
-  chat.discoverBtn.tabOrder = 2
-  chat.discoveredCombo.tabOrder = 3
-  chat.connectBtn.tabOrder = 4
-  chat.arguments.tabOrder = 5
-  chat.apiUrl.tabOrder = 6
-  chat.auth.tabOrder = 7
-  chat.keyBtn.tabOrder = 8
-  chat.apiConnectBtn.tabOrder = 9
-  chat.budget.tabOrder = 10
-  chat.priceIn.tabOrder = 11
-  chat.priceOut.tabOrder = 12
-  chat.maxOutput.tabOrder = 13
-  chat.readTools.tabOrder = 14
-  chat.modeControl.tabOrder = 15
-  chat.modelCombo.tabOrder = 16
-  chat.effortCombo.tabOrder = 17
-  chat.refreshBtn.tabOrder = 18
-  chat.transcript.tabOrder = 19
-  chat.composer.tabOrder = 20
-  chat.sendBtn.tabOrder = 21
-  chat.stopBtn.tabOrder = 22
-  chat.clearBtn.tabOrder = 23
+  # The composer comes first. The other controls follow their creation order.
+  chat.composer.tabOrder = 0
 
   # Events.
   chat.discoverBtn.onClick = proc(sender: Control) =
@@ -814,11 +949,10 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.discoveredCombo.onSelect = proc(sender: Control) =
     if not chat.updatingConfig and chat.discoveredCombo.selectedValue.len > 0:
       chat.command.text = chat.discoveredCombo.selectedValue
-  chat.command.onChange = proc(sender: Control) = chat.setConfig(AcpConfig())
+  chat.command.onChange = proc(sender: Control) =
+    chat.setConfig(AcpConfig())
   chat.arguments.onChange = proc(sender: Control) = chat.setConfig(AcpConfig())
   chat.connectBtn.onClick = proc(sender: Control) =
-    chat.requestRefresh()
-  chat.refreshBtn.onClick = proc(sender: Control) =
     chat.requestRefresh()
   chat.provider.onSelect = proc(sender: Control) = chat.selectProvider()
   chat.apiUrl.onChange = proc(sender: Control) =
@@ -830,14 +964,39 @@ proc newChatPanel*(parent: Control): ChatPanel =
     elif not chat.updatingConfig and not chat.busy:
       chat.effortCombo.clear()
       chat.effortCombo.visible = false
-      chat.effortLabel.visible = false
       chat.requestRefresh()
   chat.sendBtn.onClick = proc(sender: Control) =
     chat.submitPrompt()
   chat.stopBtn.onClick = proc(sender: Control) =
     chat.requestStop()
   chat.clearBtn.onClick = proc(sender: Control) =
+    chat.settingsOpen = false
     chat.clearTranscript()
+  chat.settingsBtn.onClick = proc(sender: Control) =
+    chat.openSettings(not chat.settingsOpen)
+  chat.localBtn.onClick = proc(sender: Control) =
+    chat.chooseService("")
+    chat.requestRefresh()
+  chat.modeControl.onSelect = proc(sender: Control) = chat.modeChosen()
+  viewBtn.onClick = proc(sender: Control) = inspector.visible = not inspector.visible
+  chat.references.onChange = proc(sender: Control) =
+    chat.preview.text = ""
+    chat.inspected = ""
+    chat.showContext()
+  chat.contextMenu = newPopupMenu()
+  proc contextItem(caption, what: string) =
+    discard chat.contextMenu.addItem(caption, proc(item: MenuItem) =
+      if chat.onAttach != nil: chat.onAttach(what))
+  contextItem("Selected code", "@selection")
+  contextItem("Open unit", "@file")
+  contextItem("Open form", "@form")
+  contextItem("Problems", "@diagnostics")
+  discard chat.contextMenu.addSeparator()
+  discard chat.contextMenu.addItem("Type a reference…", proc(item: MenuItem) =
+    inspector.visible = true
+    chat.references.setFocus())
+  chat.contextBtn.onClick = proc(sender: Control) =
+    chat.contextMenu.popupAt(chat.contextBtn, selectFirst = true)
 
   chat.bindSetupKeys(chat.command)
   chat.bindSetupKeys(chat.arguments)

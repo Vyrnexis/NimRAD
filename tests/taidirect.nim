@@ -3,7 +3,7 @@
 when not defined(nimradNoAi) and defined(posix):
   import std/[assertions, atomics, monotimes, os, strutils, tempfiles, times]
   import nimvcl
-  import ide/[aibackend, aihttp, aipanel, apiprotocol, ideconfig, mainform,
+  import ide/[aibackend, aicontext, aihttp, aipanel, apiprotocol, ideconfig, mainform,
               session, trustcmds]
   import fakeprovider
 
@@ -113,6 +113,10 @@ when not defined(nimradNoAi) and defined(posix):
     send("hello")
     doAssert "usage unavailable" in chat.statusLabel.caption
 
+    # A server without models says what to do next, and nothing can be sent.
+    connect(server.base("empty"))
+    doAssert "ollama pull" in chat.statusLabel.caption and not chat.ready()
+
     # A model the local server forwards counts as remote, so the $0 budget stops it.
     connect(server.base("plain"))
     var hits = server.hits.load()
@@ -128,6 +132,21 @@ when not defined(nimradNoAi) and defined(posix):
     doAssert "BILLING SOURCE CHANGES" in asked[^1] and ide.aiLedger.unpriced == 1
     doAssert "No other provider" notin chat.statusLabel.caption
     chat.budget.text = "0"
+
+    # Attached text that changed is shown again before it can be sent.
+    chat.modelCombo.selectedValue = "small"
+    chat.modelCombo.onSelect(chat.modelCombo)
+    writeFile(folder / "note.txt", "first")
+    chat.references.text = "@file note.txt"
+    chat.inspected = ide.inspectContext("@file note.txt").text
+    writeFile(folder / "note.txt", "second")
+    prompts = asked.len
+    send("read it")
+    doAssert asked.len == prompts and "context changed" in chat.statusLabel.caption
+    doAssert "second" in chat.preview.text and chat.composer.text == "read it"
+    send("read it")
+    doAssert asked.len == prompts + 1 and "inspected context" in asked[^1]
+    chat.references.text = ""
 
     # Tools: offered only on request, one approval, logged and policy checked.
     writeFile(folder / "attached.txt", "inspected value")
@@ -196,6 +215,18 @@ when not defined(nimradNoAi) and defined(posix):
     ide.trustFolder(folder)
     chat.readTools.checked = false
 
+    # The context menu attaches the open unit and form with their current text.
+    chat.references.text = ""
+    chat.onAttach("@file")
+    doAssert chat.references.text.startsWith("@file ") and chat.inspected.len > 0
+    chat.onAttach("design")
+    doAssert chat.references.text.startsWith("@form ") and "\n@file " in chat.references.text
+    chat.references.text = ""
+    # Every fact that needs consent comes before the part the dialog folds away.
+    let shown = asked[^1].split("\n\n", 1)
+    doAssert shown.len == 2 and "LOCAL" in shown[0] and "Billing" in shown[0] and "Model" in shown[0]
+    doAssert "Read tools allowed" in shown[0] and "Endpoint" in shown[1]
+
     # Remote requests. The key and the project text travel only on curl's stdin.
     putEnv("OPENAI_API_KEY", "test-key-123")
     script(bin / "curl", "d=" & quoteShell(root) & "\necho run >> $d/runs\ncat > $d/config\n" &
@@ -256,8 +287,11 @@ when not defined(nimradNoAi) and defined(posix):
     let cloudRuns = runs()
     server.stop()
     useEndpoint(server.base("plain"))
-    chat.setApiModels(@[ApiModel(id: "small", name: "small", priceIn: -1, priceOut: -1)])
     removeFile(bin / "curl")  # The real curl, against the closed loopback port.
+    chat.requestRefresh()
+    pump()
+    doAssert "Nothing answers at" in chat.statusLabel.caption, chat.statusLabel.caption
+    chat.setApiModels(@[ApiModel(id: "small", name: "small", priceIn: -1, priceOut: -1)])
     send("private project text")
     doAssert "No other provider was contacted" in chat.statusLabel.caption, chat.statusLabel.caption
     doAssert runs() == cloudRuns and "private project text" notin readFile(root / "config")
@@ -276,6 +310,38 @@ when not defined(nimradNoAi) and defined(posix):
       doAssert "Key stored for https://proxy.example" in chat.statusLabel.caption, chat.statusLabel.caption
       doAssert readFile(root / "stored").strip() == "typed-key-321"
       doAssert "typed-key-321" notin readFile(root / "tool")
+
+      # The setup card stores the key, sets the limit and asks to connect, in that order.
+      script(bin / "curl", "d=" & quoteShell(root) & "\necho run >> $d/runs\ncat > $d/config\ncat $d/reply\n")
+      writeFile(root / "reply", Head & """{"data":[{"id":"claude-test"}]}""")
+      delEnv("ANTHROPIC_API_KEY")
+      var offered: seq[string] = @[]
+      ide.askSetup = proc(service, key, budget: string): tuple[ok: bool, key, budget: string] =
+        offered.add(service & "|" & key)
+        result = (true, "typed-key-321", "0.75")
+      chat.keyService.text = "Anthropic"
+      prompts = asked.len
+      let setupRuns = runs()
+      ide.trustFolder(folder, false)
+      chat.addKeyBtn.onClick(chat.addKeyBtn)
+      doAssert offered.len == 0 and ide.chatJob == nil
+      ide.trustFolder(folder)
+      # Cancelling stores nothing and leaves the limit alone.
+      let setup = ide.askSetup
+      let limit = chat.budget.text
+      ide.askSetup = proc(service, key, budget: string): tuple[ok: bool, key, budget: string] =
+        result = (false, "unused-key", "9")
+      chat.addKeyBtn.onClick(chat.addKeyBtn)
+      doAssert ide.chatJob == nil and chat.budget.text == limit and asked.len == prompts
+      ide.askSetup = setup
+      chat.addKeyBtn.onClick(chat.addKeyBtn)
+      pump()
+      doAssert offered.len == 1 and offered[0].startsWith("Anthropic|API key")
+      doAssert asked.len == prompts + 1 and "https://api.anthropic.com" in asked[^1]
+      doAssert runs() == setupRuns + 1 and chat.selectedModel() == "claude-test", chat.statusLabel.caption
+      doAssert chat.budget.text == "0.75" and chat.ready()
+      doAssert "x-api-key: typed-key-321" in readFile(root / "config")
+      removeFile(bin / "curl")
 
     # Disabling closes the panel, and the spending record survives.
     ide.settings.aiEnabled = false

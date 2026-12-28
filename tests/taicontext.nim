@@ -38,9 +38,9 @@ when defined(linux) and not defined(nimradNoAi):
     ide.applyPrivacy()
     var chat = ide.chat
     ide.chatItem.click()
-    chat.contextBtn.click()
+    chat.inspector.visible = true
     ide.trustFolder(folder, false)
-    chat.mcpBtn.click()
+    chat.mcpBtn.onClick(chat.mcpBtn)
     doAssert ide.mcpClient == nil and ide.readTool("get_selection") == ""
     ide.trustFolder(folder)
     chat.references.text = "@selection\n@symbol fresh_name"
@@ -97,7 +97,7 @@ when defined(linux) and not defined(nimradNoAi):
       doAssert timer != nil
       timer.onTimer(timer)
     proc connect(): Socket =
-      chat.mcpBtn.click()
+      chat.mcpBtn.onClick(chat.mcpBtn)
       doAssert ide.mcpClient != nil
       result = newSocket(AF_UNIX, SOCK_STREAM, IPPROTO_IP)
       result.connectUnix(ide.mcpClient.path)
@@ -145,7 +145,7 @@ when defined(linux) and not defined(nimradNoAi):
       of "trust":
         ide.trustFolder(folder, false)
         ide.trustFolder(folder)
-      of "manual": chat.mcpBtn.click()
+      of "manual": chat.mcpBtn.onClick(chat.mcpBtn)
       of "disable":
         ide.settings.aiEnabled = false
         ide.applyPrivacy()

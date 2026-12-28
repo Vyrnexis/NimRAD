@@ -8,6 +8,7 @@ const
   MaxTurns = 8
   MaxTools = 24
   MaxConversation = 512 * 1024
+  FormatNames: array[ApiKind, string] = ["OpenAI-compatible", "Anthropic", "Gemini"]
 
 type DirectRun* = ref object
   plan*: DirectLaunch
@@ -17,6 +18,7 @@ type DirectRun* = ref object
   remote*: bool         ## Leaves this computer, as far as NimRAD can tell.
   messages, tools: JsonNode
   turns, used: int
+  connectNext*: bool    ## Read the models once the key is stored.
   worst: int64          # Reservation of the current turn, negative when unpriced.
   turn: ApiTurn         # Tool requests still being answered.
   results: seq[string]
@@ -37,7 +39,7 @@ proc planDirect*(ide: IdeForm, chat: ChatPanel, payload, model, effort: string,
     "No environment key is defined for this endpoint")
   if payload.len == 0: return
   let info = chat.apiModel(model)
-  need(info.id.len > 0, "Choose Connect at the top of AI Chat, then a model")
+  need(info.id.len > 0, "Connect to this provider in Settings, then choose a model")
   let limit = chat.maxOutput.text.strip()
   need(limit.len in 1..6 and limit.allCharsInSet(Digits) and parseInt(limit) >= 256,
     "Maximum output must be 256 to 999999 tokens")
@@ -85,15 +87,21 @@ proc describe*(ide: IdeForm, run: DirectRun, action, grant: string): string =
   let d = run.plan
   let origin = d.endpoint.origin
   result = action & (if d.endpoint.local: " to the local server at " else: " to ") & origin & "?\n"
-  if d.task == dtChat: result.add(grant & "\n")
+  let grants = grant.split('\n', 1)
+  if d.task == dtChat: result.add(grants[0] & "\n")
   if d.endpoint.local and run.remote:
     result.add("REMOTE. The local server forwards this model to a cloud service.\n")
   elif d.endpoint.local:
     result.add("LOCAL. NimRAD contacts only this computer and cannot verify whether the " &
       "server forwards requests.\n")
   else: result.add("REMOTE. Data already sent cannot be recalled. The provider can retain it.\n")
-  result.add("Endpoint " & d.endpoint.base & " · " & $d.kind & "\nBilling " & run.billing() & "\n")
-  if d.task == dtModels: return
+  # A blank line starts the part that the dialog shows on request.
+  let more = "\n" & (if d.task == dtChat and grants.len > 1: grants[1].strip() & "\n" else: "") &
+    "Endpoint " & d.endpoint.base & " · " & FormatNames[d.kind] & "\n"
+  result.add("Billing " & run.billing() & "\n")
+  if d.task == dtModels:
+    result.add(more)
+    return
   if ide.aiLedger.billing.len > 0 and ide.aiLedger.billing != run.billing():
     result.add("BILLING SOURCE CHANGES from " & ide.aiLedger.billing & "\n")
   let worst = run.turnCost()
@@ -109,8 +117,8 @@ proc describe*(ide: IdeForm, run: DirectRun, action, grant: string): string =
     result.add("Read tools allowed. The model can request more project files, unsaved code, " &
       "forms and diagnostics without another prompt, up to " & $MaxTools & " reads in " &
       $MaxTurns & " turns.\n")
-  else: result.add("No tools.\n")
-  result.add("Model " & d.model & " · Effort " & (if run.effort.len > 0: run.effort
+  result.add("Model " & d.model & "\n" & more & (if run.tools == nil: "No tools.\n" else: "") &
+    "Effort " & (if run.effort.len > 0: run.effort
     else: "provider default") & " · Output limit " & $run.maxOutput & " tokens\n" &
     "No automatic retries or provider fallback.")
 

@@ -114,11 +114,11 @@ proc exercise() =
         doAssert ide.chatTimer == nil and not ide.ai.active()
         let path = folder / "task.nim"
         writeFile(path, "before")
-        doAssert chat.permission.itemIndex == 1
+        doAssert not chat.autoOnce.checked
         ide.messages.setLiveDiagnostics(@[Message(file: path, line: 1, col: 2, text: "broken")])
         ide.messages.list.itemIndex = 0
         ide.fixItem.click()
-        doAssert chat.selectedMode() == "Debug" and "broken" in chat.inspected
+        doAssert chat.selectedMode() == "Edit" and "broken" in chat.inspected
         var reviews = 0
         ide.reviewChanges = proc(review: ChangeReview): bool =
           inc reviews
@@ -131,22 +131,22 @@ proc exercise() =
         doAssert ide.chatJob == nil and chat.retries == 0
         for attempt in 1..2:
           writeFile(path, "before # " & $attempt)
-          chat.inspectBtn.click()
+          chat.inspectBtn.onClick(chat.inspectBtn)
           chat.retryBtn.click()
           pump()
           doAssert chat.retries == attempt
         doAssert not chat.retryBtn.enabled and reviews == 3
         writeFile(path, "before")
-        chat.inspectBtn.click()
+        chat.inspectBtn.onClick(chat.inspectBtn)
         chat.modeControl.itemIndex = 2
         for instruction in ["truncate", "dialog", "apply"]:
           if instruction == "dialog": inc ide.historyDialogs
-          chat.permission.itemIndex = 2
+          chat.autoOnce.checked = true
           chat.composer.text = instruction
           chat.submitPrompt()
           pump()
           if instruction == "dialog": dec ide.historyDialogs
-          doAssert chat.permission.itemIndex == 1 and reviews == 3
+          doAssert not chat.autoOnce.checked and reviews == 3
           doAssert readFile(path) == (if instruction == "apply": "after" else: "before"),
             chat.statusLabel.caption
         writeFile(path, "intervening")
@@ -155,7 +155,7 @@ proc exercise() =
         writeFile(path, "after")
         chat.undoBtn.click()
         doAssert readFile(path) == "before" and not chat.undoBtn.enabled
-        chat.inspectBtn.click()
+        chat.inspectBtn.onClick(chat.inspectBtn)
         ide.reviewChanges = proc(review: ChangeReview): bool =
           ide.trustFolder(folder, false)
           ide.trustFolder(folder)
@@ -171,17 +171,17 @@ proc exercise() =
         setFilePermissions(compiler, {fpUserRead, fpUserWrite, fpUserExec})
         ide.settings.nimPath = compiler
         ide.askVerification = proc(details: string): bool = true
-        chat.buildBtn.click()
+        chat.buildBtn.onClick(chat.buildBtn)
         doAssert ide.waitIdle() and fileExists(record), chat.statusLabel.caption
         doAssert "-f" in readFile(record)
         createDir(folder / "tests")
         writeFile(folder / "tests" / "tverify.nim", "discard")
-        chat.testsBtn.click()
+        chat.testsBtn.onClick(chat.testsBtn)
         doAssert ide.testDiscovering
-        chat.permission.itemIndex = 0
+        chat.modeControl.itemIndex = 0
         doAssert ide.waitTests() and "tverify.nim" notin readFile(record)
-        chat.permission.itemIndex = 1
-        chat.testsBtn.click()
+        chat.modeControl.itemIndex = 2
+        chat.testsBtn.onClick(chat.testsBtn)
         doAssert ide.waitTests() and "tverify.nim" in readFile(record)
         var verified: seq[bool] = @[]
         ide.verifyTask = proc(tests: bool, valid: proc(): bool): bool =
@@ -192,14 +192,14 @@ proc exercise() =
           doAssert folder in details and "cannot be undone" in details
           doAssert "Compiler flags" in details and "Defines" in details
           result = false
-        chat.buildBtn.click()
+        chat.buildBtn.onClick(chat.buildBtn)
         doAssert verified.len == 0 and "cannot be undone" in chat.transcriptText()
         ide.askVerification = proc(details: string): bool = true
-        chat.testsBtn.click()
-        chat.buildBtn.click()
+        chat.testsBtn.onClick(chat.testsBtn)
+        chat.buildBtn.onClick(chat.buildBtn)
         doAssert verified == @[true, false]
-        chat.permission.itemIndex = 0
-        chat.testsBtn.click()
+        chat.modeControl.itemIndex = 0
+        chat.testsBtn.onClick(chat.testsBtn)
         doAssert verified.len == 2
         chat.modeControl.itemIndex = 0
         chat.references.text = ""

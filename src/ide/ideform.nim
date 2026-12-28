@@ -286,6 +286,8 @@ type
         askMcp*: proc(details: string): bool
       askAgentLaunch*, askVerification*: proc(details: string): bool
       askKey*: proc(origin: string, key: var string): bool
+      askSetup*: proc(service, key, budget: string): tuple[ok: bool, key, budget: string]
+        ## `key` explains the key field and is empty when none is needed.
       aiLedger*: AiLedger          ## survives disabling, so a budget cannot be reset by it
       verifyingBuild*: bool
       cancelVerification*: proc()

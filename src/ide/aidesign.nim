@@ -100,7 +100,7 @@ proc finishDesign*(ide: IdeForm, chat: ChatPanel, scope: DesignScope, reply: str
   ## A modal preview can process unrelated edits, trust changes and project switches.
   proc validate() =
     requireDesign(ide.chat == chat and chat.epoch == epoch and not ide.steppingHistory and
-      ide.historyDialogs == 0 and modalForm() == nil and chat.permission.itemIndex == 1 and
+      ide.historyDialogs == 0 and modalForm() == nil and not chat.autoOnce.checked and
       chat.selectedMode() == "Design" and chat.inspected == scope.context and
       chat.references.text == scope.refs, "Design approval expired")
     ide.validateEdits(scope.edits)
@@ -127,11 +127,11 @@ proc finishDesign*(ide: IdeForm, chat: ChatPanel, scope: DesignScope, reply: str
     case decision
     of "accept":
       requireDesign(ide.applyDesign(scope, nif, proposal.code), "No changes applied")
-      chat.undoBtn.enabled = true
+      chat.setCheckpoint(true)
       chat.inspected = ""
       chat.preview.text = ""
-      chat.appendMessage("Checkpoint", "Applied reviewed design. Undo task restores the group.")
-      chat.setBusy(false, "Applied · inspect again before sending")
+      chat.appendMessage("Checkpoint", "Applied reviewed design, not saved yet. Undo restores the group.")
+      chat.setBusy(false, "Applied")
     of "refine":
       if chat.composer.text.len == 0:
         chat.composer.text = "Revise this proposal against the original snapshot:\n" & reply & "\n"
@@ -157,22 +157,49 @@ proc draftDesign*(ide: IdeForm, chat: ChatPanel, instruction: string, path = "")
   if ed == nil: return
   ide.chatItem.click()
   if chat.composer.text.len > 0 or chat.references.text.len > 0:
-    chat.statusLabel.caption = "Clear the draft and context before starting a design"
+    chat.refuse("Clear the message and its context before starting a design")
     return
   try:
     let refs = ide.designRefs(ed)
     ide.pages.activePageIndex = ide.editors.find(ed)
-    chat.modeControl.itemIndex = 4
-    if instruction.startsWith("Explain"): chat.permission.itemIndex = 0
-    elif chat.permission.itemIndex == 2: chat.permission.itemIndex = 1
-    elif chat.permission.itemIndex == 0:
-      chat.statusLabel.caption = "Read only · select Review to propose edits"
+    chat.modeControl.itemIndex = if instruction.startsWith("Explain"): 0 else: 3
+    chat.autoOnce.checked = false
     chat.references.text = refs
     chat.inspector.visible = true
     chat.composer.text = instruction
     chat.inspectBtn.click()
   except CatchableError as e:
-    chat.statusLabel.caption = e.msg
+    chat.refuse(e.msg)
+
+proc attachContext*(ide: IdeForm, chat: ChatPanel, what: string) =
+  ## Attach what is open and show its text at once. The user still sends it.
+  ide.settings.refreshTrust(ide.settingsFile)
+  if ide.chat != chat or chat.isBusy(): return
+  if not ide.canRead():
+    chat.refuse("Trust this project first, under Project > Folder Trust")
+    return
+  let ed = ide.activeEditor()
+  let before = chat.references.text
+  var refs = before.strip()
+  try:
+    if what == "design": refs = ide.designRefs(ed)
+    else:
+      var line = what
+      if what in ["@file", "@form"]:
+        let files = if ed == nil: @[] else: ed.watchedFiles()
+        let index = ord(what == "@form")
+        requireDesign(files.len > index and (index == 0 or files[1].endsWith(".nif")),
+          if index == 0: "Open a unit first" else: "Open a form first")
+        line.add(" " & relativePath(files[index], ide.project.dir()))
+      if line in refs.splitLines(): return
+      refs = (refs & "\n" & line).strip()
+    chat.references.text = refs
+    chat.inspectBtn.onClick(chat.inspectBtn)
+    if chat.inspected.len == 0:
+      chat.references.text = before
+      if before.len > 0: chat.inspectBtn.onClick(chat.inspectBtn)
+      chat.refuse("Nothing to attach. It may be empty, too large or excluded from AI.")
+  except ValueError as e: chat.refuse(e.msg)
 
 proc reportDesign*(ide: IdeForm) =
   ## Local checks are independent of the provider and never launch a request.

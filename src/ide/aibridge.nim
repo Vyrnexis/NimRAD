@@ -3,6 +3,8 @@ import std/[json, monotimes, strutils, times]
 import nimvcl
 import ./[aicontext, aimcp, aipanel, ideconfig, ideform, project]
 
+const PairingMinutes = 3
+
 type Phase = enum waiting, approved, ready
 
 proc revokeMcp*(ide: IdeForm) =
@@ -15,9 +17,7 @@ proc revokeMcp*(ide: IdeForm) =
   ide.mcpProject = nil
   ide.mcpTrust = @[]
   ide.mcpRoot = ""
-  ide.chat.endpoint.visible = false
-  ide.chat.endpoint.text = ""
-  ide.chat.mcpBtn.caption = "MCP"
+  ide.chat.showMcp("")
 
 proc valid(ide: IdeForm, client: LocalClient): bool =
   result = client != nil and ide.mcpClient == client and ide.canRead() and
@@ -51,7 +51,7 @@ proc handle(ide: IdeForm, client: LocalClient, phase: var Phase, line: string) =
     ide.settings.refreshTrust(ide.settingsFile)
     if not ide.valid(client): raise newException(ValueError, "Revoked")
     phase = approved
-    ide.chat.endpoint.text = "Read access · " & client.peer & " · " & ide.mcpRoot
+    ide.chat.showMcp("Read access · " & client.peer & " · " & ide.mcpRoot)
     reply["result"] = %*{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},
       "serverInfo":{"name":"NimRAD","version":AppVersion}}
   elif meth == "ping":
@@ -67,7 +67,7 @@ proc handle(ide: IdeForm, client: LocalClient, phase: var Phase, line: string) =
   if ide.valid(client): client.respond($reply)
 
 proc toggleMcp*(ide: IdeForm) =
-  ## The user opens a one-minute pairing window. Approval is per connection.
+  ## The user opens a short pairing window. Approval is per connection.
   if ide.mcpClient != nil:
     ide.revokeMcp()
     return
@@ -78,10 +78,14 @@ proc toggleMcp*(ide: IdeForm) =
     ide.mcpProject = ide.project
     ide.mcpRoot = ide.project.dir()
     ide.mcpTrust = ide.settings.folderTrust
-    ide.chat.mcpBtn.caption = "End MCP"
-    ide.chat.endpoint.text = "socat STDIO UNIX-CONNECT:" & client.path
-    ide.chat.endpoint.visible = true
-    var deadline = getMonoTime() + initDuration(seconds = 60)
+    # Single quotes suit bash, zsh and fish. The random path has no special characters.
+    let command = "claude --strict-mcp-config --mcp-config '" & $(%*{"mcpServers": {"nimrad":
+      {"command": "socat", "args": ["STDIO", "UNIX-CONNECT:" & client.path]}}}) & "'"
+    ide.chat.showMcp(command)
+    Application.clipboard = command
+    ide.chat.setBusy(false, "Command copied. Run it in a terminal within " & $PairingMinutes &
+      " minutes, then approve the request here.")
+    var deadline = getMonoTime() + initDuration(minutes = PairingMinutes)
     var phase = waiting
     var pumping = false
     ide.mcpTimer = newTimer(nil, 40)
@@ -106,4 +110,4 @@ proc toggleMcp*(ide: IdeForm) =
     ide.mcpTimer.enabled = true
   except CatchableError:
     ide.revokeMcp()
-    ide.chat.statusLabel.caption = "Cannot start local MCP"
+    ide.chat.refuse("Cannot start local MCP")

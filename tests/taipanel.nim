@@ -73,7 +73,6 @@ when not defined(nimradNoAi):
     doAssert not chat.stopBtn.enabled
     doAssert chat.sendBtn.enabled
     doAssert not chat.effortCombo.visible
-    doAssert not chat.effortLabel.visible
     doAssert not chat.sendBtn.isDefault
 
     var requests: seq[tuple[prompt, model, effort: string]] = @[]
@@ -85,17 +84,24 @@ when not defined(nimradNoAi):
       inc stops
 
     # Connect sends an empty prompt.
-    chat.connectBtn.click()
+    chat.connectBtn.onClick(chat.connectBtn)
     doAssert requests.len == 1
     doAssert requests[0].prompt == ""
 
     # Invalid custom path or invalid JSON args blocks request and reports status.
     chat.command.text = "relative-agent"
-    chat.connectBtn.click()
+    chat.connectBtn.onClick(chat.connectBtn)
     doAssert requests.len == 1
     doAssert "absolute" in chat.statusLabel.caption
 
+    # Nothing to talk to yet: the draft stays and the setup screen asks for a connection.
     chat.command.text = ""
+    chat.composer.text = "Hello"
+    chat.sendBtn.click()
+    doAssert requests.len == 1 and chat.composer.text == "Hello"
+    doAssert chat.sendBtn.caption == "Connect" and "Connect an AI" in chat.statusLabel.caption
+    chat.command.text = getAppFilename()
+    doAssert chat.sendBtn.caption == "Send"
     chat.arguments.text = "not-json"
     chat.composer.text = "Hello"
     chat.sendBtn.click()
@@ -126,7 +132,6 @@ when not defined(nimradNoAi):
     doAssert chat.modelCombo.count == 2
     doAssert chat.selectedModel() == "m1"
     doAssert chat.effortCombo.visible
-    doAssert chat.effortLabel.visible
     doAssert chat.selectedEffort() == "low"
 
     # User switching model triggers empty-prompt refresh with the new model id.
@@ -144,7 +149,6 @@ when not defined(nimradNoAi):
       model: "m2",
       effort: ""))
     doAssert not chat.effortCombo.visible
-    doAssert not chat.effortLabel.visible
     doAssert chat.selectedEffort() == ""
     doAssert requests.len == 4
 
@@ -170,6 +174,7 @@ when not defined(nimradNoAi):
     chat.composer.onKeyDown(chat.composer, k, {})
     doAssert k == Key(0)
     doAssert stops == 1
+    doAssert chat.stopBtn.visible and not chat.sendBtn.visible
     chat.stopBtn.click()
     doAssert stops == 2
 
@@ -288,10 +293,41 @@ when not defined(nimradNoAi):
       doAssert chat.apiKind() == kind and chat.apiUrl.text == DefaultBase[kind]
       doAssert KeySource(chat.auth.itemIndex) != ksNone
     # A refused prompt stays in the composer and says why, once.
+    chat.setApiModels(@[ApiModel(id: "a", name: "A", priceIn: -1, priceOut: -1)])
     chat.setBusy(false, "Reason")
     chat.composer.text = "test"
     for i in 0..1: chat.submitPrompt()
     doAssert requests == 2 and chat.composer.text == "test" and chat.transcriptText().count("Reason") == 1
+    # Settings cover the conversation only while open.
+    chat.settingsBtn.click()
+    doAssert chat.settingsBtn.caption == "Back to chat" and chat.provider.parent.parent.visible
+    chat.settingsBtn.click()
+    doAssert chat.transcript.visible and not chat.provider.parent.parent.visible
+    # Choosing Edit attaches its source. Attached items can be removed one by one.
+    var attached: seq[string] = @[]
+    chat.onAttach = proc(what: string) = attached.add(what)
+    chat.modeControl.itemIndex = 2
+    chat.modeControl.onSelect(chat.modeControl)
+    chat.references.text = "@file src/a.nim\n@selection"
+    chat.modeControl.onSelect(chat.modeControl)
+    chat.modeControl.itemIndex = 3
+    chat.modeControl.onSelect(chat.modeControl)
+    doAssert attached == @["@file", "design"]
+    host.syncMetrics()
+    var chip: Button = nil
+    for child in chat.contextBtn.parent.parent.controls:
+      if child of Panel:
+        for inner in Panel(child).controls:
+          if inner of Button and Button(inner).caption == "a.nim ×": chip = Button(inner)
+    doAssert chip != nil and chip.visible
+    chip.click()
+    doAssert chat.references.text == "@selection" and not chat.changeShown()
+    chat.setCheckpoint(true)
+    doAssert chat.changeShown()
+    for (name, kind, base) in [("Anthropic", akAnthropic, "https://api.anthropic.com/v1"),
+        ("OpenRouter", akOpenAi, "https://openrouter.ai/api/v1"), ("", akOpenAi, "http://localhost:11434/v1")]:
+      chat.chooseService(name)
+      doAssert chat.apiKind() == kind and chat.apiUrl.text == base
     choose(0)
     requests = 0
     doAssert not chat.directMode() and chat.command.parent.visible

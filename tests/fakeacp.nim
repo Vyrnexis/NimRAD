@@ -68,7 +68,7 @@ proc fakeAgent*() =
         response["stopReason"] = %"end_turn"
         respond(%*{"jsonrpc":"2.0","id":id,"result":response})
         continue
-      if prompt.startsWith("[Agent]") or prompt.startsWith("[Debug]"):
+      if prompt.startsWith("[Edit]"):
         let patch = $(%*[{"path":"task.nim","old":"before","new":"after"}])
         respond(%*{"jsonrpc":"2.0","method":"session/update","params":{
           "sessionId":"sandbox","update":{"sessionUpdate":"agent_message_chunk",

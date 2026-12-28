@@ -1,7 +1,7 @@
 ## Glue between the native panel, folder trust and the per-request worker.
 import std/[json, monotimes, strutils, times]
 import nimvcl
-import ./[acpjob, aibackend, aicontext, aidesign, aidirect, aiedits, aipanel, aitasks,
+import ./[acpjob, aibackend, aicontext, aidesign, aidirect, aiedits, aihttp, aipanel, aitasks,
           apiprotocol, ideconfig, ideform, messagespanel, project]
 
 when defined(linux): import ./aibridge
@@ -18,8 +18,8 @@ proc stopChat*(ide: IdeForm, clear = false) =
     if ide.cancelVerification != nil: ide.cancelVerification()
     inc ide.chat.epoch
     ide.aiCheckpoint = nil
-    ide.chat.undoBtn.enabled = false
-    ide.chat.permission.itemIndex = 1
+    ide.chat.setCheckpoint(false)
+    ide.chat.autoOnce.checked = false
     when defined(linux): ide.revokeMcp()
     ide.chat.references.text = ""
     ide.chat.preview.text = ""
@@ -99,12 +99,23 @@ proc pumpChat(ide: IdeForm, edit: PendingEdit, run: DirectRun) =
           if ide.chat != nil and ide.chatJob == nil and ide.chat.isBusy():
             ide.chat.setBusy(false, "Proposal expired")
         elif run == nil: ide.chat.setBusy(false, "Ready · Offline · No tools")
+        elif run.plan.task == dtModels and reply.models.len == 0:
+          ide.chat.setBusy(false, if run.plan.endpoint.local: "The model server is running but has " &
+            "no models. For Ollama, choose one at ollama.com/search and download it with " &
+            "\"ollama pull\". Then connect again."
+            else: "Connected, but this account offers no usable models")
         else:
           ide.chat.setBusy(false, case run.plan.task
             of dtModels: "Connected · " & $reply.models.len & " models · " & run.billing()
             of dtChat: "Ready · " & used
             of dtStoreKey: (if run.plan.newKey.len > 0: "Key stored for "
                             else: "No stored key for ") & run.plan.endpoint.origin)
+          if run.plan.task == dtModels: ide.chat.openSettings(false)
+          elif run.connectNext: ide.chat.requestRefresh()
+      elif run != nil and run.plan.task == dtModels and run.plan.endpoint.local and
+          reply.event.text.startsWith("Cannot connect"):
+        ide.chat.setBusy(false, "Nothing answers at " & run.plan.endpoint.origin & ". Install Ollama " &
+          "from ollama.com if you do not have it, start it, then try again.")
       else:
         ide.chat.setBusy(false, reply.event.text &
           (if run != nil and run.plan.task != dtStoreKey and run.plan.endpoint.local and
@@ -138,24 +149,45 @@ proc launch(ide: IdeForm, chat: ChatPanel, prompt, context, status: string, edit
     ide.chatTimer = nil
     chat.setBusy(false, if e of ValueError: e.msg else: "Cannot start the request")
 
-proc changeKey(ide: IdeForm, chat: ChatPanel) =
+proc keyAllowed(ide: IdeForm, chat: ChatPanel): bool =
+  ide.settings.refreshTrust(ide.settingsFile)
+  ide.syncChat()
+  result = ide.chat == chat and ide.ai.enabled() and not chat.isBusy() and ide.chatJob == nil
+  if result and not ide.programsAllowed():
+    chat.refuse("Open a project and trust it first, under Project > Folder Trust")
+    result = false
+
+proc storeKey(ide: IdeForm, chat: ChatPanel, key: string, connect: bool) =
   ## The entered key goes straight to the worker and is never kept in the IDE.
-  proc allowed(): bool =
-    ide.settings.refreshTrust(ide.settingsFile)
-    ide.syncChat()
-    result = ide.chat == chat and ide.ai.enabled() and not chat.isBusy() and ide.chatJob == nil
-    if result and not ide.programsAllowed():
-      chat.setBusy(false, "Choose Project > Folder Trust before changing a key")
-      result = false
-  if ide.askKey == nil or not allowed(): return
+  let run = planKey(chat, key)
+  run.connectNext = connect
+  discard ide.launch(chat, "Store key", "", "Updating the credential store", nil, run,
+    proc(id: RequestId): AcpJob = ide.beginTurn(id, run, nil))
+
+proc setupKey(ide: IdeForm, chat: ChatPanel) =
+  ## Choose a service, enter its key and a limit once, then ask to connect.
+  if ide.askSetup == nil or not ide.keyAllowed(chat): return
+  let service = chat.keyService.text
+  chat.chooseService(service)
+  let endpoint = chat.apiUrl.text
+  let stored = chat.auth.itemIndex == ord(ksStore)
+  let entered = ide.askSetup(service, if stored: "API key (leave empty to use the one already stored)"
+                                      else: "", "1")
+  if not entered.ok or not ide.keyAllowed(chat) or chat.apiUrl.text != endpoint: return
+  chat.budget.text = entered.budget
+  try:
+    if entered.key.len > 0: ide.storeKey(chat, entered.key, connect = true)
+    else: chat.requestRefresh()
+  except ValueError as e: chat.refuse(e.msg)
+
+proc changeKey(ide: IdeForm, chat: ChatPanel) =
+  if ide.askKey == nil or not ide.keyAllowed(chat): return
   try:
     let origin = planKey(chat, "").plan.endpoint.origin
     var key = ""
-    if not ide.askKey(origin, key) or not allowed(): return
-    let run = planKey(chat, key.strip())
-    if run.plan.endpoint.origin != origin: return
-    discard ide.launch(chat, "Store key", "", "Updating the credential store", nil, run,
-      proc(id: RequestId): AcpJob = ide.beginTurn(id, run, nil))
+    if not ide.askKey(origin, key) or not ide.keyAllowed(chat): return
+    if planKey(chat, "").plan.endpoint.origin != origin: return
+    ide.storeKey(chat, key.strip(), connect = false)
   except ValueError as e: chat.setBusy(false, e.msg)
 
 proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry = false): bool =
@@ -165,7 +197,7 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
   ide.syncChat()
   if ide.chat != chat or not ide.ai.enabled(): return
   if not ide.programsAllowed():
-    chat.setBusy(false, "Choose Project > Folder Trust before launching an agent")
+    chat.setBusy(false, "Open a project and trust it first, under Project > Folder Trust")
     return
   let direct = chat.directMode()
   let command = if direct: (ok: true, path: "", error: "")
@@ -180,16 +212,20 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
     return
   let refs = if prompt.len > 0: chat.references.text else: ""
   let context = ide.inspectContext(refs)
-  if not context.ok or (refs.len > 0 and context.text != chat.inspected):
-    chat.setBusy(false, "Inspect current context before sending")
+  if not context.ok:
+    chat.setBusy(false, "Some attached context is denied, unavailable or too large")
     return
-  let designing = prompt.len > 0 and chat.selectedMode() == "Design" and
-    chat.permission.itemIndex != 0
-  if designing and chat.permission.itemIndex != 1:
-    chat.setBusy(false, "Design requires Review before applying")
+  if refs.len > 0 and context.text != chat.inspected:
+    chat.inspected = context.text
+    chat.preview.text = context.text
+    chat.setBusy(false, "The attached context changed. Choose View to check it, then send again.")
     return
-  let editing = prompt.len > 0 and chat.selectedMode() in ["Agent", "Debug", "Design"] and
-    chat.permission.itemIndex in [1, 2]
+  let mode = chat.selectedMode()
+  let designing = prompt.len > 0 and mode == "Design"
+  if designing and chat.autoOnce.checked:
+    chat.setBusy(false, "Design always needs your review. Turn off automatic apply in Settings.")
+    return
+  let editing = prompt.len > 0 and mode in ["Edit", "Design"]
   if retry and (designing or not editing or chat.retries >= 2 or context.text == chat.lastContext):
     chat.setBusy(false, "Retry limit reached or no change in inspected context")
     return
@@ -202,7 +238,7 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
         var files = ""
         for line in refs.splitLines():
           if line.strip().startsWith("@file "): files.add(line & "\n")
-        edit = PendingEdit(scope: ide.captureEdits(files), auto: chat.permission.itemIndex == 2,
+        edit = PendingEdit(scope: ide.captureEdits(files), auto: chat.autoOnce.checked,
                          epoch: chat.epoch)
     except CatchableError as e:
       chat.setBusy(false, e.msg)
@@ -236,12 +272,12 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
       chat.setBusy(false, e.msg)
       return
   let details = if direct: ide.describe(run, action, scope)
-    else: action & " using a new offline session?\n" & scope &
+    else: action & " using a new offline session?\n" & grant &
     "\nOffline only · no paid requests or automatic retries.\n" &
     "No direct workspace access, tools, network or sign-in. Never put secrets in arguments.\n" &
     "Executable and arguments " & $(%(@[command.path] & args.args)) & "\n" &
     "Model " & (if model.len > 0: model else: "agent default") &
-    " · Effort " & (if effort.len > 0: effort else: "agent default")
+    " · Effort " & (if effort.len > 0: effort else: "agent default") & "\n\n" & scope
   if ide.askAgentLaunch == nil or not ide.askAgentLaunch(details):
     if ide.chat == chat: chat.setBusy(false, "Launch cancelled")
     return
@@ -263,9 +299,9 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
       chat.setBusy(false, e.msg)
       return
   if editing:
-    if edit.epoch != chat.epoch or chat.permission.itemIndex != (if edit.auto: 2 else: 1):
-      return
-    if edit.auto: chat.permission.itemIndex = 1
+    if edit.epoch != chat.epoch or chat.autoOnce.checked != edit.auto or
+        chat.selectedMode() != mode: return
+    chat.autoOnce.checked = false
   if editing or (direct and prompt.len > 0):
     chat.appendMessage("Approved", grant & " · " & chat.selectedMode() & " · " &
       (if direct: run.plan.endpoint.origin else: "offline ACP"))
@@ -307,7 +343,10 @@ proc syncChat*(ide: IdeForm) =
         ide.designItem = nil
       ide.chat.inspectBtn.onClick = nil
       ide.chat.keyBtn.onClick = nil
-      when defined(linux): ide.chat.mcpBtn.onClick = nil
+      ide.chat.addKeyBtn.onClick = nil
+      ide.chat.mcpBtn.onClick = nil
+      ide.chat.endMcpBtn.onClick = nil
+      ide.chat.onAttach = nil
       ide.chat.onRequest = nil
       ide.chat.onStop = nil
       ide.viewMenu.delete(ide.viewMenu.indexOf(ide.chatItem))
@@ -341,6 +380,8 @@ proc syncChat*(ide: IdeForm) =
       ide.stopChat()
     chat.usage.caption = ide.aiLedger.summary()
     chat.keyBtn.onClick = proc(sender: Control) = ide.changeKey(chat)
+    chat.addKeyBtn.onClick = proc(sender: Control) = ide.setupKey(chat)
+    chat.onAttach = proc(what: string) = ide.attachContext(chat, what)
     chat.inspectBtn.onClick = proc(sender: Control) =
       ide.settings.refreshTrust(ide.settingsFile)
       ide.syncChat()
@@ -354,4 +395,5 @@ proc syncChat*(ide: IdeForm) =
         ide.syncChat()
         if ide.chat != chat: return
         if ide.canRead(): ide.toggleMcp()
-        else: chat.statusLabel.caption = "MCP requires a trusted project"
+        else: chat.refuse("Open a project and trust it first, under Project > Folder Trust")
+      chat.endMcpBtn.onClick = chat.mcpBtn.onClick

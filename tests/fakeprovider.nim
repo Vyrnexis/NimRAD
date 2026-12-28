@@ -31,6 +31,7 @@ proc answer(server: FakeProvider, client: Socket, request: string) =
   if path == "/api/tags": client.send(reply("200 OK", Tags))
   elif "/redirect/" in path:
     client.send(reply("302 Found", "", "Location: " & server.redirect & "\r\n"))
+  elif "/empty/" in path: client.send(reply("200 OK", """{"object":"list","data":[]}"""))
   elif path.endsWith("/models"): client.send(reply("200 OK", Models))
   elif "/busy/" in path:
     client.send(reply("429 Too Many Requests",
