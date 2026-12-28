@@ -93,7 +93,11 @@ expanding scope.
 | Startup time | > 10% |
 | Idle CPU time | > 5 ms per second |
 | Resident memory (RSS) | > 5% |
-| Executable size | > 5% |
+| Executable size, until A5 | > 5% |
+| AI's share of a release build, from A6 | > 8% over AI-free |
+
+The project owner agreed the 8% release budget on 28 December 2026, before A6
+added provider code. It replaces the limit on debug executables.
 
 **Any idle AI worker is a failure.**
 
@@ -441,15 +445,106 @@ were not timed separately. These figures cover the small offline fixture.
 
 ## A6. Direct and local providers
 
-- [ ] Implement OpenAI-compatible endpoints first, then Anthropic Messages and
+- [x] Implement OpenAI-compatible endpoints first, then Anthropic Messages and
   Gemini coverage. Verify local model support. Add credential-store integration,
   authentication status, usage, pricing estimates and budget controls.
-- [ ] Reuse the tool policy and capability picker. Distinguish local and remote
+- [x] Reuse the tool policy and capability picker. Distinguish local and remote
   destinations and require consent before changing the billing source.
 
 **Exit check.** Replay each supported format, including malformed streams,
 tool requests, missing usage and cancellation. Verify that a failed local
 request never silently sends project context to a cloud service.
+
+### A6 scope and verification
+
+One approved request starts one worker thread and one `curl` child per provider
+turn. The address, key and body cross its standard input only. There is no new
+library dependency, idle worker or stored conversation.
+
+- **Formats.** OpenAI Chat Completions, Anthropic Messages (`2026-10-21`) and
+  Gemini `streamGenerateContent`. OpenAI's Responses API is not implemented. Its
+  documentation says some GPT-6 models accept tools only there, so leave
+  **Read tools** off for those. Gemini's newer Interactions API is not used.
+- **Models and effort** come from the endpoint's own list. The effort picker
+  appears only for Anthropic and OpenRouter models that advertise levels.
+- **Local servers** may use plain HTTP on a loopback address without a proxy.
+  Remote endpoints need HTTPS. Redirects are refused. Ollama models that its
+  tag list or name marks as cloud are treated as remote. LM Studio's remote
+  devices and other forwarding servers cannot be detected, and the dialog says so.
+- **Keys** belong to one origin. The four environment variables apply only to
+  their own service. Every other origin needs the credential store, reached
+  through `secret-tool`, macOS `security` or the Windows credential API.
+  Changing a key needs a trusted project, like every other child process. A
+  program running as the same user may be able to read a stored key. The
+  Windows and macOS code passes a compile check and has never been run.
+  Removing a key reports success when the store no longer returns it, which a
+  locked store can also cause.
+- **Consent.** The request is planned again after the dialog closes and must
+  match what was shown. The billing source is the origin plus the key source,
+  and a change since the last request is called out.
+- **Spending.** Before sending, the ledger reserves the request size in bytes
+  as input tokens plus the output limit. Reported usage replaces the
+  reservation. Missing usage or Stop keeps it. A request that never connected
+  or was rejected by its HTTP status is released. Prices are advertised or
+  entered by the user, so all amounts are estimates. Cached-token discounts are
+  not modelled. A model with conditional or per-request prices is shown without
+  a price. Without a price, a nonzero
+  budget and an explicit COST UNKNOWN approval are required.
+- **Tools** are the read-only MCP definitions and policy, offered only in Ask
+  and Plan with **Read tools** on. One approval covers at most 8 turns, 24 reads
+  and 512 KiB. Each turn reserves its own maximum again. Edits and designs use
+  the A4 and A5 text proposals and review.
+- **Not kept.** Provider, prices and budget reset with the IDE. Spending is
+  counted per IDE session, also across disabling AI. Profiles belong to A7.
+  Each prompt is independent and carries no earlier messages.
+
+`tapiprotocol` replays recorded-style streams for all three formats, whole and
+split into chunks of 1 to 64 bytes. It covers malformed, truncated and oversized
+input, tool requests and missing usage. `tapijob` runs the real `curl` against
+loopback servers. Redirects, HTTP errors, closed ports, dropped streams and
+proxy variables sent nothing to a second recording server. `taidirect` runs the
+full IDE, including budget refusal, changed settings during approval, tool
+turns, trust revocation and key storage. The fixtures were written from the
+provider documentation. **No live service, local model or paid account was used.**
+
+```sh
+export SDL_VIDEO_DRIVER=offscreen SDL_RENDER_DRIVER=software
+nim c -r tests/tapiprotocol.nim
+nim c -r tests/tapijob.nim
+nim c --undef:nimradTrustAll -d:checkAiTrust -r tests/taidirect.nim
+scripts/test.sh
+```
+
+A second model family reviewed the diff and found eleven defects, all fixed
+with regression tests except the Windows credential guard. They included a crash
+on a tool request without input, partial usage accepted after a broken transfer,
+cloud models treated as local in the Anthropic format, and a stalled child that
+could block Stop.
+
+All 94 programs and groups passed with `scripts/test.sh`. The A2 to A6 AI
+programs passed with trust enforced, and the AI-free layout test passed. The
+strict project check passed for both build variants without warnings from the
+AI modules.
+
+### A6 measurements
+
+The A1 Linux host, sibling nimvcl revision and offscreen configuration were
+unchanged. Five fresh processes per variant produced these medians.
+
+| Build | Startup (ms) | Idle CPU (ms/s) | Resident memory (KiB) | Debug executable (bytes) | Release executable (bytes) |
+|---|---:|---:|---:|---:|---:|
+| Standard, AI off | 321.5 | 6.1 | 117780 | 32203752 | 20771216 |
+| Standard, enabled idle | 322.8 | 6.4 | 118352 | 32203752 | 20771216 |
+| AI-free | 323.3 | 6.6 | 116948 | 30196984 | 19614376 |
+
+AI features add 5.9% to a release build, within the agreed 8%. A6 accounts for
+1.2 points of that. Startup, idle CPU and memory stayed within the A1 limits.
+The harness found no idle chat job, chat timer, MCP connection or MCP timer.
+
+Across five trust-enforced `taidirect` runs the longest pump was 10.1 ms,
+including starting and joining tool turns. Median cancellation in `tapijob` took
+19.8 ms while a reply was streaming and 1.1 ms while waiting for one. These
+figures cover small loopback fixtures and exclude real network latency.
 
 ## A7. Sessions, skills and memory
 

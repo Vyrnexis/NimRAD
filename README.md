@@ -265,6 +265,33 @@ Edit the prompt, keep **Review** selected and send.
   resizing, naming and handler findings in Messages. Double-click one to select
   the control, or choose **Fix with AI…** to draft a proposal.
 
+To use a model without an agent, set **Provider** to OpenAI-compatible,
+Anthropic or Gemini. The first suggested endpoint is a local Ollama server.
+LM Studio, OpenAI and OpenRouter are also listed, or enter your own base URL.
+Remote endpoints need `https`. Requests are sent by the system's `curl`.
+
+- **Keys** come from `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`
+  or `GEMINI_API_KEY`, each for its own service only, or from the system
+  credential store through **Key…** (`secret-tool` on Linux). A stored key is
+  used only for the server it was entered for. Changing one needs a trusted
+  project open. NimRAD never saves keys itself.
+- **Every request asks first.** The dialog shows whether the destination is
+  local or remote, the billing source and any change to it, the highest
+  estimated cost, the model and the tools. A failed request is never retried
+  or sent to another provider.
+- **Budget $** limits estimated spending on remote requests in this IDE session
+  and starts at 0, which refuses them. Prices are per million tokens. They are
+  filled in if the provider lists them, otherwise enter them yourself. Without
+  prices the dialog says **COST UNKNOWN** and the budget cannot limit the
+  request. Check the provider's own billing page for actual charges.
+- The usage line separates tokens the provider reported from estimates and from
+  requests counted at their maximum because no usage arrived.
+- **Read tools** lets the model read more of the project in Ask and Plan, under
+  the same exclusions as **Context**. Each read appears in the chat. One approval
+  covers up to 24 reads.
+- A local server can forward requests elsewhere. Ollama cloud models are treated
+  as remote, but NimRAD cannot detect every such setup.
+
 On Linux, **MCP** opens a one-use local connection for a separate read-only
 client. Configure your client to run the displayed command within one minute
 (the optional `socat` relay forwards stdio). Verify the process and project
@@ -274,7 +301,8 @@ including unsaved text, independently of the chat attachment list. The client
 can copy or forward results. **End MCP**, disconnecting, switching projects,
 changing trust or disabling AI ends access. Reconnecting requires fresh approval.
 
-This development build supports [restricted offline ACP on Linux x86-64](docs/dev/roadmap-ai.md#a2-native-chat-and-acp).
+This development build supports [restricted offline ACP on Linux x86-64](docs/dev/roadmap-ai.md#a2-native-chat-and-acp)
+and [direct providers](docs/dev/roadmap-ai.md#a6-direct-and-local-providers), which have not yet been tried with a live service.
 Discovery checks names on PATH only. A listed agent may require unavailable
 libraries, sign-in or network access. Never enter keys in arguments or prompts.
 Build with `nim c -d:nimradNoAi src/nimrad.nim` to omit AI entirely.

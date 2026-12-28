@@ -2,6 +2,13 @@
 
 ## Unreleased on the AI integration branch
 
+- AI Chat can use a local model server such as Ollama or LM Studio, or call
+  OpenAI-compatible, Anthropic and Gemini services directly. Every request shows
+  its destination, billing source and highest estimated cost before you approve
+  it. Remote requests need a session budget, which starts at $0. Keys stay in
+  the system credential store or environment variables. Optional read tools let
+  the model look up more project context in Ask and Plan.
+
 - Design proposes changes to an open form and its unit. Compare the current and
   proposed forms side by side, in both themes and three sizes, then accept,
   refine or reject. One Undo restores the unsaved form and code together.
