@@ -314,7 +314,9 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
                           "Approve external effects?") == mrYes
     ide.askAgentLaunch = proc(details: string): bool =
       result = messageDlg(details, mtWarning, {mbYes, mbCancel}, mbCancel,
-                          "Launch restricted ACP agent?") == mrYes
+                          "Approve this AI request?") == mrYes
+    ide.askKey = proc(origin: string, key: var string): bool =
+      result = inputPassword("Key for " & origin, "Leave empty to remove the stored key", key)
   ide.buildDocking()
   ide.palette.onPick = proc(cls: string) =
     let ed = ide.activeEditor

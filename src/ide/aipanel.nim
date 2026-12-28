@@ -1,4 +1,4 @@
-## Native nimvcl chat panel for ACP agents and context inspection.
+## Native nimvcl chat panel for ACP agents, direct providers and context inspection.
 ##
 ## No subprocesses, sockets, consent prompts or automatic probes run here.
 ## `newChatPanel` performs no filesystem or PATH lookups; executable discovery
@@ -12,7 +12,7 @@ when defined(nimradNoAi):
 
 import std/[json, os, strutils]
 import nimvcl
-import ./acpprotocol
+import ./[acpprotocol, aihttp, apiprotocol]
 
 const
   MaxTranscriptBytes* = 256 * 1024
@@ -29,6 +29,9 @@ const
     "opencode", "goose"
   ]
   ChatModes = ["Ask", "Plan", "Agent", "Debug", "Design"]
+  Providers = ["Local agent (ACP)", "OpenAI-compatible", "Anthropic", "Gemini"]
+  OpenAiBases = ["http://localhost:11434/v1", "http://localhost:1234/v1",
+                 "https://api.openai.com/v1", "https://openrouter.ai/api/v1"]
 
 type
   ChatMessage = object
@@ -58,6 +61,13 @@ type
     endpoint*: Edit
     inspected*: string
     onStop*: proc() {.closure.}
+    provider*, auth*, apiUrl*: ComboBox
+    keyBtn*, apiConnectBtn*: Button
+    maxOutput*, budget*, priceIn*, priceOut*: Edit
+    readTools*: CheckBox
+    usage*: Label
+    agentRows, directRows: seq[Panel]
+    apiModels: seq[ApiModel]
     optionsBar: Panel
     busy: bool
     streaming: bool
@@ -197,6 +207,25 @@ func transcriptTruncated*(chat: ChatPanel): bool =
 proc parsedArguments*(chat: ChatPanel): tuple[ok: bool, args: seq[string], error: string] =
   result = parseArguments(chat.arguments.text)
 
+func directMode*(chat: ChatPanel): bool =
+  ## False for the sandboxed ACP agent.
+  result = chat.provider.itemIndex > 0
+
+func apiKind*(chat: ChatPanel): ApiKind =
+  result = case chat.provider.itemIndex
+    of 2: akAnthropic
+    of 3: akGemini
+    else: akOpenAi
+
+func apiModel*(chat: ChatPanel, id: string): ApiModel =
+  ## Only a model listed by the endpoint now shown. Otherwise an empty record.
+  result = ApiModel()
+  for model in chat.apiModels:
+    if model.id == id: return model
+
+func chatPrice*(value: float): string =
+  result = "$" & formatFloat(value, ffDecimal, 4)
+
 proc setStatus(chat: ChatPanel, text: string) =
   chat.statusLabel.caption = text
 
@@ -217,9 +246,12 @@ proc syncEnabled(chat: ChatPanel) =
   chat.discoveredCombo.enabled = idle and chat.discoveredCombo.count > 0
   chat.modelCombo.enabled = idle and chat.modelCombo.count > 0
   chat.effortCombo.enabled = idle and chat.effortCombo.count > 0
+  chat.provider.enabled = idle
+  for row in chat.directRows: row.enabled = idle
 
 proc validateInputsIfPresent(chat: ChatPanel): bool =
   ## When custom command/args fields are populated, validate them before calling `onRequest`.
+  if chat.directMode(): return true
   if chat.command.text.strip().len > 0:
     let cmd = validateCommandPath(chat.command.text)
     if not cmd.ok:
@@ -378,6 +410,67 @@ proc setConfig*(chat: ChatPanel, config: AcpConfig) =
   chat.optionsBar.requestLayout()
   chat.syncEnabled()
 
+proc showApiModel(chat: ChatPanel) =
+  ## Local lookup. Prices belong to one model and are cleared with it.
+  let model = chat.apiModel(chat.selectedModel())
+  chat.effortCombo.clear()
+  if model.efforts.len > 0:
+    discard chat.effortCombo.addItem("Default", value = "")
+    for effort in model.efforts: discard chat.effortCombo.addItem(effort, value = effort)
+    chat.effortCombo.itemIndex = 0
+  chat.effortLabel.visible = model.efforts.len > 0
+  chat.effortCombo.visible = model.efforts.len > 0
+  let known = model.id.len > 0 and priced(model.priceIn, model.priceOut)
+  func field(value: float): string =
+    result = ""
+    if known:
+      result = formatFloat(value, ffDecimal, 4)
+      result.trimZeros()
+  chat.priceIn.text = field(model.priceIn)
+  chat.priceOut.text = field(model.priceOut)
+  chat.optionsBar.requestLayout()
+  chat.syncEnabled()
+
+proc setApiModels*(chat: ChatPanel, models: seq[ApiModel]) =
+  ## Keep the current choice when the endpoint still offers it.
+  let previous = chat.selectedModel()
+  chat.updatingConfig = true
+  defer: chat.updatingConfig = false
+  chat.apiModels = models
+  chat.modelCombo.clear()
+  for model in models:
+    discard chat.modelCombo.addItem(model.name & (if model.forwarded: " (cloud)" else: ""),
+      value = model.id)
+  chat.modelCombo.selectedValue = previous
+  if chat.modelCombo.itemIndex < 0 and models.len > 0: chat.modelCombo.itemIndex = 0
+  chat.showApiModel()
+
+proc endpointChanged(chat: ChatPanel) =
+  ## Models, prices and the key source never carry over to another endpoint.
+  chat.setApiModels(@[])
+  let parsed = parseEndpoint(chat.apiUrl.text)
+  let env = if parsed.ok: parsed.value.envKey() else: ""
+  let source = if parsed.ok and parsed.value.local: ksNone
+               elif env.len > 0 and existsEnv(env): ksEnvironment
+               else: ksStore
+  chat.auth.itemIndex = ord(source)
+
+proc selectProvider(chat: ChatPanel) =
+  let direct = chat.directMode()
+  for row in chat.agentRows: row.visible = not direct
+  for row in chat.directRows: row.visible = direct
+  chat.updatingConfig = true
+  chat.apiUrl.clear()
+  if chat.apiKind() == akOpenAi:
+    for base in OpenAiBases: discard chat.apiUrl.addItem(base)
+  else: discard chat.apiUrl.addItem(DefaultBase[chat.apiKind()])
+  chat.apiUrl.text = DefaultBase[chat.apiKind()]
+  chat.updatingConfig = false
+  chat.setConfig(AcpConfig())
+  chat.endpointChanged()
+  chat.setStatus(if direct: "Not connected · Each request requires approval"
+                 else: "Offline · No tools · Each launch requires approval")
+
 proc discover*(chat: ChatPanel,
     names: openArray[string] = DefaultAgentExecutables): seq[AcpChoice] =
   ## Discover local executables on demand and update the picker without launching.
@@ -483,9 +576,18 @@ proc newChatPanel*(parent: Control): ChatPanel =
 
   let setupPanel = newPanel(chat.root)
   setupPanel.align = alTop
-  setupPanel.height = 92
+  setupPanel.height = 120
   setupPanel.borderStyle = pbNone
   setupPanel.padding = spacing(6, 2, 6, 2)
+
+  let providerRow = newRow(setupPanel, 28)
+  providerRow.padding = spacing(0, 2, 0, 2)
+  let providerLabel = newFieldLabel(providerRow, "Pro&vider", 64, nil)
+  chat.provider = newComboBox(providerRow, style = csDropDownList)
+  chat.provider.align = alClient
+  for name in Providers: discard chat.provider.addItem(name)
+  chat.provider.itemIndex = 0
+  providerLabel.focusControl = chat.provider
 
   let cmdRow = newRow(setupPanel, 28)
   cmdRow.padding = spacing(0, 2, 0, 2)
@@ -513,6 +615,46 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.arguments.align = alClient
   chat.arguments.placeholder = """["--acp"]"""
   argsLabel.focusControl = chat.arguments
+  chat.agentRows = @[cmdRow, foundRow, argsRow]
+
+  let urlRow = newRow(setupPanel, 28)
+  urlRow.padding = spacing(0, 2, 0, 2)
+  chat.apiConnectBtn = newButton(urlRow, "Connect", width = 76, height = 24)
+  chat.apiConnectBtn.align = alRight
+  chat.keyBtn = newButton(urlRow, "Key…", width = 52, height = 24)
+  chat.keyBtn.align = alRight
+  chat.auth = newComboBox(urlRow, style = csDropDownList, width = 128, height = 24)
+  chat.auth.align = alRight
+  for source in KeySource: discard chat.auth.addItem($source)
+  let urlLabel = newFieldLabel(urlRow, "En&dpoint", 64, nil)
+  chat.apiUrl = newComboBox(urlRow)
+  chat.apiUrl.align = alClient
+  urlLabel.focusControl = chat.apiUrl
+
+  let limitRow = newRow(setupPanel, 28)
+  limitRow.padding = spacing(0, 2, 0, 2)
+  proc amount(caption: string, labelWidth, width: float32, value, hint: string): Edit =
+    let label = newFieldLabel(limitRow, caption, labelWidth, nil)
+    result = newEdit(limitRow, width = width, height = 24)
+    result.align = alLeft
+    result.text = value
+    result.placeholder = hint
+    label.focusControl = result
+  chat.budget = amount("Budget $", 64, 48, "0", "")
+  chat.priceIn = amount(" $/M in", 50, 54, "", "unknown")
+  chat.priceOut = amount(" $/M out", 58, 54, "", "unknown")
+  chat.maxOutput = amount(" Max out", 60, 54, "16384", "")
+
+  let usageRow = newRow(setupPanel, 28)
+  usageRow.padding = spacing(0, 2, 0, 2)
+  chat.readTools = newCheckBox(usageRow, "Read tools", width = 100, height = 24)
+  chat.readTools.align = alRight
+  chat.usage = newLabel(usageRow, "No usage reported in this session")
+  chat.usage.align = alClient
+  chat.usage.layout = vaCenter
+  chat.usage.muted = true
+  chat.usage.ellipsisPosition = epEndEllipsis
+  chat.directRows = @[urlRow, limitRow, usageRow]
 
   let optionsBar = newRow(chat.root, 32)
   optionsBar.padding = spacing(6, 4, 6, 4)
@@ -630,20 +772,30 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.transcript.maxBlocks = MaxTranscriptBlocks
 
   # Logical keyboard tab order across setup, pickers, transcript and composer.
-  chat.command.tabOrder = 0
-  chat.discoverBtn.tabOrder = 1
-  chat.discoveredCombo.tabOrder = 2
-  chat.connectBtn.tabOrder = 3
-  chat.arguments.tabOrder = 4
-  chat.modeControl.tabOrder = 5
-  chat.modelCombo.tabOrder = 6
-  chat.effortCombo.tabOrder = 7
-  chat.refreshBtn.tabOrder = 8
-  chat.transcript.tabOrder = 9
-  chat.composer.tabOrder = 10
-  chat.sendBtn.tabOrder = 11
-  chat.stopBtn.tabOrder = 12
-  chat.clearBtn.tabOrder = 13
+  chat.provider.tabOrder = 0
+  chat.command.tabOrder = 1
+  chat.discoverBtn.tabOrder = 2
+  chat.discoveredCombo.tabOrder = 3
+  chat.connectBtn.tabOrder = 4
+  chat.arguments.tabOrder = 5
+  chat.apiUrl.tabOrder = 6
+  chat.auth.tabOrder = 7
+  chat.keyBtn.tabOrder = 8
+  chat.apiConnectBtn.tabOrder = 9
+  chat.budget.tabOrder = 10
+  chat.priceIn.tabOrder = 11
+  chat.priceOut.tabOrder = 12
+  chat.maxOutput.tabOrder = 13
+  chat.readTools.tabOrder = 14
+  chat.modeControl.tabOrder = 15
+  chat.modelCombo.tabOrder = 16
+  chat.effortCombo.tabOrder = 17
+  chat.refreshBtn.tabOrder = 18
+  chat.transcript.tabOrder = 19
+  chat.composer.tabOrder = 20
+  chat.sendBtn.tabOrder = 21
+  chat.stopBtn.tabOrder = 22
+  chat.clearBtn.tabOrder = 23
 
   # Events.
   chat.discoverBtn.onClick = proc(sender: Control) =
@@ -657,8 +809,14 @@ proc newChatPanel*(parent: Control): ChatPanel =
     chat.requestRefresh()
   chat.refreshBtn.onClick = proc(sender: Control) =
     chat.requestRefresh()
+  chat.provider.onSelect = proc(sender: Control) = chat.selectProvider()
+  chat.apiUrl.onChange = proc(sender: Control) =
+    if not chat.updatingConfig: chat.endpointChanged()
+  chat.apiConnectBtn.onClick = proc(sender: Control) = chat.requestRefresh()
   chat.modelCombo.onSelect = proc(sender: Control) =
-    if not chat.updatingConfig and not chat.busy:
+    if chat.directMode():
+      if not chat.updatingConfig: chat.showApiModel()
+    elif not chat.updatingConfig and not chat.busy:
       chat.effortCombo.clear()
       chat.effortCombo.visible = false
       chat.effortLabel.visible = false
@@ -682,4 +840,4 @@ proc newChatPanel*(parent: Control): ChatPanel =
       key = Key(0)
       chat.requestStop()
 
-  chat.syncEnabled()
+  chat.selectProvider()

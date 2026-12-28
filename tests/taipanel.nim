@@ -3,7 +3,7 @@ when not defined(nimradNoAi):
 
   import std/[assertions, os, strutils]
   import nimvcl
-  import ide/[acpprotocol, aipanel]
+  import ide/[acpprotocol, aihttp, aipanel, apiprotocol]
 
   if not existsEnv("SDL_VIDEO_DRIVER"):
     putEnv("SDL_VIDEO_DRIVER", "offscreen")
@@ -245,6 +245,51 @@ when not defined(nimradNoAi):
     doAssert found[0].id == fakeBin
     doAssert chat.discoveredCombo.count == 1
     doAssert chat.command.text == fakeBin
+    host.close()
+
+  block direct_providers:
+    let host = newForm(nil, 640, 560)
+    host.show()
+    let chat = newChatPanel(host)
+    host.syncMetrics()
+    doAssert not chat.directMode() and chat.command.visible and not chat.usage.parent.visible
+    var requests = 0
+    chat.onRequest = proc(prompt, model, effort: string): bool =
+      inc requests
+      result = false
+    proc choose(index: int) =
+      chat.provider.itemIndex = index
+      chat.provider.onSelect(chat.provider)
+    proc visit(base: string) =
+      chat.apiUrl.text = base
+      chat.apiUrl.onChange(chat.apiUrl)
+    choose(1)
+    doAssert chat.directMode() and chat.apiKind() == akOpenAi and chat.usage.parent.visible
+    doAssert not chat.command.parent.visible
+    # The first suggestion is a local server without a key, and spending starts at zero.
+    doAssert parseEndpoint(chat.apiUrl.text).value.local
+    doAssert KeySource(chat.auth.itemIndex) == ksNone
+    doAssert chat.budget.text == "0" and not chat.readTools.checked
+    chat.setApiModels(@[
+      ApiModel(id: "a", name: "A", priceIn: 1.5, priceOut: 3, efforts: @["low", "high"]),
+      ApiModel(id: "b", name: "B", priceIn: -1, priceOut: -1)])
+    doAssert chat.selectedModel() == "a" and chat.priceIn.text == "1.5" and chat.priceOut.text == "3"
+    doAssert chat.effortCombo.visible and chat.selectedEffort() == ""
+    # Prices, efforts and models never carry over to another model or endpoint.
+    chat.modelCombo.itemIndex = 1
+    chat.modelCombo.onSelect(chat.modelCombo)
+    doAssert chat.priceIn.text == "" and chat.priceOut.text == "" and not chat.effortCombo.visible
+    chat.priceIn.text = "9"
+    visit("https://proxy.example/v1")
+    doAssert chat.selectedModel() == "" and chat.priceIn.text == ""
+    doAssert KeySource(chat.auth.itemIndex) == ksStore
+    for (index, kind) in [(2, akAnthropic), (3, akGemini)]:
+      choose(index)
+      doAssert chat.apiKind() == kind and chat.apiUrl.text == DefaultBase[kind]
+      doAssert KeySource(chat.auth.itemIndex) != ksNone
+    choose(0)
+    doAssert not chat.directMode() and chat.command.parent.visible
+    doAssert requests == 0
     host.close()
 
   Application.shutdown()

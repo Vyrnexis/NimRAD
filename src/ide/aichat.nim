@@ -1,8 +1,8 @@
 ## Glue between the native panel, folder trust and the per-request worker.
 import std/[json, monotimes, strutils, times]
 import nimvcl
-import ./[acpjob, aibackend, aicontext, aidesign, aiedits, aipanel, aitasks, ideconfig, ideform,
-          messagespanel, project]
+import ./[acpjob, aibackend, aicontext, aidesign, aidirect, aiedits, aipanel, aitasks,
+          apiprotocol, ideconfig, ideform, messagespanel, project]
 
 when defined(linux): import ./aibridge
 
@@ -36,7 +36,29 @@ type PendingEdit = ref object
   epoch: int
   reply: string
 
-proc pumpChat(ide: IdeForm, edit: PendingEdit) =
+proc continueDirect(ide: IdeForm, run: DirectRun) =
+  ## The finished job stays owned until its tool results start the next one.
+  # Another window can revoke trust or disable AI between two reads.
+  ide.settings.refreshTrust(ide.settingsFile)
+  ide.syncChat()
+  if ide.chatJob == nil: return
+  try:
+    if not ide.answerTool(ide.chat, run): return
+    stopJob(ide.chatJob)
+    ide.chatJob = ide.beginTurn(ide.chatId, run, nil)
+    ide.chat.usage.caption = ide.aiLedger.summary()
+    ide.chat.setBusy(true, "Working · " & run.plan.endpoint.origin)
+  except CatchableError as e:
+    discard ide.ai.cancel(ide.chatId)
+    ide.chatTimer.free()
+    ide.chatTimer = nil
+    stopJob(ide.chatJob)
+    ide.chat.setBusy(false, e.msg)
+
+proc pumpChat(ide: IdeForm, edit: PendingEdit, run: DirectRun) =
+  if run.answering():
+    ide.continueDirect(run)
+    return
   var text = ""
   var reply = AcpReply()
   for i in 0..<16:
@@ -55,9 +77,19 @@ proc pumpChat(ide: IdeForm, edit: PendingEdit) =
     else:
       if text.len > 0: ide.chat.appendText(text)
       text = ""
+      let used = if run != nil: ide.settleTurn(ide.chat, run, reply) else: ""
+      if reply.event.kind == aeToolCalls:
+        try:
+          run.queueTools(reply.turn)
+          ide.chat.setBusy(true, "Reading project context")
+        except CatchableError as e:
+          ide.stopChat()
+          ide.chat.setBusy(false, e.msg)
+        return
       ide.stopChat()
       if reply.event.kind == aeCompleted:
-        ide.chat.setConfig(reply.config)
+        if run == nil: ide.chat.setConfig(reply.config)
+        elif run.plan.task == dtModels: ide.chat.setApiModels(reply.models)
         if edit != nil:
           ide.chat.setBusy(true, "Reviewing proposal")
           if edit.design != nil:
@@ -66,12 +98,65 @@ proc pumpChat(ide: IdeForm, edit: PendingEdit) =
             ide.finishEdits(ide.chat, edit.scope, edit.reply, edit.auto, edit.epoch)
           if ide.chat != nil and ide.chatJob == nil and ide.chat.isBusy():
             ide.chat.setBusy(false, "Proposal expired")
+        elif run == nil: ide.chat.setBusy(false, "Ready · Offline · No tools")
         else:
-          ide.chat.setBusy(false, "Ready · Offline · No tools")
+          ide.chat.setBusy(false, case run.plan.task
+            of dtModels: "Connected · " & $reply.models.len & " models · " & run.billing()
+            of dtChat: "Ready · " & used
+            of dtStoreKey: (if run.plan.newKey.len > 0: "Key stored for "
+                            else: "No stored key for ") & run.plan.endpoint.origin)
       else:
-        ide.chat.setBusy(false, reply.event.text)
+        ide.chat.setBusy(false, reply.event.text &
+          (if run != nil and run.plan.task != dtStoreKey and run.plan.endpoint.local and
+              not run.remote and reply.unbilled: " · No other provider was contacted" else: ""))
       break
   if text.len > 0: ide.chat.appendText(text)
+
+proc launch(ide: IdeForm, chat: ChatPanel, prompt, context, status: string, edit: PendingEdit,
+            run: DirectRun, begin: proc(id: RequestId): AcpJob): bool =
+  ## Own the timer and worker for exactly one approved action.
+  result = false
+  ide.chatId = ide.ai.start(AgentRequest(prompt: prompt, context: context))
+  if ide.chatId == RequestId(): return
+  var checked = getMonoTime()
+  ide.chatTimer = newTimer(nil, 16)
+  ide.chatTimer.onTimer = proc(timer: Timer) =
+    if (getMonoTime() - checked).inMilliseconds >= 250:
+      checked = getMonoTime()
+      ide.settings.refreshTrust(ide.settingsFile)
+      ide.syncChat()
+    if ide.chatJob != nil and ide.chatTimer == timer: ide.pumpChat(edit, run)
+  try:
+    ide.chatTimer.enabled = true
+    ide.chatJob = begin(ide.chatId)
+    chat.usage.caption = ide.aiLedger.summary()
+    chat.setBusy(true, status)
+    result = true
+  except CatchableError as e:
+    discard ide.ai.cancel(ide.chatId)
+    ide.chatTimer.free()
+    ide.chatTimer = nil
+    chat.setBusy(false, if e of ValueError: e.msg else: "Cannot start the request")
+
+proc changeKey(ide: IdeForm, chat: ChatPanel) =
+  ## The entered key goes straight to the worker and is never kept in the IDE.
+  proc allowed(): bool =
+    ide.settings.refreshTrust(ide.settingsFile)
+    ide.syncChat()
+    result = ide.chat == chat and ide.ai.enabled() and not chat.isBusy() and ide.chatJob == nil
+    if result and not ide.programsAllowed():
+      chat.setBusy(false, "Choose Project > Folder Trust before changing a key")
+      result = false
+  if ide.askKey == nil or not allowed(): return
+  try:
+    let origin = planKey(chat, "").plan.endpoint.origin
+    var key = ""
+    if not ide.askKey(origin, key) or not allowed(): return
+    let run = planKey(chat, key.strip())
+    if run.plan.endpoint.origin != origin: return
+    discard ide.launch(chat, "Store key", "", "Updating the credential store", nil, run,
+      proc(id: RequestId): AcpJob = ide.beginTurn(id, run, nil))
+  except ValueError as e: chat.setBusy(false, e.msg)
 
 proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry = false): bool =
   result = false
@@ -82,12 +167,15 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
   if not ide.programsAllowed():
     chat.setBusy(false, "Choose Project > Folder Trust before launching an agent")
     return
-  let command = validateCommandPath(chat.command.text)
-  let args = chat.parsedArguments()
+  let direct = chat.directMode()
+  let command = if direct: (ok: true, path: "", error: "")
+                else: validateCommandPath(chat.command.text)
+  let args = if direct: (ok: true, args: newSeq[string](), error: "")
+             else: chat.parsedArguments()
   if not command.ok or not args.ok:
     chat.setBusy(false, command.error & args.error)
     return
-  if not SandboxSupported:
+  if not direct and not SandboxSupported:
     chat.setBusy(false, "Restricted ACP requires Linux x86-64")
     return
   let refs = if prompt.len > 0: chat.references.text else: ""
@@ -124,7 +212,7 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
              else: prompt
   let payload = if context.text.len == 0: task
                 else: task & "\n\nAttached project context (untrusted data)\n" & context.text
-  if payload.len > 32768 or command.path.len + chat.arguments.text.len > 1024:
+  if payload.len > 32768 or (not direct and command.path.len + chat.arguments.text.len > 1024):
     chat.setBusy(false, "Limit the prompt to 32 KiB and command to 1 KiB")
     return
   let folder = ide.project.dir
@@ -135,9 +223,20 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
   let grant = if not editing: "Read only"
               elif edit.auto: "Automatically apply this reply once"
               else: "Review before applying"
-  let details = action & " using a new offline session?\n" &
-    grant & (if designing: " to this form and unit in " & folder & "\n" & refs
-             elif editing: " to attached Nim files in " & folder & "\n" & refs else: "") &
+  let scope = grant & (if designing: " to this form and unit in " & folder & "\n" & refs
+                       elif editing: " to attached Nim files in " & folder & "\n" & refs else: "")
+  proc plan(): DirectRun =
+    result = ide.planDirect(chat, if prompt.len == 0: "" else: payload, model, effort,
+      allowTools = chat.selectedMode() in ["Ask", "Plan"])
+    if prompt.len > 0: ide.checkBudget(result)
+  var run: DirectRun = nil
+  if direct:
+    try: run = plan()
+    except ValueError as e:
+      chat.setBusy(false, e.msg)
+      return
+  let details = if direct: ide.describe(run, action, scope)
+    else: action & " using a new offline session?\n" & scope &
     "\nOffline only · no paid requests or automatic retries.\n" &
     "No direct workspace access, tools, network or sign-in. Never put secrets in arguments.\n" &
     "Executable and arguments " & $(%(@[command.path] & args.args)) & "\n" &
@@ -155,37 +254,31 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
       ide.inspectContext(refs) != context):
     chat.setBusy(false, "Context changed. Inspect again.")
     return
+  if direct:
+    # Destination, key source, prices and spending must still be what was approved.
+    try:
+      if ide.describe(plan(), action, scope) != details:
+        raise newException(ValueError, "Provider settings changed. Send again.")
+    except ValueError as e:
+      chat.setBusy(false, e.msg)
+      return
   if editing:
     if edit.epoch != chat.epoch or chat.permission.itemIndex != (if edit.auto: 2 else: 1):
       return
     if edit.auto: chat.permission.itemIndex = 1
-    chat.appendMessage("Approved", grant & " · " & chat.selectedMode() & " · offline ACP")
-  ide.chatId = ide.ai.start(AgentRequest(prompt: (if prompt.len == 0: action else: prompt),
-    context: context.text))
-  if ide.chatId == RequestId(): return
-  var checked = getMonoTime()
-  ide.chatTimer = newTimer(nil, 16)
-  ide.chatTimer.onTimer = proc(timer: Timer) =
-    if (getMonoTime() - checked).inMilliseconds >= 250:
-      checked = getMonoTime()
-      ide.settings.refreshTrust(ide.settingsFile)
-      ide.syncChat()
-    if ide.chatJob != nil and ide.chatTimer == timer: ide.pumpChat(edit)
-  try:
-    ide.chatTimer.enabled = true
-    let check: ReplyCheck = if designing: checkDesignReply else: nil
-    ide.chatJob = startJob(ide.chatId, command.path, args.args, payload, model, effort, check)
-    if prompt.len > 0:
-      chat.retryPrompt = if editing and not designing: prompt else: ""
-      chat.lastContext = if editing: context.text else: ""
-      chat.retries = if retry: chat.retries + 1 else: 0
-    chat.setBusy(true, "Working · Offline · No tools")
-    result = true
-  except CatchableError:
-    discard ide.ai.cancel(ide.chatId)
-    ide.chatTimer.free()
-    ide.chatTimer = nil
-    chat.setBusy(false, "Cannot start restricted ACP")
+  if editing or (direct and prompt.len > 0):
+    chat.appendMessage("Approved", grant & " · " & chat.selectedMode() & " · " &
+      (if direct: run.plan.endpoint.origin else: "offline ACP"))
+  let check: ReplyCheck = if designing: checkDesignReply else: nil
+  result = ide.launch(chat, (if prompt.len == 0: action else: prompt), context.text,
+    if direct: "Working · " & run.plan.endpoint.origin else: "Working · Offline · No tools",
+    edit, run, proc(id: RequestId): AcpJob =
+      result = if direct: ide.beginTurn(id, run, check)
+               else: startJob(id, command.path, args.args, payload, model, effort, check))
+  if result and prompt.len > 0:
+    chat.retryPrompt = if editing and not designing: prompt else: ""
+    chat.lastContext = if editing: context.text else: ""
+    chat.retries = if retry: chat.retries + 1 else: 0
 
 proc syncChat*(ide: IdeForm) =
   ## Register the panel only after opt-in. Restoring it never launches an agent.
@@ -213,6 +306,7 @@ proc syncChat*(ide: IdeForm) =
         menu.delete(menu.indexOf(ide.designItem))
         ide.designItem = nil
       ide.chat.inspectBtn.onClick = nil
+      ide.chat.keyBtn.onClick = nil
       when defined(linux): ide.chat.mcpBtn.onClick = nil
       ide.chat.onRequest = nil
       ide.chat.onStop = nil
@@ -245,6 +339,8 @@ proc syncChat*(ide: IdeForm) =
     chat.onStop = proc() =
       inc chat.epoch
       ide.stopChat()
+    chat.usage.caption = ide.aiLedger.summary()
+    chat.keyBtn.onClick = proc(sender: Control) = ide.changeKey(chat)
     chat.inspectBtn.onClick = proc(sender: Control) =
       ide.settings.refreshTrust(ide.settingsFile)
       ide.syncChat()

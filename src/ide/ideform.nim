@@ -9,7 +9,7 @@
 ## * `ideui`: menus, toolbars, docking, the action wiring.
 
 import nimvcl
-when not defined(nimradNoAi): import ./[aibackend, acpjob, aipanel]
+when not defined(nimradNoAi): import ./[aibackend, acpjob, aipanel, apiprotocol]
 when defined(linux) and not defined(nimradNoAi): import ./aimcp
 import nimvcl/controls/inspector
 import std/[monotimes, os, sequtils, tables, strutils]
@@ -285,6 +285,8 @@ type
         mcpTrust*: seq[FolderTrust]
         askMcp*: proc(details: string): bool
       askAgentLaunch*, askVerification*: proc(details: string): bool
+      askKey*: proc(origin: string, key: var string): bool
+      aiLedger*: AiLedger          ## survives disabling, so a budget cannot be reset by it
       verifyingBuild*: bool
       cancelVerification*: proc()
       verifyTask*: proc(tests: bool, valid: proc(): bool): bool
