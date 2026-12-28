@@ -233,6 +233,8 @@ read -r line; sleep 0.2; echo saved >> $d/ends
     pump()
 
     # Edits still go through the proposal format and review.
+    doAssert chat.readTools.checked      # Remembered for this project.
+    chat.exploreItem.click()
     chat.modeControl.itemIndex = 2
     chat.references.text = "@file unit1.nim"
     chat.inspectBtn.onClick(chat.inspectBtn)

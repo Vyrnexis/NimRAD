@@ -219,7 +219,8 @@ esac; done
     doAssert ide.chatJob == nil and chat.session.len == 0
     doAssert "changedValue" notin readFile(home / "input")
     chat.clearBtn.click()
-    doAssert not chat.readTools.checked
+    doAssert chat.readTools.checked      # Remembered for this project.
+    chat.exploreItem.click()
 
     # One tool call ends the reply, and the conversation is not continued from it.
     writeFile(home / "tool", "")

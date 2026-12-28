@@ -111,6 +111,9 @@ type
     keyBtn*, apiConnectBtn*: Button
     maxOutput*, budget*, priceIn*, priceOut*: Edit
     readTools*: CheckBox
+    remembered*: proc(): bool {.closure.}      ## Whether this project keeps exploration on.
+    onExplore*: proc(on: bool) {.closure.}     ## The user switched it, so remember the choice.
+    readsFor*: string        ## The project folder that `readTools` was last restored for.
     account*: string   ## How the user's own agent program bills, as read when connecting.
     session*: string   ## That program's name for the conversation it remembers.
     sessionTurns*: int
@@ -336,8 +339,8 @@ proc updateView(chat: ChatPanel) =
   chat.retryBtn.visible = chat.retryPrompt.len > 0
   chat.contextBtn.caption = if chat.readTools.checked: "Project ✓" else: "+ Context"
   chat.contextBtn.hint = if chat.readTools.checked:
-      "Project reads enabled for read-only questions. Open to turn off or attach files."
-    else: "Attach context or enable project exploration"
+      "The AI can read this project and propose changes. Open to turn off or attach files."
+    else: "Attach context, or let the AI explore this project"
   chat.settingsBtn.caption = if chat.settingsOpen: "Back to chat" else: "Settings"
   chat.sendBtn.caption = if chat.ready(): "Send" else: "Connect"
   chat.sendBtn.visible = not chat.busy
@@ -493,10 +496,35 @@ proc appendMessage*(chat: ChatPanel, role, text: string) =
   chat.renderTranscript()
   chat.updateView()
 
-proc clearTranscript*(chat: ChatPanel) =
+func canExplore*(chat: ChatPanel): bool =
+  ## Metered Claude Code accounts and offline agents cannot continue after a read.
+  result = chat.directMode() and (not chat.agentMode() or usesPlan(chat.account))
+
+proc restoreReads*(chat: ChatPanel) =
+  ## The project's remembered choice. Each conversation still asks before its first message.
+  chat.readTools.checked = chat.canExplore() and chat.remembered != nil and chat.remembered()
+  chat.updateView()
+
+proc setReads(chat: ChatPanel, on: bool) =
+  ## Only for a deliberate switch by the user.
+  if chat.busy or not chat.canExplore():
+    chat.restoreReads()
+    return
+  chat.readTools.checked = on
+  chat.followupScope = ""
+  if chat.onExplore != nil: chat.onExplore(on)
+  chat.setStatus(if chat.readTools.checked: "The AI can read this project and propose changes · Approve on send"
+                 else: "Project access off")
+  chat.updateView()
+
+proc clearTranscript*(chat: ChatPanel, closing = false) =
   ## Clear all transcript messages and reset truncation state.
   chat.conversation = Conversation()
-  chat.readTools.checked = false
+  if closing:
+    # The next project has its own choice.
+    chat.readTools.checked = false
+    chat.readsFor = ""
+  else: chat.restoreReads()
   chat.historyBtn.caption = "History"
   chat.retryPrompt = ""
   chat.lastContext = ""
@@ -631,12 +659,13 @@ proc setApiModels*(chat: ChatPanel, models: seq[ApiModel]) =
 
 proc setAccount*(chat: ChatPanel, billing: string) =
   ## A remembered conversation belongs to the account that started it.
-  if chat.account != billing:
-    chat.readTools.checked = false
+  let changed = chat.account != billing
+  chat.account = billing
+  if changed:
+    chat.restoreReads()
     chat.session = ""
     chat.followupScope = ""
     chat.sessionTurns = 0
-  chat.account = billing
   chat.accountLabel.caption = if billing.len > 0: "Billing " & billing
                                elif chat.googleMode(): "Sign in with Google to use your plan"
                                else: "Uses the sign-in of your own Claude Code"
@@ -724,10 +753,11 @@ proc selectProvider(chat: ChatPanel) =
   for row in chat.addressRows: row.visible = direct and not agent
   chat.accountRow.visible = agent
   chat.readTools.checked = false
-  chat.readTools.parent.visible = not agent
+  chat.readTools.parent.visible = direct and not agent
   chat.maxOutput.enabled = not agent
   let rows = if agent: chat.directRows.len - chat.addressRows.len + 4  # Provider, strategy, account and auto-apply.
-             else: 4 + (if direct: chat.directRows.len else: chat.agentRows.len)
+             elif direct: chat.directRows.len + 4
+             else: chat.agentRows.len + 3
   chat.options.height = float32(30 * rows)
   chat.setAccount("")
   chat.updatingConfig = true
@@ -739,6 +769,7 @@ proc selectProvider(chat: ChatPanel) =
   chat.updatingConfig = false
   chat.setConfig(AcpConfig())
   chat.endpointChanged()
+  chat.restoreReads()
   chat.setStatus(SetupNote)
 
 proc currentProfile*(chat: ChatPanel): Profile =
@@ -766,7 +797,7 @@ proc loadProfile*(chat: ChatPanel) =
     chat.endpointChanged()
     chat.auth.itemIndex = parseInt(p[pfSource])
   chat.modeControl.itemIndex = parseInt(p[pfMode])
-  chat.readTools.checked = false
+  chat.restoreReads()
   chat.autoOnce.checked = false
   chat.maxOutput.text = p[pfLimit]
   chat.budget.text = p[pfBudget]
@@ -1013,7 +1044,7 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.composer.wantReturns = true
   chat.composer.wantTabs = false
   chat.composer.scrollBars = msVertical
-  chat.composer.placeholder = "Ask a question or attach code and a form with + Context to request changes."
+  chat.composer.placeholder = "Ask a question. + Context > Explore project lets the AI read this project and propose changes."
 
   chat.mcpBar = newRow(chat.root, 32)
   chat.mcpBar.align = alBottom
@@ -1244,7 +1275,8 @@ proc newChatPanel*(parent: Control): ChatPanel =
   proc option(caption: string): CheckBox =
     result = newCheckBox(newRow(setupPanel, 30), caption, height = 28)
     result.align = alClient
-  chat.readTools = option("Let the model read more project files in read-only requests")
+  chat.readTools = option("Let the model read this project and propose changes to it")
+  chat.readTools.onClick = proc(sender: Control) = chat.setReads(chat.readTools.checked)
   chat.autoOnce = option("Apply the next Edit without showing me the changes first")
 
   chat.transcript = newRichView(chat.root)
@@ -1313,12 +1345,7 @@ proc newChatPanel*(parent: Control): ChatPanel =
     discard chat.contextMenu.addItem(caption, proc(item: MenuItem) =
       if chat.onAttach != nil: chat.onAttach(what))
   chat.exploreItem = chat.contextMenu.addItem("Explore project", proc(item: MenuItem) =
-    if chat.busy or not chat.directMode() or (chat.agentMode() and not usesPlan(chat.account)): return
-    chat.readTools.checked = not chat.readTools.checked
-    chat.followupScope = ""
-    chat.setStatus(if chat.readTools.checked: "Project reads on for read-only questions · Approve on send"
-                   else: "Project reads off")
-    chat.updateView())
+    chat.setReads(not chat.readTools.checked))
   contextItem("Selected code", "@selection")
   contextItem("Open unit", "@file")
   contextItem("Form and code", "design")
@@ -1329,8 +1356,7 @@ proc newChatPanel*(parent: Control): ChatPanel =
     inspector.visible = true
     chat.references.setFocus())
   chat.contextBtn.onClick = proc(sender: Control) =
-    chat.exploreItem.enabled = not chat.busy and chat.directMode() and
-      (not chat.agentMode() or usesPlan(chat.account))
+    chat.exploreItem.enabled = not chat.busy and chat.canExplore()
     chat.exploreItem.checked = chat.readTools.checked
     chat.contextMenu.popupAt(chat.contextBtn, selectFirst = true)
 

@@ -32,7 +32,7 @@ proc stopChat*(ide: IdeForm, clear = false) =
     ide.chat.preview.text = ""
     ide.chat.inspected = ""
     ide.chat.custom = Custom()
-    ide.chat.clearTranscript()
+    ide.chat.clearTranscript(closing = true)
     ide.chat.composer.text = ""
 
 proc syncChat*(ide: IdeForm)
@@ -665,6 +665,30 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
     chat.lastContext = if editing: context.text else: ""
     chat.retries = if retry: chat.retries + 1 else: 0
 
+proc exploreFile(ide: IdeForm): string =
+  ## An empty file beside the settings, never in the project, keeps exploration on.
+  result = ide.settingsFile.parentDir() / "ai" / "explore" / projectKey(ide.project.dir())
+
+proc rememberExplore(ide: IdeForm, on: bool) =
+  # Another window may have ended the trust.
+  ide.settings.refreshTrust(ide.settingsFile)
+  if not ide.canRead():
+    ide.syncChat()
+    return
+  try:
+    let path = ide.exploreFile()
+    if not on: removeFile(path)
+    elif not fileExists(path):
+      discard privateDirs(ide.settingsFile.parentDir(), "ai", "explore")
+      discard writeNewPrivateFile(path, "")
+  except CatchableError: ide.chat.appendMessage("Not saved", "This choice for project access applies to this chat only.")
+
+proc exploreRemembered(ide: IdeForm): bool =
+  result = false
+  if not ide.canRead(): return
+  try: result = fileExists(ide.exploreFile())
+  except CatchableError: discard
+
 proc hooks(ide: IdeForm, chat: ChatPanel): TeamHooks =
   result = TeamHooks(
     sync: proc() =
@@ -776,10 +800,15 @@ proc syncChat*(ide: IdeForm) =
   if ide.chat != nil and not ide.instructionAllowed(ide.chat.conversation.source):
     ide.chat.conversation.instructions = ""
     ide.chat.conversation.source = ""
+  if ide.ai.enabled() and ide.project != nil and not ide.folderTrusted(ide.project.dir()):
+    # Trusting the folder again must not bring project access back.
+    try: removeFile(ide.exploreFile())
+    except CatchableError: discard
   if ide.chat != nil and not ide.canRead():
     ide.chat.keepSession("")
     ide.chat.pickScope = ""
     ide.chat.readTools.checked = false
+    ide.chat.readsFor = ""
     ide.chat.contextBtn.caption = "+ Context"
     ide.chat.conversation.instructions = ""
     ide.chat.conversation.source = ""
@@ -817,6 +846,8 @@ proc syncChat*(ide: IdeForm) =
       ide.chat.onAttach = nil
       ide.chat.onLocal = nil
       ide.chat.mayClear = nil
+      ide.chat.remembered = nil
+      ide.chat.onExplore = nil
       for button in [ide.chat.teamBtn, ide.chat.pauseBtn, ide.chat.reviewBtn, ide.chat.checkBtn]:
         button.onClick = nil
       ide.chat.onRequest = nil
@@ -843,6 +874,8 @@ proc syncChat*(ide: IdeForm) =
     ide.bindDesign(chat)
     ide.bindTeam(chat)
     chat.mayClear = proc(): bool = ide.mayDrop()
+    chat.remembered = proc(): bool = ide.exploreRemembered()
+    chat.onExplore = proc(on: bool) = ide.rememberExplore(on)
     chat.retryBtn.onClick = proc(sender: Control) =
       if chat.retryPrompt.len > 0 and not chat.isBusy():
         if ide.request(chat, chat.retryPrompt, chat.retryChoice, true):
@@ -874,3 +907,7 @@ proc syncChat*(ide: IdeForm) =
         if ide.canRead(): ide.toggleMcp()
         else: chat.refuse("Open a project and trust it first, under Project > Folder Trust")
       chat.endMcpBtn.onClick = chat.mcpBtn.onClick
+  if ide.chat != nil and ide.canRead() and not ide.chat.isBusy() and
+      ide.chat.readsFor != ide.project.dir():
+    ide.chat.readsFor = ide.project.dir()
+    ide.chat.restoreReads()
