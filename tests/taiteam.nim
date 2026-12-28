@@ -185,6 +185,35 @@ when not defined(nimradNoAi) and defined(posix):
     doAssert "Private in NimRAD" in asked[^1] and chat.conversation.history.id.len == 0
     doAssert searchHistory(prefs.parentDir() / "ai", folder, "private job").len == 0
 
+  proc repeated() =
+    ## Stopping two agents again and again leaves no thread, pipe or process.
+    when defined(linux):
+      proc entries(dir: string): int =
+        result = 0
+        for _ in walkDir(dir): inc result
+      var threads, files = 0
+      var slowest = 0'i64
+      for round in 1..12:
+        reset()
+        writeFile(root / "hang.light", "")
+        writeFile(root / "hang.helium", "")
+        reply("neon", plan(task("a", "explore", "answer", "A"), task("b", "tests", "answer", "B")))
+        submit("two things")
+        pump(proc(): bool = text("pids").countLines() == 2 + 1)
+        let start = getMonoTime()
+        chat.requestStop()
+        slowest = max(slowest, (getMonoTime() - start).inMilliseconds)
+        pump()
+        for pid in text("pids").splitLines():
+          doAssert pid.len == 0 or not dirExists("/proc" / pid), pid
+        doAssert not chat.isBusy() and ide.chatTimer == nil
+        if round == 4:
+          threads = entries("/proc/self/task")
+          files = entries("/proc/self/fd")
+      doAssert entries("/proc/self/task") <= threads and entries("/proc/self/fd") <= files
+      doAssert slowest < 2000, $slowest
+      echo "two agents stopped 12 times, slowest ", slowest, " ms"
+
   proc worktree() =
     if findExe("git").len == 0: return
     let env = "git -c user.name=t -c user.email=t@example.invalid -c init.defaultBranch=main "
@@ -240,5 +269,6 @@ when not defined(nimradNoAi) and defined(posix):
   withTeam(proc() =
     orchestrated()
     control()
+    repeated()
     worktree())
   echo "taiteam ok, longest pump ", slowest, " us"
