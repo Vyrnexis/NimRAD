@@ -224,6 +224,27 @@ Changes to the resolved text block sending until you inspect again.
 Use project-relative paths. POSIX file reads respect nested `.aiignore` files
 with Git-style patterns. Filtering and redaction can miss secrets.
 
+For a code change choose **Agent** or **Debug** and inspect one or more
+`@file path.nim` attachments. Only those existing sources can change.
+**Fix with AI…** in the Messages context menu prepares a Debug draft for a
+located diagnostic and shows the file and visible diagnostics before sending.
+Clear any existing draft and references first.
+
+- **Review** is the default. Select files or individual edits in Review Changes.
+  Apply with everything checked to accept all, or Cancel to reject all.
+  **Auto once** skips the review for one explicitly approved edit request.
+  **Read only** keeps replies as text. Ask and Plan always stay read-only.
+- Open files stay unsaved. Closed files change on disk. **Undo task** restores
+  the last accepted batch in the current project session without Git. Resolve
+  conflicts such as a newer edit first. Earlier steps use normal Undo.
+- **Build** and **Tests** each ask before running the IDE’s Save All and
+  verification workflow outside the ACP sandbox. These can run arbitrary
+  project code. Undo cannot reverse saves or external effects. Use Program
+  Reset to stop a running command. Results appear in Messages.
+- Inspect updated context before **Retry**. Each retry needs approval and
+  starts a fresh offline request. The limit is two retries per prompt.
+  No command output is automatically sent to an agent.
+
 On Linux, **MCP** opens a one-use local connection for a separate read-only
 client. Configure your client to run the displayed command within one minute
 (the optional `socat` relay forwards stdio). Verify the process and project

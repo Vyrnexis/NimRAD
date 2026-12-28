@@ -2,6 +2,10 @@
 
 ## Unreleased on the AI integration branch
 
+- Agent and Debug can propose edits to inspected Nim files. Review files and
+  hunks before applying, or approve automatic application once. Undo a batch
+  without Git, draft a fix from Messages and approve builds and tests separately.
+
 - AI Chat can preview and attach project context, including unsaved code and
   forms. Linux users can separately approve one local read-only MCP connection.
   Sensitive paths and `.aiignore` exclusions apply to both.

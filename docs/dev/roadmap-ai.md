@@ -253,15 +253,84 @@ cancellation times were 1.19 ms for Stop, 1.74 ms for trust revocation and
 
 ## A4. Reviewed code changes and recovery
 
-- [ ] Add scoped permissions, Agent and Debug workflows, file and hunk review,
+- [x] Add scoped permissions, Agent and Debug workflows, file and hunk review,
   task checkpoints, rollback and optional automatic application. Integrate
   builds, tests and Messages fixes with retry and cost limits.
-- [ ] Prove external agent restrictions before enabling write-capable adapters.
+- [x] Prove external agent restrictions before enabling write-capable adapters.
   Capture command approvals and distinguish reversible edits from side effects.
 
 **Exit check.** Partially accept a multi-file change with an unsaved buffer and
 a closed file. Undo it without Git. Inject a write failure and an intervening
 user edit. Verify recovery and conflict reporting without data loss.
+
+### A4 scope and verification
+
+The only edit transport is **text from the restricted offline ACP session**.
+It receives inspected context and returns a JSON array of
+`{"path":"src/app.nim","old":"exact text","new":"replacement"}` objects or
+`[]` for no change. The IDE owns all writes. No write-capable adapter, ACP
+filesystem or terminal capability, MCP edit tool or arbitrary command was
+enabled. The Linux x86-64 sandbox fixture checks that the workspace, shell
+and sentinel are unavailable, writes fail, socket and process creation fail
+and protocol write and terminal requests are denied. A3's separate Linux
+MCP grant, lexical symbol matching and best-effort masking are unchanged.
+
+- Review is the default. Auto once is consumed on launch. Both are limited
+  to explicitly inspected, existing project-relative `.nim` files up to
+  16 KiB each, within A3's attachment limits. The IDE rejects ambiguous,
+  overlapping or stale edits, incomplete turns, excluded paths, masked
+  sources, replies above 64 KiB and more than 64 hunks. An open-buffer
+  multiline hunk cannot start on the same line as an earlier hunk.
+  Creation, renaming, deletion of files and designer edits are unavailable.
+- One accepted reply creates one in-memory checkpoint. Undo task targets
+  the latest batch. Closing a participating editor or losing its native
+  history can prevent restoration. Closed targets must still be closed and
+  byte-identical. A concurrent change is reported and preserved. Ordinary
+  coordinated Undo remains available after disabling AI. Checkpoints do
+  not provide crash recovery or transactions against concurrent processes.
+- Build and Tests are explicit IDE actions. Approval covers Save All and
+  execution outside the sandbox for that project and configuration. The
+  in-memory transcript records decisions. Automatic import fixes are
+  suppressed for these builds. Program Reset cancels verification. Undo
+  cannot reverse saves, generated output or other external effects.
+- Debug drafts use inspected diagnostics. Retry needs changed context and
+  a fresh approval each time, with at most two retries per prompt. There
+  is no autonomous retry loop. The provider spending limit is zero. Paid
+  requests and unverified billing routes are unavailable. Project commands
+  themselves are unrestricted and can incur external costs.
+
+The native review test selects one hunk each in an unsaved editor and a
+closed BOM/CRLF source outside Git. It checks Undo, Redo, an injected
+second-write failure, editor and disk conflicts and recovery after
+resolving a conflict. The chat fixture checks one-shot consent, interrupted
+turns, expiry during history dialogs and trust revocation, and drives the
+build and test controllers with a local recording compiler.
+
+All 88 programs and groups passed with `scripts/test.sh`. The A3 trust
+checks also passed with `--undef:nimradTrustAll -d:checkAiTrust`, as did
+`taiedits`, `tacpjob`, `tacpprotocol` and `taipanel` with those flags.
+The AI-free build passed the chat layout test with trust enforced. The
+strict project check passed with existing warnings in unrelated code.
+
+### A4 measurements
+
+The A1 Linux host, sibling nimvcl revision and debug/offscreen configuration
+were unchanged. Five fresh processes per variant produced these medians.
+
+| Build | Startup (ms) | Idle CPU (ms/s) | Resident memory (KiB) | Executable (bytes) |
+|---|---:|---:|---:|---:|
+| Standard, AI off | 348.9 | 6.8 | 116780 | 31155512 |
+| Standard, enabled idle | 355.9 | 7.3 | 117364 | 31155512 |
+| AI-free | 345.2 | 7.2 | 116488 | 30192776 |
+
+Standard executable size increased 3.2% over A1. All measurements stayed
+below the A1 investigation thresholds. The harness found no idle chat job,
+chat timer, MCP connection or MCP timer. Across five trust-enforced chat
+runs the longest pump during the 100-chunk response was 3.49 ms. The
+maximum across all fixture requests was 4.93 ms. Median cancellation took
+0.40 ms for Stop, 1.47 ms for trust revocation and 0.70 ms for disable.
+These figures cover the small offline fixture, with no paid service or
+interactive desktop testing.
 
 ## A5. Native NIF designer integration
 
