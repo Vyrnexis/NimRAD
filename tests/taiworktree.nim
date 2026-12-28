@@ -111,6 +111,15 @@ when not defined(nimradNoAi) and defined(posix):
     removeFile(t.folder / "mine.txt")
     writeFile(t.folder / "edit.txt", "old\n")
     doAssert trialChanges(base, project, t.id) == @["app/edit.txt"]
+    # a staged version counts too, even when the file itself is back to what it was
+    writeFile(t.folder / "edit.txt", "staged by hand\n")
+    discard git(t.folder, "add", "edit.txt")
+    writeFile(t.folder / "edit.txt", "unstaged\n")
+    doAssert trialChanges(base, project, t.id) == @["app/edit.txt"], $trialChanges(base, project, t.id)
+    doAssert removeTrial(base, project, t.id, false) != ""
+    discard git(t.folder, "reset", "-q")
+    doAssert trialChanges(base, project, t.id).len == 0
+    writeFile(t.folder / "edit.txt", "old\n")
     # so is committing
     discard git(t.folder, "-c", "core.hooksPath=/dev/null", "commit", "-qam", "in the tree")
     doAssert removeTrial(base, project, t.id, false) != ""

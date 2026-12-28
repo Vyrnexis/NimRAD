@@ -215,7 +215,9 @@ proc runCommands(trial: var Trial, project: string, commands: seq[seq[string]],
   trial.passed = true
 
 proc runTrial*(base, project: string, files: openArray[TrialFile], commands: seq[seq[string]],
-               minutes: int, cancel: ptr Atomic[bool]): Trial {.gcsafe.} =
+               minutes: int, cancel: ptr Atomic[bool],
+               more: proc(folder: string): seq[seq[string]] {.gcsafe.} = nil): Trial {.gcsafe.} =
+  ## `more` adds commands for what the finished tree holds, such as proposed test files.
   ## Never raises for an expected failure: see `error`. A tree whose commands
   ## started is kept (until `removeTrial`), an unfinished one is removed.
   result = Trial()
@@ -254,7 +256,9 @@ proc runTrial*(base, project: string, files: openArray[TrialFile], commands: seq
     writeManifest(dir, result.commit, canon, written)
     if cancel != nil and cancel[].load: fail "cancelled"
     result.id = made.id
-    try: runCommands(result, canon, commands, minutes, cancel)
+    try:
+      runCommands(result, canon, (if more == nil: commands else: commands & more(result.folder)),
+                  minutes, cancel)
     finally:
       # what the commands wrote is not a person's edit
       writeManifest(dir, result.commit, canon, written)
@@ -301,6 +305,9 @@ proc trialChanges*(base, project, id: string): seq[string] {.gcsafe.} =
     if p notin known: changed.incl p
   # commits made in the tree would be lost with it
   for p in zList(git(["diff", "--name-only", "--no-renames", "-z", lines[0], "HEAD", "--"], tree)):
+    changed.incl p
+  # NimRAD stages nothing. A staged version can differ from the file it was made from.
+  for p in zList(git(["diff", "--cached", "--name-only", "--no-renames", "-z", lines[0], "--"], tree)):
     changed.incl p
   if changed.len == 0 and git(["rev-parse", "HEAD"], tree).strip() != lines[0]:
     changed.incl "HEAD"
