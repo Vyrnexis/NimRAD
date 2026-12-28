@@ -8,6 +8,9 @@
 - Undo or redo in the form designer no longer crashes after **Replace in Files** changed
   only files that were not open.
 
+- **View Form as Text** keeps its undo history when you return to it and the form has not
+  changed since. Before, opening it again always started a new history.
+
 - AI Chat works with the keyboard alone, every control has a name for screen readers, and
   requests end with NimRAD even when it crashes (on Linux, for direct API requests and Claude Code).
 

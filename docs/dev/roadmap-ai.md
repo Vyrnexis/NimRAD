@@ -1132,7 +1132,10 @@ Limitations:
 
 GPT-6.3 Astra reviewed files, processes, trust and the AI-free build, and Gemini Neon reviewed
 consent, lifecycle and orchestration. Astra then reviewed the fixes and found four more defects.
-Those last fixes have tests, except for the case that the timer cannot start.
+Those last fixes have tests, except for the case that the timer cannot start. A final check
+found nothing left in them. It noted one change that also applies with AI off, also in AI-free
+builds: the text view of a form keeps its undo history while the form is unchanged. That is
+kept, because joint undo of form and code needs it and undoing there only makes a pending edit.
 
 ### A11 measurements
 
