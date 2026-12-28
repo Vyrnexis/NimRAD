@@ -1058,7 +1058,7 @@ the dialogs. Keeping the encoded picture for the preview avoided linking a Base6
 which saved about 10 KB. Preparing a picture was not timed. It runs on a worker, except for
 painting a form and the Windows clipboard.
 
-All 108 test programs and groups passed, plus 30 test programs with trust enforced, three
+All 108 test programs and groups passed, plus 28 test programs with trust enforced, three
 AI-free tests, both strict checks and the warning baseline, which is one lower.
 
 One full run before that failed in `taiinline`. The fake provider hung up on clients that
