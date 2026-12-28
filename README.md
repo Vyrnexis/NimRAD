@@ -333,8 +333,7 @@ counts across profiles for the whole IDE session.
   separately. Put instructions and test expectations in `daily.md` next to
   `daily.nif` to stage them when you load it.
 - `/routes` lists preferences. `/route review daily` associates a task name
-  with a profile and `/route review -` removes the preference. These are
-  stored for A8 and have no effect on execution yet.
+  with a profile and `/route review -` removes the preference. See below.
 
 **Select instructions explicitly** in a trusted project. Check the source
 and the text shown in chat. A new selection replaces the previous one.
@@ -359,6 +358,58 @@ Markdown is limited to 8 KiB after expansion. No scripts, includes or grants
 are evaluated. Project instructions follow folder trust and `.aiignore`.
 The protected Markdown reader currently requires POSIX. Private chat disables
 the local management commands until you start a new chat.
+
+#### Let the right model do the work
+
+Save a profile for each model you want to use, then say what it is for. You do
+not need several models. One profile can fill every role.
+
+```text
+/save-profile light
+/routes
+/route version-bump light
+/route tests helium
+/route coordinator neon
+```
+
+Connect to each provider once per IDE session, then choose a **Strategy** in **Settings**.
+
+| Strategy | What happens when you send |
+|---|---|
+| **Auto** (default) | A clear match such as “bump the version” goes straight to its route. Anything else uses the routes `classifier`, then the mode's name or `default`, if you set them, and otherwise the selected model. An ongoing Claude Code or Antigravity conversation stays where it is. Without routes nothing changes. |
+| **Single agent** | Always the selected model. |
+| **Orchestrated** | A clear match still goes straight to its route. For anything else, `coordinator` splits the work between your other routes. Design requests always go to one model. |
+
+- **Route names** `version-bump`, `tests`, `explore`, `docs`, `debug`, `review` and
+  `design` recognise common wordings. Any other name matches when all its words
+  are in the message. Matching runs on your computer and costs nothing.
+- `classifier` is an optional light model for unclear messages. It gets only the
+  message. `escalate` takes over a task after a rejected reply.
+- The dialog names the route, model, effort, destination and billing source.
+  **Allow chat** covers the selected model's conversation, and separately the
+  classifier. It never covers a routed request or an orchestrated job.
+- NimRAD stops and says why if a profile, model or connection is missing. It
+  never uses another model or billing source instead.
+
+**An orchestrated job** asks once, listing every agent it may use. It allows up to
+6 tasks, 20 requests including reads, 2 retries, 2 agents at a time and 20 minutes.
+Metered agents share your spending limit, and need prices. NimRAD cannot see what
+is left of a plan. Agents cannot start other agents.
+
+- The list above the message box shows each agent's task, model, state and usage.
+  **Agent** shows its instructions and output, stops it, or gives its task to
+  another approved agent. **Pause** lets running replies finish. **Stop** ends
+  everything and keeps finished work.
+- Agents can only change the Nim files you attached. Agents that share a file take
+  turns. Nothing is applied until you choose **Review**, and one **Undo** reverts it.
+- **Check…** builds the combined changes and runs your tests in a separate Git
+  worktree, after asking. Your files stay as they are. It needs a repository with a
+  commit, and projects that use folders outside the repository may not build there.
+  If an edited file does not compile, one more attempt can follow.
+- Accepting the changes deletes these worktrees unless someone edited them.
+  `/worktrees` lists the others and `/worktrees remove ID` deletes one after asking.
+- Results are saved in **History**, including unapplied edits as text. Closing the
+  project or turning AI off drops changes you have not reviewed.
 
 #### Code changes
 
@@ -415,7 +466,7 @@ work here too. Remote servers need `https`. Requests are sent by the system's `c
   tokens. They are filled in if the provider lists them, otherwise enter them
   yourself. Without prices the dialog says **COST UNKNOWN** and the limit cannot
   hold the request back. Check the provider's own billing page for actual charges.
-- A failed request is never retried or sent to another provider. The usage line
+- A failed request is never sent again or to another provider by itself. The usage line
   separates tokens the provider reported from estimates.
 - **Let the model read more project files** applies to Ask, Plan and read-only Chat requests, under the same
   exclusions as **+ Context**. Each read appears in the chat. One approval covers
@@ -473,7 +524,7 @@ disabling AI ends it. Reconnecting requires fresh approval.
 
 This development build has been checked with local test servers only, not with a
 paid service. Details are in the
-[AI roadmap](docs/dev/roadmap-ai.md#a7-sessions-skills-and-memory).
+[AI roadmap](docs/dev/roadmap-ai.md#a8-task-routing-and-subagents).
 Never enter keys in prompts. Build with `nim c -d:nimradNoAi src/nimrad.nim` to
 omit AI entirely.
 

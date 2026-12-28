@@ -94,10 +94,12 @@ expanding scope.
 | Idle CPU time | > 5 ms per second |
 | Resident memory (RSS) | > 5% |
 | Executable size, until A5 | > 5% |
-| AI's share of a release build, from A6 | > 8% over AI-free |
+| AI's share of a release build, from A8 | > 10% over AI-free |
 
 The project owner agreed the 8% release budget on 28 December 2026, before A6
-added provider code. It replaces the limit on debug executables.
+added provider code. It replaced the limit on debug executables. The owner raised
+it to 10% for the finished integration on 28 December 2026, before A8. Each phase
+still looks for savings first and reports its size.
 
 **Any idle AI worker is a failure.**
 
@@ -774,16 +776,78 @@ reliably live models follow the request format is unverified.
 
 ## A8. Task routing and subagents
 
-- [ ] Deliver Single agent, Auto and Orchestrated strategies. Add local rules,
+- [x] Deliver Single agent, Auto and Orchestrated strategies. Add local rules,
   optional lightweight classification, bounded escalation, shared budgets,
   activity inspection and controls for individual agents.
-- [ ] Support read-only exploration, disjoint edits and isolated worktrees.
+- [x] Support read-only exploration, disjoint edits and isolated worktrees.
   Review and verify results together. Fall back to serial work when necessary.
 
 **Exit check.** A version bump uses one configured lightweight model with no
 coordinator call. A larger job can use Neon to coordinate Helium tasks when
 configured. Test missing models, conflicts, cancellation, budget exhaustion
 and refusal to switch billing sources. A one-model setup remains usable.
+
+### A8 design
+
+Routes are the saved `/route` preferences. Without them Auto behaves as before.
+`airoute` matches a request locally and only a single unambiguous destination
+counts. `aichat` then sends one request with its own approval. Unclear requests
+can go to a `classifier` first, which receives only the message.
+
+`aiteam` runs an orchestrated job on the UI thread with one timer and one worker
+per running agent. The coordinator returns a strict JSON plan. It can name only the
+approved seats and attached files, and a task can wait only for earlier ones. Fixed
+limits cover the whole job: 6 tasks, 20 requests including reads, 2 retries, 2
+agents at a time, 20 minutes and the session budget. The ledger reserves each
+metered request before it starts. Antigravity runs one process at a time, because
+sharing its private folder between processes is unproven. Timers and workers end
+with the job, and during a pause once the running replies finish.
+
+A task is retried only when NimRAD rejects the reply, or when an approved worktree
+check reports a compile error in an edited file. It goes to `escalate` if set.
+Provider failures are reported, and moving the task is the user's decision.
+See the [design](design-ai.md) for consent and edit staging.
+
+Savings found before A8 took AI's share from 7.90% to 6.72%. Optimised builds
+compile the AI modules for size, and edits and designs share one JSON reader.
+Token masking no longer allocates a substring per rule, so it stays faster than
+before at that setting.
+
+Gemini Neon reviewed the diff and found nine defects, all fixed. They include
+trials building into a profile's external output folder, ignored files missed
+before deleting a worktree, staged edits dropped before the new job was approved,
+and advertised prices in a format that blocked routing. One suggestion was not
+taken. A request to another billing source does not end the classifier's remembered
+approval, because that approval already names its own billing source.
+
+Limitations:
+
+- Only attached Nim files can be edited. Form design stays with one agent.
+- Profiles for local ACP agents cannot be routed to. Every other destination must be
+  connected once per IDE session.
+- The phrase rules are English. Remaining plan quota is unknown to NimRAD.
+- A worktree check needs Git with a commit. Projects that use relative paths outside
+  the repository, or submodules, may not build there. Git filters can still run.
+- Unreviewed edits survive Stop, but not closing the project or disabling AI. Except
+  in private chats, a stopped or finished job's edits stay in the history as text.
+- Tests used stand-ins for Claude Code. How well live models plan, and Antigravity
+  as part of an orchestrated job, are untested. So are Windows and macOS.
+
+### A8 measurements
+
+A1 harness medians over five fresh processes, same Linux setup as above.
+
+| Build | Startup (ms) | Idle CPU (ms/s) | Resident memory (KiB) | Release executable (bytes) |
+|---|---:|---:|---:|---:|
+| Standard, AI off | 337.9 | 6.4 | 118644 | 21192728 |
+| Standard, enabled idle | 340.3 | 6.6 | 118996 | 21192728 |
+| AI-free | 339.8 | 6.6 | 116936 | 19626664 |
+
+Release overhead is 7.98%, leaving 396,602 bytes under the 10% limit. A8 added about
+250 KB. The longest UI pump was 9.7 ms over three runs of the team and routing tests.
+Median `tapijob` Stop latency was 20.0 ms while streaming and 1.0 ms waiting for a reply.
+All 104 test programs and groups passed, plus 26 AI tests with trust enforced, three
+AI-free tests and a full AI-free check, both strict checks and the warning baseline.
 
 ## A9. Inline assistance
 

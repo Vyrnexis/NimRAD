@@ -2,6 +2,19 @@
 
 ## Unreleased on the AI integration branch
 
+- AI Chat can send each kind of work to the model you chose for it. With
+  `/route version-bump light`, a version bump goes straight to that profile. The
+  approval shows the route, model and billing source, and NimRAD never switches to
+  another one by itself.
+
+- **Orchestrated** lets your coordinator model split a larger request between your
+  other profiles within fixed limits. Inspect, pause, stop or reassign each agent,
+  then review all edits together. **Check…** builds and tests them in a separate
+  Git worktree first.
+
+- AI features take less space in optimised builds, and masking secrets in
+  attached text is faster.
+
 - **+ Context > Explore project** lets Antigravity and Claude Code plans search
   trusted projects and read Nim sources and NIF forms without attaching files.
   Each read is visible in chat. The menu also controls direct API read tools.
@@ -13,7 +26,6 @@
 
 - Save and load AI provider profiles, prices and budgets. Review project
   instructions, skills and reusable Markdown commands before a single request.
-  Routing preferences can be edited now and take effect in a later phase.
 
 - AI Chat saves completed conversations per project. Search offline, resume,
   fork, export or delete a chat and review a summary before sending it.

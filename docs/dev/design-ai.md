@@ -214,6 +214,24 @@ the starting commit and account for unsaved changes explicitly. Otherwise run
 writes sequentially. Review each diff, resolve conflicts and test the combined
 result before integration. Preserve unfinished work on cancellation.
 
+**Consent.** A routed single request has its own approval, naming the route, and
+starts a separate conversation. An orchestrated job is approved once as a whole.
+The dialog lists every seat (role, profile, model, effort, destination, billing
+source) and the limits on tasks, requests, retries, concurrency, time and money.
+The coordinator's plan can only name those seats and the attached files, so its
+output confers nothing. Allow chat covers neither. A classifier can be allowed for
+the rest of the chat, because it gets only the message and its answer is only a
+route. A missing model, connection or price stops the request, or leaves that seat
+out of the job with a note in the dialog. Nothing falls back.
+
+**Edits by several agents** are staged in memory on one snapshot of the attached
+files, not in the working copy or in one worktree per agent. Tasks that share a
+file run in plan order, each on the previous result. The combined text goes
+through the normal review as one change with one checkpoint. A worktree is made
+only to build and test that combined text. It starts from HEAD plus the user's
+uncommitted files. NimRAD records what it wrote there, and deletes a worktree with
+any other change only after asking.
+
 Track session and project tokens, context remaining, estimated costs and
 subscription limits when available. Label estimates and unknowns. Enforce
 configured budgets across descendants. When a hard cap cannot be verified,
