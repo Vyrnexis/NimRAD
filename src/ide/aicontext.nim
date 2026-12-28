@@ -1,5 +1,5 @@
-## One read surface for explicit chat attachments and local MCP sessions.
-import std/[os, sets, strutils, unicode]
+## One read surface for explicit chat attachments, direct providers and local MCP.
+import std/[json, os, sets, strutils, unicode]
 import nimvcl
 import ./[aibackend, aiforms, aipaths, fastsyms, ideconfig, ideform, messages,
           messagespanel, nimsource, occurrences, project, uniteditor]
@@ -142,6 +142,28 @@ proc readTool*(ide: IdeForm, tool: string, arg = ""): string =
       result.add("\n[truncated]")
   except CatchableError:
     result = ""
+
+proc toolDefinitions*(): JsonNode =
+  ## The MCP shape. Direct providers translate it to their own.
+  result = newJArray()
+  for (_, name, key, description) in ReadTools:
+    var schema = %*{"type":"object","properties":{},"additionalProperties":false}
+    if key.len > 0:
+      schema["properties"][key] = %*{"type":"string","maxLength":1024}
+      schema["required"] = %*[key]
+    result.add(%*{"name":name,"description":description,"inputSchema":schema,
+      "annotations":{"readOnlyHint":true}})
+
+proc callTool*(ide: IdeForm, name: string, args: JsonNode): string =
+  ## Empty for unknown tools, extra arguments and denied reads.
+  result = ""
+  if args != nil and args.kind != JObject: return
+  for (_, tool, key, _) in ReadTools:
+    if tool != name: continue
+    if key.len == 0:
+      if args == nil or args.len == 0: return ide.readTool(tool)
+    elif args != nil and args.len == 1 and args{key}.getStr().len > 0:
+      return ide.readTool(tool, args[key].getStr())
 
 proc inspectContext*(ide: IdeForm, input: string): tuple[ok: bool, text: string] =
   ## Resolve one reference per line. A failed item blocks the entire attachment.

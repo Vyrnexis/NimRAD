@@ -28,27 +28,6 @@ proc checkMcp*(ide: IdeForm) =
   ## Called also on preference and folder-trust changes outside the MCP pump.
   if ide.mcpClient != nil and not ide.valid(ide.mcpClient): ide.revokeMcp()
 
-proc definitions(): JsonNode =
-  result = newJArray()
-  for (_, name, key, description) in ReadTools:
-    var schema = %*{"type":"object","properties":{},"additionalProperties":false}
-    if key.len > 0:
-      schema["properties"][key] = %*{"type":"string","maxLength":1024}
-      schema["required"] = %*[key]
-    result.add(%*{"name":name,"description":description,"inputSchema":schema,
-      "annotations":{"readOnlyHint":true}})
-
-proc invoke(ide: IdeForm, params: JsonNode): string =
-  result = ""
-  let args = params{"arguments"}
-  for (_, tool, key, _) in ReadTools:
-    if tool != params{"name"}.getStr(): continue
-    if args != nil and args.kind != JObject: return
-    if key.len == 0:
-      if args == nil or args.len == 0: return ide.readTool(tool)
-    elif args != nil and args.len == 1 and args{key}.getStr().len > 0:
-      return ide.readTool(tool, args[key].getStr())
-
 proc handle(ide: IdeForm, client: LocalClient, phase: var Phase, line: string) =
   let request = parseJson(line)
   let id = request{"id"}
@@ -78,9 +57,9 @@ proc handle(ide: IdeForm, client: LocalClient, phase: var Phase, line: string) =
   elif meth == "ping":
     reply["result"] = newJObject()
   elif phase == ready and meth == "tools/list":
-    reply["result"] = %*{"tools":definitions()}
+    reply["result"] = %*{"tools":toolDefinitions()}
   elif phase == ready and meth == "tools/call":
-    let value = ide.invoke(params)
+    let value = ide.callTool(params{"name"}.getStr(), params{"arguments"})
     reply["result"] = %*{"isError":value.len == 0,"content":[{"type":"text",
       "text": (if value.len > 0: value else: "Denied or unavailable")}]}
   else:
