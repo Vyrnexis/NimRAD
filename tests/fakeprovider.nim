@@ -94,7 +94,10 @@ proc serve(server: FakeProvider) {.thread.} =
     server.hits.atomicInc()
     try:
       var request = ""
-      while "\r\n\r\n" notin request: request.add(client.recv(1, timeout = 3000))
+      while "\r\n\r\n" notin request:
+        let next = client.recv(1, timeout = 3000)
+        if next.len == 0: raise newException(IOError, "closed")  # Stopped before it had sent everything.
+        request.add(next)
       for line in request.splitLines():
         if line.toLowerAscii().startsWith("content-length:"):
           let size = parseInt(line[15..^1].strip())
