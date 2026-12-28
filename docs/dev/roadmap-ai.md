@@ -596,9 +596,10 @@ gained sign-in, resume, usage and a tool stop. `tantigravity` covers both, and
 - Each new conversation sends the first message again to a small model for a title.
   No setting for it was found, so the approval and README say so.
 - Version 1.6.4 was checked with NimRAD's own arguments, offline against a fake
-  Gemini server and online up to the sign-in link. **No account has signed in and no
-  prompt has been sent to Google**, so the signed-in model list, limits and errors
-  are unproven.
+  Gemini server and online up to the sign-in link. The project owner then signed in
+  and sent one Ask message. The model and effort lists, formatted reply and token
+  counts worked. Follow-up messages, Edit, Design, plan limits and sign-out are
+  **not yet proven with a real account**.
 - [Google's terms](https://antigravity.google/terms), read on 28 December 2026,
   allow other interfaces over ACP and bar using its tokens in other software.
 
