@@ -864,8 +864,7 @@ func redactTokenPrefixes(text: string): string =
         continue
       var matchedEnd = -1
       for rule in TokenPrefixes:
-        if i + rule.prefix.len <= text.len and
-            text[i ..< i + rule.prefix.len] == rule.prefix:
+        if text.startsAt(i, rule.prefix):
           var p = i + rule.prefix.len
           while p < text.len:
             let c = text[p]
