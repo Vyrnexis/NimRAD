@@ -13,8 +13,7 @@ proc withTempDir(name: string, body: proc(tmp: string)) =
     removeDir(tmp)
 
 proc historyFilePath(base, project, id: string): string =
-  let key = sha1Hex(expandFilename(project))
-  result = base / "ai-history" / key / (id & ".nif")
+  result = base / "ai-history" / projectKey(project) / (id & ".nif")
 
 suite "aihistory":
   test "create, append, load, and special character round-trip":

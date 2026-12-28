@@ -238,7 +238,7 @@ when not defined(nimradNoAi):
     createDir(tmpDir)
     defer:
       removeDir(tmpDir)
-    let fakeBin = tmpDir / ("nimrad-fake-acp-agent" & ExeExt)
+    let fakeBin = tmpDir / "nimrad-fake-acp-agent".addFileExt(ExeExt)
     writeFile(fakeBin, "#!/bin/sh\n")
     setFilePermissions(fakeBin, {fpUserRead, fpUserWrite, fpUserExec})
     let oldPath = getEnv("PATH")
