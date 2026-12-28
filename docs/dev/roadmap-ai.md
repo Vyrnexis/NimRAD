@@ -1127,6 +1127,9 @@ Limitations:
 - Programs started by a build or test in a worktree check can outlive a crash of NimRAD, as
   with any other build in the IDE.
 - The names of controls were checked in code, not with a screen reader.
+- CI has no Bubblewrap, so the tests of the offline agent and Antigravity skip the sandbox
+  there. They pass locally, where it is installed.
+- On Windows only the automated tests in CI ran. Most AI tests need Linux or macOS and skip there.
 - Commits `68c3353`, `d1604c5` and `fd5b8b1` do not compile on their own, because a fix was
   split wrongly. `53367f3`, the next one, does. Skip them with `git bisect skip`.
 
