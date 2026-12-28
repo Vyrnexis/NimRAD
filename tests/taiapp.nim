@@ -237,6 +237,68 @@ removeDir(dir)
     chat.dropPictures()
     useExplore(false)
 
+  proc interruptions() =
+    ## What happens elsewhere in the IDE while a request runs or a question is open.
+    reset(stSingle)
+    putEnv("PATH", root / "bin" & PathSep & "/usr/bin" & PathSep & "/bin")
+    # Opening read access must not look like the end of a running request.
+    writeFile(root / "hang.light", "")
+    submit("wait")
+    pump(proc(): bool = fileExists(root / "pids"))
+    doAssert not chat.mcpBtn.enabled
+    chat.mcpBtn.onClick(chat.mcpBtn)
+    doAssert chat.isBusy() and ide.chatJob != nil and chat.mcpBtn.caption == "Copy command"
+    chat.requestStop()
+    doAssert not chat.isBusy() and chat.mcpBtn.enabled
+
+    # A proposal waits until the user has closed an unrelated dialog.
+    reset(stSingle)
+    chat.modeControl.itemIndex = 2
+    attach("@file one.nim")
+    var reviews = 0
+    var open = false
+    ide.reviewChanges = proc(review: ChangeReview): bool =
+      doAssert not open
+      inc reviews
+      result = allow
+    writeFile(root / "slow", "")
+    reply("light", edit("one.nim", "one* = 1", "one* = 7"))
+    submit("change it")
+    let dialog = newForm(width = 200, height = 100)
+    var ticks = 0
+    let timer = newTimer(nil, 50)
+    timer.onTimer = proc(t: Timer) =
+      # The program ends after 0.3 seconds. Leave the reply time to arrive.
+      if "light end" in text("runs"): inc ticks
+      if ticks == 10: dialog.modalResult = mrOk
+    timer.enabled = true
+    open = true
+    discard dialog.showModal()
+    open = false
+    timer.free()
+    doAssert reviews == 0 and chat.isBusy() and "one* = 1\n" in readFile(folder / "one.nim")
+    pump()
+    doAssert reviews == 1 and chat.undoBtn.enabled, chat.transcriptText()
+    chat.undoBtn.onClick(chat.undoBtn)
+    ide.reviewChanges = proc(review: ChangeReview): bool = allow
+
+    # Trust that ends behind a question also ends the question's answer.
+    reset(stSingle)
+    chat.modeControl.itemIndex = 2
+    attach("@file one.nim")
+    let ask = ide.askVerification
+    ide.askVerification = proc(details: string): bool =
+      verified.add(details)
+      ide.trustFolder(folder, false)
+      result = true
+    reply("light", edit("one.nim", "let one* = 1", "import chronos\nlet one* = 1"))
+    send("use chronos")
+    doAssert verified.len == 1 and "chronos" in verified[0], chat.transcriptText()
+    doAssert chat.outside.len == 0 and "chronos" notin readFile(folder / "one.nim")
+    doAssert "External code" notin chat.transcriptText() and not chat.isBusy()
+    ide.askVerification = ask
+    ide.trustFolder(folder)
+
   proc runApp(mockup: bool) =
     ## The exit case, from a picture or from words alone.
     reset(stSingle)
@@ -414,6 +476,7 @@ removeDir(dir)
   withTeam(proc() =
     connect()
     filesInChat()
+    interruptions()
     runApp(mockup = true)
     folder = folder.parentDir() / "Words"
     doAssert ide.newApplication(folder, "Demo")

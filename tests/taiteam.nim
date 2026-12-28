@@ -168,6 +168,24 @@ when not defined(nimradNoAi) and defined(posix):
     doAssert "Explore project" in asked[0] and "Read tool limit" in rows(), rows()
     doAssert runs().len <= 20 and "unit1.nim" in text("in.light"), $runs().len
 
+    # Trust that ends behind the question also ends what was asked for.
+    reset()
+    reply("neon", plan(task("ones", "tests", "edit", "Raise one", @["one.nim"])))
+    reply("helium", edit("one.nim", "one* = 1", "one* = 10"))
+    chat.references.text = "@file one.nim"
+    chat.inspectBtn.onClick(chat.inspectBtn)
+    send("raise one")
+    doAssert chat.reviewBtn.enabled, rows() & chat.transcriptText()
+    let ask = ide.askVerification
+    ide.askVerification = proc(details: string): bool =
+      doAssert "unreviewed" in details
+      ide.trustFolder(folder, false)
+      result = true
+    send("/fork 1")
+    doAssert "Saved separately" notin chat.transcriptText(), chat.transcriptText()
+    ide.askVerification = ask
+    ide.trustFolder(folder)
+
     # Revoked trust stops every agent.
     reset()
     writeFile(root / "hang.neon", "")

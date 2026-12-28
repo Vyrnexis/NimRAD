@@ -610,7 +610,7 @@ proc review(ide: IdeForm, team: Team) =
   team.reviewed = true
   ide.show(team)
   if chat.inspectBtn.onClick != nil: chat.inspectBtn.onClick(chat.inspectBtn)
-  if team.trials.len == 0: return
+  if team.trials.len == 0 or ide.chat != chat or not ide.canRead(): return
   # Not forced, so a worktree that someone changed stays.
   let status = chat.statusLabel.caption
   team.hooks.local(LocalWork(command: "/worktrees", arg: "remove " & team.trials.join(" ")),

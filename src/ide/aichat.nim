@@ -124,6 +124,11 @@ proc localCommand(ide: IdeForm, chat: ChatPanel, raw: string) =
   let arg = if parts.len == 2: parts[1].strip() else: ""
   let h = chat.conversation.history
   let epoch = chat.epoch
+  proc unchanged(): bool =
+    ## After a dialog. Another window can have ended the trust meanwhile.
+    ide.settings.refreshTrust(ide.settingsFile)
+    ide.syncChat()
+    result = ide.chat == chat and chat.epoch == epoch and ide.canRead()
   template show(label, body: string) =
     chat.openSettings(false)
     chat.appendMessage(label, body)
@@ -172,7 +177,7 @@ proc localCommand(ide: IdeForm, chat: ChatPanel, raw: string) =
     if n notin 1..h.turns.len:
       chat.refuse("Choose a completed turn from 1 to " & $h.turns.len)
       return
-    if not ide.mayDrop(): return
+    if not ide.mayDrop() or not unchanged(): return
     chat.clearBtn.onClick(chat.clearBtn)
     if draft:
       dec n
@@ -228,7 +233,7 @@ proc localCommand(ide: IdeForm, chat: ChatPanel, raw: string) =
       return
     clearDraft()
     if cmd in ["/resume", "/delete"]:
-      if not ide.mayDrop():
+      if not ide.mayDrop() or not unchanged():
         # The deleted chat must not be saved again under its old name.
         if cmd == "/delete" and ide.chat == chat: chat.conversation.history = History()
         return
@@ -264,12 +269,12 @@ proc localCommand(ide: IdeForm, chat: ChatPanel, raw: string) =
 
 type Exchange = ref object
   prompt, answer: string
+  later: proc()  # A finished reply that waits for the user to close a dialog.
 
 const ChatInstructions = """
 
 Answer questions normally in Markdown. Only when asked to change attached files,
 start with NIMRAD_CHANGE alone on the first line, then output one JSON value without fences.
-  later: proc()  # A finished reply that waits for the user to close a dialog.
 For code use an array [{"path":"relative.nim","old":"exact unique text","new":"replacement"}].
 Use only attached @file Nim sources, non-overlapping edits and nonempty old strings.
 """
@@ -460,12 +465,12 @@ proc completeReply(ide: IdeForm, edit: PendingEdit, run: DirectRun, reply: AcpRe
       if edit.kind == rkStep and ide.chat == chat and chat.app != nil:
         if ide.aiCheckpoint != checkpoint and ide.aiCheckpoint != nil: ide.stepDone(chat)
         else:
+          if chat.isBusy(): chat.setBusy(false, "Proposal expired. Send /step again.")
           # The next try can then correct it instead of starting over.
           chat.app.rejected = if edit.reply.len <= 12288: redactContext(edit.reply) else: ""
           if chat.composer.text.strip().len == 0 or not chat.composer.text.startsWith("/step"):
             chat.composer.text = "/step "
         return
-          if chat.isBusy(): chat.setBusy(false, "Proposal expired. Send /step again.")
       # A reviewed change invalidates the old preview. Refresh it for the
       # next send, which still needs fresh consent for the changed bytes.
       if edit.flexible and ide.chat == chat and ide.aiCheckpoint != checkpoint and
@@ -502,17 +507,17 @@ proc completeReply(ide: IdeForm, edit: PendingEdit, run: DirectRun, reply: AcpRe
           not run.remote and reply.unbilled: " · No other provider was contacted" else: ""))
 
 proc pumpChat(ide: IdeForm, edit: PendingEdit, run: DirectRun, pair: Exchange) =
+  if pair.later != nil:
+    let next = pair.later
+    pair.later = nil
+    next()
+    return
   if run.answering():
     ide.continueDirect(run)
     return
   if run != nil: ide.openSignIn(run)
   var text = ""
   var reply = AcpReply()
-  if pair.later != nil:
-    let next = pair.later
-    pair.later = nil
-    next()
-    return
   for i in 0..<16:
     if not ide.chatJob.nextReply(reply): break
     if not ide.ai.deliver(reply.event): continue
@@ -548,18 +553,18 @@ proc pumpChat(ide: IdeForm, edit: PendingEdit, run: DirectRun, pair: Exchange) =
           ide.chat.setBusy(false, e.msg)
         return
       let chat = ide.chat
-      if reply.event.kind == aeCompleted and pair.prompt.len > 0 and not chat.conversation.private:
-        ide.chatTimer.enabled = false
-        ide.startLocalWork(chat, LocalWork(command: "save", history: chat.conversation.history,
-          prompt: pair.prompt, answer: pair.answer), proc(w: LocalWork) =
-          if ide.chatJob == nil: return
-          if w.error.len == 0 or w.history.unsaved: chat.conversation.history = w.history
       proc finish() =
         # A proposal opens dialogs and editors, which must not happen over an open dialog.
         if edit != nil and modalForm() != nil:
           pair.later = finish
           ide.chatTimer.enabled = true
         else: ide.completeReply(edit, run, reply, used)
+      if reply.event.kind == aeCompleted and pair.prompt.len > 0 and not chat.conversation.private:
+        ide.chatTimer.enabled = false
+        ide.startLocalWork(chat, LocalWork(command: "save", history: chat.conversation.history,
+          prompt: pair.prompt, answer: pair.answer), proc(w: LocalWork) =
+          if ide.chatJob == nil: return
+          if w.error.len == 0 or w.history.unsaved: chat.conversation.history = w.history
           if w.error.len > 0:
             chat.appendMessage("History not saved", w.error & ". Use /fork or /export to recover.")
           finish())
@@ -1174,6 +1179,8 @@ proc syncChat*(ide: IdeForm) =
     ide.chat.preview.text = ""
     ide.chat.inspected = ""
     ide.chat.app = nil
+    ide.chat.outside = @[]
+    ide.chat.autoOnce.checked = false
     if ide.chat.pictures.len > 0: ide.chat.dropPictures()
   if (ide.chatJob != nil or ide.teamRunning() or
       (ide.chat != nil and ide.chat.localJob != nil)) and

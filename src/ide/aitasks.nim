@@ -46,7 +46,7 @@ proc imports(text: string): seq[string] =
       code.add(item & "\n")
   for item in importedModules(code): result.add(item.replace("\"", ""))
 
-proc askOutside(ide: IdeForm, chat: ChatPanel, review: ChangeReview): bool =
+proc askOutside(ide: IdeForm, chat: ChatPanel, review: ChangeReview, epoch: int): bool =
   ## Code that needs another package gets a question of its own. NimRAD never installs one.
   var names: seq[string] = @[]
   for file in review.files:
@@ -67,6 +67,8 @@ proc askOutside(ide: IdeForm, chat: ChatPanel, review: ChangeReview): bool =
   result = ide.askVerification != nil and ide.askVerification(redactContext("Allow code that needs " & list &
     "?\nThis is not part of Nim's standard library, nimvcl or this project. NimRAD installs nothing " &
     "and changes no dependencies. The build fails until you check and add the package yourself."))
+  # Behind the dialog the project may have closed. The answer belongs to that one only.
+  if not ide.stillAllowed(chat, epoch): return false
   if result: chat.outside.add(names)
   chat.appendMessage(if result: "Approved" else: "Denied", "External code " & list)
 
@@ -93,6 +95,7 @@ proc finishPlan*(ide: IdeForm, chat: ChatPanel, scope: EditScope, auto: bool, ep
   template available(): bool =
     ide.stillAllowed(chat, epoch) and not ide.steppingHistory and
       ide.historyDialogs == 0 and modalForm() == nil
+  template mine(): bool = ide.chat == chat and chat.epoch == epoch
   if not available(): return
   try:
     let plan = prepare()
@@ -101,8 +104,8 @@ proc finishPlan*(ide: IdeForm, chat: ChatPanel, scope: EditScope, auto: bool, ep
       file.refresh()
       if redactContext(file.proposed) != file.proposed:
         raise newException(ValueError, "Sensitive proposal blocked")
-    if not ide.askOutside(chat, review):
-      if ide.chat == chat: chat.setBusy(false, "Changes rejected")
+    if not ide.askOutside(chat, review, epoch):
+      if mine(): chat.setBusy(false, "Changes rejected")
       return
     if not available(): return
     let answer = ide.askForms(review, proc(): bool = available())
@@ -111,7 +114,7 @@ proc finishPlan*(ide: IdeForm, chat: ChatPanel, scope: EditScope, auto: bool, ep
       chat.setBusy(false, if answer == "refine": "Say what to change, then send again" else: "Design rejected")
       return
     if (not auto or scope.creates().len > 0) and (ide.reviewChanges == nil or not ide.reviewChanges(review)):
-      if ide.chat == chat: chat.setBusy(false, "Changes rejected")
+      if mine(): chat.setBusy(false, "Changes rejected")
       return
     if not available(): return
     ide.validateEdits(scope)
@@ -135,6 +138,7 @@ proc finishPlan*(ide: IdeForm, chat: ChatPanel, scope: EditScope, auto: bool, ep
     chat.setBusy(false, "Applied")
     result = true
   except CatchableError as e:
+    if not mine(): return
     chat.setBusy(false, "Proposal rejected")
     chat.appendMessage("Conflict", redactContext(e.msg))
 
