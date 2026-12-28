@@ -1203,7 +1203,8 @@ proc syncChat*(ide: IdeForm) =
       ide.chat.mayClear = nil
       ide.chat.remembered = nil
       ide.chat.onExplore = nil
-      for button in [ide.chat.teamBtn, ide.chat.pauseBtn, ide.chat.reviewBtn, ide.chat.checkBtn]:
+      for button in [ide.chat.teamBtn, ide.chat.pauseBtn, ide.chat.reviewBtn, ide.chat.checkBtn,
+          ide.chat.buildBtn, ide.chat.testsBtn, ide.chat.undoBtn, ide.chat.retryBtn]:
         button.onClick = nil
       ide.chat.onRequest = nil
       ide.chat.onStop = nil

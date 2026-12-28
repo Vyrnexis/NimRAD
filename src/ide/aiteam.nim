@@ -496,6 +496,9 @@ proc dropTeam*(ide: IdeForm) =
   team.hooks = TeamHooks(sync: team.hooks.sync)  # Nothing is saved or continued.
   ide.stopTeam()
   ide.aiTeam = nil
+  if team.chat.teamMenu != nil:  # Its items hold the whole job.
+    team.chat.teamMenu.close()
+    team.chat.teamMenu = nil
   if ide.chat != nil: ide.chat.showTeam([], false, false, false)
 
 proc clearDone*(ide: IdeForm) =
