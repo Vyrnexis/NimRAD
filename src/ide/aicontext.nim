@@ -197,7 +197,7 @@ proc caretContext*(ide: IdeForm, ed: UnitEditor, before, after: int): tuple[path
   # Other control characters would grow the request past its approved cost.
   for c in source:
     if c < ' ' and c notin {'\t', '\n', '\r'}: return
-  if line.len > before or redactContext(path) != path: return
+  if line.len > before or line.len - caret.col > after or redactContext(path) != path: return
   var first = caret.line
   var size = line.len
   while first > 0 and size + lines[first - 1].len < before:

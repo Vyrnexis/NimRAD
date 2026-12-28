@@ -149,6 +149,29 @@ when not defined(nimradNoAi) and defined(posix):
     rest(900)
     doAssert server.hits.load() == hits and ide.inlineIdle()
 
+    # Another caret makes Tab an ordinary key again.
+    place("let a = 1\n" & Source)
+    byHand()
+    suggested()
+    c.addCaret((0, 9))
+    press(keyTab)
+    doAssert ide.suggestion() == "" and "local" notin c.text, c.text
+    c.clearExtraCarets()
+    # Too much space after the caret is more than was approved.
+    place(Source & repeat(' ', 2000))
+    c.caretPos = (2, 4)
+    discard server.requests()
+    byHand()
+    idle()
+    doAssert server.requests().len == 0 and "cannot be sent" in said(), said()
+    # Typing while the routes load drops the request it interrupts.
+    place()
+    chat.routesRead = false
+    byHand()
+    typed("ho")
+    rest(500)
+    doAssert chat.routesRead and server.requests().len == 0 and ide.inlineIdle()
+
     # Several lines, painted over the text without changing it.
     connectTo("lines")
     place()

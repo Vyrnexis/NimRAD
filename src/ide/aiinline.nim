@@ -130,7 +130,8 @@ proc stopTyping(ide: IdeForm, a: Assist, reason: string) =
   a.waiting = false
   if a.job == nil: a.endTimer()
   ide.say("Suggestions while typing are off. " & reason)
-  a.chat.appendMessage("Suggestions off", reason)
+  # A message of its own would split a reply that is still arriving.
+  if not a.chat.isBusy(): a.chat.appendMessage("Suggestions off", reason)
 
 proc stopInline*(ide: IdeForm) =
   ## For another project, lost trust and shutdown. Ends both approvals.
@@ -313,8 +314,12 @@ proc suggest(ide: IdeForm, a: Assist, automatic: bool) =
     if not a.chat.routesRead:
       need(not a.chat.isBusy(), "Wait until the chat has finished")
       a.aim(ed)
+      # Typing meanwhile aims elsewhere, and that place waits for its own pause.
+      let version = a.version
+      let pos = a.pos
       let resume = proc() =
-        if a.job == nil and ide.activeEditor() == a.ed and a.inPlace(): ide.suggest(a, automatic)
+        if a.job == nil and ide.activeEditor() == ed and a.ed == ed and a.inPlace() and
+            a.version == version and a.pos == pos: ide.suggest(a, automatic)
       if not a.readRoutes(resume): return
     ide.start(a, ed, automatic)
   except ValueError as e:
@@ -322,7 +327,7 @@ proc suggest(ide: IdeForm, a: Assist, automatic: bool) =
     if automatic: ide.stopTyping(a, e.msg)
     else:
       ide.say(e.msg)
-      a.chat.refuse(e.msg)
+      if not a.chat.isBusy(): a.chat.refuse(e.msg)
 
 proc ask(ide: IdeForm, a: Assist) =
   ## One suggestion on request. A stopping request must end first.
@@ -460,10 +465,13 @@ proc toggleTyping(ide: IdeForm, a: Assist) =
   except ValueError as e:
     if ide.aiInline != RootRef(a): return  # AI was turned off behind the dialog.
     ide.say(e.msg)
-    a.chat.refuse(e.msg)
+    if not a.chat.isBusy(): a.chat.refuse(e.msg)
 
 proc showSent(ide: IdeForm, a: Assist) =
   if ide.aiInline != RootRef(a): return
+  if a.chat.isBusy():
+    ide.say("Wait until the chat has finished")
+    return
   ide.chatItem.click()
   a.chat.openSettings(false)
   a.chat.appendMessage("Last suggestion request", if a.sent.len > 0: "```\n" & a.sent & "\n```"
@@ -486,6 +494,8 @@ proc keyDown(ide: IdeForm, a: Assist, ed: UnitEditor, key: var Key, shift: Shift
   let sc = shortcut(normalizeKey(key), shift)
   a.typed = if shift * {ssCtrl, ssAlt} == {} and key notin [keyBackspace, keyDelete, keyEscape]: getMonoTime()
             else: MonoTime()
+  # Another caret or a selection can appear without moving the first caret.
+  if a.ghost.len > 0 and a.ed == ed and (c.hasMultipleCarets() or c.hasSelection() or c.readOnly): ide.dropGhost(a)
   if a.ghost.len > 0 and a.ed == ed and not codepicker.isOpen() and not tipOpen() and
       not c.completionVisible() and sc in [shortcut(keyTab, {}), shortcut(keyEscape, {})]:
     if key == keyTab: ide.insertGhost(a) else: ide.dropGhost(a)
