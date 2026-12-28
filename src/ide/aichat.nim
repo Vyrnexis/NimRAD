@@ -465,6 +465,7 @@ proc completeReply(ide: IdeForm, edit: PendingEdit, run: DirectRun, reply: AcpRe
           if chat.composer.text.strip().len == 0 or not chat.composer.text.startsWith("/step"):
             chat.composer.text = "/step "
         return
+          if chat.isBusy(): chat.setBusy(false, "Proposal expired. Send /step again.")
       # A reviewed change invalidates the old preview. Refresh it for the
       # next send, which still needs fresh consent for the changed bytes.
       if edit.flexible and ide.chat == chat and ide.aiCheckpoint != checkpoint and
