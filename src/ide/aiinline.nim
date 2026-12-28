@@ -281,9 +281,9 @@ proc start(ide: IdeForm, a: Assist, ed: UnitEditor, automatic: bool) =
   try:
     ide.wake(a)  # First, because a worker without a timer would never be joined.
     a.job = ide.beginTurn(a.id, run, nil)
-  except CatchableError:
+  except CatchableError as e:
     discard a.backend.cancel(a.id)
-    need(false, "Cannot start the request")
+    need(false, if e of ValueError: e.msg else: "Cannot start the request")
   ide.aiLedger.billing = billing
   a.chat.usage.caption = ide.aiLedger.summary()
   a.sent = "To " & run.destination() & " · " & choice.model & "\n" & payload

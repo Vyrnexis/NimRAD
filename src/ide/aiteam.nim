@@ -420,10 +420,10 @@ proc poll(ide: IdeForm, team: Team, runner: Runner) =
     ide.show(team)
     return
 
-func googleBusy(team: Team): seq[int] =
-  ## Two processes in the one private Antigravity folder are not known to be safe.
+proc googleBusy(ide: IdeForm, team: Team): seq[int] =
+  ## Tasks that must wait for Antigravity, which a suggestion in the editor can use too.
   result = @[]
-  var busy = false
+  var busy = not ide.googleFree()
   for runner in team.runners:
     if runner.run.plan.google: busy = true
   if not busy: return
@@ -454,14 +454,16 @@ proc pump(ide: IdeForm, team: Team) =
   for runner in polled: ide.poll(team, runner)
   var next = -1
   while not team.paused and team.halted.len == 0:
-    next = nextTask(team.tasks, team.googleBusy())
+    next = nextTask(team.tasks, ide.googleBusy(team))
     if next < 0 or team.runners.len >= MaxRunning: break
     if team.requests >= MaxRequests:
       team.halted = "Request limit reached"
       break
     ide.launch(team, next)
     ide.show(team)
-  if team.runners.len == 0 and not team.paused and (next < 0 or team.halted.len > 0):
+  # Work that only waits for Antigravity is not the end of the job.
+  let waits = next < 0 and not ide.googleFree() and nextTask(team.tasks, @[]) >= 0
+  if team.runners.len == 0 and not team.paused and ((next < 0 and not waits) or team.halted.len > 0):
     ide.finish(team)
   elif team.paused:
     for runner in team.runners:

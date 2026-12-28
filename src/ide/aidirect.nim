@@ -254,19 +254,30 @@ proc describe*(ide: IdeForm, run: DirectRun, action, grant: string): string =
     else: "provider default") & " · Output limit " & $run.maxOutput & " tokens\n" &
     "No automatic retries or provider fallback.")
 
+proc googleFree*(ide: IdeForm): bool =
+  ## Two processes in the one private Antigravity folder are not known to be safe.
+  result = ide.googleJob == nil or ide.googleJob.ended()
+
 proc beginTurn*(ide: IdeForm, id: RequestId, run: DirectRun, check: ReplyCheck): AcpJob =
   ## Reserve the maximum before anything is sent.
   result = nil
-  if run.plan.google: prepareAntigravity(run.plan.folder)
+  if run.plan.google:
+    if not ide.googleFree():
+      raise newException(ValueError, "Antigravity is still busy with another request. Try again in a moment.")
+    prepareAntigravity(run.plan.folder)
   elif run.agent():
     # Empty and private, so there is nothing for the program to pick up.
     createDir(run.plan.folder)
-  if run.plan.task != dtChat: return startDirect(id, run.plan)
+  if run.plan.task != dtChat:
+    result = startDirect(id, run.plan)
+    if run.plan.google: ide.googleJob = result
+    return
   ide.checkBudget(run)
   run.worst = run.turnCost()
   if run.metered(): ide.aiLedger.reserve(run.worst)
   try:
     result = startDirect(id, run.plan, check)
+    if run.plan.google: ide.googleJob = result
     inc run.turns
     ide.aiLedger.billing = run.billing()
   except ResourceExhaustedError:

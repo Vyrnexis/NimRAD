@@ -3,7 +3,7 @@
 when not defined(nimradNoAi) and defined(linux):
   import std/[assertions, monotimes, os, osproc, strutils, tempfiles, times]
   import nimvcl
-  import ide/[aibackend, aipanel, ideconfig, mainform, session, trustcmds]
+  import ide/[acpjob, aibackend, aidirect, aipanel, ideconfig, mainform, session, trustcmds]
 
   when defined(checkAiTrust):
     static: doAssert not defined(nimradTrustAll)
@@ -253,8 +253,18 @@ esac; done
     chat.composer.text = "wait"
     chat.submitPrompt()
     pump(proc(): bool = "Hello from Gemini" in chat.transcriptText())
+    # A suggestion in the editor must not share the private folder with it.
+    let running = ide.googleJob
+    doAssert running == ide.chatJob and not running.ended()
+    try:
+      discard ide.beginTurn(RequestId(), DirectRun(plan: DirectLaunch(google: true, task: dtModels,
+        folder: home.parentDir())), nil)
+      doAssert false
+    except ValueError as e: doAssert "still busy" in e.msg
+    doAssert ide.googleJob == running and chat.isBusy()
     let start = getMonoTime()
     chat.requestStop()
+    doAssert running.ended()
     let stopMs = (getMonoTime() - start).inMilliseconds
     doAssert ide.chatJob == nil and stopMs < 1000, $stopMs
     removeFile(home / "hang")

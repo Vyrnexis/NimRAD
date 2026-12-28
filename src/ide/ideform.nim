@@ -279,6 +279,7 @@ type
       pnlChat*: DockPanel
       viewMenu*, chatItem*: MenuItem
       chatJob*: AcpJob
+      googleJob*: AcpJob           ## The last one in Antigravity's folder, owned by its starter.
       chatTimer*: Timer
       chatId*: RequestId
       aiTeam*: RootRef             ## The orchestrated job, owned by `aiteam`.
