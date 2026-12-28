@@ -2,6 +2,10 @@
 
 ## Unreleased on the AI integration branch
 
+- **+ Context > Explore project** lets Antigravity and Claude Code plans search
+  trusted projects and read Nim sources and NIF forms without attaching files.
+  Each read is visible in chat. The menu also controls direct API read tools.
+
 - **Chat** now answers questions and proposes reviewed code or form changes in
   one conversation. Attach a NIF form and its unit with **Form and code**.
   On Antigravity or a Claude Code plan, **Allow chat** skips repeat send

@@ -259,6 +259,31 @@ the form read-only, though eligible Nim files can still be edited.
   events, account details and keys. Replies can repeat sensitive data. Filtering
   can miss secrets, so keep credentials out of chat.
 
+#### Explore without attaching files
+
+In a trusted project, choose **+ Context > Explore project**. Ask a question
+like “Where does this app save customer details?” and approve the read access.
+NimRAD shows each request in the chat. Open **Project ✓** to switch exploration
+off. **New chat** also turns it off. Turning it off cannot recall earlier data.
+
+- With **Antigravity** or a **Claude Code plan**, the model can request a list
+  of indexed Nim files and forms, search text, look up symbols and references,
+  inspect diagnostics or component schemas, and read Nim files and NIF forms.
+  This can include unsaved work. Folder trust, exclusions and redaction still
+  apply. Put anything sensitive in `.aiignore` before enabling exploration.
+- **Allow chat** lets each follow-up request fresh data, including changed
+  files. **Just once** covers a single question. Each question can use up to
+  eight subscription messages including seven reads. This uses plan quota.
+  A reported plan-limit warning stops further reads. Stopping mid-exploration
+  drops the live conversation from NimRAD. The provider can retain its copy.
+- Use Chat without editable attachments, Ask or Plan. Subscription exploration
+  pauses for a staged summary, memory or instructions. Large files and project
+  lists can be truncated. The model chooses whether to request more context.
+  To change code or a form, attach the intended targets for review.
+- Direct API models with tool support use the same menu to toggle the read
+  tools described in Settings. Offline ACP and metered Claude Code accounts
+  cannot explore through this menu.
+
 #### Conversations and memory
 
 Type these commands in the composer, even before connecting. Start with
@@ -404,7 +429,7 @@ work here too. Remote servers need `https`. Requests are sent by the system's `c
 
 NimRAD starts the unmodified `claude` program once per message and nothing keeps
 running in between. Its tools, settings files, hooks, skills, `CLAUDE.md` and MCP
-servers are off, so it sees only your message, attached context and the
+servers are off. It sees messages, attachments, approved read results and the
 conversation, plus the date, your system and the path of the empty folder it runs in.
 
 - The approval names who is billed. If `ANTHROPIC_API_KEY` is set, Claude Code
@@ -421,7 +446,8 @@ conversation, plus the date, your system and the path of the empty folder it run
 
 NimRAD starts the unmodified `agy` program once per message, inside a Bubblewrap
 sandbox. The sandbox has the network, but not your project, your files, your
-desktop or your personal Antigravity settings. Its tools are off, and NimRAD ends
+desktop or your personal Antigravity settings. NimRAD sends approved read results
+as messages. Antigravity’s own tools are off, and NimRAD ends
 the reply if it tries to use one.
 
 - The sign-in is separate from the one in your terminal. Antigravity keeps it in the

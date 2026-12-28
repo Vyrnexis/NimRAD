@@ -28,7 +28,19 @@ while ask; do case "$line" in
   *'"session/new"'*) if [ -f login ]; then say '{"jsonrpc":"2.0","id":'$id',"result":'"$Open"'}'
     else say '{"jsonrpc":"2.0","id":'$id',"error":{"code":-32000,"message":"Authentication required"}}'; fi ;;
   *'"session/set_config_option"'*) say '{"jsonrpc":"2.0","id":'$id',"result":'"$(printf '%s' "$Open" | sed 's/"currentValue":"high"/"currentValue":"low"/')"'}' ;;
-  *'"session/prompt"'*) say '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hello from Gemini"}}}}'
+  *'"session/prompt"'*)
+    printf '%s\n' "$line" >> messages
+    if [ -f request ]; then
+      ref=$(head -1 request)
+      sed -i '1d' request
+      if [ ! -s request ]; then rm request; fi
+      if [ -f remark ]; then set -- 'Let me look.\n\n```\nNIMRAD' "_READ $ref" '\n```\nThen I can answer.'
+      else set -- "  NIMRAD" "_READ $ref"; fi
+      for part in "$@"; do
+        say '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"'"$part"'"}}}}'
+      done
+    else say '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hello from Gemini"}}}}'
+    fi
     if [ -f hang ]; then sleep 60; fi
     if [ -f tool ]; then say '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"tool_call","name":"read_file","kind":"read"}}}'; sleep 60; fi
     say '{"jsonrpc":"2.0","id":'$id',"result":{"stopReason":"end_turn","usage":{"inputTokens":70,"outputTokens":9}}}' ;;
@@ -156,6 +168,58 @@ esac; done
     chat.effortCombo.selectedValue = "high"
     send("different effort")
     doAssert asked.len == confirmations + 5 and "Effort high" in asked[^1]
+
+    # Only a deliberate, approved project grant recognizes read requests.
+    writeFile(home / "request", "@files\n")
+    send("plain text")
+    doAssert "NIMRAD_READ @files" in chat.transcriptText()
+    let beforeReads = asked.len
+    chat.exploreItem.click()
+    doAssert chat.readTools.checked and chat.references.text == ""
+    writeFile(folder / ".aiignore", "hidden.nim\n")
+    writeFile(folder / "hidden.nim", "privateMarker")
+    writeFile(home / "messages", "")
+    writeFile(home / "request", "@files\n@file hidden.nim\n@file unit1.nim\n@form unit1.nif\n")
+    send("explain the project")
+    let messages = readFile(home / "messages")
+    doAssert asked.len == beforeReads + 1 and "Explore project" in asked[^1]
+    doAssert "NIMRAD_READ" in messages and "unit1.nim" in messages and "components" in messages, messages
+    doAssert "denied or unavailable" in messages and "privateMarker" notin messages
+    doAssert "@form unit1.nif" in chat.transcriptText() and "Ready" in chat.statusLabel.caption
+    doAssert "session/resume" in readFile(home / "input")
+    for version in ["firstValue", "changedValue"]:
+      writeFile(folder / "other.nim", "const name = " & version & "\n# password=neverSendMe")
+      writeFile(home / "request", "@file other.nim\n")
+      send("and now?")
+      let sent = readFile(home / "input")
+      doAssert version in sent and "neverSendMe" notin sent
+      doAssert asked.len == beforeReads + 1
+    # Models often talk around the request. The remark shows, the rest does not.
+    writeFile(home / "remark", "")
+    writeFile(home / "request", "@file other.nim\n")
+    send("look again")
+    removeFile(home / "remark")
+    doAssert "changedValue" in readFile(home / "input")
+    doAssert "Let me look." in chat.transcriptText() and "Then I can" notin chat.transcriptText()
+    writeFile(home / "request", "@file ../outside.nim\n")
+    send("try outside")
+    doAssert "denied or unavailable" in readFile(home / "input")
+    writeFile(home / "request", "/delete\n")
+    send("bad request")
+    doAssert "Unsupported project read" in chat.statusLabel.caption and chat.session.len == 0
+    writeFile(home / "request", repeat("@files\n", 8))
+    send("endless reads")
+    doAssert "limit reached" in chat.statusLabel.caption, chat.statusLabel.caption
+    # Stop between the read request and the continuation.
+    writeFile(home / "request", "@file other.nim\n")
+    chat.composer.text = "stop before reading"
+    chat.submitPrompt()
+    pump(proc(): bool = "Reading project context" in chat.statusLabel.caption)
+    chat.requestStop()
+    doAssert ide.chatJob == nil and chat.session.len == 0
+    doAssert "changedValue" notin readFile(home / "input")
+    chat.clearBtn.click()
+    doAssert not chat.readTools.checked
 
     # One tool call ends the reply, and the conversation is not continued from it.
     writeFile(home / "tool", "")

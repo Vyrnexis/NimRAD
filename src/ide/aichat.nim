@@ -556,7 +556,10 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
     except ValueError as e:
       chat.setBusy(false, e.msg)
       return
-  let details = if direct: ide.describe(run, action, consent)
+  let sending = if run.agent() and run.plan.explore:
+                  (if refs.len > 0: action else: "Send prompt") & " and allow project reads"
+                else: action
+  let details = if direct: ide.describe(run, sending, consent)
     else: action & " using a new offline session?\n" & grant &
     "\nOffline only · no paid requests or automatic retries.\n" &
     "No direct workspace access, tools, network or sign-in. Never put secrets in arguments.\n" &
@@ -569,7 +572,7 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
   let followup = if run.agent() and prompt.len > 0 and usesPlan(run.billing()) and
       mode in ["Chat", "Ask", "Plan"] and extra.len == 0 and not retry:
       $(%[folder, run.plan.program, run.plan.folder, run.destination(), run.billing(),
-          model, effort, mode, refs, context.text, consent])
+          model, effort, mode, refs, context.text, consent, $run.plan.explore])
     else: ""
   let reuse = followup.len > 0 and followup == chat.followupScope and session.len > 0 and
     run.plan.agent.session == session and ide.aiLedger.billing == run.billing()
@@ -600,7 +603,7 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
   if direct:
     # Destination, key source, prices and spending must still be what was approved.
     try:
-      if ide.describe(plan(), action, consent) != details:
+      if ide.describe(plan(), sending, consent) != details:
         raise newException(ValueError, "Provider settings changed. Send again.")
     except ValueError as e:
       chat.setBusy(false, e.msg)
@@ -609,11 +612,13 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
     if edit.epoch != chat.epoch or chat.autoOnce.checked != automatic: return
     if mode == "Edit": chat.autoOnce.checked = false
   if not reuse and (editing or (direct and prompt.len > 0)):
-    let approval = if run != nil and run.followupScope.len > 0:
-                     "Follow-ups allowed for unchanged context · New chat resets this"
-                   else: "Approved"
+    let exploring = run.agent() and run.plan.explore
+    let approval = if run == nil or run.followupScope.len == 0: "Approved"
+                   elif exploring: "Follow-ups can request fresh project data · New chat resets this"
+                   else: "Follow-ups allowed for unchanged context · New chat resets this"
     if limitation.len > 0: chat.appendMessage("Context", limitation)
-    chat.appendMessage(approval, grant & " · " & mode & " · " &
+    let access = if exploring: "Explore project" else: grant
+    chat.appendMessage(approval, access & " · " & mode & " · " &
       (if direct: run.destination() else: "offline ACP"))
   let check: ReplyCheck = if designing and flexible: checkChatDesign
                           elif designing: checkDesignReply
@@ -624,6 +629,9 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
       result = if direct: ide.beginTurn(id, run, check)
                else: startJob(id, command.path, args.args, payload, model, effort, check), record = prompt.len > 0)
   if result and prompt.len > 0:
+    # A cancelled exploration can leave partial reads in the provider's copy.
+    # Only a completed answer may publish the native session again.
+    if run.agent() and run.plan.explore: chat.keepSession("")
     chat.conversation.instructions = ""
     chat.conversation.source = ""
     chat.conversation.summary = ""
@@ -641,6 +649,8 @@ proc syncChat*(ide: IdeForm) =
     ide.chat.conversation.source = ""
   if ide.chat != nil and not ide.canRead():
     ide.chat.keepSession("")
+    ide.chat.readTools.checked = false
+    ide.chat.contextBtn.caption = "+ Context"
     ide.chat.conversation.instructions = ""
     ide.chat.conversation.source = ""
     ide.chat.conversation.summary = ""

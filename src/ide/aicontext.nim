@@ -6,6 +6,7 @@ import ./[aibackend, aiforms, aipaths, fastsyms, ideconfig, ideform, messages,
 
 const
   ReadTools* = [
+    ("@files", "list_files", "", "Available project Nim sources and native forms (bounded)"),
     ("@selection", "get_selection", "", "Current editor selection"),
     ("@file", "read_file", "path", "Project-relative text file, preferring open buffers"),
     ("@symbol", "read_symbol", "name", "Nim declarations by identifier"),
@@ -42,27 +43,51 @@ proc snapshot(ide: IdeForm, path: string, empty = ""): string =
     if files.len > 1 and normalizedPath(files[1]) == full: return
   result = readContextFile(root, full, empty)
 
-iterator sources(ide: IdeForm): string =
+iterator sources(ide: IdeForm, forms: bool): string =
   let active = ide.activeEditor()
   if active != nil:
     let files = active.watchedFiles()
     if files.len > 0: yield files[0]
+    if forms and files.len > 1: yield files[1]
   for ed in ide.editors:
     let files = ed.watchedFiles()
     if files.len > 0: yield files[0]
+    if forms and files.len > 1: yield files[1]
   let p = ide.project
   if p.hasMainFile(): yield p.mainPath()
-  for unit in p.units: yield p.nimPathOf(unit)
+  for unit in p.units:
+    yield p.nimPathOf(unit)
+    if forms and unit.nfmPath.len > 0: yield p.nfmPathOf(unit)
   for path in p.folderIndex.nimFiles: yield absolutePath(path, p.dir())
+
+proc sourcePaths(ide: IdeForm, listing: bool): seq[string] =
+  # Bound the index scan, including repeated paths. No directory walk.
+  result = @[]
+  var seen = initHashSet[string]()
+  var examined = 0
+  for file in ide.sources(listing):
+    inc examined
+    if examined > 256: break
+    if not (file.endsWith(".nim") or (listing and file.endsWith(".nif"))): continue
+    if seen.containsOrIncl(file): continue
+    result.add(file)
+    if result.len >= (if listing: 65 else: 48): break
 
 proc search(ide: IdeForm, tool, arg: string): string =
   result = ""
-  if arg.len == 0 or (tool != "search_text" and not isValidNimIdent(arg)): return
-  var seen = initHashSet[string]()
+  let listing = tool == "list_files"
+  if not listing and (arg.len == 0 or (tool != "search_text" and not isValidNimIdent(arg))): return
   var budget = 256 * 1024
-  for path in ide.sources():
-    if seen.len >= 48 or budget <= 0: break
-    if not path.endsWith(".nim") or seen.containsOrIncl(path): continue
+  for index, path in ide.sourcePaths(listing):
+    if listing:
+      if index >= 64 or result.len >= MaxResult:
+        result.add("[truncated]\n")
+        return
+      if ide.permitted(path):
+        let label = relativePath(path, ide.project.dir())
+        if '\n' notin label and '\r' notin label: result.add(label & "\n")
+      continue
+    if budget <= 0: break
     let src = redactContext(ide.snapshot(path))
     budget -= src.len
     if src.len == 0: continue
@@ -108,7 +133,7 @@ proc collect(ide: IdeForm, tool, arg: string): string =
   of "read_file", "get_form":
     if tool == "get_form" and not arg.endsWith(".nif"): return
     result = ide.snapshot(arg, "[empty file]")
-  of "read_symbol", "find_references", "search_text":
+  of "list_files", "read_symbol", "find_references", "search_text":
     result = ide.search(tool, arg)
   of "component_schema": result = ide.componentSchema(arg)
   of "get_diagnostics":

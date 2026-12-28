@@ -12,6 +12,7 @@ when defined(nimradNoAi):
 
 import std/[json, os, strutils]
 import nimvcl
+from ./claudecli import usesPlan
 import ./[aicustom, acpprotocol, aihttp, apiprotocol, aisessions]
 
 const
@@ -95,6 +96,7 @@ type
     heading, note: Label
     chips: seq[Button]
     contextMenu: PopupMenu
+    exploreItem*: MenuItem
     settingsOpen: bool
     agentRows, directRows, addressRows: seq[Panel]
     apiModels: seq[ApiModel]
@@ -282,6 +284,10 @@ proc updateView(chat: ChatPanel) =
   chat.statusLabel.visible = not setup  # The setup screen has its own copy.
   chat.modelCombo.visible = chat.modelCombo.count > 0
   chat.retryBtn.visible = chat.retryPrompt.len > 0
+  chat.contextBtn.caption = if chat.readTools.checked: "Project ✓" else: "+ Context"
+  chat.contextBtn.hint = if chat.readTools.checked:
+      "Project reads enabled for read-only questions. Open to turn off or attach files."
+    else: "Attach context or enable project exploration"
   chat.settingsBtn.caption = if chat.settingsOpen: "Back to chat" else: "Settings"
   chat.sendBtn.caption = if chat.ready(): "Send" else: "Connect"
   chat.sendBtn.visible = not chat.busy
@@ -297,6 +303,7 @@ proc syncEnabled(chat: ChatPanel) =
   chat.clearBtn.enabled = idle
   chat.historyBtn.enabled = idle
   chat.autoOnce.enabled = idle
+  chat.readTools.enabled = idle
   chat.buildBtn.enabled = idle
   chat.testsBtn.enabled = idle
   chat.retryBtn.enabled = idle and chat.retryPrompt.len > 0 and chat.retries < 2
@@ -422,6 +429,7 @@ proc appendMessage*(chat: ChatPanel, role, text: string) =
 proc clearTranscript*(chat: ChatPanel) =
   ## Clear all transcript messages and reset truncation state.
   chat.conversation = Conversation()
+  chat.readTools.checked = false
   chat.historyBtn.caption = "History"
   chat.retryPrompt = ""
   chat.lastContext = ""
@@ -554,6 +562,7 @@ proc setApiModels*(chat: ChatPanel, models: seq[ApiModel]) =
 proc setAccount*(chat: ChatPanel, billing: string) =
   ## A remembered conversation belongs to the account that started it.
   if chat.account != billing:
+    chat.readTools.checked = false
     chat.session = ""
     chat.followupScope = ""
     chat.sessionTurns = 0
@@ -587,7 +596,8 @@ proc selectProvider(chat: ChatPanel) =
   for row in chat.directRows: row.visible = direct
   for row in chat.addressRows: row.visible = direct and not agent
   chat.accountRow.visible = agent
-  chat.readTools.parent.visible = not agent  # These programs run without tools.
+  chat.readTools.checked = false
+  chat.readTools.parent.visible = not agent
   chat.maxOutput.enabled = not agent
   let rows = if agent: chat.directRows.len - chat.addressRows.len + 3  # Provider, account and auto-apply.
              else: 3 + (if direct: chat.directRows.len else: chat.agentRows.len)
@@ -1143,6 +1153,13 @@ proc newChatPanel*(parent: Control): ChatPanel =
   proc contextItem(caption, what: string) =
     discard chat.contextMenu.addItem(caption, proc(item: MenuItem) =
       if chat.onAttach != nil: chat.onAttach(what))
+  chat.exploreItem = chat.contextMenu.addItem("Explore project", proc(item: MenuItem) =
+    if chat.busy or not chat.directMode() or (chat.agentMode() and not usesPlan(chat.account)): return
+    chat.readTools.checked = not chat.readTools.checked
+    chat.followupScope = ""
+    chat.setStatus(if chat.readTools.checked: "Project reads on for read-only questions · Approve on send"
+                   else: "Project reads off")
+    chat.updateView())
   contextItem("Selected code", "@selection")
   contextItem("Open unit", "@file")
   contextItem("Form and code", "design")
@@ -1153,6 +1170,9 @@ proc newChatPanel*(parent: Control): ChatPanel =
     inspector.visible = true
     chat.references.setFocus())
   chat.contextBtn.onClick = proc(sender: Control) =
+    chat.exploreItem.enabled = not chat.busy and chat.directMode() and
+      (not chat.agentMode() or usesPlan(chat.account))
+    chat.exploreItem.checked = chat.readTools.checked
     chat.contextMenu.popupAt(chat.contextBtn, selectFirst = true)
 
   chat.bindSetupKeys(chat.command)

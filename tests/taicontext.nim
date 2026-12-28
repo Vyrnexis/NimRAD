@@ -75,6 +75,11 @@ when defined(linux) and not defined(nimradNoAi):
     createSymlink(prefs, folder / "escape.nim")
     ide.messages.msgs = @[Message(file: files[0], line: 1, text: "visible diagnostic"),
       Message(file: hidden, line: 2, text: "ignored diagnostic")]
+    let listing = ide.readTool("list_files")
+    doAssert path in listing and form in listing and folder notin listing
+    writeFile(folder / ".aiignore", "hidden*\n" & path & "\n")
+    doAssert path notin ide.readTool("list_files")
+    writeFile(folder / ".aiignore", "hidden*\n")
     var found = 0
     for (refText, expected) in [("@file " & path, "proc freshName"),
         ("@symbol fresh_name", "proc freshName"), ("@selection", "freshName"),

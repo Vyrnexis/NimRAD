@@ -191,6 +191,8 @@ when not defined(nimradNoAi) and defined(posix):
     chat.composer.text = "look"
     discard server.requests()
     chat.clearTranscript()
+    doAssert not chat.readTools.checked
+    chat.exploreItem.click()
     chat.submitPrompt()
     pump("read_file")
     ide.trustFolder(folder, false)
@@ -202,7 +204,9 @@ when not defined(nimradNoAi) and defined(posix):
     doAssert server.hits.load() == hits
     ide.trustFolder(folder)
     # The same when another window revokes it, before the next periodic check.
+    doAssert not chat.readTools.checked
     chat.clearTranscript()
+    chat.exploreItem.click()
     chat.composer.text = "look"
     discard server.requests()
     chat.submitPrompt()

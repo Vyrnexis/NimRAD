@@ -24,6 +24,7 @@ type
     model*, body*, newKey*: string
     program*, folder*: string  ## The user's own agent program, and its private folder.
     google*: bool              ## Antigravity. Otherwise the program is Claude Code.
+    explore*: bool          ## Recognize a single read request from a subscription chat.
     agent*: AgentTask
 
   Mailbox = object
@@ -156,8 +157,46 @@ func providerText(text, key: string): string =
     while (ord(result[stop]) and 0xc0) == 0x80: dec stop
     result.setLen(stop)
 
+const ReadPrefix = "NIMRAD_READ "
+
+type ReadScan = object
+  held: string       ## Start of a line that can still become a read request.
+  reference: string
+  ordinary, found, ended: bool
+
+func feed(s: var ReadScan, chunk: string): string =
+  ## Text to show now. Models often add a remark or a code fence around the request,
+  ## so any line may hold it. The first one wins and nothing after it is shown.
+  result = ""
+  for c in chunk:
+    if s.found:
+      if c == '\n': s.ended = true
+      elif not s.ended and s.reference.len <= 1024: s.reference.add(c)
+    elif s.ordinary:
+      result.add(c)
+      s.ordinary = c != '\n'
+    else:
+      s.held.add(c)
+      let start = s.held.strip(trailing = false, chars = Whitespace + {'`'})
+      if start == ReadPrefix: s.found = true
+      elif s.held.len > 256 or not ReadPrefix.startsWith(start):
+        result.add(s.held)
+        s.held.setLen(0)
+        s.ordinary = c != '\n'
+
 proc complete(a: Launch, proposal: string, cancel: Cancel, reply: var AcpReply) =
   ## Checked text goes out only as a whole.
+  if a.direct.explore and proposal.startsWith(ReadPrefix):
+    let reference = proposal[ReadPrefix.len..^1].strip(chars = Whitespace + {'`'})
+    if reference.len notin 1..1024 or reference.find({'\r', '\n', '\0'}) >= 0 or
+        reply.session.len == 0 or reply.notice.len > 0 or
+        (a.direct.agent.session.len > 0 and a.direct.agent.session != reply.session):
+      reply.event.text = if reply.notice.len > 0: "Project read stopped · " & reply.notice
+                         else: "Cannot continue project read"
+      return
+    reply.turn.calls = @[ApiCall(name: reference)]
+    reply.event.kind = aeToolCalls
+    return
   if a.check != nil:
     try: a.check(proposal)
     except CatchableError:
@@ -235,17 +274,23 @@ proc runAgent(a: Launch, cancel: Cancel, exe: string, args: seq[string], opening
   ## One process per message, so nothing runs between them. Text for review is held back.
   var proposal = ""
   var overflow = false
+  var scan = ReadScan()
+  proc show(text: string) =
+    if text.len > 0:
+      a.post(AcpReply(event: AgentEvent(id: a.id, kind: aeText, text: text)), cancel.deadline)
   let ended = converse(exe, args, a.direct.folder, opening, cancel,
     proc(line: string, step: var Step): string =
       var chunk = ""
       result = receive(line, chunk, step)
       if chunk.len == 0: return
-      if a.check == nil:
-        a.post(AcpReply(event: AgentEvent(id: a.id, kind: aeText, text: chunk)), cancel.deadline)
+      if a.direct.explore: show(scan.feed(chunk))
+      elif a.check == nil: show(chunk)
       elif proposal.len + chunk.len > MaxProposal:
         overflow = true
         step = stDone
       else: proposal.add(chunk))
+  if scan.found: proposal = ReadPrefix & scan.reference
+  else: show(scan.held)
   result = (ended: (if overflow: "too large" else: ended), proposal: proposal)
 
 proc claude(a: Launch, cancel: Cancel, reply: var AcpReply) =

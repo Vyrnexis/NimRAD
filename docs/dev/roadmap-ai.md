@@ -743,6 +743,35 @@ All 100 test programs and groups passed, plus 21 trust-enforced and four
 AI-free tests, both strict checks and the warning baseline. Subscription
 tests used fake programs. The three-button dialog was not exercised manually.
 
+### A7 project exploration follow-up
+
+**+ Context > Explore project** lets Antigravity and Claude Code plans ask for
+project files. Their own tools stay disabled. The model writes one
+`NIMRAD_READ` line, NimRAD resolves it through the same trust, `.aiignore`,
+symlink and redaction checks as an attachment, and sends the result as the next
+message. The request is recognised on any line, because models add remarks and
+code fences around it. The first request wins and later text is dropped. A
+question can use up to seven reads in eight messages. New chat, lost trust and
+changing accounts or providers turn exploration off. A stopped or failed
+exploration is never resumed.
+
+Exploration is read-only. Changes still need the target files attached.
+
+A1 harness medians over five fresh processes, same Linux setup as above.
+
+| Build | Startup (ms) | Idle CPU (ms/s) | Resident memory (KiB) | Release executable (bytes) |
+|---|---:|---:|---:|---:|
+| Standard, AI off | 327.4 | 6.6 | 117640 | 21172456 |
+| Standard, enabled idle | 329.1 | 6.7 | 118412 | 21172456 |
+| AI-free | 325.4 | 6.5 | 116856 | 19622568 |
+
+Release overhead is 7.90%, leaving 19,917 bytes under the 8% limit. A8 to A11
+will need savings elsewhere or a new limit agreed with the user.
+All 100 test programs and groups passed, plus 21 trust-enforced and four
+AI-free tests, both strict checks and the warning baseline. The longest UI pump
+over five runs was 9.8 ms. Subscription tests used fake programs, so how
+reliably live models follow the request format is unverified.
+
 ## A8. Task routing and subagents
 
 - [ ] Deliver Single agent, Auto and Orchestrated strategies. Add local rules,

@@ -238,6 +238,10 @@ single live subscription conversation. Bind approval to the trusted project,
 program, billing source, model, effort, mode, privacy and exact attachments.
 New chat ends that grant. Always preview transfers from local history, memory
 and instructions. Follow-up consent never grants permission to apply a change.
+When the user enables Explore project and approves chat-wide reads, each new
+question can request fresh project data within the same scope. Keep the native
+program's file and execution tools disabled. Resolve references through the
+IDE's read policy and show what was requested. New chat resets exploration.
 
 Allow session, project and user grants. Show the effective scope and support
 revocation. Full access requires deliberate user selection. Project files and

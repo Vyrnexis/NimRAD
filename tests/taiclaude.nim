@@ -17,7 +17,12 @@ echo '{"type":"control_response","response":{"subtype":"success","request_id":"n
 read -r line || { echo closed >> $d/ends; exit 0; }
 echo "$line" >> $d/input
 echo '{"type":"system","subtype":"init","session_id":"s-1","tools":[]}'
+if [ -f $d/read ]; then
+  rm $d/read
+  echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"NIMRAD_READ @files"}}}'
+else
 echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hello from Claude"}}}'
+fi
 [ -f $d/hang ] && sleep 60
 cat $d/result
 read -r line; sleep 0.2; echo saved >> $d/ends
@@ -166,13 +171,21 @@ read -r line; sleep 0.2; echo saved >> $d/ends
     doAssert searchHistory(store, folder, "unique private").len == 0
     send("/remember personal private fact")
     doAssert not fileExists(store / "memory" / "personal.md")
+    chat.exploreItem.click()
+    writeFile(root / "read", "")
+    send("list the project")
+    doAssert "Explore project" in asked[^1] and "unit1.nim" in readFile(root / "input")
+    doAssert "--resume=s-1" in readFile(root / "args") and "Ready" in chat.statusLabel.caption
     let privateApproval = asked.len
     writeFile(root / "result", """{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","utilization":0.85}}""" & "\n" & Good)
     send("how much is left?")
     doAssert asked.len == privateApproval and "85% used" in chat.statusLabel.caption
+    writeFile(root / "read", "")
+    send("check a file near the limit")
+    doAssert "Project read stopped" in chat.statusLabel.caption and chat.session.len == 0
     writeFile(root / "result", Good)
     send("confirm again")
-    doAssert asked.len == privateApproval + 1
+    doAssert asked.len == privateApproval + 2
     send("/clear")
     doAssert not chat.conversation.private
     doAssert chat.localJob == nil
