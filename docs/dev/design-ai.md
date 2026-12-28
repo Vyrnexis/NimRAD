@@ -275,6 +275,15 @@ the state of that file. At the reply it refuses a path that was not read or that
 changed since, captures the rest like an attachment and always shows the review.
 Automatic apply never covers such files.
 
+**Inline suggestions have two approvals of their own**, one for asking by hand and one
+for sending while the user types. Both live in memory, belong to one project and cover
+exact terms: route, destination, billing source, model, effort, output limit, prices and
+budget. NimRAD compares the terms before every request. They never use the chat's approval,
+and an inline request leaves the chat's session and billing warning alone. The destination
+comes only from the user's `inline` route, which no chat message or job can select.
+Programs that use a plan are limited to asking by hand, because NimRAD cannot see or
+bound what they consume.
+
 Allow session, project and user grants. Show the effective scope and support
 revocation. Full access requires deliberate user selection. Project files and
 model output cannot confer privileges. Resolve paths including symlinks before

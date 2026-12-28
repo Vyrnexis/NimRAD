@@ -2,6 +2,12 @@
 
 ## Unreleased on the AI integration branch
 
+- AI can suggest the next lines at the caret. Choose a small model with
+  `/route inline light`, then press `Ctrl+K`, `Ctrl+I`. `Tab` inserts the suggestion as one
+  undo step. Suggestions while typing are off until you approve them separately, with
+  limits on rate, size and spending. `Ctrl+K`, `Ctrl+K` in the code and `Ctrl+K` in the
+  designer list AI commands for the selection.
+
 - AI Chat can send each kind of work to the model you chose for it. With
   `/route version-bump light`, a version bump goes straight to that profile. The
   approval shows the route, model and billing source, and NimRAD never switches to

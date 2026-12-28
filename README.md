@@ -463,6 +463,41 @@ Edit the prompt and send.
   resizing, naming and handler findings in Messages. Double-click one to select
   the control, or choose **Fix with AI…** to draft a proposal.
 
+#### Suggestions while you code
+
+NimRAD can suggest the next lines at the caret. This is off until you set it up, and
+turning on AI does not turn it on.
+
+1. Connect to a small, cheap model in AI Chat and save it with `/save-profile light`.
+2. Send `/route inline light`. Only this model gets suggestion requests.
+3. In a Nim file, put the caret at the end of a line and press `Ctrl+K`, `Ctrl+I`. The
+   first time, a dialog shows the destination, model, billing source, limits and the
+   exact text to send. Later requests in this project use the same approval.
+
+`Tab` inserts the suggestion as one undo step. `Esc` dismisses it, and so does typing or
+moving the caret. Lines after the first are drawn over the code below until you decide.
+The normal completion list, parameter hints and templates always come first.
+
+- **Suggest while typing** (`Ctrl+K`, `Ctrl+K`, or **AI** in the menu of the code) sends
+  a request when you pause. It has its own approval and needs an API key or a local
+  model. It sends one request at a time, at least 3 seconds apart. A paid model also needs
+  a price and a spending limit in **Settings**, and stops after 200 requests.
+- It turns itself off after two failures in a row or when the model, prices, spending
+  limit or its route changes. Both approvals end with the project or NimRAD. Nothing about them is saved.
+- Claude Code and Antigravity answer only when you ask with `Ctrl+K`, `Ctrl+I`. Each
+  suggestion runs the whole program and counts toward plan limits that NimRAD cannot
+  see. A Claude Code account billed by use is refused.
+- A request carries up to 4 KB before and 1 KB after the caret of the open file, with
+  known secrets masked. Files over 64 KB, files excluded by `.aiignore` and lines with
+  a secret are not sent. **Show last suggestion request** shows what went out.
+- Each request counts toward the same spending limit as the chat. One that you cancel
+  by typing can still be charged, so NimRAD counts it at its maximum.
+
+`Ctrl+K`, `Ctrl+K` in the code also offers **Explain**, **Fix**, **Improve**, **Add doc
+comments** and **Change**. `Ctrl+K` in the designer lists the **AI Design** commands. Each
+prepares a chat message about the selection, which you edit and send. Routes, approval
+and review work as usual.
+
 #### Settings
 
 **Settings** in the chat header has the provider, server address, keys, spending

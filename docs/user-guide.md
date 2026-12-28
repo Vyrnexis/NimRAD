@@ -1493,8 +1493,9 @@ It starts off, including when upgrading. Press OK to save your choice. Cancel
 leaves it unchanged. Reset Defaults followed by OK turns it off. Other open
 windows pick up the choice when activated. Projects cannot enable it.
 
-The current development branch only has an offline test backend. Enabling the
-preference starts no agent and sends no data. Builds compiled with
+Enabling the preference starts no agent and sends no data. Every connection asks
+first, and suggestions while typing need an approval of their own. The README
+describes AI Chat and suggestions. Builds compiled with
 `-d:nimradNoAi` omit the checkbox and backend and preserve any previous choice.
 
 Two histories can hold sensitive text, so recording is a setting of its own,
@@ -1612,6 +1613,9 @@ The table below shows the factory shortcuts.
 | `Ctrl+D` / `Shift+Ctrl+L` / `Alt+Click` | Multi-cursor: select next occurrence / split selection / add caret |
 | `Shift+Ctrl+D` / `Shift+Ctrl+K` | Duplicate line / delete line |
 | `Ctrl+/` | Toggle line comment |
+| `Ctrl+K`, then `Ctrl+C` / `Ctrl+U` / `Ctrl+0` / `Ctrl+J` | Comment / uncomment lines, fold all, unfold all |
+| `Ctrl+K`, then `Ctrl+K` / `Ctrl+I` | With AI enabled: AI commands for the code / suggest code at the caret |
+| `Ctrl+K` in the designer | With AI enabled: AI Design commands for the selected controls |
 | `Ctrl+.` | Quick Fix of a compiler message (add a missing import, correct a name) |
 | `Shift+Ctrl+A` | Find Unit: add the import of the identifier at the caret |
 | `F12` | Toggle Form / Unit |

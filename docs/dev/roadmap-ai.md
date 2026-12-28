@@ -889,12 +889,93 @@ baseline.
 
 ## A9. Inline assistance
 
-- [ ] Add separately enabled inline suggestions and contextual Ctrl+K actions
+- [x] Add separately enabled inline suggestions and contextual Ctrl+K actions
   in code and design views. Respect existing shortcuts and completion settings.
 
 **Exit check.** Typing invalidates stale suggestions. Explicit acceptance is
 undoable. Ordinary completion works with AI off and makes no AI requests.
 
+### A9 design
+
+`aiinline` owns everything: the approvals, one worker, one timer and the suggestion. The
+editor calls it through three hooks that are nil while AI is off. An edit cancels the
+request by signalling the worker, and the timer joins it once it has ended. The timer
+exists only while a request waits or runs.
+
+Keys were checked before binding any. In the editor `Ctrl+K` was already the first key
+of a chord (comment, uncomment, fold, unfold) and is reserved from customisation, so
+the AI keys are second keys that did nothing. `Ctrl+K`, `Ctrl+I` gives way to a command
+that the user bound to `Ctrl+I`. In the designer `Ctrl+K` was unused. `Tab` and `Esc`
+cannot be reassigned, and change meaning only while a suggestion is visible. Completion,
+templates and parameter hints see keys first, and no suggestion starts or shows while
+one is open.
+
+The suggestion is painted by the editor's existing `onPaint`, so nimvcl did not change.
+Commands in the menus only draft messages, which use A8 routing, A4 review and A5
+proposals.
+
+| Limit | Value |
+|---|---|
+| Pause before a request | 600 ms plus the completion delay |
+| Distance between automatic requests | 3 s, one at a time |
+| Automatic requests per approval | 200, not counted for local models |
+| Context | 4 KiB before and 1 KiB after the caret, whole lines |
+| Output | 512 tokens, 8 KiB, 12 lines |
+| Failures in a row | 2 |
+
+**Claude Code and Antigravity.** Starting them is not slow. The first protocol answer took
+52–54 ms for Claude Code 2.1.358 and 69–76 ms for Antigravity 1.6.4, over six runs each,
+in a sandbox without a network and without sending a prompt. That excludes sign-in,
+session creation and the reply, which were not measured. They are limited to asking by
+hand because every suggestion would run a whole agent with its own instructions, count
+toward plan limits that NimRAD cannot see, have no output limit and leave a saved
+conversation. Antigravity also sends each first message twice.
+
+Limitations:
+
+- Suggestions need a caret at the end of a line in a Nim file of up to 64 KiB.
+- Typing discards the suggestion, even when the letter matches it.
+- Lines after the first cover the code below and can run past the edge of the view.
+- Reasoning models can spend the 512 tokens before answering, which counts as a failure.
+- Text from an input method does not start an automatic request.
+- Tests used a loopback server and a stand-in for Claude Code. The quality and delay of
+  live models are untested, and so are Windows and macOS.
+
+Decisions made during the work: Claude Code and Antigravity suggest only on request,
+and a `/route` or profile edit ends the approval for typing only if it changes the terms
+of the `inline` route.
+
+Gemini Neon reviewed the diff, because the Codex reviewer was out of usage. Its verified
+findings are fixed, and a second pass confirmed it. They include an approval that could carry over to another project
+opened behind the dialog, a menu that reset the limit of 200 requests, a caret move that
+did not cancel a waiting request, and a suggestion that outlived its closed tab. One
+finding is left open: a sent file that contains a Markdown fence is shown with broken
+formatting in **Show last suggestion request**, but with its full text.
+
+### A9 measurements
+
+A1 harness medians over five fresh processes, same Linux setup as above.
+
+| Build | Startup (ms) | Idle CPU (ms/s) | Resident memory (KiB) | Release executable (bytes) |
+|---|---:|---:|---:|---:|
+| Standard, AI off | 327.0 | 6.4 | 116236 | 21305328 |
+| Standard, enabled idle | 326.8 | 6.3 | 116936 | 21305328 |
+| AI-free | 328.0 | 6.6 | 114660 | 19630760 |
+
+Release overhead is 8.53%, leaving 288,508 bytes under the 10% limit for A10 and A11.
+A9 added about 81 KB. The harness also checks that no suggestion worker or timer exists
+when idle.
+
+In a debug build, a key press took a median of 89 µs with suggestions while typing on and
+88 µs with them off. One that cancels a running request took 121 µs at most. Preparing
+the context of a 62 KB file took 4.4 ms in a release build, once per request after the
+pause. The longest UI pump in the new test was between 11 and 12 ms in most runs, and
+49 ms once.
+
+All 106 test programs and groups passed, plus 26 AI tests with trust enforced, three
+AI-free tests, both strict checks and the warning baseline. An earlier full run hung in
+`tapijob`, because the fake provider looped forever when a client left before sending its
+whole request. That fault was older than A9 and is fixed.
 ## A10. Visual feedback and application generation
 
 - [ ] Add approved image attachments, offscreen form inspection, sketch and
