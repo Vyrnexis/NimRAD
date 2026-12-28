@@ -142,7 +142,7 @@ proc validateCommandPath*(path: string): tuple[ok: bool, path: string, error: st
   result = (false, "", "")
   let trimmed = path.strip()
   if trimmed.len == 0:
-    result.error = "Agent executable path is required"
+    result.error = "Choose a local agent, or another provider and model, at the top of AI Chat"
     return
   if '\0' in trimmed or not isAbsolute(trimmed):
     result.error = "Agent executable path must be absolute"
@@ -506,6 +506,13 @@ proc requestStop*(chat: ChatPanel) =
   if chat.onStop != nil:
     chat.onStop()
 
+proc showRefusal(chat: ChatPanel) =
+  ## The status line is easy to miss, so say in the chat why nothing was sent.
+  let reason = chat.statusLabel.caption
+  if chat.messages.len == 0 or chat.messages[^1].role != "Not sent" or
+      chat.messages[^1].text != reason:
+    chat.appendMessage("Not sent", reason)
+
 proc submitPrompt*(chat: ChatPanel) =
   ## Submit the current composer text prefixed with the active mode.
   if chat.busy:
@@ -514,12 +521,16 @@ proc submitPrompt*(chat: ChatPanel) =
   if raw.len == 0:
     return
   if not chat.validateInputsIfPresent():
+    chat.showRefusal()
     return
   let mode = chat.selectedMode()
   let prompt = formatModePrompt(mode, raw)
-  if chat.onRequest != nil and chat.onRequest(prompt, chat.selectedModel(), chat.selectedEffort()):
+  if chat.onRequest == nil: return
+  if chat.onRequest(prompt, chat.selectedModel(), chat.selectedEffort()):
     chat.composer.text = ""
     chat.appendMessage("You (" & mode & ")", raw)
+  elif chat.onRequest != nil and not chat.busy:  # Cleared when AI was disabled meanwhile.
+    chat.showRefusal()
 
 # --------------------------------------------------------- construction
 

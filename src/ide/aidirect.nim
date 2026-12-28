@@ -37,7 +37,7 @@ proc planDirect*(ide: IdeForm, chat: ChatPanel, payload, model, effort: string,
     "No environment key is defined for this endpoint")
   if payload.len == 0: return
   let info = chat.apiModel(model)
-  need(info.id.len > 0, "Connect and choose a model first")
+  need(info.id.len > 0, "Choose Connect at the top of AI Chat, then a model")
   let limit = chat.maxOutput.text.strip()
   need(limit.len in 1..6 and limit.allCharsInSet(Digits) and parseInt(limit) >= 256,
     "Maximum output must be 256 to 999999 tokens")

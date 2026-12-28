@@ -287,7 +287,13 @@ when not defined(nimradNoAi):
       choose(index)
       doAssert chat.apiKind() == kind and chat.apiUrl.text == DefaultBase[kind]
       doAssert KeySource(chat.auth.itemIndex) != ksNone
+    # A refused prompt stays in the composer and says why, once.
+    chat.setBusy(false, "Reason")
+    chat.composer.text = "test"
+    for i in 0..1: chat.submitPrompt()
+    doAssert requests == 2 and chat.composer.text == "test" and chat.transcriptText().count("Reason") == 1
     choose(0)
+    requests = 0
     doAssert not chat.directMode() and chat.command.parent.visible
     doAssert requests == 0
     host.close()
