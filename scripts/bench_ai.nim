@@ -1,0 +1,32 @@
+## Run once per sample with the same compiler flags and SDL drivers.
+## Measures a fresh IDE and project, then one second of idle message processing.
+import std/[monotimes, os, tempfiles, times]
+when defined(linux): import std/strutils
+import nimvcl
+import ide/[mainform, ideconfig, session]
+
+proc main() =
+  let root = createTempDir("nimrad-bench-", "")
+  defer: removeDir(root)
+  let path = root / "settings.json"
+  var settings = defaultSettings()
+  settings.lspEnabled = false
+  doAssert settings.saveSettings(path)
+  let start = getMonoTime()
+  Application.init()
+  let ide = newIdeForm(settingsFile = path)
+  ide.showWindow(1000, 700)
+  doAssert ide.newApplication(root / "Demo", "Demo")
+  Application.processMessages(0)
+  echo "startup_ms ", (getMonoTime() - start).inMicroseconds / 1000
+  let idle = getMonoTime()
+  let cpu = cpuTime()
+  while (getMonoTime() - idle).inMilliseconds < 1000:
+    Application.processMessages(20)
+  echo "idle_cpu_ms ", (cpuTime() - cpu) * 1000
+  when defined(linux):
+    for line in readFile("/proc/self/status").splitLines():
+      if line.startsWith("VmRSS:"): echo "rss_KiB ", line.splitWhitespace()[1]
+  ide.close()
+
+main()

@@ -1,6 +1,6 @@
 # AI integration roadmap
 
-All phases are planned. The [design](design-ai.md) records the decisions and
+Development takes place on `feat/ai-integration`. The [design](design-ai.md) records the decisions and
 defaults. A1–A11 are internal development milestones. Users of `main` receive
 the complete, opt-in integration in one merge.
 
@@ -45,14 +45,48 @@ Merge once, preserving the individual commits.
 
 ## A1. Opt-in boundary and offline backend
 
-- [ ] Record baseline measurements on a fixed project, build mode and host.
-  Agree regression limits from those measurements. Add the build exclusion,
-  user preference and lifecycle tests before any real transport.
-- [ ] Implement the smallest request, capability, event and cancellation
+- [x] Record baseline measurements on a fixed project, build mode and host.
+  Add the build exclusion, user preference and lifecycle tests before any
+  real transport.
+- [ ] Confirm the proposed regression limits below before A2.
+- [x] Implement the smallest request, capability, event and cancellation
   contract. Script success, partial replies, errors, timeouts and late events.
 
 **Exit check.** An offline harness completes and cancels requests, rejects
 events from a previous session and returns to idle. Both build variants pass.
+
+### A1 measurements
+
+Linux x86-64, Core i7-11700F, Nim 2.4.4 debug build, sibling nimvcl
+`cefb238`, SDL offscreen with software rendering. Medians of five fresh
+processes per variant. The baseline used the same harness with the IDE sources
+at `5b4da73`. Executable sizes are for the unstripped IDE, not the harness.
+
+| Build | Startup (ms) | Idle CPU (ms/s) | Resident memory (KiB) | Executable (bytes) |
+|---|---:|---:|---:|---:|
+| Before A1 | 353.9 | 8.1 | 116396 | 30179800 |
+| Standard, AI off | 339.9 | 7.0 | 116688 | 30188960 |
+| AI-free | 351.5 | 8.0 | 116360 | 30184176 |
+
+The [harness](../../scripts/bench_ai.nim) times SDL initialisation through
+opening a fresh Demo project and one message pump at 1000 × 700, with the
+language server disabled. It samples process CPU during the next second
+and reads Linux RSS at the end. Small differences may be measurement noise.
+
+```sh
+export SDL_VIDEO_DRIVER=offscreen SDL_RENDER_DRIVER=software
+mkdir -p build/bench
+nim c --out:build/bench/nimrad src/nimrad.nim
+wc -c < build/bench/nimrad
+nim c --out:build/bench/bench_ai scripts/bench_ai.nim
+for i in 1 2 3 4 5; do build/bench/bench_ai; done
+```
+
+Repeat with `-d:nimradNoAi` on both compiler commands. Proposed investigation
+thresholds against a same-host baseline are 10% more startup time, 5 ms/s
+more idle CPU, 5% more RSS or 5% larger executable. Any idle AI worker is
+a failure. A1 handles cancellation synchronously. Frame timing during output
+and transport cancellation latency need the panel and agent in A2.
 
 ## A2. Native chat and ACP
 
