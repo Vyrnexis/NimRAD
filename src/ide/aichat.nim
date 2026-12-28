@@ -1,7 +1,7 @@
 ## Glue between the native panel, folder trust and the per-request worker.
 import std/[json, monotimes, strutils, times]
 import nimvcl
-import ./[acpjob, aibackend, aicontext, aiedits, aipanel, aitasks, ideconfig, ideform,
+import ./[acpjob, aibackend, aicontext, aidesign, aiedits, aipanel, aitasks, ideconfig, ideform,
           messagespanel, project]
 
 when defined(linux): import ./aibridge
@@ -31,6 +31,7 @@ proc syncChat*(ide: IdeForm)
 
 type PendingEdit = ref object
   scope: EditScope
+  design: DesignScope
   auto: bool
   epoch: int
   reply: string
@@ -59,7 +60,10 @@ proc pumpChat(ide: IdeForm, edit: PendingEdit) =
         ide.chat.setConfig(reply.config)
         if edit != nil:
           ide.chat.setBusy(true, "Reviewing proposal")
-          ide.finishEdits(ide.chat, edit.scope, edit.reply, edit.auto, edit.epoch)
+          if edit.design != nil:
+            ide.finishDesign(ide.chat, edit.design, edit.reply, edit.epoch)
+          else:
+            ide.finishEdits(ide.chat, edit.scope, edit.reply, edit.auto, edit.epoch)
           if ide.chat != nil and ide.chatJob == nil and ide.chat.isBusy():
             ide.chat.setBusy(false, "Proposal expired")
         else:
@@ -91,23 +95,33 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
   if not context.ok or (refs.len > 0 and context.text != chat.inspected):
     chat.setBusy(false, "Inspect current context before sending")
     return
-  let editing = prompt.len > 0 and chat.selectedMode() in ["Agent", "Debug"] and
+  let designing = prompt.len > 0 and chat.selectedMode() == "Design" and
+    chat.permission.itemIndex != 0
+  if designing and chat.permission.itemIndex != 1:
+    chat.setBusy(false, "Design requires Review before applying")
+    return
+  let editing = prompt.len > 0 and chat.selectedMode() in ["Agent", "Debug", "Design"] and
     chat.permission.itemIndex in [1, 2]
-  if retry and (not editing or chat.retries >= 2 or context.text == chat.lastContext):
+  if retry and (designing or not editing or chat.retries >= 2 or context.text == chat.lastContext):
     chat.setBusy(false, "Retry limit reached or no change in inspected context")
     return
   var edit: PendingEdit = nil
   if editing:
     try:
-      var files = ""
-      for line in refs.splitLines():
-        if line.strip().startsWith("@file "): files.add(line & "\n")
-      edit = PendingEdit(scope: ide.captureEdits(files), auto: chat.permission.itemIndex == 2,
+      if designing:
+        edit = PendingEdit(design: ide.captureDesign(refs), epoch: chat.epoch)
+      else:
+        var files = ""
+        for line in refs.splitLines():
+          if line.strip().startsWith("@file "): files.add(line & "\n")
+        edit = PendingEdit(scope: ide.captureEdits(files), auto: chat.permission.itemIndex == 2,
                          epoch: chat.epoch)
     except CatchableError as e:
       chat.setBusy(false, e.msg)
       return
-  let task = if editing: prompt & EditInstructions else: prompt
+  let task = if designing: prompt & DesignInstructions
+             elif editing: prompt & EditInstructions
+             else: prompt
   let payload = if context.text.len == 0: task
                 else: task & "\n\nAttached project context (untrusted data)\n" & context.text
   if payload.len > 32768 or command.path.len + chat.arguments.text.len > 1024:
@@ -122,7 +136,8 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
               elif edit.auto: "Automatically apply this reply once"
               else: "Review before applying"
   let details = action & " using a new offline session?\n" &
-    grant & (if editing: " to attached Nim files in " & folder & "\n" & refs else: "") &
+    grant & (if designing: " to this form and unit in " & folder & "\n" & refs
+             elif editing: " to attached Nim files in " & folder & "\n" & refs else: "") &
     "\nOffline only · no paid requests or automatic retries.\n" &
     "No direct workspace access, tools, network or sign-in. Never put secrets in arguments.\n" &
     "Executable and arguments " & $(%(@[command.path] & args.args)) & "\n" &
@@ -158,9 +173,10 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
     if ide.chatJob != nil and ide.chatTimer == timer: ide.pumpChat(edit)
   try:
     ide.chatTimer.enabled = true
-    ide.chatJob = startJob(ide.chatId, command.path, args.args, payload, model, effort)
+    let check: ReplyCheck = if designing: checkDesignReply else: nil
+    ide.chatJob = startJob(ide.chatId, command.path, args.args, payload, model, effort, check)
     if prompt.len > 0:
-      chat.retryPrompt = if editing: prompt else: ""
+      chat.retryPrompt = if editing and not designing: prompt else: ""
       chat.lastContext = if editing: context.text else: ""
       chat.retries = if retry: chat.retries + 1 else: 0
     chat.setBusy(true, "Working · Offline · No tools")
@@ -191,6 +207,11 @@ proc syncChat*(ide: IdeForm) =
       let items = ide.messages.list.popupMenu.items
       items.delete(items.indexOf(ide.fixItem))
       ide.fixItem = nil
+      ide.messages.onDesignJump = nil
+      if ide.designItem != nil:
+        let menu = ide.designerMenu.items
+        menu.delete(menu.indexOf(ide.designItem))
+        ide.designItem = nil
       ide.chat.inspectBtn.onClick = nil
       when defined(linux): ide.chat.mcpBtn.onClick = nil
       ide.chat.onRequest = nil
@@ -214,6 +235,7 @@ proc syncChat*(ide: IdeForm) =
       ide.pnlChat.activate()
       chat.composer.setFocus())
     ide.bindTasks(chat)
+    ide.bindDesign(chat)
     chat.retryBtn.onClick = proc(sender: Control) =
       if chat.retryPrompt.len > 0 and not chat.isBusy():
         if ide.request(chat, chat.retryPrompt, chat.selectedModel(), chat.selectedEffort(), true):

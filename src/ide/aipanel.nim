@@ -28,7 +28,7 @@ const
     "gemini", "antigravity",
     "opencode", "goose"
   ]
-  ChatModes = ["Ask", "Plan", "Agent", "Debug"]
+  ChatModes = ["Ask", "Plan", "Agent", "Debug", "Design"]
 
 type
   ChatMessage = object
@@ -519,7 +519,7 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.optionsBar = optionsBar
 
   chat.modeControl = newSegmentedControl(
-    optionsBar, @ChatModes, itemIndex = 0, width = 212, height = 24)
+    optionsBar, @ChatModes, itemIndex = 0, width = 276, height = 24)
   chat.modeControl.align = alLeft
 
   chat.refreshBtn = newButton(optionsBar, "&Refresh", width = 68, height = 24)

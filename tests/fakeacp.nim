@@ -54,6 +54,20 @@ proc fakeAgent*() =
         echo newString(65537)
         stdout.flushFile()
         return
+      if prompt.startsWith("[Design]"):
+        doAssert "@form " in prompt and "Customer draft" in prompt and "# unsaved" in prompt
+        let event = if "invalid event" in prompt: "onImaginary" else: "onChange"
+        var props = %*{"left":32, "top":(if "move down" in prompt: 116 else: 76),
+                       "width":180, "height":28}
+        props[event] = %"emailChanged"
+        let proposal = $(%*{"edits":[{"add":"Edit","parent":"Form1","name":"emailEdit",
+                                      "props":props}]})
+        respond(%*{"jsonrpc":"2.0","method":"session/update","params":{
+          "sessionId":"sandbox","update":{"sessionUpdate":"agent_message_chunk",
+          "content":{"type":"text","text":proposal}}}})
+        response["stopReason"] = %"end_turn"
+        respond(%*{"jsonrpc":"2.0","id":id,"result":response})
+        continue
       if prompt.startsWith("[Agent]") or prompt.startsWith("[Debug]"):
         let patch = $(%*[{"path":"task.nim","old":"before","new":"after"}])
         respond(%*{"jsonrpc":"2.0","method":"session/update","params":{

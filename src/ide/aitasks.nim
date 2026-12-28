@@ -1,7 +1,7 @@
 ## A grant lasts for one inspected request. ACP only supplies text, never commands.
 import std/[json, os, strutils]
 import nimvcl
-import ./[aicontext, aiedits, aipanel, aipaths, builder, changebatch, ideconfig, ideform,
+import ./[aicontext, aidesign, aiedits, aipanel, aipaths, builder, changebatch, ideconfig, ideform,
           messages, messagespanel, project, replaceinfiles]
 
 const EditInstructions* = """
@@ -62,7 +62,7 @@ proc finishEdits*(ide: IdeForm, chat: ChatPanel, scope: EditScope, reply: string
 proc verify(ide: IdeForm, chat: ChatPanel, tests: bool) =
   let epoch = chat.epoch
   if not ide.stillAllowed(chat, epoch) or chat.isBusy() or ide.busy() or
-      chat.selectedMode() notin ["Agent", "Debug"] or
+      chat.selectedMode() notin ["Agent", "Debug", "Design"] or
       chat.permission.itemIndex == 0 or ide.verifyTask == nil:
     chat.statusLabel.caption = "Verification requires trust, edit permission and an idle IDE"
     return
@@ -113,6 +113,9 @@ proc draftFix(ide: IdeForm, chat: ChatPanel) =
   let msg = if live in 0..<m.liveDiags.len: m.liveDiags[live]
             elif index in 0..<m.msgs.len: m.msgs[index]
             else: return
+  if msg.designComponent.len > 0:
+    ide.draftDesign(chat, "Fix " & msg.designComponent & ". " & msg.text, msg.file)
+    return
   if msg.line <= 0 or msg.file.len == 0: return
   let root = ide.project.dir()
   let path = relativePath(absolutePath(msg.file, root), root)

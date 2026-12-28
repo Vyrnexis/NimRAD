@@ -3017,7 +3017,9 @@ proc viewFormAsText*(e: UnitEditor, preferFile = false): bool {.discardable.} =
     e.say "The form file is a retired .nfm; use Project > Convert Forms to NIF"
     return false
   if not e.textPending:
-    e.loadFormText(e.currentFormText(preferFile))
+    let current = e.currentFormText(preferFile)
+    if e.fFormText == nil or e.designAheadOfText() or e.formTextNow() != current:
+      e.loadFormText(current)
   e.showFormText()
   true
 
@@ -3073,6 +3075,20 @@ proc applyText(e: UnitEditor, reveal = true): bool =
   e.fTextSync = (e.fDesignEdits, e.fDesignGen)
   if e.onSelectionChanged != nil: e.onSelectionChanged(e)
   true
+
+when not defined(nimradNoAi):
+  proc designBuffer*(e: UnitEditor): CodeEdit =
+    ## Keep consecutive reviewed designs in the form text editor's native history.
+    if e.textPending() or e.textViewVisible() or not e.hasDesigner():
+      raise newException(ValueError, "Return to the designer before applying")
+    let current = e.currentFormText()
+    if e.fFormText == nil or e.designAheadOfText() or e.formTextNow() != current:
+      e.loadFormText(current)
+    result = e.fFormText
+
+  proc publishDesign*(e: UnitEditor): bool =
+    ## Rebuild only after the paired code step succeeded. No file is saved.
+    result = e.applyText(reveal = false)
 
 proc applyPendingText(e: UnitEditor): bool =
   not e.textPending or e.applyText()

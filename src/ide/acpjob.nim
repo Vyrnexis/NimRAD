@@ -12,7 +12,11 @@ type
     stop: Atomic[bool]
     replies: Channel[AcpReply]
 
+  ReplyCheck* = proc(text: string) {.nimcall, gcsafe.}
+    ## Optional syntax gate on a completed, bounded reply, on the request worker.
+
   Launch = object
+    check: ReplyCheck
     box: ptr Mailbox
     id: RequestId
     path, prompt, model, effort: string
@@ -63,6 +67,7 @@ when SandboxSupported:
     var protocol = AcpProtocol()
     var outgoing = protocol.beginAcp(a.prompt, a.model, a.effort) & "\n"
     var incoming = ""
+    var proposal = ""
     var received = 0
     var buffer = default(array[8192, char])
     let deadline = getMonoTime() + initDuration(minutes = 3)
@@ -84,11 +89,24 @@ when SandboxSupported:
           incoming.delete(0..eol)
           if outgoing.len > 0: outgoing.add('\n')
           if chunk.len > 0:
-            a.post(AcpReply(event: AgentEvent(id: a.id, kind: aeText, text: chunk)), deadline)
+            if a.check != nil:
+              if proposal.len + chunk.len > 65536:
+                reply.event.text = "Proposal exceeded 64 KiB"
+                return
+              proposal.add(chunk)
+            else:
+              a.post(AcpReply(event: AgentEvent(id: a.id, kind: aeText, text: chunk)), deadline)
           if protocol.done:
             reply.config = protocol.config
             reply.event.text = protocol.error
-            if protocol.error.len == 0: reply.event.kind = aeCompleted
+            if protocol.error.len == 0:
+              if a.check != nil:
+                try: a.check(proposal)
+                except CatchableError:
+                  reply.event.text = "Invalid design JSON or native NIF. Revise the proposal."
+                  return
+                a.post(AcpReply(event: AgentEvent(id: a.id, kind: aeText, text: proposal)), deadline)
+              reply.event.kind = aeCompleted
             return
         elif incoming.len >= 65536:
           reply.event.text = "Agent exceeded the 64 KiB line limit"
@@ -118,12 +136,12 @@ proc run(a: Launch) {.thread.} =
   a.post(reply, high(MonoTime))
 
 proc startJob*(id: RequestId, path: string, args: seq[string],
-               prompt, model, effort: string): AcpJob =
+               prompt, model, effort: string, check: ReplyCheck = nil): AcpJob =
   ## Caller must check folder trust and obtain consent for this exact command.
   result = AcpJob()
   result.box.replies.open(16)
   try:
-    createThread(result.worker, run, Launch(box: addr result.box, id: id,
+    createThread(result.worker, run, Launch(box: addr result.box, id: id, check: check,
       path: path, args: args, prompt: prompt, model: model, effort: effort))
   except ResourceExhaustedError:
     result.box.replies.close()

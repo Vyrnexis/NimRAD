@@ -30,6 +30,8 @@ type
 
   Message* = object
     kind*: MessageKind
+    when not defined(nimradNoAi):
+      designComponent*: string
     file*: string          ## "" when the line has no location
     line*, col*: int       ## 1-based as printed by Nim; 0 when unknown
     text*: string          ## the text after `Error:` etc.; may span lines

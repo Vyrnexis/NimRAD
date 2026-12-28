@@ -76,6 +76,8 @@ type
     before*, after*: string        # raw bytes on disk, LF text in editors
     edits*: seq[TextEditSpan]
     formText*: bool
+    when not defined(nimradNoAi):
+      liveDesign*, designCode*: bool
     folderTarget*: bool            ## allow non-unit sources inside the project folder
   ChangeBatch* = ref object of RootObj
     project*: Project
@@ -286,7 +288,8 @@ type
       verifyingBuild*: bool
       cancelVerification*: proc()
       verifyTask*: proc(tests: bool, valid: proc(): bool): bool
-      fixItem*: MenuItem
+      fixItem*, designItem*: MenuItem
+      reviewDesignProposal*: proc(before, after, summary, codeDiff: string): string
       aiCheckpoint*: ChangeBatch
     settings*: Settings
     trustUnknown*: bool        ## folders without an answer count as trusted (only in test builds)

@@ -1434,6 +1434,7 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
     ide.updateTabs()
     ide.updateStatus()
   ed.onDesignChanged = proc(e: UnitEditor) =
+    when not defined(nimradNoAi): ide.discardDesignRedo(e)
     ide.actionsDirty = true       # not the tree: it shows names and classes, see onStructureChanged
     ide.gitChangesDirty = true
     ide.updateTabs()
