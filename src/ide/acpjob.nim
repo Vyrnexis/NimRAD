@@ -171,7 +171,20 @@ proc converse(a: Launch, key: string, cancel: Cancel, reply: var AcpReply) =
   var stream = initStream(d.kind)
   var proposal = ""
   var overflow = false
-  proc take(chunk: string) =
+  var pending = ""
+  proc take(data: string, final = false) =
+    # Hold possible key prefixes across stream boundaries. Never deliver an
+    # echoed credential to a transcript, including a proposed edit.
+    var chunk = data
+    if key.len > 0:
+      chunk = (pending & data).replace(key, "[key]")
+      pending = ""
+      if not final:
+        let start = max(0, chunk.len - key.len + 1)
+        let cut = chunk.find(key[0], start)
+        if cut >= 0:
+          pending = chunk[cut..^1]
+          chunk.setLen(cut)
     if chunk.len == 0: return
     if a.check == nil:
       a.post(AcpReply(event: AgentEvent(id: a.id, kind: aeText, text: chunk)), cancel.deadline)
@@ -187,7 +200,7 @@ proc converse(a: Launch, key: string, cancel: Cancel, reply: var AcpReply) =
   if done.error.len == 0:
     var chunk = ""
     stream.finish(chunk)
-    take(chunk)
+    take(chunk, true)
     reply.turn = stream.turn  # A failed transfer has only partial usage.
   reply.event.text = if done.error.len > 0: done.error
                      elif overflow: "Proposal exceeded 64 KiB"

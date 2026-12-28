@@ -3,7 +3,7 @@
 when not defined(nimradNoAi) and defined(posix):
   import std/[assertions, json, monotimes, os, strutils, tempfiles, times]
   import nimvcl
-  import ide/[aibackend, aipanel, ideconfig, mainform, session, trustcmds]
+  import ide/[aibackend, aihistory, aipanel, ideconfig, mainform, session, trustcmds]
 
   when defined(checkAiTrust):
     static: doAssert not defined(nimradTrustAll)
@@ -60,7 +60,7 @@ read -r line; sleep 0.2; echo saved >> $d/ends
     var slowest = 0'i64
     proc pump(untilText = "") =
       let deadline = getMonoTime() + initDuration(seconds = 15)
-      while ide.chatJob != nil:
+      while ide.chatJob != nil or chat.localJob != nil:
         doAssert getMonoTime() < deadline, chat.statusLabel.caption
         let start = getMonoTime()
         Application.processMessages(0)
@@ -123,6 +123,61 @@ read -r line; sleep 0.2; echo saved >> $d/ends
     send("and then?")
     doAssert "--resume=s-1" in readFile(root / "args") and "1 earlier message." in asked[^1]
 
+    let original = chat.conversation.history.id
+    let store = prefs.parentDir() / "ai"
+    doAssert loadHistory(store, folder, original).turns.len == 2
+    let previous = runs()
+    send("/clear")
+    send("/history what")
+    doAssert original in chat.transcriptText()
+    send("/resume " & original)
+    doAssert chat.session.len == 0 and "and then?" in chat.transcriptText()
+    send("/fork 1")
+    doAssert "what is this?" in chat.transcriptText() and "and then?" notin chat.transcriptText()
+    allow = false
+    send("next")
+    doAssert runs() == previous and "what is this?" in asked[^1] and "and then?" notin asked[^1]
+    send("/compact just this summary")
+    allow = true
+    send("next")
+    doAssert "just this summary" in asked[^1] and "just this summary" in readFile(root / "input")
+    doAssert "--resume" notin readFile(root / "args")
+    let branch = chat.conversation.history.id
+    doAssert branch != original and loadHistory(store, folder, branch).turns.len == 2
+    ide.askVerification = proc(details: string): bool = allow
+    send("/remember project password=never-store-this")
+    send("/recall project")
+    doAssert "never-store-this" notin chat.conversation.notes and "REDACTED" in chat.conversation.notes
+    send("/export")
+    doAssert ".md" in chat.transcriptText()
+    allow = false
+    send("/delete")
+    doAssert chat.conversation.history.id == branch
+    allow = true
+    send("/delete")
+    doAssert searchHistory(store, folder, "next").len == 0
+    send("/private keep this draft")
+    doAssert chat.composer.text == "/private keep this draft"
+    send("/private")
+    send("a unique private message")
+    doAssert "Private in NimRAD" in asked[^1] and chat.conversation.history.id.len == 0
+    doAssert searchHistory(store, folder, "unique private").len == 0
+    send("/remember personal private fact")
+    doAssert not fileExists(store / "memory" / "personal.md")
+    send("/clear")
+    doAssert not chat.conversation.private
+    doAssert chat.localJob == nil
+
+    send("/resume " & original)
+    var other = loadHistory(store, folder, original)
+    saveTurn(store, folder, other, "another window", "reply")
+    send("recover this")
+    doAssert chat.conversation.history.unsaved
+    send("/fork")
+    send("new branch")
+    doAssert chat.conversation.history.id != original and not chat.conversation.history.unsaved
+    doAssert "recover this" in chat.conversation.history.turns[^2].prompt
+    doAssert loadHistory(store, folder, original).turns.len == 3
     # The account is read again on every run. A different one gets nothing.
     writeFile(root / "account", """{"apiKeySource":"ANTHROPIC_API_KEY"}""")
     send("private text")

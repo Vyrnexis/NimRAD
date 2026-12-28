@@ -64,7 +64,7 @@ when not defined(nimradNoAi) and defined(posix):
     var slowest = 0'i64
     proc pump(untilText = "") =
       let deadline = getMonoTime() + initDuration(seconds = 15)
-      while ide.chatJob != nil:
+      while ide.chatJob != nil or chat.localJob != nil:
         doAssert getMonoTime() < deadline, chat.statusLabel.caption
         let start = getMonoTime()
         Application.processMessages(0)
@@ -109,6 +109,7 @@ when not defined(nimradNoAi) and defined(posix):
     doAssert "local réply" in chat.transcriptText(), chat.statusLabel.caption
     doAssert "No tools" in asked[^1] and "No charge" in asked[^1]
     doAssert "7 in, 3 out" in chat.statusLabel.caption and ide.aiLedger.spent == 0
+    let savedId = chat.conversation.history.id
     connect(server.base("nousage"))
     send("hello")
     doAssert "usage unavailable" in chat.statusLabel.caption
@@ -227,6 +228,22 @@ when not defined(nimradNoAi) and defined(posix):
     doAssert shown.len == 2 and "LOCAL" in shown[0] and "Billing" in shown[0] and "Model" in shown[0]
     doAssert "Read tools allowed" in shown[0] and "Endpoint" in shown[1]
 
+    # Offline resume works without any usable provider. A fork carries only
+    # the exact approved extract to a different origin and billing source.
+    doAssert savedId.len > 0
+    chat.provider.itemIndex = 0
+    chat.provider.onSelect(chat.provider)
+    chat.command.text = ""
+    let beforeLocal = server.hits.load()
+    send("/clear")
+    send("/resume " & savedId)
+    doAssert not chat.ready() and chat.conversation.history.id == savedId
+    send("/fork 1")
+    send("/compact approved excerpt")
+    doAssert server.hits.load() == beforeLocal
+    chat.provider.itemIndex = 1
+    chat.provider.onSelect(chat.provider)
+
     # Remote requests. The key and the project text travel only on curl's stdin.
     putEnv("OPENAI_API_KEY", "test-key-123")
     script(bin / "curl", "d=" & quoteShell(root) & "\necho run >> $d/runs\ncat > $d/config\n" &
@@ -250,12 +267,19 @@ when not defined(nimradNoAi) and defined(posix):
     chat.maxOutput.text = "1000"
     writeFile(root / "reply", Head & Text & Usage & Done)
     let unpriced = ide.aiLedger.unpriced
+    allow = false
     send("hello")
+    doAssert runs() == 1 and "approved excerpt" notin readFile(root / "config")
+    doAssert "approved excerpt" in asked[^1] and "BILLING SOURCE CHANGES" in asked[^1]
+    allow = true
+    send("hello")
+    doAssert "approved excerpt" in readFile(root / "config")
     doAssert "remote reply" in chat.transcriptText(), chat.statusLabel.caption
     doAssert "BILLING SOURCE CHANGES" in asked[^1] and "Estimated maximum" in asked[^1]
     # 100 tokens at $1 and 10 at $2 per million, in millionths of a dollar.
     doAssert ide.aiLedger.spent == 120 and ide.aiLedger.assumed == 0
     send("again")
+    doAssert "approved excerpt" notin readFile(root / "config")
     doAssert "BILLING SOURCE CHANGES" notin asked[^1] and ide.aiLedger.spent == 240
     # Missing usage keeps the maximum, and a rejected request costs nothing.
     writeFile(root / "reply", Head & Text & Done)

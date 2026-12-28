@@ -297,7 +297,7 @@ proc fileStamp*(path: string): string =
     $i.size & "|" & $i.lastWriteTime.toUnixFloat
   except OSError: ""
 
-var atomicWriteHook*: proc(path: string) {.closure.}
+var atomicWriteHook* {.threadvar.}: proc(path: string) {.closure.}
   ## Tests only: called with the path before every `writeFileAtomic`; raising
   ## from it simulates a write that fails.
 
@@ -461,7 +461,7 @@ elif defined(windows):
 else:
   {.error: "fileio needs exclusive file creation on this system".}
 
-var syncDirHook*: proc(dir: string): bool {.closure.}
+var syncDirHook* {.threadvar.}: proc(dir: string): bool {.closure.}
   ## Tests only: called with the folder by every `syncDir`; false makes it
   ## a sync that failed.
 
@@ -479,7 +479,7 @@ proc syncDir*(dir: string): bool {.discardable.} =
   else:
     true
 
-var tmpCounter = 0
+var tmpCounter {.threadvar.}: int
 
 type WriteGuard* = proc(): string {.closure.}
   ## Called right before a staged file replaces `path`: "" lets it, anything else

@@ -629,7 +629,7 @@ figures cover small loopback fixtures and exclude real network latency.
 
 ## A7. Sessions, skills and memory
 
-- [ ] Add local project history, search, resume, branching, export, deletion,
+- [x] Add local project history, search, resume, branching, export, deletion,
   private sessions, user-approved memory and context compaction.
 - [ ] Add NIF profiles, editable routing preferences, skills management,
   compatible project instructions and reusable Markdown slash commands.
@@ -637,6 +637,36 @@ figures cover small loopback fixtures and exclude real network latency.
 **Exit check.** Read history offline, fork a conversation and approve a summary
 before changing providers. Confirm private chat leaves no transcript and
 untrusted project instructions cannot activate skills or override grants.
+
+### 7A. Local conversations
+
+History uses the canonical project folder, so worktrees are separate. Each
+completed exchange is one checksummed NIF27 line. A project lock serializes
+writes. Append and deletion compare the loaded revision under that lock.
+A torn final line leaves earlier records readable. Windows uses atomic
+replacement. Histories hold up to 1,024 turns, 256 KiB per field and 4 MiB
+encoded. Search pages through 20 matches or 512 files at a time. The chat
+view still bounds rendered text, and Markdown export includes all saved turns.
+
+Only the prompt and answer are recorded. The credential store, session IDs,
+attachments and tool events are outside the format. Filtering catches common
+secrets and the direct worker masks its key across chunks. Arbitrary secrets
+in pasted text cannot reliably be recognized. Local files are plaintext.
+Markdown notes require confirmation and are staged explicitly for one send.
+Private mode disables transcript storage, export and durable memory.
+
+The Claude Code and Antigravity copies remain under those programs' control,
+including after deletion or private chat. Only an in-process native continuation
+uses their session ID. Resume, fork and compact start a fresh provider session
+with a visible, replaceable extract. No historical context follows a provider
+change unless staged and approved. See [the commands](../../README.md#conversations-and-memory).
+
+`taihistory` covers torn writes, corruption, links, paging, locking and stale
+windows. `taiclaude` and `taidirect` exercise offline resume, approval refusal,
+fork, private storage, memory, export, deletion and a billing change with fakes.
+The independent review led to non-cancellable final saves, conflict recovery,
+pagination and deletion of corrupt copies. No live account was used.
+The 7A release was 21,091,152 bytes against 19,618,472 AI-free (+7.51%).
 
 ## A8. Task routing and subagents
 

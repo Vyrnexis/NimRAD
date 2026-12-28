@@ -12,7 +12,7 @@ when defined(nimradNoAi):
 
 import std/[json, os, strutils]
 import nimvcl
-import ./[acpprotocol, aihttp, apiprotocol]
+import ./[acpprotocol, aihttp, apiprotocol, aisessions]
 
 const
   MaxTranscriptBytes* = 256 * 1024
@@ -46,6 +46,10 @@ type
     blocks: seq[RichBlock]
 
   ChatPanel* = ref object
+    conversation*: Conversation
+    localJob*: LocalJob
+    onLocal*: proc(raw: string) {.closure.}
+    historyBtn*: Button
     root*: Panel
     command*: Edit
     arguments*: Edit
@@ -286,6 +290,8 @@ proc openSettings*(chat: ChatPanel, open: bool) =
 
 proc syncEnabled(chat: ChatPanel) =
   let idle = not chat.busy
+  chat.clearBtn.enabled = idle
+  chat.historyBtn.enabled = idle
   chat.autoOnce.enabled = idle
   chat.buildBtn.enabled = idle
   chat.testsBtn.enabled = idle
@@ -411,6 +417,8 @@ proc appendMessage*(chat: ChatPanel, role, text: string) =
 
 proc clearTranscript*(chat: ChatPanel) =
   ## Clear all transcript messages and reset truncation state.
+  chat.conversation = Conversation()
+  chat.historyBtn.caption = "History"
   chat.retryPrompt = ""
   chat.lastContext = ""
   chat.retryBtn.enabled = false
@@ -626,8 +634,12 @@ proc submitPrompt*(chat: ChatPanel) =
   ## Submit the current composer text prefixed with the active mode.
   if chat.busy:
     return
-  let raw = chat.composer.text.strip()
+  var raw = chat.composer.text.strip()
   if raw.len == 0:
+    return
+  if raw.startsWith("//"): raw.delete(0..0)
+  elif raw.startsWith("/") and chat.onLocal != nil:
+    chat.onLocal(raw)
     return
   if not chat.ready():
     chat.settingsOpen = false
@@ -742,6 +754,10 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.settingsBtn.align = alRight
   chat.clearBtn = newButton(headerBar, "New chat", width = 76, height = 30)
   chat.clearBtn.align = alRight
+  chat.historyBtn = newButton(headerBar, "History", width = 78, height = 30)
+  chat.historyBtn.align = alRight
+  chat.historyBtn.onClick = proc(sender: Control) =
+    if not chat.busy and chat.onLocal != nil: chat.onLocal("/history")
 
   # The bottom rows come first, so the conversation gets the rest.
   let composerPanel = newPanel(chat.root)
@@ -1036,6 +1052,11 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.stopBtn.onClick = proc(sender: Control) =
     chat.requestStop()
   chat.clearBtn.onClick = proc(sender: Control) =
+    if chat.busy: return
+    chat.composer.text = ""
+    chat.references.text = ""
+    chat.inspected = ""
+    chat.preview.text = ""
     chat.settingsOpen = false
     chat.clearTranscript()
   chat.settingsBtn.onClick = proc(sender: Control) =

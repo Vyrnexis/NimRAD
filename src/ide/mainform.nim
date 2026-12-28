@@ -316,7 +316,9 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
                           "Approve external effects?") == mrYes
     ide.askAgentLaunch = proc(details: string): bool =
       # Question, then what matters, then after a blank line everything else.
-      let parts = details.split("\n\n", 1)
+      # Transferred conversation text must be visible before approval.
+      let parts = if details.startsWith("Send prompt and reviewed context"): @[details]
+                  else: details.split("\n\n", 1)
       let lines = parts[0].split('\n', 1)
       let dialog = newTaskDialog()
       dialog.caption = "Approve this AI request?"

@@ -140,6 +140,9 @@ when not defined(nimradNoAi) and defined(posix):
     config = readFile(root / "config")
     doAssert "x-goog-api-key: test-key-456" in config and "test-key-123" notin config
     doAssert "models/small:streamGenerateContent?alt=sse\"" in config
+    writeFile(root / "reply", readFile(root / "reply").replace("Hi", "test-key-456"))
+    let echoKey = once(plan(DefaultBase[akGemini], source = ksEnvironment, kind = akGemini))
+    doAssert echoKey.text == "[key]"
     # A provider that echoes the key cannot put it on screen.
     writeFile(root / "reply", "HTTP/2 401 \r\n\r\n{\"error\":{\"message\":\"bad key test-key-123\\nx\"}}")
     let denied = once(plan(DefaultBase[akAnthropic], source = ksEnvironment, kind = akAnthropic))

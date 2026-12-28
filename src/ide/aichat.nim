@@ -1,13 +1,17 @@
 ## Glue between the native panel, folder trust and the per-request worker.
-import std/[json, monotimes, strutils, times]
+import std/[json, monotimes, os, strutils, times]
 import nimvcl
 import ./[acpjob, aibackend, aicontext, aidesign, aidirect, aiedits, aihttp, aipanel, aitasks,
+          aihistory, aipaths, aisessions,
           apiprotocol, ideconfig, ideform, messagespanel, project]
 
 when defined(linux): import ./aibridge
 
 proc stopChat*(ide: IdeForm, clear = false) =
   ## Revoke delivery before joining so that queued replies cannot reach a new project.
+  if ide.chat != nil and ide.chat.localJob != nil:
+    ide.chat.localJob.cancelLocal(close = clear)
+    ide.chat.setBusy(false, "Stopped")
   if ide.chatJob != nil:
     discard ide.ai.cancel(ide.chatId)
     ide.chatTimer.free()
@@ -55,7 +59,179 @@ proc continueDirect(ide: IdeForm, run: DirectRun) =
     stopJob(ide.chatJob)
     ide.chat.setBusy(false, e.msg)
 
-proc pumpChat(ide: IdeForm, edit: PendingEdit, run: DirectRun) =
+proc startLocalWork(ide: IdeForm, chat: ChatPanel, work: sink LocalWork,
+                    done: proc(w: LocalWork)) =
+  work.base = ide.settingsFile.parentDir()
+  work.project = ide.project.dir
+  try:
+    chat.localJob = startLocal(move work, proc(w: LocalWork) =
+      chat.localJob = nil
+      ide.settings.refreshTrust(ide.settingsFile)
+      ide.syncChat()
+      if ide.chat == chat and ide.canRead() and ide.project.dir == w.project:
+        done(w)
+      elif ide.chat == chat: chat.setBusy(false, "Project changed"))
+    chat.setBusy(true, "Working locally")
+    if chat.localJob.saving: chat.stopBtn.enabled = false
+  except ResourceExhaustedError:
+    done(LocalWork(error: "Cannot start local worker"))
+
+const HistoryHelp = "/history [search] · /resume ID · /fork [turn] · /compact [summary] · " &
+  "/export · /delete · /private · /clear · /remember project|personal fact · /recall project|personal"
+
+proc localCommand(ide: IdeForm, chat: ChatPanel, raw: string) =
+  if chat.isBusy(): return
+  ide.settings.refreshTrust(ide.settingsFile)
+  ide.syncChat()
+  if ide.chat != chat: return
+  let parts = raw.splitWhitespace(maxsplit = 1)
+  let cmd = parts[0]
+  let arg = if parts.len == 2: parts[1].strip() else: ""
+  let h = chat.conversation.history
+  let epoch = chat.epoch
+  template show(label, body: string) =
+    chat.openSettings(false)
+    chat.appendMessage(label, body)
+  template clearDraft() =
+    if chat.composer.text.strip() == raw: chat.composer.text = ""
+  if cmd in ["/private", "/clear", "/export", "/delete"] and arg.len > 0:
+    chat.refuse(cmd & " takes no arguments")
+    return
+  if cmd in ["/private", "/clear"]:
+    chat.clearBtn.onClick(chat.clearBtn)
+    if cmd == "/private":
+      chat.conversation.private = true
+      chat.historyBtn.caption = "Private"
+      show("Private", "No NimRAD transcript or durable memory. Providers may retain messages. " &
+        "Claude Code and Antigravity keep their own copies on this computer. New chat exits private mode.")
+    return
+  if not ide.canRead():
+    chat.refuse("Open a trusted project first")
+    return
+  if arg.len > 8190 or '\0' in arg:
+    chat.refuse("Invalid or oversized command")
+    return
+  if cmd == "/compact":
+    let summary = if arg.len > 0: redactContext(arg) else: h.compact()
+    if summary.len == 0:
+      chat.refuse("Supply a summary or open a conversation first")
+      return
+    chat.keepSession("")
+    chat.conversation.summary = summary
+    show("Summary for the next request · /compact to replace", summary)
+    clearDraft()
+    return
+  if chat.conversation.private:
+    show("Private", "New chat exits private mode. History, export and durable memory are disabled.")
+    return
+  var w = LocalWork(command: cmd, arg: arg)
+  case cmd
+  of "/fork":
+    var n = h.turns.len
+    let draft = arg.endsWith("q")
+    try:
+      if arg.len > 0: n = parseInt(if draft: arg[0..^2] else: arg)
+    except ValueError: n = 0
+    if n notin 1..h.turns.len:
+      chat.refuse("Choose a completed turn from 1 to " & $h.turns.len)
+      return
+    chat.clearBtn.onClick(chat.clearBtn)
+    if draft:
+      dec n
+      let prompt = h.turns[n].prompt
+      let prefix = prompt.find("] ")
+      chat.composer.text = if prefix >= 0: prompt[prefix + 2..^1] else: prompt
+    chat.conversation.history = History(turns: h.turns[0..<n])
+    chat.conversation.summary = chat.conversation.history.compact()
+    show("Fork", "Saved separately after your next reply.\n" & chat.conversation.history.markdown())
+    return
+  of "/delete", "/export":
+    if h.id.len == 0 and (cmd == "/delete" or h.turns.len == 0):
+      chat.refuse("Resume a saved chat first")
+      return
+    w.history = h
+    if cmd == "/delete" and (ide.askVerification == nil or not ide.askVerification(
+        "Delete NimRAD chat " & h.id & "? Forks, exports, memory and provider copies remain.")): return
+  of "/remember", "/recall":
+    let fields = arg.splitWhitespace(maxsplit = 1)
+    if fields.len != (if cmd == "/remember": 2 else: 1) or fields[0] notin ["personal", "project"]:
+      chat.refuse(HistoryHelp)
+      return
+    w.arg = fields[0]
+    if cmd == "/remember":
+      w.prompt = redactContext(fields[1])
+      if ide.askVerification == nil or not ide.askVerification(
+          "Save this " & fields[0] & " memory in local Markdown?\n" & w.prompt): return
+  of "/history", "/resume": discard
+  else:
+    show("Local commands", HistoryHelp)
+    return
+  ide.settings.refreshTrust(ide.settingsFile)
+  ide.syncChat()
+  if ide.chat != chat or chat.epoch != epoch or chat.isBusy() or not ide.canRead() or
+      chat.conversation.private or h.id != chat.conversation.history.id: return
+  clearDraft()
+  ide.startLocalWork(chat, move w, proc(res: LocalWork) =
+    chat.setBusy(false, "Local only")
+    if res.error.len > 0:
+      show("Not done", res.error)
+      return
+    if cmd in ["/resume", "/delete"]:
+      chat.clearBtn.onClick(chat.clearBtn)
+      if cmd == "/resume":
+        chat.conversation.history = res.history
+        chat.conversation.summary = res.history.compact()
+    if cmd == "/recall": chat.conversation.notes = res.output
+    if cmd == "/history": show("Local commands", HistoryHelp)
+    show(cmd, if res.output.len > 0: res.output else: "No matches"))
+
+type Exchange = ref object
+  prompt, answer: string
+
+proc completeReply(ide: IdeForm, edit: PendingEdit, run: DirectRun, reply: AcpReply, used: string) =
+  ide.stopChat()
+  if reply.event.kind == aeCompleted:
+    if run == nil: ide.chat.setConfig(reply.config)
+    elif run.plan.task == dtModels:
+      ide.chat.setApiModels(reply.models)
+      if run.agent(): ide.chat.setAccount(reply.account)
+    if edit != nil:
+      ide.chat.setBusy(true, "Reviewing proposal")
+      if edit.design != nil:
+        ide.finishDesign(ide.chat, edit.design, edit.reply, edit.epoch)
+      else:
+        ide.finishEdits(ide.chat, edit.scope, edit.reply, edit.auto, edit.epoch)
+      if ide.chat != nil and ide.chatJob == nil and ide.chat.isBusy():
+        ide.chat.setBusy(false, "Proposal expired")
+    elif run == nil: ide.chat.setBusy(false, "Ready · Offline · No tools")
+    elif run.plan.task == dtModels and reply.models.len == 0:
+      ide.chat.setBusy(false, if run.plan.endpoint.local: "The model server is running but has " &
+        "no models. For Ollama, choose one at ollama.com/search and download it with " &
+        "\"ollama pull\". Then connect again."
+        else: "Connected, but this account offers no usable models")
+    else:
+      ide.chat.setBusy(false, case run.plan.task
+        of dtModels: "Connected · " & $reply.models.len & " models · " &
+          (if run.agent(): reply.account else: run.billing())
+        of dtChat: "Ready · " & used
+        of dtStoreKey: (if run.plan.newKey.len > 0: "Key stored for "
+                        else: "No stored key for ") & run.plan.endpoint.origin
+        of dtSignOut: "Signed out of Antigravity in NimRAD")
+      if run.plan.task == dtSignOut:
+        ide.chat.setApiModels(@[])
+        ide.chat.setAccount("")
+      if run.plan.task == dtModels: ide.chat.openSettings(false)
+      elif run.connectNext: ide.chat.requestRefresh()
+  elif run != nil and run.plan.task == dtModels and run.plan.endpoint.local and
+      reply.event.text.startsWith("Cannot connect"):
+    ide.chat.setBusy(false, "Nothing answers at " & run.plan.endpoint.origin & ". Install Ollama " &
+      "from ollama.com if you do not have it, start it, then try again.")
+  else:
+    ide.chat.setBusy(false, reply.event.text &
+      (if run != nil and run.plan.task != dtStoreKey and run.plan.endpoint.local and
+          not run.remote and reply.unbilled: " · No other provider was contacted" else: ""))
+
+proc pumpChat(ide: IdeForm, edit: PendingEdit, run: DirectRun, pair: Exchange) =
   if run.answering():
     ide.continueDirect(run)
     return
@@ -66,6 +242,8 @@ proc pumpChat(ide: IdeForm, edit: PendingEdit, run: DirectRun) =
     if not ide.chatJob.nextReply(reply): break
     if not ide.ai.deliver(reply.event): continue
     if reply.event.kind == aeText:
+      if pair.prompt.len > 0 and pair.answer.len <= MaxFieldBytes:
+        pair.answer.add(reply.event.text)
       if edit != nil:
         if edit.reply.len + reply.event.text.len > MaxReplyBytes:
           ide.stopChat()
@@ -87,56 +265,28 @@ proc pumpChat(ide: IdeForm, edit: PendingEdit, run: DirectRun) =
           ide.stopChat()
           ide.chat.setBusy(false, e.msg)
         return
-      ide.stopChat()
-      if reply.event.kind == aeCompleted:
-        if run == nil: ide.chat.setConfig(reply.config)
-        elif run.plan.task == dtModels:
-          ide.chat.setApiModels(reply.models)
-          if run.agent(): ide.chat.setAccount(reply.account)
-        if edit != nil:
-          ide.chat.setBusy(true, "Reviewing proposal")
-          if edit.design != nil:
-            ide.finishDesign(ide.chat, edit.design, edit.reply, edit.epoch)
-          else:
-            ide.finishEdits(ide.chat, edit.scope, edit.reply, edit.auto, edit.epoch)
-          if ide.chat != nil and ide.chatJob == nil and ide.chat.isBusy():
-            ide.chat.setBusy(false, "Proposal expired")
-        elif run == nil: ide.chat.setBusy(false, "Ready · Offline · No tools")
-        elif run.plan.task == dtModels and reply.models.len == 0:
-          ide.chat.setBusy(false, if run.plan.endpoint.local: "The model server is running but has " &
-            "no models. For Ollama, choose one at ollama.com/search and download it with " &
-            "\"ollama pull\". Then connect again."
-            else: "Connected, but this account offers no usable models")
-        else:
-          ide.chat.setBusy(false, case run.plan.task
-            of dtModels: "Connected · " & $reply.models.len & " models · " &
-              (if run.agent(): reply.account else: run.billing())
-            of dtChat: "Ready · " & used
-            of dtStoreKey: (if run.plan.newKey.len > 0: "Key stored for "
-                            else: "No stored key for ") & run.plan.endpoint.origin
-            of dtSignOut: "Signed out of Antigravity in NimRAD")
-          if run.plan.task == dtSignOut:
-            ide.chat.setApiModels(@[])
-            ide.chat.setAccount("")
-          if run.plan.task == dtModels: ide.chat.openSettings(false)
-          elif run.connectNext: ide.chat.requestRefresh()
-      elif run != nil and run.plan.task == dtModels and run.plan.endpoint.local and
-          reply.event.text.startsWith("Cannot connect"):
-        ide.chat.setBusy(false, "Nothing answers at " & run.plan.endpoint.origin & ". Install Ollama " &
-          "from ollama.com if you do not have it, start it, then try again.")
-      else:
-        ide.chat.setBusy(false, reply.event.text &
-          (if run != nil and run.plan.task != dtStoreKey and run.plan.endpoint.local and
-              not run.remote and reply.unbilled: " · No other provider was contacted" else: ""))
+      let chat = ide.chat
+      if reply.event.kind == aeCompleted and pair.prompt.len > 0 and not chat.conversation.private:
+        ide.chatTimer.enabled = false
+        ide.startLocalWork(chat, LocalWork(command: "save", history: chat.conversation.history,
+          prompt: pair.prompt, answer: pair.answer), proc(w: LocalWork) =
+          if ide.chatJob == nil: return
+          if w.error.len == 0 or w.history.unsaved: chat.conversation.history = w.history
+          if w.error.len > 0:
+            chat.appendMessage("History not saved", w.error & ". Use /fork or /export to recover.")
+          ide.completeReply(edit, run, reply, used))
+      else: ide.completeReply(edit, run, reply, used)
       break
   if text.len > 0: ide.chat.appendText(text)
 
 proc launch(ide: IdeForm, chat: ChatPanel, prompt, context, status: string, edit: PendingEdit,
-            run: DirectRun, begin: proc(id: RequestId): AcpJob): bool =
+            run: DirectRun, begin: proc(id: RequestId): AcpJob,
+            record = false): bool =
   ## Own the timer and worker for exactly one approved action.
   result = false
   ide.chatId = ide.ai.start(AgentRequest(prompt: prompt, context: context))
   if ide.chatId == RequestId(): return
+  let pair = Exchange(prompt: if record and not chat.conversation.private: prompt else: "")
   var checked = getMonoTime()
   ide.chatTimer = newTimer(nil, 16)
   ide.chatTimer.onTimer = proc(timer: Timer) =
@@ -144,7 +294,7 @@ proc launch(ide: IdeForm, chat: ChatPanel, prompt, context, status: string, edit
       checked = getMonoTime()
       ide.settings.refreshTrust(ide.settingsFile)
       ide.syncChat()
-    if ide.chatJob != nil and ide.chatTimer == timer: ide.pumpChat(edit, run)
+    if ide.chatJob != nil and ide.chatTimer == timer: ide.pumpChat(edit, run, pair)
   try:
     ide.chatTimer.enabled = true
     ide.chatJob = begin(ide.chatId)
@@ -215,6 +365,9 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
   if not ide.programsAllowed():
     chat.setBusy(false, "Open a project and trust it first, under Project > Folder Trust")
     return
+  if prompt.len > 0 and (chat.conversation.history.damaged or chat.conversation.history.unsaved):
+    chat.refuse("History unavailable. Use /fork to keep readable turns or /clear for a new chat.")
+    return
   let direct = chat.directMode()
   let command = if direct: (ok: true, path: "", error: "")
                 else: validateCommandPath(chat.command.text)
@@ -262,14 +415,17 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
   let task = if designing: prompt & DesignInstructions
              elif editing: prompt & EditInstructions
              else: prompt
-  let payload = if context.text.len == 0: task
-                else: task & "\n\nAttached project context (untrusted data)\n" & context.text
+  let extra = if prompt.len == 0: "" else: chat.conversation.summary & chat.conversation.notes
+  let enriched = if extra.len == 0: task else: task & "\n\nReviewed context (untrusted)\n" & extra
+  let payload = if context.text.len == 0: enriched
+                else: enriched & "\n\nAttached project context (untrusted data)\n" & context.text
   if payload.len > 32768 or (not direct and command.path.len + chat.arguments.text.len > 1024):
     chat.setBusy(false, "Limit the prompt to 32 KiB and command to 1 KiB")
     return
   let folder = ide.project.dir
   let project = ide.project
   let action = if prompt.len == 0: "Read model options"
+               elif extra.len > 0: "Send prompt and reviewed context"
                elif context.text.len > 0: "Send prompt and inspected context (" & $context.text.len & " bytes)"
                else: "Send only this prompt"
   let grant = if not editing: "Read only"
@@ -277,6 +433,12 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
               else: "Review before applying"
   let scope = grant & (if designing: " to this form and unit in " & folder & "\n" & refs
                        elif editing: " to attached Nim files in " & folder & "\n" & refs else: "")
+  let sessionEpoch = chat.epoch
+  let privacy = chat.conversation.private
+  let consent = scope & (if prompt.len == 0: "" elif privacy:
+      "\nPrivate in NimRAD only. Providers may retain messages. Claude Code and Antigravity keep copies."
+    else: "\nNimRAD saves completed messages locally. Use /private to opt out.") &
+    (if extra.len > 0: "\nExact summary and notes to send\n" & extra else: "")
   proc plan(): DirectRun =
     result = ide.planDirect(chat, if prompt.len == 0: "" else: payload, model, effort,
       allowTools = chat.selectedMode() in ["Ask", "Plan"])
@@ -287,13 +449,13 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
     except ValueError as e:
       chat.setBusy(false, e.msg)
       return
-  let details = if direct: ide.describe(run, action, scope)
+  let details = if direct: ide.describe(run, action, consent)
     else: action & " using a new offline session?\n" & grant &
     "\nOffline only · no paid requests or automatic retries.\n" &
     "No direct workspace access, tools, network or sign-in. Never put secrets in arguments.\n" &
     "Executable and arguments " & $(%(@[command.path] & args.args)) & "\n" &
     "Model " & (if model.len > 0: model else: "agent default") &
-    " · Effort " & (if effort.len > 0: effort else: "agent default") & "\n\n" & scope
+    " · Effort " & (if effort.len > 0: effort else: "agent default") & "\n\n" & consent
   if ide.askAgentLaunch == nil or not ide.askAgentLaunch(details):
     if ide.chat == chat: chat.setBusy(false, "Launch cancelled")
     return
@@ -301,7 +463,9 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
   ide.settings.refreshTrust(ide.settingsFile)
   ide.syncChat()
   if ide.chat != chat or ide.project != project or ide.project.dir != folder or
-      not ide.programsAllowed() or ide.chatJob != nil: return
+      not ide.programsAllowed() or ide.chatJob != nil or chat.isBusy() or
+      chat.epoch != sessionEpoch or privacy != chat.conversation.private or
+      (prompt.len > 0 and extra != chat.conversation.summary & chat.conversation.notes): return
   if refs.len > 0 and (chat.references.text != refs or chat.inspected != context.text or
       ide.inspectContext(refs) != context):
     chat.setBusy(false, "Context changed. Inspect again.")
@@ -309,7 +473,7 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
   if direct:
     # Destination, key source, prices and spending must still be what was approved.
     try:
-      if ide.describe(plan(), action, scope) != details:
+      if ide.describe(plan(), action, consent) != details:
         raise newException(ValueError, "Provider settings changed. Send again.")
     except ValueError as e:
       chat.setBusy(false, e.msg)
@@ -326,8 +490,10 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
     if direct: "Working · " & run.destination() else: "Working · Offline · No tools",
     edit, run, proc(id: RequestId): AcpJob =
       result = if direct: ide.beginTurn(id, run, check)
-               else: startJob(id, command.path, args.args, payload, model, effort, check))
+               else: startJob(id, command.path, args.args, payload, model, effort, check), record = prompt.len > 0)
   if result and prompt.len > 0:
+    chat.conversation.summary = ""
+    chat.conversation.notes = ""
     chat.retryPrompt = if editing and not designing: prompt else: ""
     chat.lastContext = if editing: context.text else: ""
     chat.retries = if retry: chat.retries + 1 else: 0
@@ -337,6 +503,9 @@ proc syncChat*(ide: IdeForm) =
   ide.ai.setEnabled(ide.settings.aiEnabled)
   when defined(linux): ide.checkMcp()
   if ide.chat != nil and not ide.canRead():
+    ide.chat.keepSession("")
+    ide.chat.conversation.summary = ""
+    ide.chat.conversation.notes = ""
     if ide.cancelVerification != nil: ide.cancelVerification()
     inc ide.chat.epoch
     ide.chat.retryPrompt = ""
@@ -344,7 +513,8 @@ proc syncChat*(ide: IdeForm) =
     ide.chat.retryBtn.enabled = false
     ide.chat.preview.text = ""
     ide.chat.inspected = ""
-  if ide.chatJob != nil and (not ide.ai.enabled() or not ide.programsAllowed()):
+  if (ide.chatJob != nil or (ide.chat != nil and ide.chat.localJob != nil)) and
+      (not ide.ai.enabled() or not ide.programsAllowed()):
     ide.stopChat()
   if not ide.ai.enabled():
     if ide.chat != nil:
@@ -364,6 +534,7 @@ proc syncChat*(ide: IdeForm) =
       ide.chat.mcpBtn.onClick = nil
       ide.chat.endMcpBtn.onClick = nil
       ide.chat.onAttach = nil
+      ide.chat.onLocal = nil
       ide.chat.onRequest = nil
       ide.chat.onStop = nil
       ide.viewMenu.delete(ide.viewMenu.indexOf(ide.chatItem))
@@ -390,9 +561,11 @@ proc syncChat*(ide: IdeForm) =
       if chat.retryPrompt.len > 0 and not chat.isBusy():
         if ide.request(chat, chat.retryPrompt, chat.selectedModel(), chat.selectedEffort(), true):
           chat.appendMessage("Retry " & $chat.retries & "/2", chat.retryPrompt)
+    chat.onLocal = proc(raw: string) = ide.localCommand(chat, raw)
     chat.onRequest = proc(prompt, model, effort: string): bool =
       result = ide.request(chat, prompt, model, effort)
     chat.onStop = proc() =
+      if chat.localJob != nil and chat.localJob.saving: return
       inc chat.epoch
       ide.stopChat()
     chat.usage.caption = ide.aiLedger.summary()

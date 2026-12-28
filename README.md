@@ -239,12 +239,43 @@ and Esc or **Stop** cancels.
   Filtering and redaction can miss secrets.
 - **Every request asks first.** The dialog shows where it goes, who bills it and
   the highest estimated cost. **Details** has the rest.
-- Claude Code and Antigravity remember the conversation until you choose **New chat**, change
-  provider or project, or close NimRAD. With every other choice each request is sent
-  on its own, without earlier messages.
-- The chat, provider choice, prices and limit are forgotten when NimRAD closes.
-  Stored keys stay in the credential store. Claude Code and Antigravity keep their
-  own copies of their conversations on this computer.
+- **History** works offline in a trusted project. After each successful reply
+  NimRAD saves the prompt and answer under `ai/ai-history` beside your settings.
+  This includes proposed code. It excludes attachments as separate records, tool
+  events, account details and keys. Replies can repeat sensitive data. Filtering
+  can miss secrets, so keep credentials out of chat.
+
+#### Conversations and memory
+
+Type these commands in the composer, even before connecting. Start with
+`//` to send a literal slash. History lists newest first and shows a command
+for the next page. To delete a damaged chat, resume its ID and use `/delete`.
+If another window changed the chat, use `/fork` to keep your unsaved reply
+separately, or `/export` to save a Markdown copy.
+
+| Command | Effect |
+|---|---|
+| `/history [words]` | List up to 20 matching chats from up to 512 files for this project folder. Separate worktrees have separate histories. |
+| `/resume ID` | Open a saved chat using the ID shown by History. |
+| `/fork 3` | Keep the first three completed turns. The next successful reply creates a separate chat. Use `/fork 3q` to edit the third question instead. Omit the number to keep all turns. |
+| `/compact` | Stage short excerpts of the last four turns. Use `/compact my own summary` to replace them. |
+| `/clear` or **New chat** | Start fresh without deleting saved chats. |
+| `/export` | Save the current history as Markdown in `ai/exports`. The chat shows the path. |
+| `/delete` | Confirm deletion of the open NimRAD history. Other copies, exports, memory and forks remain. |
+| `/private` | Start a fresh chat without a NimRAD transcript, export or durable memory. **New chat** ends private mode. |
+| `/remember project fact` | Confirm creation of an editable Markdown file in `ai/memory`. Use `personal` for all projects. Edit or delete the displayed file yourself. Existing files are never overwritten. |
+| `/recall project` or `/recall personal` | Show the note and stage it for the next request only. |
+
+Resume and fork stage a local summary. You see the text, destination and billing
+before sending. Cancel to revise it. Direct APIs and restricted ACP start fresh
+on every request. Use **/compact** before changing providers to carry a summary.
+Without it, a provider change sends no earlier messages.
+
+Claude Code and Antigravity can continue their own conversation during one IDE
+session. **Both keep copies on this computer even in private mode** and remote
+services can retain messages. NimRAD never deletes those copies. After restart,
+fork, compact or provider change, NimRAD starts a new provider conversation.
+It never stores a provider resume ID. Normal edit recovery still applies.
 
 #### Code changes
 

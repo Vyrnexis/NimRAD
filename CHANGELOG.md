@@ -2,6 +2,11 @@
 
 ## Unreleased on the AI integration branch
 
+- AI Chat saves completed conversations per project. Search offline, resume,
+  fork, export or delete a chat and review a summary before sending it.
+  Save explicit notes as Markdown. `/private` skips NimRAD history and memory.
+  Claude Code and Antigravity still keep their own copies.
+
 - AI Chat can use your own signed-in Claude Code, billed to your Claude plan. It
   remembers the conversation and works in all four modes. It runs without tools,
   so Edit and Design changes still come to you for review.
