@@ -6,6 +6,7 @@ when defined(nimradNoAi):
 
 import std/[base64, os, strutils]
 import nimvcl
+from sdl3 import getClipboardData, hasClipboardData, sdlFree
 import ./[apiprotocol, sha1hex]
 
 const
@@ -49,6 +50,16 @@ proc encoded(image: Image): Picture =
   result.bytes = bytes.len
   result.hash = sha1Hex(bytes)
   result.data = encode(bytes)
+  result.raw = move bytes
+
+proc decodePicture*(data: string): Picture =
+  ## Worker only. Raises ValueError with a message to show.
+  need(data.len in 1..MaxSourceBytes, "Choose a picture up to 20 MB")
+  let (w, h) = headerSize(data)
+  need(w > 0 and h > 0, "Only PNG and JPEG pictures can be attached")
+  need(w <= MaxPixels div h, "The picture has more than 40 million pixels")
+  try: result = encoded(imageFromMemory(data))
+  except ImageError: raise newException(ValueError, "The picture is damaged")
 
 proc readPicture*(path: string): Picture =
   ## Worker only. Raises ValueError with a message to show.
@@ -60,12 +71,22 @@ proc readPicture*(path: string): Picture =
     let file = open(path)
     defer: file.close()
     data.setLen(file.readBuffer(addr data[0], data.len))
-    let (w, h) = headerSize(data)
-    need(w > 0 and h > 0, "Only PNG and JPEG pictures can be attached")
-    need(w <= MaxPixels div h, "The picture has more than 40 million pixels")
-    result = encoded(imageFromMemory(data))
+    result = decodePicture(data)
   except IOError, OSError: raise newException(ValueError, "Cannot read the picture")
-  except ImageError: raise newException(ValueError, "The picture is damaged")
+
+proc clipboardPicture*(): string =
+  ## The PNG or JPEG bytes, still encoded, so a worker can check the size first.
+  result = ""
+  for kind in ["image/png", "image/jpeg"]:
+    if not hasClipboardData(kind.cstring): continue
+    var size: csize_t = 0
+    let data = getClipboardData(kind.cstring, size)
+    if data == nil: continue
+    defer: sdlFree(data)
+    if size == 0 or size > csize_t(MaxSourceBytes): continue
+    result = newString(int(size))
+    copyMem(addr result[0], data, int(size))
+    return
 
 proc pixels*(image: Image): string =
   ## Packed RGBA, which can move to a worker.
@@ -112,5 +133,5 @@ proc showPicture*(p: Picture, attach: bool): bool =
   view.align = alClient
   view.stretch = true
   view.proportional = true
-  view.picture = imageFromMemory(decode(p.data))
+  view.picture = imageFromMemory(p.raw)
   result = d.showModal() == mrOk

@@ -95,15 +95,22 @@ func madesForm*(step: AppStep): bool =
   for file in step.files:
     if file.endsWith(".nif"): return true
 
-func stepPrompt*(app: AppPlan, classes, unitText: string, changesForm: bool): string =
+func stepContext*(app: AppPlan): string =
+  ## What a step sends besides fixed instructions and attachments. The approval shows it.
   let step = app.steps[app.next]
-  result = "\n\nThe user approved this plan for an application.\n" & app.goal & "\n"
+  result = "Application: " & app.goal & "\n"
   for i, item in app.steps:
     result.add($(i + 1) & ". " & item.title & " · " & item.files.join(", ") &
       (if i < app.next: " · done" elif i == app.next: " · NOW" else: "") & "\n")
-  result.add("\nDo only step " & $(app.next + 1) & ".\n" & step.task &
-    "\nFiles of this step: " & step.files.join(", ") &
-    "\n\nWrite NIMRAD_CHANGE alone on the first line, then one JSON value without fences and nothing else.\n")
+  result.add("Step " & $(app.next + 1) & ": " & step.task & "\n")
+  if app.rejected.len > 0:
+    result.add("The user did not accept your last proposal for this step:\n" & app.rejected & "\n")
+
+func stepPrompt*(app: AppPlan, classes, unitText: string, changesForm: bool): string =
+  let step = app.steps[app.next]
+  result = "\n\nThe user approved this plan for an application.\n" & app.stepContext() &
+    "\nDo only step " & $(app.next + 1) & ".\nFiles of this step: " & step.files.join(", ") &
+    "\n\nWrite NIMRAD_CHANGE alone on the first line, then one JSON value without fences and nothing else.\n"
   if changesForm:
     result.add("""{"edits":[{"add":"Edit","parent":"Form1","name":"nameEdit","props":{"left":20,"top":40,"onChange":"nameChanged"}},{"name":"nameEdit","props":{"top":60}}]}
 Use the names in the attached form and preserve existing bindings. NimRAD generates missing handler stubs.
@@ -120,5 +127,3 @@ The main file already calls each form's constructor. Another form shows its own 
     result.add("A new form starts empty at 640 by 480. NimRAD adds its unit, control imports and handler " &
       "stubs. If the unit needs more, also create it with \"new\", starting from this text:\n" & unitText)
   if step.madesForm(): result.add("Give every control a label, a tab order and room to grow.\nForm classes: " & classes & "\n")
-  if app.rejected.len > 0:
-    result.add("\nThe user did not accept your last proposal for this step:\n" & app.rejected & "\n")

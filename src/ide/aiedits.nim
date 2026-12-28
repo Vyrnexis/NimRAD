@@ -8,7 +8,7 @@ import std/[algorithm, os, sets, strutils, tables, times]
 from std/unicode import validateUtf8
 import nimvcl
 import ./[aicontext, aidesignpreview, aidesignproposal, aipaths, fileio, findinfiles, ideconfig,
-          ideeditors, ideform, lspcmds, mainfile, project, reloaddiff, replaceinfiles, strictjson,
+          ideeditors, ideform, lspcmds, mainfile, nimsource, project, reloaddiff, replaceinfiles, strictjson,
           uniteditor]
 
 const
@@ -605,6 +605,12 @@ proc prepareTexts*(ide: IdeForm, scope: EditScope,
           raise newException(ValueError, e.relPath & ": " & finding.message)
     result.addWhole(e.path, "", text)
   if units.len == 0: return
+  for i, e in scope.entries:
+    if e.fresh or e.path != canonicalPath(scope.project.mainPath()): continue
+    for u in units:
+      if scope.project.importPath(u, e.path.parentDir()) notin importedModules(texts[i].text) or
+          (u.formType.len > 0 and "new" & u.formType & "()" notin texts[i].text):
+        result.review.notice.add(" The main file has no place for " & u.name & ". Add it there yourself.")
   let project = scope.project
   let before = scope.manifest
   let after = texts[^1].text

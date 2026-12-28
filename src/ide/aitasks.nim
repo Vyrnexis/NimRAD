@@ -24,10 +24,27 @@ const StdModules = ["algorithm", "asyncdispatch", "base64", "bitops", "cookies",
   "times", "typetraits", "unicode", "unittest", "uri", "with", "wrapnils", "xmlparser", "xmltree"]
 
 proc imports(text: string): seq[string] =
-  result = importedModules(text)
+  result = @[]
+  ## Also behind `;` or `when x:`, from strings, and with `from` or `include`.
+  let lexer = newNimHighlighter()
+  var state = 0
+  var code = ""
   for line in text.splitLines():
-    let words = line.splitWhitespace()
-    if words.len > 1 and words[0] in ["from", "include"]: result.add(words[1].strip(chars = {',', '"'}))
+    let rest = lexer.codeOfLine(line, state)
+    for part in rest.split(';'):
+      var item = strutils.strip(part)
+      let colon = item.rfind(':')
+      if colon >= 0:
+        let after = item[colon + 1 .. ^1].splitWhitespace()
+        if after.len > 0 and after[0].cmpIgnoreStyle("import") * after[0].cmpIgnoreStyle("include") *
+            after[0].cmpIgnoreStyle("from") == 0: item = strutils.strip(item[colon + 1 .. ^1])
+      let words = item.splitWhitespace(maxsplit = 1)
+      if words.len > 1:
+        if words[0].cmpIgnoreStyle("from") == 0: item = "import " & words[1].split(" import ")[0]
+        elif words[0].cmpIgnoreStyle("include") == 0 or words[0].cmpIgnoreStyle("import") == 0:
+          item = "import " & words[1]
+      code.add(item & "\n")
+  for item in importedModules(code): result.add(item.replace("\"", ""))
 
 proc askOutside(ide: IdeForm, chat: ChatPanel, review: ChangeReview): bool =
   ## Code that needs another package gets a question of its own. NimRAD never installs one.
@@ -53,7 +70,7 @@ proc askOutside(ide: IdeForm, chat: ChatPanel, review: ChangeReview): bool =
   if result: chat.outside.add(names)
   chat.appendMessage(if result: "Approved" else: "Denied", "External code " & list)
 
-proc askForms(ide: IdeForm, review: ChangeReview): string =
+proc askForms(ide: IdeForm, review: ChangeReview, valid: proc(): bool): string =
   ## Show each new form before the list of files.
   result = "accept"
   for file in review.files:
@@ -66,6 +83,7 @@ proc askForms(ide: IdeForm, review: ChangeReview): string =
       summary.add("\n" & finding.component & " " & finding.message)
     result = if ide.reviewDesignProposal == nil: "reject"
              else: ide.reviewDesignProposal("", file.proposed, summary, code)
+    if not valid(): return "expired"
     if result != "accept": return
 
 proc finishPlan*(ide: IdeForm, chat: ChatPanel, scope: EditScope, auto: bool, epoch: int,
@@ -87,7 +105,7 @@ proc finishPlan*(ide: IdeForm, chat: ChatPanel, scope: EditScope, auto: bool, ep
       if ide.chat == chat: chat.setBusy(false, "Changes rejected")
       return
     if not available(): return
-    let answer = ide.askForms(review)
+    let answer = ide.askForms(review, proc(): bool = available())
     if not available(): return
     if answer != "accept":
       chat.setBusy(false, if answer == "refine": "Say what to change, then send again" else: "Design rejected")

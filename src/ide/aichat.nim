@@ -46,6 +46,7 @@ type PendingEdit = ref object
   kind: AppRequest
   goal: string    # Of the application to plan.
   form: string    # An existing form that this step changes.
+  state: string   # Its fingerprint when it was sent.
   found: bool     # Any file that the AI read in this question, instead of a captured scope.
   shown: int      # So much of the reply is in the transcript.
   epoch: int
@@ -338,8 +339,8 @@ proc checkApp(ide: IdeForm, app: AppPlan) =
         if path.endsWith(".nif"): form = path
         elif ide.exists(path): discard ide.captureEdits("@file " & path)
       else: created.add(path)
-    require(form.len == 0 or created.len == 0, "The step \"" & step.title & "\" changes " & form &
-      " and also creates files")
+    require(form.len == 0 or step.files.len == 1, "The step \"" & step.title & "\" changes the form " & form &
+      ", so it cannot name other files")
     if created.len > 0: ide.captureNew(fresh, created)
     later.add(fresh.creates())
 
@@ -426,7 +427,8 @@ proc completeReply(ide: IdeForm, edit: PendingEdit, run: DirectRun, reply: AcpRe
           return
         if edit.form.len > 0 and body.startsWith("{"):
           try:
-            ide.checkSeen(run, edit.form)
+            require(edit.state.len > 0 and edit.state == ide.fingerprint(edit.form),
+              edit.form & " changed after the AI read it. Send the step again.")
             edit.design = ide.openDesign(edit.form)
           except CatchableError as e:
             chat.appendMessage("Conflict", redactContext(e.msg))
@@ -447,7 +449,7 @@ proc completeReply(ide: IdeForm, edit: PendingEdit, run: DirectRun, reply: AcpRe
         if ide.aiCheckpoint != checkpoint and ide.aiCheckpoint != nil: ide.stepDone(chat)
         else:
           # The next try can then correct it instead of starting over.
-          chat.app.rejected = if edit.reply.len <= 12288: edit.reply else: ""
+          chat.app.rejected = if edit.reply.len <= 12288: redactContext(edit.reply) else: ""
           if chat.composer.text.strip().len == 0 or not chat.composer.text.startsWith("/step"):
             chat.composer.text = "/step "
         return
@@ -631,7 +633,10 @@ proc stepEdit(ide: IdeForm, chat: ChatPanel, refs: string): PendingEdit =
     require(line in refs.splitLines(), "Attach " & path & " again, because this step changes it")
     if path.endsWith(".nif"): result.form = path
     else: old.add(path)
-  if result.form.len > 0: return
+  if result.form.len > 0:
+    require(step.files.len == 1, "This step changes a form, so it cannot change other files")
+    result.state = ide.fingerprint(result.form)
+    return
   if old.len > 0: result.scope = ide.captureEdits("@file " & old.join("\n@file "))
   if created.len > 0: ide.captureNew(result.scope, created)
 
@@ -736,8 +741,9 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
     except CatchableError as e:
       chat.setBusy(false, e.msg)
       return
+  let listing = if kind == rkPlan: ide.readTool("list_files") else: ""
   let task = if finding: prompt & FoundInstructions
-             elif kind == rkPlan: prompt & planPrompt(formClasses(), ide.readTool("list_files"))
+             elif kind == rkPlan: prompt & planPrompt(formClasses(), listing)
              elif kind == rkStep: prompt & stepPrompt(chat.app, formClasses(), unitText, edit.form.len > 0)
              elif flexible and editing:
                prompt & ChatInstructions & (if designing: ChatFormInstructions else: "")
@@ -783,7 +789,9 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
   let consent = scope & (if prompt.len == 0: "" elif privacy:
       "\nPrivate in NimRAD only. Providers may retain messages. Claude Code and Antigravity keep copies."
     else: "\nNimRAD saves completed messages locally. Use /private to opt out.") &
-    (if extra.len > 0: "\nExact context to send\n" & extra else: "")
+    (if extra.len > 0: "\nExact context to send\n" & extra else: "") &
+    (if kind == rkPlan: "\nNames of the project files are sent too\n" & listing
+     elif kind == rkStep: "\nThe plan is sent too\n" & chat.app.stepContext() else: "")
   proc plan(): DirectRun =
     result = ide.planDirect(chat, choice, if prompt.len == 0: "" else: payload,
       pictures = pictures, allowTools = finding or kind == rkPlan or (not editing and mode in ["Ask", "Plan", "Chat"]))
@@ -860,7 +868,7 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
                  elif exploring: "Explore project" else: grant
     chat.appendMessage(approval, access & " · " & mode & " · " &
       (if direct: run.destination() else: "offline ACP"))
-  if direct and (finding or (editing and edit.form.len > 0)):
+  if finding:
     for line in refs.splitLines(): ide.remember(run, line)
   let check: ReplyCheck = if designing and flexible: checkChatDesign
                           elif designing: checkDesignReply
@@ -947,15 +955,22 @@ proc attachPicture(ide: IdeForm, chat: ChatPanel, what: string) =
       if work.arg.len == 0: return
       work.picture.label = extractFilename(work.arg)
     else:
-      let image = if what == "picture clipboard": getClipboardImage()
-                  else: renderDesign(ide.captureDesign(ide.designRefs(ide.activeEditor())).formText())
-      if image == nil:
-        chat.refuse("The clipboard holds no picture")
-        return
-      work.picture.label = if what == "picture clipboard": "Clipboard" else: "Form picture"
-      work.width = image.width
-      work.height = image.height
-      work.pixels = image.pixels()
+      var image: Image = nil
+      if what == "picture form":
+        work.picture.label = "Form picture"
+        image = renderDesign(ide.captureDesign(ide.designRefs(ide.activeEditor())).formText())
+      else:
+        work.picture.label = "Clipboard"
+        work.pixels = clipboardPicture()
+        when defined(windows):
+          if work.pixels.len == 0: image = getClipboardImage()  # Programs there copy bitmaps.
+        if work.pixels.len == 0 and image == nil:
+          chat.refuse("The clipboard holds no PNG or JPEG picture")
+          return
+      if image != nil:
+        work.width = image.width
+        work.height = image.height
+        work.pixels = image.pixels()
   except CatchableError as e:
     chat.refuse(e.msg)
     return

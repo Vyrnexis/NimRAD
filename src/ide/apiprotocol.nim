@@ -19,6 +19,7 @@ type
     viUnknown, viNo, viYes
 
   Picture* = object
+    raw*: string          ## The same bytes as `data`, for the preview.
     ## Encoded again by NimRAD. `data` is Base64 of exactly the bytes behind `hash`.
     media*, data*, hash*, label*: string
     width*, height*, bytes*: int
@@ -161,9 +162,11 @@ func mark(p: Picture): string = "nimrad-picture-" & p.hash
   # Stands for the data until the worker sends the request, so a body stays small.
 
 func withPictures*(body: string, pictures: openArray[Picture]): string =
-  ## Base64 needs no escaping in JSON.
+  ## Base64 needs no escaping in JSON. Text cannot match, because its quotes are escaped.
   result = body
-  for p in pictures: result = result.replace(p.mark(), p.data)
+  for p in pictures:
+    for start in ["\"data\":\"", "\"url\":\"data:" & p.media & ";base64,"]:
+      result = result.replace(start & p.mark() & "\"", start & p.data & "\"")
 
 func claudeContent*(prompt: string, pictures: openArray[Picture], marks = false): JsonNode =
   ## Plain text stays a string, as before.

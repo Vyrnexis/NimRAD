@@ -18,7 +18,7 @@ type
     trial*: Trial
     files*: seq[TrialFile]
     build*: seq[string]      ## Compiler and arguments of a trial build. `arg` is its main file.
-    picture*: Picture        ## From the file in `arg`, or from `pixels`.
+    picture*: Picture        ## From the file in `arg`, or `pixels`, encoded when it has no `width`.
     pixels*: string
     width*, height*: int
   LocalJob* = ref object
@@ -103,7 +103,8 @@ proc local(w: var LocalWork, cancelled: var Atomic[bool]) =
 
   of "picture":
     let label = w.picture.label
-    w.picture = if w.pixels.len > 0: packPicture(w.width, w.height, w.pixels) else: readPicture(w.arg)
+    w.picture = if w.width > 0: packPicture(w.width, w.height, w.pixels)
+                elif w.pixels.len > 0: decodePicture(w.pixels) else: readPicture(w.arg)
     w.picture.label = label
     w.pixels = ""
   of "routes": w.routes = loadRoutes(root)

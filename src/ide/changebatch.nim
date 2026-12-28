@@ -325,7 +325,10 @@ proc writeClosedFile(t: ChangeTarget, text, expected: string) =
         dir = dir.parentDir()
       try:
         for i in countdown(missing.high, 0):
+          # Again before each step, so a folder swapped for a link is not followed.
+          if canonicalPath(dir) != dir: raise newException(IOError, "a folder was replaced")
           if not existsOrCreateDir(missing[i]): t.madeDirs.add(missing[i])
+          dir = missing[i]
         if canonicalPath(t.path) != t.path or not writeFileAtomicNew(t.path, text):
           raise newException(IOError, "the file already exists")
       except CatchableError:
@@ -333,8 +336,15 @@ proc writeClosedFile(t: ChangeTarget, text, expected: string) =
         raise
       return
     if t.fresh and text.len == 0:
+      # Moved aside first. What is then checked is what is deleted, even if another
+      # program saves a new file under this name right now.
+      let aside = t.path & ".nimrad-undo"
       if not fileHolds(t.path, expected): raise newException(IOError, "file changed on disk")
-      removeFile(t.path)
+      if not renameFileNew(t.path, aside): raise newException(IOError, aside & " is in the way")
+      if not fileHolds(aside, expected):
+        if not renameFileNew(aside, t.path): raise newException(IOError, "the changed file is now " & aside)
+        raise newException(IOError, "file changed on disk")
+      removeFile(aside)
       t.dropMadeDirs()
       return
   writeFileAtomicIfUnchanged(t.path, text, expected)

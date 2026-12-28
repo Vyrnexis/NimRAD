@@ -3,7 +3,7 @@
 when not defined(nimradNoAi) and defined(posix):
   import std/[assertions, base64, json, os, osproc, strutils]
   import nimvcl
-  import ide/[aiapp, aidesign, aipanel, buildcontroller, ideeditors, ideform, mainform, project,
+  import ide/[aiapp, aiimage, aipanel, buildcontroller, ideeditors, ideform, mainform, project,
     projectcommands, testcmds, trustcmds, testmodel, uniteditor]
   import ./faketeam
 
@@ -190,13 +190,41 @@ removeDir(dir)
     for agree in [false, true]:
       reset(stSingle)
       allow = agree
-      reply("light", marked(%*[{"path": "net.nim", "new": "import std/os\nimport chronos/apps\ndiscard\n"}]))
+      reply("light", marked(%*[{"path": "net.nim", "new": (if agree: "import std/os\nimport chronos/apps\ndiscard\n"
+        else: "import std/os; when true: import chronos\ndiscard\n")}]))
       faketeam.send("add it")
       doAssert verified.len == 1 and "chronos" in verified[0] and "installs nothing" in verified[0]
       doAssert fileExists(folder / "net.nim") == agree, chat.transcriptText()
     chat.undoBtn.onClick(chat.undoBtn)
     doAssert tree() == before
     allow = true
+
+    # A main file without the usual blocks is left alone, and the review says so.
+    let mainPath = ide.project.mainPath()
+    writeFile(mainPath, "import nimvcl\nimport unit1\nApplication.run()\n")
+    var notice = ""
+    ide.reviewChanges = proc(review: ChangeReview): bool =
+      notice = review.notice
+      result = false
+    reset(stSingle)
+    reply("light", marked(%*[{"path": "extra.nim", "new": "discard\n"}]))
+    faketeam.send("add it")
+    doAssert "no place for extra" in notice, notice & chat.transcriptText()
+    writeFile(mainPath, main)
+    ide.reviewChanges = proc(review: ChangeReview): bool = allow
+
+    # Pictures without a form or without one on the clipboard say why.
+    while ide.activeEditor() != nil: doAssert ide.closeEditor(ide.activeEditor(), promptSave = false)
+    chat.onAttach("picture form")
+    doAssert "Open a native NIF form" in chat.transcriptText() & chat.statusLabel.caption
+    chat.onAttach("picture clipboard")
+    doAssert "no PNG or JPEG" in chat.transcriptText() & chat.statusLabel.caption
+    ide.reviewPicture = proc(encoded, about: string): bool = true
+    Application.clipboardImage = newImage(64, 32, rgb(1, 2, 3))
+    chat.onAttach("picture clipboard")
+    pump()
+    doAssert chat.pictures.len == 1 and chat.pictures[0].describe().startsWith("64×32"), chat.transcriptText()
+    chat.dropPictures()
     useExplore(false)
 
   proc runApp(mockup: bool) =
@@ -258,7 +286,8 @@ removeDir(dir)
         result = allow
       for broken in ["{}", """{"summary":"x","steps":[]}""",
           """{"summary":"x","steps":[{"title":"a","task":"b","files":["../x.nim"]}]}""",
-          """{"summary":"x","steps":[{"title":"a","task":"b","files":["nim.cfg"]}]}"""]:
+          """{"summary":"x","steps":[{"title":"a","task":"b","files":["nim.cfg"]}]}""",
+          """{"summary":"x","steps":[{"title":"a","task":"b","files":["unit1.nif","unit1.nim"]}]}"""]:
         reply("light", "NIMRAD_PLAN\n" & broken)
         faketeam.send("/app " & goal)
         doAssert chat.app == nil and "cannot be used" in chat.transcriptText() and plans.len == 0
@@ -271,6 +300,7 @@ removeDir(dir)
     reply("light", "Here is a plan.\nNIMRAD_PLAN\n" & $(%*{"summary": "A customer list", "steps": steps}))
     faketeam.send("/app " & goal)
     doAssert chat.app != nil and plans.len == 1 and tree() == before, chat.transcriptText()
+    doAssert "Names of the project files" in asked[0] and "unit1.nim" in asked[0], asked[0]
     doAssert "Read only" in asked[0] and ("1 picture" in asked[0]) == mockup
     doAssert (sent in text("in.light")) == mockup or not mockup
     doAssert "image/png" in text("in.light") == mockup
@@ -287,6 +317,7 @@ removeDir(dir)
     doAssert chat.app.next == 0 and tree() == at, chat.transcriptText()
     step(%*[{"path": "customers.nim", "new": Storage}, {"path": "tests/tcustomers.nim", "new": StorageTest}], "small")
     doAssert "other.nim" in text("in.light")    # The refused proposal goes along.
+    doAssert "other.nim" in asked[^1] and goal in asked[^1]    # Shown before it is sent.
     doAssert "only these files" in asked[^1] and "customers.nim, tests/tcustomers.nim" in asked[^1]
     doAssert "image/png" notin text("in.light")
     doAssert chat.app.next == 1 and "@file customers.nim" == chat.references.text, chat.transcriptText()

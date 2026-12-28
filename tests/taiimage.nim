@@ -66,6 +66,9 @@ when not defined(nimradNoAi) and defined(posix):
         doAssert sent["content"][1]["text"].getStr() == "What is this?"
       of akGemini:
         doAssert sent["parts"][0]["inlineData"]["data"].getStr() == p.data
+      # Text that names a picture stays text.
+      for text in ["nimrad-picture-" & p.hash, "\"data\":\"nimrad-picture-" & p.hash & "\""]:
+        doAssert withPictures($firstMessage(kind, text, [p]), [p]).count(p.data) == 1
       doAssert $firstMessage(kind, "x") == $firstMessage(kind, "x", [])
 
     # Only what a provider says about its models counts.

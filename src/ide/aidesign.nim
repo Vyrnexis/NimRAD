@@ -26,6 +26,7 @@ proc requireDesign(ok: bool, reason: string) =
   if not ok: raise newException(ValueError, reason)
 
 proc designRefs*(ide: IdeForm, ed: UnitEditor): string =
+  requireDesign(ed != nil, "Open a native NIF form first")
   let paths = ed.watchedFiles()
   requireDesign(ed.project == ide.project and not ed.isExternal and paths.len == 2 and
     paths[1].endsWith(".nif") and ed.hasDesigner(), "Select an open native NIF form")
