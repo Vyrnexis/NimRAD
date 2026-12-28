@@ -31,6 +31,7 @@ proc main() =
       if line.startsWith("VmRSS:"): echo "rss_KiB ", line.splitWhitespace()[1]
   when not defined(nimradNoAi):
     doAssert ide.chatJob == nil and ide.chatTimer == nil
+    when defined(linux): doAssert ide.mcpClient == nil and ide.mcpTimer == nil
     doAssert (ide.chat != nil) == settings.aiEnabled
   ide.close()
 

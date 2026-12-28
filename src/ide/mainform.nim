@@ -305,6 +305,10 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
       else: ide.acts[aFolderTrust].execute()
 
   when not defined(nimradNoAi):
+    when defined(linux):
+      ide.askMcp = proc(details: string): bool =
+        result = messageDlg(details, mtWarning, {mbYes, mbCancel}, mbCancel,
+                            "Allow one local MCP client?") == mrYes
     ide.askAgentLaunch = proc(details: string): bool =
       result = messageDlg(details, mtWarning, {mbYes, mbCancel}, mbCancel,
                           "Launch restricted ACP agent?") == mrYes
@@ -366,7 +370,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
       canClose = false                   # a failed save counts as Cancel
       return
     when not defined(nimradNoAi):
-      ide.stopChat()
+      ide.stopChat(clear = true)
       ide.ai.setEnabled(false)
     ide.programReset()
     ide.stopFileWatch(shutdown = true)
@@ -391,7 +395,7 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
     ide.saveLayout()
     ide.projectLock.release()
   ide.onClose = proc(sender: Form, action: var CloseAction) =
-    when not defined(nimradNoAi): ide.stopChat()
+    when not defined(nimradNoAi): ide.stopChat(clear = true)
     shutdownFindJob()
     ide.stopFileWatch(shutdown = true)
     for name in ["ide-sync", "ide-outline", "ide-lsp", "ide-disk",

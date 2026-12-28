@@ -1,4 +1,4 @@
-## Native nimvcl chat panel for ACP agents (A2 UI layer only).
+## Native nimvcl chat panel for ACP agents and context inspection.
 ##
 ## No subprocesses, sockets, consent prompts or automatic probes run here.
 ## `newChatPanel` performs no filesystem or PATH lookups; executable discovery
@@ -49,6 +49,10 @@ type
     statusLabel*: Label
     sendBtn*, stopBtn*, clearBtn*: Button
     onRequest*: proc(prompt, model, effort: string): bool {.closure.}
+    contextBtn*, inspectBtn*, mcpBtn*: Button
+    references*, preview*: Memo
+    endpoint*: Edit
+    inspected*: string
     onStop*: proc() {.closure.}
     optionsBar: Panel
     busy: bool
@@ -544,6 +548,40 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.sendBtn = newButton(actionBar, "Send", width = 64, height = 24)
   chat.sendBtn.align = alRight
   chat.sendBtn.isDefault = false
+
+  chat.contextBtn = newButton(actionBar, "Context", width = 74, height = 24)
+  chat.contextBtn.align = alLeft
+  when defined(linux):
+    chat.mcpBtn = newButton(actionBar, "MCP", width = 86, height = 24)
+    chat.mcpBtn.align = alLeft
+    chat.endpoint = newEdit(chat.root)
+    chat.endpoint.align = alBottom
+    chat.endpoint.readOnly = true
+    chat.endpoint.visible = false
+
+  let inspector = newPanel(chat.root)
+  inspector.align = alBottom
+  inspector.height = 155
+  inspector.visible = false
+  let refs = newRow(inspector, 60)
+  chat.inspectBtn = newButton(refs, "Inspect", width = 74)
+  chat.inspectBtn.align = alRight
+  chat.references = newMemo(refs)
+  chat.references.align = alClient
+  chat.references.placeholder = "One per line: @selection, @file path, @symbol name, @form path, @diagnostics"
+  chat.references.wantReturns = true
+  chat.preview = newMemo(inspector)
+  chat.preview.align = alClient
+  chat.preview.readOnly = true
+  chat.preview.scrollBars = msBoth
+  chat.preview.placeholder = "Remove a reference to exclude it. Inspect again after changes."
+  chat.contextBtn.onClick = proc(sender: Control) =
+    inspector.visible = not inspector.visible
+    if inspector.visible: chat.references.setFocus()
+  chat.references.onChange = proc(sender: Control) =
+    chat.preview.text = ""
+    chat.inspected = ""
+    chat.contextBtn.caption = if chat.references.text.len > 0: "Context +" else: "Context"
 
   let hintLabel = newLabel(actionBar, "Enter: Send · Shift+Enter: New line · Esc: Stop")
   hintLabel.align = alClient

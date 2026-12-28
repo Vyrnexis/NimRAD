@@ -102,8 +102,14 @@ proc exercise() =
         pump()
         doAssert chat.selectedModel() == "second" and chat.selectedEffort() == "minimal"
         chat.effortCombo.itemIndex = 1
+        writeFile(folder / "attached.txt", "inspected value")
+        chat.references.text = "@file attached.txt"
+        chat.inspectBtn.onClick(chat.inspectBtn)
+        doAssert "inspected value" in chat.preview.text
+        chat.composer.text = "check attachment"
         chat.submitPrompt()
         pump()
+        chat.references.text = ""
         doAssert "second/max" & repeat('.', 99) in chat.transcriptText()
         doAssert ide.chatTimer == nil and not ide.ai.active()
         for action in ["stop", "revoke", "disable"]:

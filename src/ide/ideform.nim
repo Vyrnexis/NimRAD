@@ -10,6 +10,7 @@
 
 import nimvcl
 when not defined(nimradNoAi): import ./[aibackend, acpjob, aipanel]
+when defined(linux) and not defined(nimradNoAi): import ./aimcp
 import nimvcl/controls/inspector
 import std/[monotimes, os, sequtils, tables, strutils]
 import ./[project, builder, ideconfig, actions, palette, projecttree,
@@ -274,6 +275,13 @@ type
       chatJob*: AcpJob
       chatTimer*: Timer
       chatId*: RequestId
+      when defined(linux):
+        mcpClient*: LocalClient
+        mcpTimer*: Timer
+        mcpProject*: Project
+        mcpRoot*: string
+        mcpTrust*: seq[FolderTrust]
+        askMcp*: proc(details: string): bool
       askAgentLaunch*: proc(details: string): bool
     settings*: Settings
     trustUnknown*: bool        ## folders without an answer count as trusted (only in test builds)

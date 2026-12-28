@@ -1,5 +1,5 @@
 ## Offline ACP fixture. Run inside the real sandbox with a private sentinel.
-import std/[assertions, json, os, posix]
+import std/[assertions, json, os, posix, strutils]
 
 proc respond(packet: JsonNode) =
   echo $packet
@@ -48,6 +48,8 @@ proc fakeAgent*() =
         respond(%*{"jsonrpc":"2.0","method":meth,"params":{},"id":"blocked"})
         doAssert parseJson(stdin.readLine())["error"]["code"].getInt() == -32601
       let prompt = message["params"]["prompt"][0]["text"].getStr()
+      if prompt.startsWith("[Ask] check attachment"):
+        doAssert prompt.endsWith("@file attached.txt\ninspected value\n")
       if prompt == "oversize":
         echo newString(65537)
         stdout.flushFile()
