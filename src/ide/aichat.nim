@@ -468,8 +468,7 @@ proc completeReply(ide: IdeForm, edit: PendingEdit, run: DirectRun, reply: AcpRe
           if chat.isBusy(): chat.setBusy(false, "Proposal expired. Send /step again.")
           # The next try can then correct it instead of starting over.
           chat.app.rejected = if edit.reply.len <= 12288: redactContext(edit.reply) else: ""
-          if chat.composer.text.strip().len == 0 or not chat.composer.text.startsWith("/step"):
-            chat.composer.text = "/step "
+          if chat.composer.text.strip().len == 0: chat.composer.text = "/step "
         return
       # A reviewed change invalidates the old preview. Refresh it for the
       # next send, which still needs fresh consent for the changed bytes.
