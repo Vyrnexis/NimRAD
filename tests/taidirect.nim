@@ -1,7 +1,7 @@
 ## Direct providers through the full IDE. Local requests reach a loopback server.
 ## Remote ones reach a recording stand-in for curl, never the network.
 when not defined(nimradNoAi) and defined(posix):
-  import std/[assertions, atomics, monotimes, os, strutils, tempfiles, times]
+  import std/[assertions, atomics, base64, monotimes, os, strutils, tempfiles, times]
   import nimvcl
   import ide/[aibackend, aicontext, aihttp, aipanel, apiprotocol, ideconfig, ideform, mainform,
               session, trustcmds]
@@ -203,6 +203,58 @@ when not defined(nimradNoAi) and defined(posix):
     doAssert "Review before applying" in asked[^1] and "Read tools allowed" in asked[^1]
     chat.modeControl.itemIndex = 0
     chat.readTools.checked = false
+
+    # Pictures reach only a model that takes them, once each, after they were on show.
+    let mockup = root / "secret name.png"
+    writeFile(mockup, newImage(3000, 40, rgb(200, 30, 30)).encode(ifPng))
+    var seen = ""
+    ide.pickFile = proc(title: string, filters: seq[(string, string)]): string = mockup
+    ide.reviewPicture = proc(encoded, about: string): bool =
+      seen = encoded
+      result = allow
+    proc attachOne() =
+      chat.onAttach("picture file")
+      pump()
+    connect(server.base("blind"))
+    discard server.requests()
+    prompts = asked.len
+    attachOne()
+    send("what is it")
+    doAssert "does not accept pictures" in chat.statusLabel.caption and server.requests().len == 0
+    connect(server.base("plain"))
+    discard server.requests()
+    prompts = asked.len
+    if chat.pictures.len == 0: attachOne()
+    send("what is it")
+    doAssert "does not say whether" in chat.statusLabel.caption and asked.len == prompts
+    doAssert server.requests().len == 0 and chat.pictures.len == 1
+    chat.acceptsPictures.checked = true
+    allow = false
+    send("what is it")
+    doAssert asked.len == prompts + 1 and server.requests().len == 0 and chat.pictures.len == 1
+    allow = true
+    send("what is it")
+    sent = server.requests()
+    doAssert sent.len == 1 and "data:image/png;base64," & seen in sent[0], chat.statusLabel.caption
+    doAssert imageFromMemory(decode(seen)).width == 1568 and "secret name" notin sent[0]
+    doAssert "1 picture" in asked[^1] and "1568×" in asked[^1] and "LOCAL" in asked[^1], asked[^1]
+    doAssert chat.pictures.len == 0 and not chat.offerFollowups
+    send("and now")
+    sent = server.requests()
+    doAssert sent.len == 1 and "image_url" notin sent[0], chat.statusLabel.caption & $sent.len
+    for path in walkDirRec(root):    # Not kept in the chat history either.
+      if path != mockup: doAssert seen[0..199] notin readFile(path), path
+    allow = false
+    attachOne()
+    doAssert chat.pictures.len == 0
+    allow = true
+    # Turning trust off drops what was attached.
+    attachOne()
+    doAssert chat.pictures.len == 1
+    ide.trustFolder(folder, false)
+    doAssert chat.pictures.len == 0
+    ide.trustFolder(folder)
+    chat.acceptsPictures.checked = false
 
     # Trust revoked between two tool turns: the results are never sent.
     connect(server.base("loop"))

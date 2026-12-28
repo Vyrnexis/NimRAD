@@ -2,7 +2,7 @@
 ## the job alive and never reads the result before joining.
 import std/[atomics, os, strutils]
 from nimvcl import runOnUi, addShutdownHook
-import ./[aicustom, aihistory, aipaths, aiworktree, fileio, ideconfig, sha1hex, testscan]
+import ./[aicustom, aihistory, aiimage, aipaths, aiworktree, apiprotocol, fileio, ideconfig, sha1hex, testscan]
 
 type
   Conversation* = object
@@ -18,6 +18,9 @@ type
     trial*: Trial
     files*: seq[TrialFile]
     build*: seq[string]      ## Compiler and arguments of a trial build. `arg` is its main file.
+    picture*: Picture        ## From the file in `arg`, or from `pixels`.
+    pixels*: string
+    width*, height*: int
   LocalJob* = ref object
     saving*: bool
     done: proc(w: LocalWork)
@@ -98,6 +101,11 @@ proc local(w: var LocalWork, cancelled: var Atomic[bool]) =
     else:
       w.output = redactContext(readNote(path))
 
+  of "picture":
+    let label = w.picture.label
+    w.picture = if w.pixels.len > 0: packPicture(w.width, w.height, w.pixels) else: readPicture(w.arg)
+    w.picture.label = label
+    w.pixels = ""
   of "routes": w.routes = loadRoutes(root)
   of "trial":
     # Build first, then run each test file as the Test Explorer does.

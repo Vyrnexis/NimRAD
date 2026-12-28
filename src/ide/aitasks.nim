@@ -1,8 +1,9 @@
 ## A grant lasts for one inspected request. ACP only supplies text, never commands.
 import std/[json, os, strutils]
 import nimvcl
-import ./[aicontext, aidesign, aiedits, aipanel, aipaths, builder, changebatch, ideconfig, ideform,
-          messages, messagespanel, project, replaceinfiles, uniteditor]
+import ./[aiapp, aicontext, aidesign, aidesignpreview, aiedits, aipanel, aipaths, builder, changebatch,
+          ideconfig, ideeditors, ideform, messages, messagespanel, nimsource, project, replaceinfiles,
+          uniteditor]
 
 const EditInstructions* = """
 
@@ -14,6 +15,58 @@ No markdown or commands. Return [] if there is no safe fix.
 proc stillAllowed(ide: IdeForm, chat: ChatPanel, epoch: int): bool =
   ide.settings.refreshTrust(ide.settingsFile)
   result = ide.chat == chat and chat.epoch == epoch and ide.canRead()
+
+const StdModules = ["algorithm", "asyncdispatch", "base64", "bitops", "cookies", "critbits", "deques",
+  "enumutils", "hashes", "heapqueue", "intsets", "json", "lists", "locks", "logging", "macros", "marshal",
+  "math", "md5", "memfiles", "monotimes", "options", "os", "osproc", "parsecfg", "parsecsv", "parseopt",
+  "parseutils", "parsexml", "random", "re", "ropes", "sequtils", "sets", "setutils", "stats", "streams",
+  "strformat", "strscans", "strtabs", "strutils", "sugar", "tables", "tempfiles", "terminal", "threadpool",
+  "times", "typetraits", "unicode", "unittest", "uri", "with", "wrapnils", "xmlparser", "xmltree"]
+
+proc imports(text: string): seq[string] =
+  result = importedModules(text)
+  for line in text.splitLines():
+    let words = line.splitWhitespace()
+    if words.len > 1 and words[0] in ["from", "include"]: result.add(words[1].strip(chars = {',', '"'}))
+
+proc askOutside(ide: IdeForm, chat: ChatPanel, review: ChangeReview): bool =
+  ## Code that needs another package gets a question of its own. NimRAD never installs one.
+  var names: seq[string] = @[]
+  for file in review.files:
+    if not file.path.endsWith(".nim"): continue
+    let before = imports(file.current)
+    for item in imports(file.proposed):
+      let first = item.split('/')[0]
+      if item in before or first in ["std", "nimvcl", ".", "..", "system"] or first in StdModules or
+          first in chat.outside or first in names: continue
+      var known = false
+      for dir in ["", file.path.parentDir()]:
+        let path = (if dir.len > 0: dir & "/" else: "") & item & ".nim"
+        known = known or ide.exists(path)
+        for other in review.files: known = known or other.path == path
+      if not known: names.add(first)
+  if names.len == 0: return true
+  let list = names.join(", ")
+  result = ide.askVerification != nil and ide.askVerification(redactContext("Allow code that needs " & list &
+    "?\nThis is not part of Nim's standard library, nimvcl or this project. NimRAD installs nothing " &
+    "and changes no dependencies. The build fails until you check and add the package yourself."))
+  if result: chat.outside.add(names)
+  chat.appendMessage(if result: "Approved" else: "Denied", "External code " & list)
+
+proc askForms(ide: IdeForm, review: ChangeReview): string =
+  ## Show each new form before the list of files.
+  result = "accept"
+  for file in review.files:
+    if not file.path.endsWith(".nif"): continue
+    var code = ""
+    for other in review.files:
+      if other.path == file.path.changeFileExt(".nim"): code = other.proposed
+    var summary = "New form " & file.path & "\nNothing is created until you apply all files."
+    for finding in reviewDesign(file.proposed, code):
+      summary.add("\n" & finding.component & " " & finding.message)
+    result = if ide.reviewDesignProposal == nil: "reject"
+             else: ide.reviewDesignProposal("", file.proposed, summary, code)
+    if result != "accept": return
 
 proc finishPlan*(ide: IdeForm, chat: ChatPanel, scope: EditScope, auto: bool, epoch: int,
                  prepare: proc(): ReplacementPlan): bool =
@@ -30,7 +83,16 @@ proc finishPlan*(ide: IdeForm, chat: ChatPanel, scope: EditScope, auto: bool, ep
       file.refresh()
       if redactContext(file.proposed) != file.proposed:
         raise newException(ValueError, "Sensitive proposal blocked")
-    if not auto and (ide.reviewChanges == nil or not ide.reviewChanges(review)):
+    if not ide.askOutside(chat, review):
+      if ide.chat == chat: chat.setBusy(false, "Changes rejected")
+      return
+    if not available(): return
+    let answer = ide.askForms(review)
+    if not available(): return
+    if answer != "accept":
+      chat.setBusy(false, if answer == "refine": "Say what to change, then send again" else: "Design rejected")
+      return
+    if (not auto or scope.creates().len > 0) and (ide.reviewChanges == nil or not ide.reviewChanges(review)):
       if ide.chat == chat: chat.setBusy(false, "Changes rejected")
       return
     if not available(): return
@@ -50,7 +112,8 @@ proc finishPlan*(ide: IdeForm, chat: ChatPanel, scope: EditScope, auto: bool, ep
     chat.inspected = ""
     chat.preview.text = ""
     chat.appendMessage("Checkpoint", "Applied " & $batch.count & " changes to " &
-      $batch.targets.len & " files. Open files are not saved yet. Undo restores code only.")
+      $batch.targets.len & " files. Open files are not saved yet. Undo restores code only" &
+      (if scope.creates().len > 0: " and deletes new files that did not change since." else: "."))
     chat.setBusy(false, "Applied")
     result = true
   except CatchableError as e:
@@ -164,18 +227,65 @@ proc draftFix(ide: IdeForm, chat: ChatPanel) =
   chat.composer.text = "Fix the diagnostic at " & path & ":" & $msg.line & ":" & $msg.col
   chat.inspectBtn.onClick(chat.inspectBtn)
 
+proc draftStep*(ide: IdeForm, chat: ChatPanel) =
+  ## Attach what the next step needs and name it. The user still sends it.
+  let app = chat.app
+  if app == nil: return
+  if app.next >= app.steps.len:
+    chat.dropPictures()
+    chat.references.text = ""
+    chat.appendMessage("Application plan", "All " & $app.steps.len & " steps are done. Build it and run its tests.")
+    return
+  let step = app.steps[app.next]
+  var refs: seq[string] = @[]
+  for path in step.files & step.reads:
+    let line = (if path.endsWith(".nif"): "@form " else: "@file ") & path
+    if ide.exists(path) and line notin refs: refs.add(line)
+  chat.references.text = refs.join("\n")
+  if refs.len > 0: chat.inspectBtn.onClick(chat.inspectBtn)
+  if chat.composer.text.strip().len == 0 or chat.composer.text.startsWith("/step"):
+    chat.composer.text = "/step "
+  chat.appendMessage("Next step", "Step " & $(app.next + 1) & " of " & $app.steps.len & " · " & step.title &
+    ". Send /step to continue, with remarks if you like. Build now and then.")
+
+proc stepDone*(ide: IdeForm, chat: ChatPanel) =
+  let app = chat.app
+  if app == nil: return
+  app.applied.add(ide.aiCheckpoint)
+  app.rejected = ""
+  inc app.next
+  ide.draftStep(chat)
+
+proc undoTask(ide: IdeForm, chat: ChatPanel) =
+  if not ide.stillAllowed(chat, chat.epoch) or chat.isBusy(): return
+  let batch = ide.aiCheckpoint
+  if batch != nil:
+    for target in batch.targets:
+      if not target.fresh: continue
+      # A file that is about to go away cannot stay open.
+      let open = ide.editors
+      for ed in open:
+        if target.path notin ed.watchedFiles(): continue
+        if ed.modified() or not ide.closeEditor(ed, promptSave = false):
+          chat.appendMessage("Conflict", extractFilename(target.path) & " has unsaved changes. Close it first.")
+          return
+  let failure = ide.undoCheckpoint(batch)
+  if failure.len > 0:
+    chat.appendMessage("Conflict", redactContext(failure))
+    return
+  chat.appendMessage("Undo", "Restored task edits. External effects remain.")
+  ide.aiCheckpoint = nil
+  chat.setCheckpoint(false)
+  let app = chat.app
+  if app != nil and app.applied.len > 0 and app.applied[^1] == batch:
+    app.applied.setLen(app.applied.len - 1)
+    dec app.next
+    ide.draftStep(chat)
+
 proc bindTasks*(ide: IdeForm, chat: ChatPanel) =
   ## Install commands only on a live opt-in panel.
   ide.fixItem = ide.messages.list.popupMenu.items.addItem("Fix with AI…",
     proc(item: MenuItem) = ide.draftFix(chat))
   chat.buildBtn.onClick = proc(sender: Control) = ide.verify(chat, false)
   chat.testsBtn.onClick = proc(sender: Control) = ide.verify(chat, true)
-  chat.undoBtn.onClick = proc(sender: Control) =
-    if not ide.stillAllowed(chat, chat.epoch) or chat.isBusy(): return
-    let failure = ide.undoCheckpoint(ide.aiCheckpoint)
-    if failure.len > 0:
-      chat.appendMessage("Conflict", redactContext(failure))
-    else:
-      chat.appendMessage("Undo", "Restored task edits. External effects remain.")
-      ide.aiCheckpoint = nil
-      chat.setCheckpoint(false)
+  chat.undoBtn.onClick = proc(sender: Control) = ide.undoTask(chat)

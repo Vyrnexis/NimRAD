@@ -137,7 +137,8 @@ Each task sees only its own prompt, the attached context and the results of the 
 Tasks that share a file run one after another. Prefer few tasks. If no split helps, reply {"answer":"..."} instead.
 """
   result.add("Routes: " & names.join(", ") & "\nEditable files: " &
-    (if others: (files & @["any other Nim file of this project that you have read"]).join(", ")
+    (if others: (files & @["any other Nim file of this project that you have read",
+       "new .nim or .md files that do not exist yet"]).join(", ")
      elif files.len > 0: files.join(", ") else: "none, so use only \"answer\"") & "\n")
 
 func jsonBody*(reply: string): string =
@@ -146,16 +147,16 @@ func jsonBody*(reply: string): string =
   if result.startsWith("```") and result.endsWith("```") and '\n' in result:
     result = result[result.find('\n') + 1 .. ^4].strip()
 
-func require(ok: bool, reason: string) =
+func require*(ok: bool, reason: string) =
   if not ok: raise newException(ValueError, reason)
 
-proc text(item: JVal, key: string, limit: int): string =
+proc text*(item: JVal, key: string, limit: int): string =
   let value = item.jGet(key)
   require(value != nil and value.kind == jkString and value.sVal.strip().len > 0 and
     value.sVal.len <= limit, "Each task needs a valid \"" & key & "\"")
   result = value.sVal
 
-proc list(item: JVal, key: string): seq[string] =
+proc list*(item: JVal, key: string): seq[string] =
   result = @[]
   let value = item.jGet(key)
   if value == nil: return

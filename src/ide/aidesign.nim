@@ -25,7 +25,7 @@ type DesignScope* = ref object
 proc requireDesign(ok: bool, reason: string) =
   if not ok: raise newException(ValueError, reason)
 
-proc designRefs(ide: IdeForm, ed: UnitEditor): string =
+proc designRefs*(ide: IdeForm, ed: UnitEditor): string =
   let paths = ed.watchedFiles()
   requireDesign(ed.project == ide.project and not ed.isExternal and paths.len == 2 and
     paths[1].endsWith(".nif") and ed.hasDesigner(), "Select an open native NIF form")
@@ -74,6 +74,8 @@ proc openDesign*(ide: IdeForm, path: string): DesignScope =
   requireDesign(ed != nil, "Cannot open " & path)
   result = ide.captureDesign(ide.designRefs(ed))
   result.found = true
+
+func formText*(scope: DesignScope): string = scope.nif
 
 func codeScope*(scope: DesignScope): EditScope =
   ## Chat can propose a code-only change against the same captured unit.
@@ -181,7 +183,8 @@ proc draftDesign*(ide: IdeForm, chat: ChatPanel, instruction: string, path = "")
   try:
     let refs = ide.designRefs(ed)
     ide.pages.activePageIndex = ide.editors.find(ed)
-    chat.modeControl.itemIndex = if instruction.startsWith("Explain"): 0 else: 3
+    chat.modeControl.itemIndex = if instruction.startsWith("Explain") or instruction.startsWith("Look"): 0
+                                 else: 3
     chat.autoOnce.checked = false
     chat.references.text = refs
     chat.inspector.visible = true
@@ -247,6 +250,10 @@ proc addDesignCommands*(ide: IdeForm, chat: ChatPanel, menu: MenuItem) =
   for label in ["Improve layout", "Add validation", "Improve naming", "Check accessibility",
                 "Generate handlers", "Explain", "Custom instruction"]:
     discard menu.addItem(label & "…", command(label & " for the selected controls. "))
+  discard menu.addItem("Review its picture…", proc(item: MenuItem) =
+    ide.draftDesign(chat, "Look at the picture of this form. If a second picture shows the intended " &
+      "design, compare them. List problems with layout, spacing, clipped text, contrast and missing controls. ")
+    if ide.chat == chat and chat.inspected.len > 0 and chat.onAttach != nil: chat.onAttach("picture form"))
 
 proc bindDesign*(ide: IdeForm, chat: ChatPanel) =
   ## Register only for the lifetime of the enabled panel.

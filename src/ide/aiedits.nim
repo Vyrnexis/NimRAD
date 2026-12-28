@@ -7,8 +7,9 @@ when defined(nimradNoAi):
 import std/[algorithm, os, sets, strutils, tables, times]
 from std/unicode import validateUtf8
 import nimvcl
-import ./[aicontext, aipaths, fileio, findinfiles, ideconfig, ideform, lspcmds,
-          project, reloaddiff, replaceinfiles, strictjson, uniteditor]
+import ./[aicontext, aidesignpreview, aidesignproposal, aipaths, fileio, findinfiles, ideconfig,
+          ideeditors, ideform, lspcmds, mainfile, project, reloaddiff, replaceinfiles, strictjson,
+          uniteditor]
 
 const
   MaxScopeFiles = 8
@@ -17,6 +18,7 @@ const
   MaxFileBytes = 16 * 1024  # Never grant edits to the omitted tail of a truncated attachment.
   MaxReplyBytes* = 64 * 1024
   MaxHunks = 64
+  MaxNewFiles = 12
 
 type
   ScopeEntry = object
@@ -30,6 +32,8 @@ type
     diskSize: BiggestInt
     diskMtime: times.Time
     diskId: tuple[device: DeviceId, file: FileId]
+    fresh: bool   # Does not exist. Its empty original is never a file with no text.
+    own: bool     # The main file, which only NimRAD changes, to register new units.
 
   EditScope* = object
     ## Immutable snapshot of explicitly attached editable `.nim` files and versions.
@@ -37,11 +41,13 @@ type
     root: string
     trust: seq[FolderTrust]
     entries: seq[ScopeEntry]
+    manifest: string   # The project file when new units will be registered in it.
 
   RawHunk = object
     path: string
-    oldText: string
+    oldText: string    # Empty for a new file.
     newText: string
+    design: JVal       # A new form, as a design proposal.
 
   DiskRead = object
     data: string
@@ -202,6 +208,62 @@ proc captureEdits*(ide: IdeForm, refs: string): EditScope =
     trust: ide.settings.folderTrust,
     entries: move entries)
 
+proc checkedNewPath(ide: IdeForm, root, rel: string): tuple[path, key: string] =
+  ## A name that is free, plain and allowed. Configuration can never be created.
+  let ext = splitFile(rel).ext
+  if rel.len > MaxPathBytes or rel.isAbsolute or ext notin [".nim", ".nif", ".md"] or
+      not rel.allCharsInSet(Letters + Digits + {'_', '-', '.', '/'}):
+    raise newException(ValueError, "New files must be plain .nim, .nif or .md paths: " & rel)
+  for part in rel.split('/'):
+    if part.len == 0 or part[0] in {'.', '-'}:
+      raise newException(ValueError, "Invalid folder or file name: " & rel)
+  if ext != ".md" and not validName(splitFile(rel).name):
+    raise newException(ValueError, "Not a valid Nim module name: " & rel)
+  result = ide.checkedFilePath(root, rel)
+  if fileExists(result.path) or dirExists(result.path) or symlinkExists(result.path):
+    raise newException(ValueError, rel & " already exists, so it is not replaced")
+
+proc exists*(ide: IdeForm, rel: string): bool =
+  result = fileExists(ide.project.dir() / rel)
+
+func isTest(rel: string): bool =
+  result = rel.startsWith("tests/") or rel.startsWith("test/")
+
+proc captureNew*(ide: IdeForm, scope: var EditScope, paths: openArray[string]) =
+  ## Allow these files to be created together with the changes already in `scope`. A
+  ## form brings its unit. In a project, the main file and the project file join, so
+  ## one review and one undo cover the registration too.
+  let root = ide.requireCanEdit()
+  if scope.entries.len == 0:
+    scope = EditScope(project: ide.project, root: root, trust: ide.settings.folderTrust)
+  var wanted: seq[string] = @[]
+  for rel in paths:
+    if rel.endsWith(".nif"):
+      if ide.project.isFolder(): raise newException(ValueError, "Forms need a NimRAD project: " & rel)
+      let unit = rel.changeFileExt("")
+      discard ide.project.newUnitText(unit)   # Its name must be free too.
+      if rel.changeFileExt(".nim") notin wanted: wanted.add(rel.changeFileExt(".nim"))
+    if rel notin wanted: wanted.add(rel)
+  if wanted.len > MaxNewFiles: raise newException(ValueError, "At most " & $MaxNewFiles & " new files at once")
+  var units = false
+  for rel in wanted:
+    let (path, key) = ide.checkedNewPath(root, rel)
+    for e in scope.entries:
+      if e.key == key: raise newException(ValueError, "Two names for one file: " & rel)
+    scope.entries.add(ScopeEntry(relPath: rel, path: path, key: key, fresh: true))
+    if rel.endsWith(".nim") and not rel.isTest(): units = true
+  if not units or ide.project.isFolder(): return
+  if ide.project.projectModified() or ide.project.projectChangedOnDisk():
+    raise newException(ValueError, "Save the project first, so new units can be registered in it")
+  scope.manifest = ide.project.savedText()
+  if not ide.project.hasMainFile(): return
+  let main = relPosix(canonicalPath(ide.project.mainPath()), root)
+  for e in scope.entries:
+    if e.relPath == main: return
+  var more = ide.captureEdits("@file " & main)
+  more.entries[0].own = true
+  scope.entries.add(more.entries)
+
 proc validateEdits*(ide: IdeForm, scope: EditScope) =
   ## Re-verify AI consent, trust, exclusions, redaction, file identity, open/closed
   ## state, editor versions, and exact bytes for every target in `scope`.
@@ -212,7 +274,14 @@ proc validateEdits*(ide: IdeForm, scope: EditScope) =
     raise newException(ValueError, "Project changed since edit scope was captured")
   if ide.settings.folderTrust != scope.trust:
     raise newException(ValueError, "Folder trust changed since edit scope was captured")
+  if scope.manifest.len > 0 and (scope.manifest != ide.project.savedText() or
+      ide.project.projectModified() or ide.project.projectChangedOnDisk()):
+    raise newException(ValueError, "The project file changed")
   for e in scope.entries:
+    if e.fresh:
+      if ide.checkedNewPath(root, e.relPath) != (e.path, e.key):
+        raise newException(ValueError, "File identity changed: " & e.relPath)
+      continue
     let (path, key) = ide.checkedFilePath(root, e.relPath)
     if path != e.path or key != e.key:
       raise newException(ValueError, "File identity changed: " & e.relPath)
@@ -249,11 +318,14 @@ proc parseHunks(reply: string): seq[RawHunk] =
     raise newException(ValueError, "Edit reply must contain 1 to " & $MaxHunks & " hunks")
   for item in list.elems:
     var hunk = RawHunk()
-    # Duplicate keys never parse, so three known keys are all three fields.
-    if item.kind != jkObject or item.keys.len != 3:
+    # Duplicate keys never parse, so known keys and their number say which fields there are.
+    if item.kind != jkObject or item.keys.len != (if item.jGet("old") == nil: 2 else: 3):
       raise newException(ValueError, "Edit hunk must contain only 'path', 'old', and 'new'")
     for i, key in item.keys:
       let val = item.vals[i]
+      if key == "edits" and item.keys.len == 2:
+        hunk.design = JVal(kind: jkObject, keys: @["edits"], vals: @[val])
+        continue
       if val.kind != jkString:
         raise newException(ValueError, "Edit hunk values must be strings")
       case key
@@ -268,6 +340,16 @@ proc parseHunks(reply: string): seq[RawHunk] =
       raise newException(ValueError, "Edit hunk must contain valid UTF-8")
     if hunk.path.len == 0 or hunk.path.len > MaxPathBytes:
       raise newException(ValueError, "Edit hunk 'path' is empty or exceeds limit")
+    if item.keys.len == 2:
+      let form = hunk.path.endsWith(".nif")
+      if hunk.design != nil and not form:
+        raise newException(ValueError, "Only a new form can have 'edits': " & hunk.path)
+      if hunk.design == nil and hunk.newText.strip().len == 0:
+        raise newException(ValueError, "A new file needs text: " & hunk.path)
+      if hunk.design == nil and form:
+        hunk.design = JVal(kind: jkObject, keys: @["nif"], vals: @[JVal(kind: jkString, sVal: hunk.newText)])
+      result.add(move hunk)
+      continue
     if hunk.oldText.len == 0:
       raise newException(ValueError, "Edit hunk 'old' must be non-empty")
     if hunk.oldText == hunk.newText:
@@ -316,10 +398,34 @@ proc sortSpans(spans: var seq[FindSpan], relPath: string) =
       raise newException(ValueError, "Overlapping hunks in " & relPath)
 
 proc planSpans(ide: IdeForm, scope: EditScope, grouped: var seq[seq[FindSpan]]): ReplacementPlan
+proc stageHunks*(ide: IdeForm, files: var seq[tuple[path, text: string]], allowed: openArray[string],
+                 reply: string)
+proc prepareTexts*(ide: IdeForm, scope: EditScope,
+                   files: openArray[tuple[path, text: string]]): ReplacementPlan
+
+func files*(scope: EditScope): seq[tuple[path, text: string]] =
+  ## Every file with the text it had when captured. A new one has none yet.
+  result = @[]
+  for e in scope.entries: result.add((e.relPath, e.original))
+
+func creates*(scope: EditScope): seq[string] =
+  result = @[]
+  for e in scope.entries:
+    if e.fresh: result.add(e.relPath)
+
+func editable*(scope: EditScope): seq[string] =
+  ## What a reply may name.
+  result = @[]
+  for e in scope.entries:
+    if not e.own: result.add(e.relPath)
 
 proc prepareEdits*(ide: IdeForm, scope: EditScope, reply: string): ReplacementPlan =
   ## Parse a strict JSON array of `{path, old, new}` hunks against `scope` and
   ## return a native `ReplacementPlan` ready for `ChangeReview` and `selectedBatch`.
+  if scope.creates().len > 0:
+    var texts = scope.files()
+    ide.stageHunks(texts, scope.editable(), reply)
+    return ide.prepareTexts(scope, texts)
   ide.validateEdits(scope)
   let hunks = parseHunks(reply)
   var indexByPath = initTable[string, int]()
@@ -330,6 +436,8 @@ proc prepareEdits*(ide: IdeForm, scope: EditScope, reply: string): ReplacementPl
     let idx = indexByPath.getOrDefault(h.path, -1)
     if idx < 0:
       raise newException(ValueError, "Edit references file outside captured scope: " & h.path)
+    if h.oldText.len == 0:
+      raise newException(ValueError, h.path & " already exists, so it is not replaced")
     grouped[idx].add(spanOf(scope.entries[idx].original, h))
   result = ide.planSpans(scope, grouped)
 
@@ -347,11 +455,13 @@ proc add*(scope: var EditScope, more: EditScope) =
       if old.key == entry.key: raise newException(ValueError, "Two names for one file: " & entry.relPath)
   scope.entries.add(more.entries)
 
-proc editedPaths*(reply: string): seq[string] =
+proc proposedPaths*(reply: string): tuple[changed, created: seq[string]] =
   ## The files that a proposal names, unchecked. Raises ValueError for a malformed one.
-  result = @[]
+  result = (@[], @[])
   for hunk in parseHunks(reply):
-    if hunk.path notin result: result.add(hunk.path)
+    if hunk.oldText.len > 0:
+      if hunk.path notin result.changed: result.changed.add(hunk.path)
+    elif hunk.path notin result.created: result.created.add(hunk.path)
 
 const ChangeMark = "NIMRAD_CHANGE"
 
@@ -379,45 +489,98 @@ func foundProposal*(text: string): tuple[form, body: string] =
     result.body = result.body[result.body.find('\n') + 1 .. ^1]
   if result.body.endsWith("```"): result.body = strutils.strip(result.body[0 .. ^4])
 
-func files*(scope: EditScope): seq[tuple[path, text: string]] =
-  ## Every editable file with the text it had when captured.
-  result = @[]
-  for e in scope.entries: result.add((e.relPath, e.original))
+func find(files: openArray[tuple[path, text: string]], path: string): int =
+  result = -1
+  for i, file in files:
+    if file.path == path: return i
 
-proc stageHunks*(files: var seq[tuple[path, text: string]], allowed: openArray[string],
+proc stageHunks*(ide: IdeForm, files: var seq[tuple[path, text: string]], allowed: openArray[string],
                  reply: string) =
   ## Apply one agent's reply to the texts it was shown. All of it or, with a
   ## ValueError, none of it. Nothing outside `files` in memory is touched.
   let hunks = parseHunks(reply)
   var next = files
+  for h in hunks:
+    let i = files.find(h.path)
+    if i < 0 or h.path notin allowed:
+      raise newException(ValueError, "Edit changes a file that belongs to another task: " & h.path)
+    if h.oldText.len > 0 or h.design != nil: continue
+    # Only a new file has no text yet.
+    if next[i].text.len > 0: raise newException(ValueError, h.path & " already exists, so it is not replaced")
+    next[i].text = h.newText.replace("\r\n", "\n")
+    if next[i].text[^1] != '\n': next[i].text.add('\n')
+  for h in hunks:
+    # Forms come after their units, whose code decides which handlers are missing.
+    if h.design == nil: continue
+    let i = files.find(h.path)
+    let unit = files.find(h.path.changeFileExt(".nim"))
+    if next[i].text.len > 0 or unit < 0:
+      raise newException(ValueError, h.path & " already exists, so it is not replaced")
+    let start = ide.project.newUnitText(splitFile(h.path).name)
+    let made = prepareDesign(start.nif, if next[unit].text.len > 0: next[unit].text else: start.code, h.design)
+    next[i].text = made.nif
+    next[unit].text = made.code
   for i in 0 ..< files.len:
     var spans: seq[FindSpan] = @[]
     for h in hunks:
-      if h.path notin allowed:
-        raise newException(ValueError, "Edit changes a file that belongs to another task: " & h.path)
-      if h.path == files[i].path: spans.add(spanOf(files[i].text, h))
+      if h.path == files[i].path and h.oldText.len > 0: spans.add(spanOf(files[i].text, h))
     spans.sortSpans(files[i].path)
     for k in countdown(spans.high, 0):
       next[i].text = next[i].text[0 ..< spans[k].first] & spans[k].newText &
         next[i].text[spans[k].past .. ^1]
-    if spans.len > 0:
+    if next[i].text != files[i].text:
       if next[i].text.len > MaxFileBytes:
         raise newException(ValueError, "Edited file exceeds 16 KiB: " & files[i].path)
+      checkTextValid(next[i].text, files[i].path)
       checkNoSecrets(next[i].text, files[i].path)
   files = next
+
+proc newUnits(ide: IdeForm, scope: EditScope, files: openArray[tuple[path, text: string]]): seq[ProjectUnit] =
+  result = @[]
+  if scope.manifest.len == 0: return
+  for i, e in scope.entries:
+    if not e.fresh or files[i].text.len == 0 or not e.relPath.endsWith(".nim") or e.relPath.isTest(): continue
+    var unit = ProjectUnit(name: splitFile(e.relPath).name, nimPath: e.relPath)
+    let form = files.find(e.relPath.changeFileExt(".nif"))
+    if form >= 0 and scope.entries[form].fresh and files[form].text.len > 0:
+      unit.nfmPath = files[form].path
+      unit.isForm = true
+      unit.formType = ide.project.newUnitText(unit.name).form
+    result.add(unit)
+
+proc completed*(ide: IdeForm, scope: EditScope, files: openArray[tuple[path, text: string]]):
+                seq[tuple[path, text: string]] =
+  ## `files` with the main file that also knows the new units, then the project file.
+  result = @files
+  let units = ide.newUnits(scope, files)
+  if units.len == 0: return
+  let p = ide.project
+  for i, e in scope.entries:
+    if e.fresh or e.path != canonicalPath(p.mainPath()): continue
+    for u in units:
+      result[i].text = mainfile.addUnit(result[i].text, p.importPath(u, p.mainPath().parentDir()), u.formType)
+  result.add((relPosix(canonicalPath(p.filePath), scope.root), p.textWithUnits(units)))
+
+proc changes*(ide: IdeForm, scope: EditScope, files: openArray[tuple[path, text: string]]):
+              seq[tuple[path, text: string]] =
+  ## Only what differs from the captured project, for a check in a worktree.
+  result = @[]
+  for i, file in ide.completed(scope, files):
+    if i >= scope.entries.len or file.text != scope.entries[i].original: result.add(file)
 
 proc prepareTexts*(ide: IdeForm, scope: EditScope,
                    files: openArray[tuple[path, text: string]]): ReplacementPlan =
   ## One reviewable plan from the captured texts to `files`, line by line. Fails
   ## like `prepareEdits` when the user changed a file in the meantime.
   ide.validateEdits(scope)
+  let texts = ide.completed(scope, files)
   var grouped = newSeq[seq[FindSpan]](scope.entries.len)
   for i, e in scope.entries:
-    if files[i].path != e.relPath: raise newException(ValueError, "Staged files do not match")
-    if files[i].text == e.original: continue
+    if texts[i].path != e.relPath: raise newException(ValueError, "Staged files do not match")
+    if e.fresh or texts[i].text == e.original: continue
     # Offsets of line starts, so a hunk covers whole lines with their endings.
     let before = e.original.splitLines(keepEol = true)
-    let after = files[i].text.splitLines(keepEol = true)
+    let after = texts[i].text.splitLines(keepEol = true)
     var starts = newSeqOfCap[int](before.len + 1)
     starts.add(0)
     for line in before: starts.add(starts[^1] + line.len)
@@ -432,6 +595,23 @@ proc prepareTexts*(ide: IdeForm, scope: EditScope,
         span.newText.removePrefix("\xEF\xBB\xBF")
       grouped[i].add(span)
   result = ide.planSpans(scope, grouped)
+  let units = ide.newUnits(scope, files)
+  for i, e in scope.entries:
+    if not e.fresh or texts[i].text.len == 0: continue
+    var text = texts[i].text
+    if e.relPath.endsWith(".nif"):
+      for finding in reviewDesign(text, texts[texts.find(e.relPath.changeFileExt(".nim"))].text, text):
+        if finding.message.startsWith("[validation]"):
+          raise newException(ValueError, e.relPath & ": " & finding.message)
+    result.addWhole(e.path, "", text)
+  if units.len == 0: return
+  let project = scope.project
+  let before = scope.manifest
+  let after = texts[^1].text
+  result.addWhole(canonicalPath(project.filePath), before, after)
+  result.moved = proc(applied: bool) =
+    project.takeUnits(units, if applied: after else: before, applied)
+    if ide.project == project: ide.refreshProject()
 
 proc planSpans(ide: IdeForm, scope: EditScope, grouped: var seq[seq[FindSpan]]): ReplacementPlan =
   let snapshot = ReplaceSnapshot()

@@ -444,14 +444,14 @@ when defined(linux) and not defined(nimradNoAi):
     var files = staged.files()
     doAssert files[0] == ("sub/bom.nim", bomOrig) and files[2].text == unsaved
     let allowed = ["sub/bom.nim"]
-    stageHunks(files, allowed, hunkJson([("sub/bom.nim", "let c = 2", "let x = 3\nlet c = 4")]))
+    stageHunks(ide, files, allowed, hunkJson([("sub/bom.nim", "let c = 2", "let x = 3\nlet c = 4")]))
     doAssert files[0].text == "\xEF\xBB\xBFlet b = 1\r\nlet x = 3\r\nlet c = 4\r\n", files[0].text
     let before = files
     for reply in [hunkJson([(closed2Rel, closed2Orig, "x")]),       # Not its file.
         hunkJson([("sub/bom.nim", "let b = 1", "let q = 1"), ("sub/bom.nim", "missing", "x")]),
         hunkJson([("sub/bom.nim", "let b = 1", "let token = \"ghp_1234567890abcdefghij1234\"")]), "[]", "no"]:
       let bad = reply
-      expectValueError(proc() = stageHunks(files, allowed, bad))
+      expectValueError(proc() = stageHunks(ide, files, allowed, bad))
       doAssert files == before
     files[0].text = files[0].text.replace("let b", "# top\r\nlet b")
     files[1].text = files[1].text & "# end\n"

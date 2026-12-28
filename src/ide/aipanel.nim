@@ -13,7 +13,7 @@ when defined(nimradNoAi):
 import std/[json, os, strutils]
 import nimvcl
 from ./claudecli import usesPlan
-import ./[aicustom, acpprotocol, aihttp, apiprotocol, aisessions]
+import ./[aiapp, aicustom, acpprotocol, aihttp, aiimage, apiprotocol, aisessions]
 
 const
   MaxTranscriptBytes* = 256 * 1024
@@ -104,6 +104,10 @@ type
     onRequest*: proc(prompt, model, effort: string): bool {.closure.}
     contextBtn*, inspectBtn*, mcpBtn*: Button
     references*, preview*: Memo
+    pictures*: seq[Picture]     ## For the next message only. Never kept in the history.
+    acceptsPictures*: CheckBox  ## The user's word for a model whose provider does not say.
+    app*: AppPlan               ## The approved plan, in memory only.
+    outside*: seq[string]       ## External packages that the user allowed in this chat.
     endpoint*: Edit
     inspected*: string
     onStop*: proc() {.closure.}
@@ -126,7 +130,8 @@ type
     localBtn*, addKeyBtn*, settingsBtn*, endMcpBtn*: Button
     keyService*: ComboBox
     onAttach*: proc(what: string) {.closure.}
-      ## Add "@selection", "@file", "@form", "@diagnostics" or the "design" pair.
+      ## Add "@selection", "@file", "@form", "@diagnostics", the "design" pair, or a
+      ## picture from a "picture file", the "picture clipboard" or the "picture form".
     setupView: ScrollBox
     options, changeBar, contextBar, composerPanel, mcpBar: Panel
     heading, note: Label
@@ -317,6 +322,16 @@ func kind*(choice: AiChoice): ApiKind =
 func chatPrice*(value: float): string =
   result = "$" & formatFloat(value, ffDecimal, 4)
 
+proc pictureProblem*(chat: ChatPanel, choice: AiChoice): string =
+  ## Why the attached pictures cannot go to this model. Empty when they can.
+  result = if choice.provider == 0: "The offline local agent cannot receive pictures"
+           elif choice.info.vision == viNo: choice.model & " does not accept pictures. Choose another " &
+             "model, or remove the pictures and describe them in words."
+           elif choice.info.vision == viUnknown and not chat.acceptsPictures.checked:
+             "The provider does not say whether " & choice.model & " accepts pictures. If you know " &
+             "that it does, turn on \"This model accepts pictures\" in Settings."
+           else: ""
+
 func ready*(chat: ChatPanel): bool =
   ## Whether something could answer a prompt.
   result = if chat.directMode(): chat.modelCombo.count > 0
@@ -357,6 +372,7 @@ proc syncEnabled(chat: ChatPanel) =
   chat.historyBtn.enabled = idle
   chat.autoOnce.enabled = idle
   chat.readTools.enabled = idle
+  chat.acceptsPictures.enabled = idle
   chat.buildBtn.enabled = idle
   chat.testsBtn.enabled = idle
   chat.retryBtn.enabled = idle and chat.retryPrompt.len > 0 and chat.retries < 2
@@ -517,9 +533,42 @@ proc setReads(chat: ChatPanel, on: bool) =
                  else: "Project access off")
   chat.updateView()
 
+proc referenceLines(chat: ChatPanel): seq[string] =
+  result = @[]
+  for line in chat.references.text.splitLines():
+    if line.strip().len > 0: result.add(line.strip())
+
+func chipCaption(reference: string): string =
+  let parts = reference.split(' ', 1)
+  result = case parts[0]
+    of "@selection": "Selection"
+    of "@diagnostics": "Problems"
+    of "@form", "@file": (if parts.len > 1: extractFilename(parts[1]) else: reference)
+    else: reference
+  if result.len > 24: result = result[0..<utf8BoundaryAtOrAfter(result, 22)] & "…"
+  result.add(" ×")
+
+proc showContext*(chat: ChatPanel) =
+  ## A fixed pool of buttons, because a click can change the list it belongs to.
+  var names: seq[string] = @[]
+  for picture in chat.pictures: names.add(picture.label)
+  names.add(chat.referenceLines())
+  for i, chip in chat.chips:
+    chip.visible = i < names.len
+    if i < names.len: chip.caption = chipCaption(names[i])
+  chat.contextBar.visible = names.len > 0
+  chat.composerPanel.height = if names.len > 0: 162 else: 130
+
+proc dropPictures*(chat: ChatPanel) =
+  chat.pictures = @[]
+  chat.showContext()
+
 proc clearTranscript*(chat: ChatPanel, closing = false) =
   ## Clear all transcript messages and reset truncation state.
   chat.conversation = Conversation()
+  chat.app = nil
+  chat.outside = @[]
+  chat.dropPictures()
   if closing:
     # The next project has its own choice.
     chat.readTools.checked = false
@@ -636,6 +685,7 @@ proc showApiModel(chat: ChatPanel) =
     for effort in model.efforts: discard chat.effortCombo.addItem(effort & " effort", value = effort)
     chat.effortCombo.itemIndex = 0
   chat.effortCombo.visible = model.efforts.len > 0
+  chat.acceptsPictures.checked = false
   let known = model.id.len > 0 and priced(model.priceIn, model.priceOut)
   chat.priceIn.text = if known: priceText(model.priceIn) else: ""
   chat.priceOut.text = if known: priceText(model.priceOut) else: ""
@@ -754,9 +804,10 @@ proc selectProvider(chat: ChatPanel) =
   chat.accountRow.visible = agent
   chat.readTools.checked = false
   chat.readTools.parent.visible = direct and not agent
+  chat.acceptsPictures.parent.visible = direct and not agent
   chat.maxOutput.enabled = not agent
   let rows = if agent: chat.directRows.len - chat.addressRows.len + 4  # Provider, strategy, account and auto-apply.
-             elif direct: chat.directRows.len + 4
+             elif direct: chat.directRows.len + 5
              else: chat.agentRows.len + 3
   chat.options.height = float32(30 * rows)
   chat.setAccount("")
@@ -888,34 +939,15 @@ proc submitPrompt*(chat: ChatPanel) =
 
 # -------------------------------------------------------- attached context
 
-func referenceLines(chat: ChatPanel): seq[string] =
-  result = @[]
-  for line in chat.references.text.splitLines():
-    if line.strip().len > 0: result.add(line.strip())
-
-func chipCaption(reference: string): string =
-  let parts = reference.split(' ', 1)
-  result = case parts[0]
-    of "@selection": "Selection"
-    of "@diagnostics": "Problems"
-    of "@form", "@file": (if parts.len > 1: extractFilename(parts[1]) else: reference)
-    else: reference
-  if result.len > 24: result = result[0..<utf8BoundaryAtOrAfter(result, 22)] & "…"
-  result.add(" ×")
-
-proc showContext(chat: ChatPanel) =
-  ## A fixed pool of buttons, because a click can change the list it belongs to.
-  let refs = chat.referenceLines()
-  for i, chip in chat.chips:
-    chip.visible = i < refs.len
-    if i < refs.len: chip.caption = chipCaption(refs[i])
-  chat.contextBar.visible = refs.len > 0
-  chat.composerPanel.height = if refs.len > 0: 162 else: 130
-
 proc removeReference(chat: ChatPanel, index: int) =
+  if index < chat.pictures.len:
+    chat.pictures.delete(index)
+    chat.showContext()
+    return
   var refs = chat.referenceLines()
-  if index >= refs.len: return
-  refs.delete(index)
+  let i = index - chat.pictures.len
+  if i >= refs.len: return
+  refs.delete(i)
   chat.references.text = refs.join("\n")
   if refs.len > 0 and chat.inspectBtn.onClick != nil: chat.inspectBtn.onClick(chat.inspectBtn)
 
@@ -1277,6 +1309,8 @@ proc newChatPanel*(parent: Control): ChatPanel =
     result.align = alClient
   chat.readTools = option("Let the model read this project and propose changes to it")
   chat.readTools.onClick = proc(sender: Control) = chat.setReads(chat.readTools.checked)
+  chat.acceptsPictures = option("This model accepts pictures")
+  chat.acceptsPictures.hint = "Only needed when the provider does not say so itself"
   chat.autoOnce = option("Apply the next Edit without showing me the changes first")
 
   chat.transcript = newRichView(chat.root)
@@ -1335,7 +1369,11 @@ proc newChatPanel*(parent: Control): ChatPanel =
     chat.chooseService("")
     chat.requestRefresh()
   chat.modeControl.onSelect = proc(sender: Control) = chat.modeChosen()
-  viewBtn.onClick = proc(sender: Control) = inspector.visible = not inspector.visible
+  viewBtn.onClick = proc(sender: Control) =
+    # A copy, because the list can change while a picture is on show.
+    let pictures = chat.pictures
+    for picture in pictures: discard showPicture(picture, attach = false)
+    if pictures.len == 0 or chat.references.text.len > 0: inspector.visible = not inspector.visible
   chat.references.onChange = proc(sender: Control) =
     chat.preview.text = ""
     chat.inspected = ""
@@ -1351,6 +1389,10 @@ proc newChatPanel*(parent: Control): ChatPanel =
   contextItem("Form and code", "design")
   contextItem("Open form (read only)", "@form")
   contextItem("Problems", "@diagnostics")
+  discard chat.contextMenu.addSeparator()
+  contextItem("Picture file…", "picture file")
+  contextItem("Picture from the clipboard", "picture clipboard")
+  contextItem("Picture of this form", "picture form")
   discard chat.contextMenu.addSeparator()
   discard chat.contextMenu.addItem("Type a reference…", proc(item: MenuItem) =
     inspector.visible = true

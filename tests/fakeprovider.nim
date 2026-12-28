@@ -32,6 +32,8 @@ proc answer(server: FakeProvider, client: Socket, request: string) =
   elif "/redirect/" in path:
     client.send(reply("302 Found", "", "Location: " & server.redirect & "\r\n"))
   elif "/empty/" in path: client.send(reply("200 OK", """{"object":"list","data":[]}"""))
+  elif path.endsWith("/blind/v1/models"):
+    client.send(reply("200 OK", """{"data":[{"id":"blind","architecture":{"input_modalities":["text"]}}]}"""))
   elif path.endsWith("/models"): client.send(reply("200 OK", Models))
   elif "/busy/" in path:
     client.send(reply("429 Too Many Requests",

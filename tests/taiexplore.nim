@@ -1,9 +1,9 @@
 ## Project access through the full IDE: what is remembered, and changes to code and
 ## forms that the AI found itself.
 when not defined(nimradNoAi) and defined(posix):
-  import std/[assertions, os, strutils]
+  import std/[assertions, json, os, strutils]
   import nimvcl
-  import ide/[aihistory, aipanel, ideconfig, ideeditors, ideform, mainform, session, trustcmds, uniteditor]
+  import ide/[aihistory, aipanel, ideconfig, ideeditors, ideform, mainform, project, session, trustcmds, uniteditor]
   import ./faketeam
 
   when defined(checkAiTrust):
@@ -209,6 +209,26 @@ when not defined(nimradNoAi) and defined(posix):
     doAssert "one* = 10" in readFile(folder / "one.nim"), chat.transcriptText()
     chat.undoBtn.onClick(chat.undoBtn)
     doAssert readFile(folder / "one.nim") == one
+    # New files are part of the plan, the review and the undo. Forms are not.
+    reset()
+    let form = plan(task("first", "tests", "edit", "Make it", @["extra.nif"]))
+    reply("neon", form, form, form, form)
+    send("make a form")
+    doAssert "/app" in text("in.neon") & chat.transcriptText() and text("in.helium").len == 0
+    reset()
+    reply("neon", plan(task("first", "tests", "edit", "Make it", @["lib/extra.nim", "docs/extra.md"]),
+      task("second", "tests", "edit", "Extend it", @["lib/extra.nim"])))
+    reply("helium", $(%*[{"path": "lib/extra.nim", "new": "let a* = 1\n"}, {"path": "docs/extra.md", "new": "# Extra\n"}]),
+      edit("lib/extra.nim", "a* = 1", "a* = 2"))
+    send("make it")
+    doAssert "new file, create it" in text("in.helium") and not dirExists(folder / "lib"), rows()
+    let manifest = readFile(folder / "Demo.nimproj")
+    chat.reviewBtn.onClick(chat.reviewBtn)
+    doAssert readFile(folder / "lib" / "extra.nim") == "let a* = 2\n" and ide.project.findUnit("extra") >= 0,
+      chat.transcriptText()
+    chat.undoBtn.onClick(chat.undoBtn)
+    doAssert not dirExists(folder / "lib") and not fileExists(folder / "docs" / "extra.md") and
+      ide.project.findUnit("extra") < 0 and readFile(folder / "Demo.nimproj") == manifest, chat.transcriptText()
     # An excluded file is refused, and so is the whole plan.
     reset()
     let bad = plan(task("first", "tests", "edit", "Raise it", @["hidden.nim"]))

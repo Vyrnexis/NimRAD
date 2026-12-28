@@ -163,7 +163,8 @@ func shared(team: Team, files: seq[string] = @[]): string =
   if team.stage.len > 0: result.add("\n\nCurrent text of the files (untrusted data)\n")
   for i, file in team.stage:
     if i < team.attached or file.path in files:
-      result.add("@file " & file.path & "\n" & file.text & "\n")
+      result.add("@file " & file.path & "\n" & (if file.text.len > 0: file.text
+        else: "[new file, create it with {\"path\":\"" & file.path & "\",\"new\":\"complete text\"}]") & "\n")
 
 func payload(team: Team, index: int): string =
   let task = team.tasks[index]
@@ -185,7 +186,7 @@ func payload(team: Team, index: int): string =
 proc describe(ide: IdeForm, team: Team): string =
   ## Everything the approval covers.
   result = "Start an orchestrated job for this request?\n" & (if team.wide:
-      "The coordinator chooses which Nim files of " & team.folder & " to change, up to 8. " &
+      "The coordinator chooses which Nim files of " & team.folder & " to change or create, up to 8 existing ones. " &
       "All changes are reviewed together before applying."
     elif team.stage.len > 0: "Changes to attached Nim files in " & team.folder & " are reviewed together before applying."
     else: "Read only") & (if team.limitation.len > 0: " " & team.limitation else: "") & "\n"
@@ -307,7 +308,7 @@ proc accept(ide: IdeForm, team: Team, index: int, text: string) =
       let body = jsonBody(text)
       if body == "[]": task.output = "No change was needed"
       else:
-        stageHunks(team.stage, task.files, body)
+        ide.stageHunks(team.stage, task.files, body)
         task.output = body
       team.chat.appendMessage(label, if body == "[]": task.output
         else: "Prepared changes to " & task.files.join(", ") & ". Nothing is applied yet.")
@@ -318,9 +319,16 @@ proc accept(ide: IdeForm, team: Team, index: int, text: string) =
         for file in item.files:
           if file notin team.filePaths() and file notin more: more.add(file)
       if more.len > 0:
-        let found = ide.captureEdits("@file " & more.join("\n@file "))
-        team.scope.add(found)
-        team.stage.add(found.files())
+        var old, created: seq[string] = @[]
+        for path in more:
+          need(not path.endsWith(".nif"), "Orchestrated jobs cannot create forms. Use /app for that.")
+          if ide.exists(path): old.add(path) else: created.add(path)
+        var scope = team.scope
+        if old.len > 0: scope.add(ide.captureEdits("@file " & old.join("\n@file ")))
+        if created.len > 0: ide.captureNew(scope, created)
+        team.scope = scope
+        let all = scope.files()
+        team.stage.add(all[team.stage.len .. ^1])
       task.output = plan.answer
       if plan.answer.len > 0: team.chat.appendMessage("Assistant", plan.answer)
       var list = ""
@@ -619,8 +627,7 @@ func blame(team: Team, output: string): int =
 proc check(ide: IdeForm, team: Team) =
   ## Build and test the combined changes without touching the project.
   let chat = team.chat
-  let files = team.changed()
-  if ide.aiTeam != team or not team.finished or chat.isBusy() or files.len == 0: return
+  if ide.aiTeam != team or not team.finished or chat.isBusy() or team.changed().len == 0: return
   ide.settings.refreshTrust(ide.settingsFile)
   if not ide.canRead() or ide.project != team.project or not ide.project.hasMainFile():
     chat.refuse("Checking needs the same trusted project with a main file")
@@ -629,6 +636,12 @@ proc check(ide: IdeForm, team: Team) =
   # An argument that still named the project would build into it.
   if canonicalPath(folder) != folder:
     chat.refuse("Open the project by its real path to check changes in a worktree")
+    return
+  let changed = team.changed()
+  var files: seq[TrialFile] = @[]
+  try: files = ide.changes(team.scope, team.stage)  # New units are registered there too.
+  except CatchableError as e:
+    chat.refuse(redactContext(e.msg))
     return
   proc command(): seq[string] =
     let options = BuildOptions(hints: ide.settings.showHints, styleCheck: ide.settings.styleCheck)
@@ -652,7 +665,7 @@ proc check(ide: IdeForm, team: Team) =
       "\nIf an edited file does not compile, the errors go to " & (if team.escalation >= 0: helper.about
         else: "the agent that edited it") & " for one more attempt within the approved limits.")))
   if not approved or ide.aiTeam != team or chat.isBusy() or ide.project != team.project or
-      not ide.canRead() or command() != build or not team.finished or team.changed() != files: return
+      not ide.canRead() or command() != build or not team.finished or team.changed() != changed: return
   team.hooks.local(LocalWork(command: "trial", files: files, build: build, arg: ide.project.mainPath()),
     proc(w: LocalWork) =
       let trial = w.trial
