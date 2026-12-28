@@ -333,6 +333,38 @@ proc prepareEdits*(ide: IdeForm, scope: EditScope, reply: string): ReplacementPl
     grouped[idx].add(spanOf(scope.entries[idx].original, h))
   result = ide.planSpans(scope, grouped)
 
+proc editedPaths*(reply: string): seq[string] =
+  ## The files that a proposal names, unchecked. Raises ValueError for a malformed one.
+  result = @[]
+  for hunk in parseHunks(reply):
+    if hunk.path notin result: result.add(hunk.path)
+
+const ChangeMark = "NIMRAD_CHANGE"
+
+func visibleEnd*(text: string, start: int): int =
+  ## Up to a proposal, or up to a last line that can still become one. `start` begins
+  ## text that was not shown yet.
+  result = start
+  while result < text.len:
+    var stop = text.find('\n', result)
+    let line = strutils.strip(text[result ..< (if stop < 0: text.len else: stop)], chars = Whitespace + {'`'})
+    if line == ChangeMark or line.startsWith(ChangeMark & " ") or (stop < 0 and ChangeMark.startsWith(line)): return
+    result = if stop < 0: text.len else: stop + 1
+
+func foundProposal*(text: string): tuple[form, body: string] =
+  ## The part that `visibleEnd` holds back.
+  result = ("", "")
+  let first = visibleEnd(text, 0)
+  let stop = text.find('\n', first)
+  if stop < 0: return
+  result.form = text[first ..< stop].strip(chars = Whitespace + {'`'})
+  result.form.removePrefix(ChangeMark)
+  result.form = strutils.strip(result.form)
+  result.body = strutils.strip(text[stop + 1 .. ^1])
+  if result.body.startsWith("```") and '\n' in result.body:
+    result.body = result.body[result.body.find('\n') + 1 .. ^1]
+  if result.body.endsWith("```"): result.body = strutils.strip(result.body[0 .. ^4])
+
 func files*(scope: EditScope): seq[tuple[path, text: string]] =
   ## Every editable file with the text it had when captured.
   result = @[]

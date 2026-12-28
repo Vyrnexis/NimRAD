@@ -2,7 +2,7 @@
 import std/[json, os, sets, strutils, unicode]
 import nimvcl
 import ./[aibackend, aiforms, aipaths, fastsyms, ideconfig, ideform, messages,
-          messagespanel, nimsource, occurrences, project, uniteditor]
+          messagespanel, nimsource, occurrences, project, sha1hex, uniteditor]
 
 const
   ReadTools* = [
@@ -42,6 +42,17 @@ proc snapshot(ide: IdeForm, path: string, empty = ""): string =
     # Never fall back to stale form text if a live snapshot failed.
     if files.len > 1 and normalizedPath(files[1]) == full: return
   result = readContextFile(root, full, empty)
+
+proc fingerprint*(ide: IdeForm, path: string): string =
+  ## Tells whether a project file is still what it was. Empty when it may not be read.
+  result = ""
+  if not ide.permitted(path): return
+  let full = normalizedPath(absolutePath(path, ide.project.dir()))
+  for ed in ide.editors:
+    let files = ed.watchedFiles()
+    if files.len > 0 and normalizedPath(files[0]) == full: return sha1Hex(ed.code.text)
+    if files.len > 1 and normalizedPath(files[1]) == full: return $ed.changeKey()
+  result = sha1Hex(readContextFile(ide.project.dir(), full))
 
 iterator sources(ide: IdeForm, forms: bool): string =
   let active = ide.activeEditor()

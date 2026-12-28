@@ -1,8 +1,9 @@
-## Project access through the full IDE: what is remembered, and when it is forgotten.
+## Project access through the full IDE: what is remembered, and changes to code and
+## forms that the AI found itself.
 when not defined(nimradNoAi) and defined(posix):
-  import std/[assertions, os]
+  import std/[assertions, os, strutils]
   import nimvcl
-  import ide/[aihistory, aipanel, ideconfig, ideform, mainform, session, trustcmds]
+  import ide/[aihistory, aipanel, ideconfig, ideeditors, ideform, mainform, session, trustcmds, uniteditor]
   import ./faketeam
 
   when defined(checkAiTrust):
@@ -81,6 +82,116 @@ when not defined(nimradNoAi) and defined(posix):
     chat.provider.onSelect(chat.provider)
     connect()
 
+  proc changes() =
+    let one = readFile(folder / "one.nim")
+    let good = "NIMRAD_CHANGE\n" & edit("one.nim", "one* = 1", "one* = 10")
+    var reviews = 0
+    ide.reviewChanges = proc(review: ChangeReview): bool =
+      inc reviews
+      result = allow
+    template unchanged() =
+      doAssert readFile(folder / "one.nim") == one and reviews == 0, chat.transcriptText()
+
+    # Without project access, nothing outside the attachments can change.
+    reset(stSingle)
+    reply("light", good)
+    send("raise one")
+    unchanged()
+    doAssert "Read only" in asked[^1]
+
+    # The file is read first, then reviewed. Rejecting keeps it as it was.
+    chat.exploreItem.click()
+    for mode in [4, 2]:
+      reset(stSingle)
+      chat.modeControl.itemIndex = mode
+      doAssert chat.readTools.checked
+      reply("light", "NIMRAD_READ @file one.nim\n", "I raised it.\n" & good)
+      ide.reviewChanges = proc(review: ChangeReview): bool =
+        inc reviews
+        result = false
+      send("raise one")
+      doAssert reviews == 1 and readFile(folder / "one.nim") == one, chat.transcriptText()
+      doAssert "Review before applying, any Nim file or form that the AI reads" in asked[0]
+      doAssert "I raised it." in chat.transcriptText() and "NIMRAD_CHANGE" notin chat.transcriptText()
+      reviews = 0
+    ide.reviewChanges = proc(review: ChangeReview): bool =
+      inc reviews
+      result = allow
+    reset(stSingle)
+    reply("light", "NIMRAD_READ @file one.nim\n", good)
+    send("raise one")
+    doAssert reviews == 1 and "one* = 10" in readFile(folder / "one.nim"), chat.transcriptText()
+    chat.undoBtn.onClick(chat.undoBtn)
+    doAssert readFile(folder / "one.nim") == one
+    reviews = 0
+
+    # Not read in this question, read before it changed, or not allowed at all.
+    reset(stSingle)
+    reply("light", good)
+    send("raise one")
+    doAssert "without reading it first" in chat.transcriptText(), chat.transcriptText()
+    unchanged()
+    reset(stSingle)
+    reply("light", "NIMRAD_READ @file one.nim\n", good)
+    writeFile(root / "slow", "")
+    submit("raise one")
+    pump(proc(): bool = runs().len == 2)
+    writeFile(folder / "one.nim", one & "# mine\n")
+    pump()
+    doAssert "changed after the AI read it" in chat.transcriptText(), chat.transcriptText()
+    doAssert reviews == 0 and "# mine" in readFile(folder / "one.nim")
+    writeFile(folder / "one.nim", one)
+    writeFile(folder / ".aiignore", "hidden.nim\n")
+    writeFile(folder / "hidden.nim", "let one* = 1\n")
+    for path in ["hidden.nim", "../prefs/x.nim"]:
+      reset(stSingle)
+      reply("light", "NIMRAD_READ @file " & path & "\n",
+        "NIMRAD_CHANGE\n" & edit(path, "one* = 1", "one* = 10"))
+      send("raise it")
+      doAssert "without reading it first" in chat.transcriptText(), chat.transcriptText()
+      unchanged()
+    doAssert "one* = 1\n" in readFile(folder / "hidden.nim")
+
+    # An answer that only mentions the format stays an answer. Ask stays read-only.
+    reset(stSingle)
+    reply("light", "NimRAD uses this:\nNIMRAD_CHANGE\nthen JSON.")
+    send("how do changes work?")
+    doAssert "then JSON." in chat.transcriptText() and "Ready" in chat.statusLabel.caption
+    reset(stSingle)
+    reply("light", "NIMRAD_CHANGE_FORMAT is\n[documented](here).")
+    send("where is it documented?")
+    doAssert "documented" in chat.transcriptText() and "Conflict" notin chat.transcriptText()
+    reset(stSingle)
+    chat.modeControl.itemIndex = 0
+    reply("light", "NIMRAD_READ @file one.nim\n", good)
+    send("raise one")
+    unchanged()
+    doAssert "Read only" in asked[0]
+
+  proc forms() =
+    ## The form is opened in the designer, so the review and Undo work as usual.
+    var reviews: seq[string] = @[]
+    ide.reviewDesignProposal = proc(before, after, summary, diff: string): string =
+      reviews.add(after & diff)
+      result = if allow: "accept" else: "reject"
+    let body = """{"edits":[{"add":"Edit","parent":"Form1","name":"Email","props":{"left":20,"top":40,"onChange":"emailChanged"}}]}"""
+    for i, marker in ["NIMRAD_CHANGE unit1.nif\n", "NIMRAD_CHANGE\n"]:
+      # First a closed form, then an open one.
+      if i == 0:
+        while ide.editors.len > 0: doAssert ide.closeEditor(ide.editors[^1])
+      reset(stSingle)
+      reply("light", "NIMRAD_READ @form unit1.nif\n", marker & body)
+      send("add an email field")
+      doAssert reviews.len == i + 1 and "emailChanged" in reviews[^1], chat.transcriptText()
+      let ed = ide.activeEditor()
+      doAssert "Email" in ed.designNfmText() and "emailChanged" in ed.code.text, chat.transcriptText()
+      chat.undoBtn.onClick(chat.undoBtn)
+      doAssert "Email" notin ed.designNfmText() and "emailChanged" notin ed.code.text
+    reset(stSingle)
+    reply("light", "NIMRAD_CHANGE unit1.nif\n" & body)
+    send("add an email field")
+    doAssert reviews.len == 2 and "without reading it first" in chat.transcriptText()
+
   withTeam(proc() =
     ide.showError = proc(text: string) = doAssert false, text
     ide.askSave = proc(unitName: string): SaveChoice = scDiscard
@@ -89,5 +200,7 @@ when not defined(nimradNoAi) and defined(posix):
     addRoute("tests", "helium")
     addRoute("coordinator", "neon")
     addRoute("explore", "light")
-    remembers())
+    remembers()
+    changes()
+    forms())
   echo "taiexplore ok, longest pump ", slowest, " us"

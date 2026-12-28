@@ -471,6 +471,16 @@ when defined(linux) and not defined(nimradNoAi):
     writeFile(bomPath, bomOrig & "# mine\r\n")
     expectValueError(proc() = discard ide.prepareTexts(changedSince, files[0..0]))
 
+    # A proposal inside an answer is held back while it streams in.
+    let answer = "Done.\nNIMRAD_CHANGE a.nif\n```json\n{}\n```"
+    for cut in 0..answer.len:
+      let stop = visibleEnd(answer[0..<cut], 0)
+      doAssert stop == min(cut, "Done.\n".len), $cut
+    doAssert foundProposal(answer) == ("a.nif", "{}")
+    doAssert foundProposal("NIMRAD_CHANGE\n[]") == ("", "[]")
+    doAssert visibleEnd("NIMRAD", 0) == 0 and visibleEnd("NIMBLE", 0) == 6
+    doAssert visibleEnd("NIMRAD_CHANGE", 0) == 0 and visibleEnd("NIMRAD_CHANGES\n[1]", 0) == 18
+    doAssert foundProposal("No NIMRAD_CHANGE here\n").body == ""
     # Trust revoked after capture.
     let sTrust = ide.captureEdits("@file " & closed2Rel)
     ide.trustFolder(folder, false)

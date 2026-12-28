@@ -56,6 +56,17 @@ proc answer(server: FakeProvider, client: Socket, request: string) =
     client.send(Stream)
     let line = ": " & repeat('x', 65536) & "\n\n"
     for i in 0..80: client.send(line)
+  elif "/propose/" in path:
+    # Reads task.nim, then changes it. The marker arrives in pieces.
+    if "\"role\":\"tool\"" notin request:
+      client.send(Stream & Call.multiReplace(("NAME", "read_file"), ("PATH", "task.nim")) & "data: [DONE]\n\n")
+      return
+    client.send(Stream)
+    for part in ["I will rename it.\\nNIM", "RAD_CHANGE\\n[{\\\"path\\\":\\\"task.nim\\\",",
+        "\\\"old\\\":\\\"oldName\\\",\\\"new\\\":\\\"newName\\\"}]"]:
+      client.send("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"" & part & "\"}}]}\n\n")
+      sleep(30)
+    client.send(Done & Usage)
   elif ("/tools/" in path or "/deny/" in path or "/loop/" in path) and
       ("\"role\":\"tool\"" notin request or "/loop/" in path):
     client.send(Stream & (if "/deny/" in path: Call.multiReplace(("NAME", "delete_file"), ("PATH", "a"))

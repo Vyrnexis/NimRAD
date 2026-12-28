@@ -3,7 +3,7 @@
 when not defined(nimradNoAi) and defined(posix):
   import std/[assertions, atomics, monotimes, os, strutils, tempfiles, times]
   import nimvcl
-  import ide/[aibackend, aicontext, aihttp, aipanel, apiprotocol, ideconfig, mainform,
+  import ide/[aibackend, aicontext, aihttp, aipanel, apiprotocol, ideconfig, ideform, mainform,
               session, trustcmds]
   import fakeprovider
 
@@ -171,18 +171,37 @@ when not defined(nimradNoAi) and defined(posix):
     hits = server.hits.load()
     send("look")
     doAssert "limit" in chat.statusLabel.caption and server.hits.load() == hits + 8
-    # Editing modes never carry read tools.
+    # Without project access, an edit carries no read tools.
     connect(server.base("plain"))
     discard server.requests()
     chat.modeControl.itemIndex = 2
+    chat.readTools.checked = false
     writeFile(folder / "task.nim", "discard")
     chat.references.text = "@file task.nim"
     chat.inspectBtn.onClick(chat.inspectBtn)
     send("edit")
     sent = server.requests()
     doAssert sent.len == 1 and "\"tools\"" notin sent[0], chat.statusLabel.caption
-    chat.modeControl.itemIndex = 0
     chat.references.text = ""
+
+    # With it, a file that the model read can change after a review.
+    connect(server.base("propose"))
+    discard server.requests()
+    chat.modeControl.itemIndex = 4
+    chat.readTools.checked = true
+    writeFile(folder / "task.nim", "let oldName = 1\n")
+    var reviewed = 0
+    ide.reviewChanges = proc(review: ChangeReview): bool =
+      inc reviewed
+      doAssert readFile(folder / "task.nim") == "let oldName = 1\n"
+      result = true
+    send("rename it")
+    sent = server.requests()
+    doAssert sent.len == 2 and "\"tools\"" in sent[0] and reviewed == 1, chat.statusLabel.caption
+    doAssert readFile(folder / "task.nim") == "let newName = 1\n"
+    doAssert "I will rename it." in chat.transcriptText() and "NIM" notin chat.transcriptText()
+    doAssert "Review before applying" in asked[^1] and "Read tools allowed" in asked[^1]
+    chat.modeControl.itemIndex = 0
     chat.readTools.checked = false
 
     # Trust revoked between two tool turns: the results are never sent.
@@ -191,7 +210,7 @@ when not defined(nimradNoAi) and defined(posix):
     chat.composer.text = "look"
     discard server.requests()
     chat.clearTranscript()
-    doAssert not chat.readTools.checked
+    doAssert not chat.readTools.checked  # Only a click is remembered.
     chat.exploreItem.click()
     chat.submitPrompt()
     pump("read_file")

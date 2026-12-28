@@ -35,6 +35,7 @@ type DirectRun* = ref object
   worst: int64          # Reservation of the current turn, negative when unpriced.
   turn: ApiTurn         # Tool requests still being answered.
   results: seq[string]
+  seen*: seq[tuple[path, state: string]]  ## Files shown in this question. Only these may change.
 
 proc need(ok: bool, reason: string) =
   if not ok: raise newException(ValueError, reason)
@@ -306,6 +307,23 @@ proc queueTools*(run: DirectRun, turn: ApiTurn) =
   run.turn = turn
   run.results = @[]
 
+proc remember*(ide: IdeForm, run: DirectRun, reference: string) =
+  ## `@file path` or `@form path`, with the state in which the model saw it.
+  let parts = reference.strip().split(' ', 1)
+  if parts.len != 2 or parts[0] notin ["@file", "@form"]: return
+  let path = parts[1].strip()
+  for i in countdown(run.seen.high, 0):
+    if run.seen[i].path == path: run.seen.delete(i)
+  run.seen.add((path, ide.fingerprint(path)))
+
+proc checkSeen*(ide: IdeForm, run: DirectRun, path: string) =
+  for item in run.seen:
+    if item.path != path: continue
+    need(item.state.len > 0 and item.state == ide.fingerprint(path),
+      path & " changed after the AI read it. Send the request again.")
+    return
+  need(false, "The AI proposed a change to " & path & " without reading it first. Ask it to read the file.")
+
 proc answerTool*(ide: IdeForm, chat: ChatPanel, run: DirectRun): bool =
   ## Run one read per UI tick. True when the next turn is ready to start.
   let call = run.turn.calls[run.results.len]
@@ -324,6 +342,7 @@ proc answerTool*(ide: IdeForm, chat: ChatPanel, run: DirectRun): bool =
     let data = if context.ok: context.text else: "[denied or unavailable]"
     chat.appendMessage("Project read", redactContext(reference) & " · " &
       (if context.ok: $data.len & " bytes to " & run.destination() else: data))
+    if context.ok: ide.remember(run, reference)
     inc run.used
     let instruction = if run.turns == MaxTurns - 1: "Answer now without more reads."
                       else: "Continue the user's request. NIMRAD_READ is still available."
@@ -332,6 +351,8 @@ proc answerTool*(ide: IdeForm, chat: ChatPanel, run: DirectRun): bool =
     return true
   let args = parseJson(call.args)
   let text = ide.callTool(call.name, args)
+  if text.len > 0 and call.name in ["read_file", "get_form"]:
+    ide.remember(run, (if call.name == "get_form": "@form " else: "@file ") & args{"path"}.getStr())
   inc run.used
   run.results.add(text)
   var label = ""

@@ -3,7 +3,7 @@ import std/[json, os, strutils]
 from std/unicode import validateUtf8
 import nimvcl
 import ./[aicontext, aidesignpreview, aidesignproposal, aiedits, aipanel, aipaths,
-          changebatch, ideconfig, ideform, messages, messagespanel, occurrences,
+          changebatch, ideconfig, ideeditors, ideform, messages, messagespanel, occurrences,
           project, reloaddiff, uniteditor]
 
 export aidesignproposal.checkDesignReply
@@ -20,6 +20,7 @@ type DesignScope* = ref object
   edits: EditScope
   refs, context, nif, code: string
   key: tuple[code, design, gen, text, pending: int]
+  found: bool     # The AI read it itself, so nothing is attached to compare with.
 
 proc requireDesign(ok: bool, reason: string) =
   if not ok: raise newException(ValueError, reason)
@@ -61,6 +62,18 @@ proc captureDesign*(ide: IdeForm, refs: string): DesignScope =
   checkSize(nif)
   result = DesignScope(ed: ed, edits: edits, refs: refs, context: context.text,
     nif: nif, code: ed.code.text, key: ed.changeKey())
+
+proc openDesign*(ide: IdeForm, path: string): DesignScope =
+  ## Show the form that a proposal names, then capture it like an attached one.
+  let full = absolutePath(path, ide.project.dir())
+  var unit = ""
+  for item in ide.project.units:
+    if item.nfmPath.len > 0 and ide.project.nfmPathOf(item) == full: unit = item.name
+  requireDesign(unit.len > 0, path & " is not a form of this project")
+  let ed = ide.openUnit(unit)
+  requireDesign(ed != nil, "Cannot open " & path)
+  result = ide.captureDesign(ide.designRefs(ed))
+  result.found = true
 
 func codeScope*(scope: DesignScope): EditScope =
   ## Chat can propose a code-only change against the same captured unit.
@@ -106,8 +119,9 @@ proc finishDesign*(ide: IdeForm, chat: ChatPanel, scope: DesignScope, reply: str
     requireDesign(ide.chat == chat and chat.epoch == epoch and not ide.steppingHistory and
       ide.historyDialogs == 0 and modalForm() == nil and
       (chat.selectedMode() == "Chat" or not chat.autoOnce.checked) and
-      chat.selectedMode() in ["Chat", "Design"] and chat.inspected == scope.context and
-      chat.references.text == scope.refs, "Design approval expired")
+      (scope.found or (chat.selectedMode() in ["Chat", "Design"] and
+        chat.inspected == scope.context and chat.references.text == scope.refs)),
+      "Design approval expired")
     ide.validateEdits(scope.edits)
     let now = ide.captureDesign(scope.refs)
     requireDesign(now.ed == scope.ed and now.key == scope.key and now.nif == scope.nif and
