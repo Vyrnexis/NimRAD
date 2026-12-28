@@ -1495,7 +1495,7 @@ windows pick up the choice when activated. Projects cannot enable it.
 
 Enabling the preference starts no agent and sends no data. Every connection asks
 first, and suggestions while typing need an approval of their own. The README
-describes AI Chat and suggestions. Builds compiled with
+describes AI Chat, suggestions, pictures and `/app`. Builds compiled with
 `-d:nimradNoAi` omit the checkbox and backend and preserve any previous choice.
 
 Two histories can hold sensitive text, so recording is a setting of its own,

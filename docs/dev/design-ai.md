@@ -79,9 +79,19 @@ For a missing component, try composition, a reusable project component, then a
 separate package. Changing nimvcl or proposing an upstream contribution requires
 explicit approval.
 
+Pictures are decoded, scaled and encoded again on a worker, so the bytes on show are the
+bytes that are sent and carry no metadata. Text in a picture is untrusted data. A model gets
+pictures only if its provider, or else the user, says that it accepts them.
+
 **Whole applications** start with a reviewable plan for forms, navigation,
 storage, dependencies, business logic, configuration, tests and documentation.
 Show the files and commands involved before implementing in verifiable steps.
+The plan is data that NimRAD checks. It grants nothing by itself. Each step is a normal
+request, limited to the files the plan names, with its own approval, review and undo.
+
+**New files** use the same proposal, review, change set and undo as edits. An entry says
+that the file must not exist, and publishing refuses a name that was taken meanwhile. Files
+that depend on each other, with the project registration, are applied together or not at all.
 
 **Scope decision Q31.** Target Nim today and keep future Nimony support in view.
 The sole form format for AI is native NIF (`.nif`). Exclude foreign RAD imports,

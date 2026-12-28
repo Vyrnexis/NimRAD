@@ -976,17 +976,96 @@ All 106 test programs and groups passed, plus 26 AI tests with trust enforced, t
 AI-free tests, both strict checks and the warning baseline. An earlier full run hung in
 `tapijob`, because the fake provider looped forever when a client left before sending its
 whole request. That fault was older than A9 and is fixed.
+
 ## A10. Visual feedback and application generation
 
-- [ ] Add approved image attachments, offscreen form inspection, sketch and
+- [x] Add approved image attachments, offscreen form inspection, sketch and
   screenshot to editable controls, and optional vision-assisted review.
-- [ ] Plan multi-form applications before generating navigation, persistence,
+- [x] Plan multi-form applications before generating navigation, persistence,
   validation, tests and documentation. Prefer composition and project-local
   extensions. Ask separately before changing external packages or nimvcl.
 
 **Exit check.** From a sample mockup, produce a native customer form, review
 its layout, build the approved application and run its tests. Verify the same
 workflow can proceed from a text description without vision support.
+
+`tests/taiapp.nim` runs the exit check twice through the full IDE, once from a mockup and
+once from words. A stand-in for Claude Code gives the recorded answers. The plan makes a
+storage unit with a test, a customer form with documentation, its save handler, a button on
+the main form and the code that opens the new form. The real compiler builds the result, the
+program starts and keeps running until the test ends it, and its own tests pass. What a live
+model makes of a mockup was not tested.
+
+### A10 design
+
+- **New files** extend the existing path. `aiedits.captureNew` adds entries that must not
+  exist, `changebatch` publishes them without replacing and removes them on undo, and
+  `prepareTexts` adds the main file and project file to the same review. Orchestrated jobs
+  use the same procedures and check new files in their worktree.
+- **Pictures** live in `aiimage`. A body holds a placeholder until the worker sends it, so
+  cost and size checks see the text, and a fixed reservation covers each picture.
+- **Applications** live in `aiapp`, which only parses the plan and writes prompts. A step is
+  a normal request with a fixed list of files.
+
+| Limit | Value |
+|---|---|
+| Pictures | 3 per message, PNG or JPEG, up to 20 MB and 40 megapixels |
+| Sent picture | 1568 pixels at most, 1.5 MB |
+| Reservation per picture | 40,000 tokens |
+| New files | 12 per change, 16 KiB each |
+| Plan | 12 steps with 6 files each, 8 packages |
+
+Limitations:
+
+- The plan lives in memory. A new chat, another project, revoked trust or a restart ends it.
+- A step changes either one existing form, or code and new files. Existing Markdown files
+  cannot be edited, and orchestrated jobs cannot create forms.
+- A main file without marker blocks is not changed. The review says so.
+- The question about external code reads import lines. It is a reminder on top of the
+  review and not a security boundary. NimRAD installs nothing and never changes nimvcl.
+- NimRAD cannot find private text in a picture.
+- On Windows a clipboard picture is decoded on the UI thread, because nimvcl offers it only
+  as a finished image.
+- Creation checks each folder just before it is used. Like every other write of the IDE, it
+  does not hold folders open against a hostile program of the same user.
+- Changing files through AI needs POSIX path checks, so it is not available on Windows.
+- No live model saw a picture. Tests cover the four wire formats, a loopback server and a
+  stand-in for Claude Code. Antigravity gets pictures only if it says that it accepts them.
+
+Decisions made during the work, with the owner's delegation: the plan is approved once but
+every step still asks, because a plan says nothing about the bytes that a step sends.
+A new file is never applied automatically. Pictures always go to the model on show and need
+a new approval each time. nimvcl did not change.
+
+GPT-6.3 Astra reviewed the diff. All twelve findings were checked, and the fixes include an
+undo that could race with another program, project file names and rejected text that were
+sent without being shown, two crashes and clipboard pictures decoded on the UI thread.
+A second pass found two gaps in the undo of new files, which are fixed as well.
+
+### A10 measurements
+
+A1 harness medians over five fresh processes, same Linux setup as above.
+
+| Build | Startup (ms) | Idle CPU (ms/s) | Resident memory (KiB) | Release executable (bytes) |
+|---|---:|---:|---:|---:|
+| Standard, AI off | 315.8 | 6.1 | 116288 | 21504632 |
+| Standard, enabled idle | 317.4 | 5.8 | 117332 | 21504632 |
+| AI-free | 316.0 | 6.0 | 115004 | 19634912 |
+
+Release overhead is 9.52%, leaving 93,771 bytes under the 10% limit for A11. A10 added
+about 199 KB, more than the 120 KB aimed for. Most of it is code for new files, the plan and
+the dialogs. Keeping the encoded picture for the preview avoided linking a Base64 decoder,
+which saved about 10 KB. Preparing a picture was not timed. It runs on a worker, except for
+painting a form and the Windows clipboard.
+
+All 108 test programs and groups passed, plus 30 test programs with trust enforced, three
+AI-free tests, both strict checks and the warning baseline, which is one lower.
+
+One full run before that failed in `taiinline`. The fake provider hung up on clients that
+needed over 3 seconds to send a request, which happens when every core is busy. It now waits
+30 seconds. A letter now also has 1 second instead of 250 ms to reach the text and count as
+typing. With 40 busy loops and low priority the test can still fail, because a wait in it
+is shorter than the machine needs.
 
 ## A11. Performance and advanced automation
 

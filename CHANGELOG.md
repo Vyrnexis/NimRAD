@@ -2,6 +2,17 @@
 
 ## Unreleased on the AI integration branch
 
+- Describe an application with `/app`, approve the plan and let the AI build it with
+  `/step`, one reviewed step at a time, from storage and forms to tests and documentation.
+  A plan that needs an external package or a change to nimvcl asks separately.
+
+- The AI can create Nim files, forms and Markdown files. You review them together, existing
+  files are never replaced, and one Undo removes them and their project entries.
+
+- Attach a mockup, sketch, screenshot or a picture of your form with **+ Context**. NimRAD
+  shows the exact picture first, removes its hidden details and sends it only to a model
+  that accepts pictures.
+
 - AI can suggest the next lines at the caret. Choose a small model with
   `/route inline light`, then press `Ctrl+K`, `Ctrl+I`. `Tab` inserts the suggestion as one
   undo step. Suggestions while typing are off until you approve them separately, with

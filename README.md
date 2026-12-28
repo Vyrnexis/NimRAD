@@ -273,7 +273,8 @@ it off cannot recall earlier data.
 - In **Chat** and **Edit** the AI can propose changes to the Nim files and NIF
   forms it read for that question. You always review them, and **Undo** reverts
   them. A form opens in the designer first. One reply changes either code (up to 8
-  files) or one form with its unit. It cannot create, rename or delete files.
+  files) or one existing form with its unit. It can also create
+  [new files](#new-files), but never rename or delete any.
 - A proposal is refused if the file changed after the AI read it, is excluded,
   or contains text that looks like a secret. Ask again to try once more.
 
@@ -462,6 +463,61 @@ Edit the prompt and send.
 - **Review form locally** needs no AI connection. It lists layout, accessibility,
   resizing, naming and handler findings in Messages. Double-click one to select
   the control, or choose **Fix with AI…** to draft a proposal.
+
+#### New files
+
+With **Explore project** on, in an orchestrated job or as a step of a planned
+application, the AI can propose new `.nim` and `.md` files. All but orchestrated jobs
+can also propose new forms (`.nif`).
+
+- A new form opens in the design review first. Then one review lists every file, and you
+  apply all of them or none. A new file is never applied automatically.
+- A name that already exists is refused, even if it appears while you review. Hidden
+  folders, build configuration such as `.nims` or `nim.cfg`, and anything outside the
+  project cannot be created.
+- New units are added to the project and its main file in the same change. Save the
+  project before you start. If you rewrote the main file without NimRAD's marker blocks,
+  the review tells you to add the unit there yourself.
+- **Undo** removes the new files again, together with the registration. It stops if one
+  of them changed or has unsaved text.
+- Code that imports something outside the standard library, nimvcl and your project
+  needs a separate answer from you. NimRAD never installs a package.
+
+#### Pictures
+
+**+ Context** can attach a picture file (PNG or JPEG), the picture on the clipboard or a
+picture of the form in the designer. Use a mockup, a sketch or a screenshot, for example
+with "build this form", or attach your own form and ask what to improve.
+
+- NimRAD shows the exact picture before it is attached, and again with **View**.
+  It is scaled to at most 1568 pixels and saved again without its file name, location
+  or other hidden details. NimRAD cannot recognise private text in a picture, so look at it.
+- Up to three pictures go with one message, after an approval of their own. They are not
+  kept in the chat history. Providers may keep them.
+- A model that is known not to accept pictures gets none. If the provider does not say,
+  turn on **This model accepts pictures** in **Settings**. The offline agent and automatic
+  routing never get pictures.
+- For the spending limit NimRAD counts each picture as 40,000 tokens until the provider
+  reports the real number.
+
+#### Build an application from a description
+
+1. Create or open a project, save it, and connect an AI. If you have a mockup, attach it.
+2. Send `/app` with a description, such as `/app Keep a list of customers with name and
+   email`. The AI sees your description, any pictures and the names of the project files.
+3. Read the plan in the chat, then approve or decline it. A plan that needs an external
+   package or a change to nimvcl asks about each one first. NimRAD makes neither change.
+4. Send `/step` for the first step, with remarks if you like. Every step is a request that
+   you approve, limited to the files named in the plan. You review its result as above.
+5. Use **Build** and **Run tests** between steps and at the end.
+
+If you reject a step, NimRAD sends the rejected proposal with your next `/step`, so say
+what to change. `/step skip` leaves one out, **Undo** takes back the last one, and `/app`
+alone shows the plan. The plan ends with the chat, the project or NimRAD, but the files
+stay. Pictures are optional. The same steps work from words alone.
+
+A step changes either one existing form or code and new files. It cannot change an
+existing Markdown file, and files are limited to 16 KB each.
 
 #### Suggestions while you code
 
