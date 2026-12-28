@@ -6,6 +6,10 @@
   remembers the conversation and works in all four modes. It runs without tools,
   so Edit and Design changes still come to you for review.
 
+- On Linux, AI Chat can use your Google account through your own Antigravity. You
+  sign in once in the browser. Antigravity runs in a sandbox that cannot see your
+  project, and it needs the `bubblewrap` package.
+
 - AI Chat has a new layout. It opens with three ways to connect (a model on this
   computer, an API key, or Claude Code in a terminal) and then gives the space to
   the conversation. Ask, Plan, Edit and Design share one menu, **+ Context** offers

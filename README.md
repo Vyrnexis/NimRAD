@@ -207,19 +207,19 @@ Each group is covered in the [user guide](docs/user-guide.md).
 Enabling it adds **View > AI Chat**. Nothing is contacted or sent until you
 approve it. Open a project and trust it before connecting.
 
-AI Chat starts with four ways to connect:
+AI Chat starts with these ways to connect:
 
 - **Claude Code** uses your own installed and signed-in Claude Code, so messages
   count toward your Claude plan. If you are not signed in, run `claude auth login`
   in a terminal first. NimRAD never sees your sign-in.
+- **Antigravity** (Linux, needs `agy` and `bubblewrap`) uses your Google account
+  and its plan. The first connection opens Google's sign-in page in your browser.
 - **Model on this computer** looks for a local Ollama server. It is free, and
   NimRAD says what to do if Ollama is not running or has no models.
 - **API key** is paid by use. Pick Anthropic, Gemini, OpenAI or OpenRouter, enter
   the key and a spending limit for this session, then approve the connection.
 - **Claude Code in a terminal** (Linux, needs `socat`) copies a command that lets
   your own Claude Code read the open project. Its answers appear in the terminal.
-
-Using a Google account through Antigravity is not available yet.
 
 Once connected, choose a mode and type. Enter sends, Shift+Enter adds a line
 and Esc or **Stop** cancels.
@@ -239,12 +239,12 @@ and Esc or **Stop** cancels.
   Filtering and redaction can miss secrets.
 - **Every request asks first.** The dialog shows where it goes, who bills it and
   the highest estimated cost. **Details** has the rest.
-- Claude Code remembers the conversation until you choose **New chat**, change
+- Claude Code and Antigravity remember the conversation until you choose **New chat**, change
   provider or project, or close NimRAD. With every other choice each request is sent
   on its own, without earlier messages.
 - The chat, provider choice, prices and limit are forgotten when NimRAD closes.
-  Stored keys stay in the credential store. Claude Code keeps its own copy of its
-  conversations on this computer.
+  Stored keys stay in the credential store. Claude Code and Antigravity keep their
+  own copies of their conversations on this computer.
 
 #### Code changes
 
@@ -327,6 +327,24 @@ conversation, plus the date, your system and the path of the empty folder it run
 - Anthropic decides how plans may be used with other programs. Its
   [rules](https://code.claude.com/docs/en/legal-and-compliance) let you sign in to
   the unmodified Claude Code, but do not mention an IDE like this one.
+
+#### Antigravity
+
+NimRAD starts the unmodified `agy` program once per message, inside a Bubblewrap
+sandbox. The sandbox has the network, but not your project, your files, your
+desktop or your personal Antigravity settings. Its tools are off, and NimRAD ends
+the reply if it tries to use one.
+
+- The sign-in is separate from the one in your terminal. Antigravity keeps it in the
+  `antigravity` folder beside NimRAD's settings, in a file only your user account can
+  read. NimRAD never reads it. **Sign out** in **Settings** removes it.
+- Messages count toward the Antigravity limits of your Google account, not toward
+  NimRAD's spending limit. NimRAD does not show how much is left. Type `/usage` in
+  `agy` to see it.
+- Antigravity sends the first message of each conversation a second time, to a small
+  model that names the conversation. No setting to turn this off was found.
+- Google's [terms](https://antigravity.google/terms) allow running the unmodified
+  program from another interface.
 
 #### Claude Code in a terminal
 

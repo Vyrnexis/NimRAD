@@ -574,6 +574,38 @@ layout was rendered offscreen in both themes. No live service was used.
   own plan. They also bar products from offering claude.ai login or routing requests
   through plan credentials, and do not name this case. Ask Anthropic before a release.
 
+### Antigravity accounts
+
+`antigravity` holds the sandbox, agent file and sign-in link, and `acpprotocol`
+gained sign-in, resume, usage and a tool stop. `tantigravity` covers both, and
+`taiantigravity` runs the full IDE and the real Bubblewrap with a stand-in `agy`.
+
+- An agent file with `excludeDefaultComponents` leaves only `manage_task`, which
+  lists background tasks. A missing agent file **silently restores every tool**, and ACP does not
+  list the tools on offer. So the file is checked before each run and mounted
+  read-only, any other tool call kills the program, and every permission is refused.
+- Personal MCP servers start whatever the flags say. An empty mount over
+  `.gemini/config` keeps them, hooks and global rules out.
+- The desktop bus stays outside, since it could start programs beyond the sandbox.
+  Antigravity then keeps its sign-in in a file in its private home, not the keyring.
+- `authenticate` serves a page on a local port. A small `xdg-open` in the sandbox
+  leaves the link in a file. NimRAD accepts only local or Google addresses, and only
+  while connecting. A message never opens a browser.
+- The network is shared, so the program can reach services on this computer.
+  Proxy variables are not passed in.
+- Each new conversation sends the first message again to a small model for a title.
+  No setting for it was found, so the approval and README say so.
+- Version 1.6.4 was checked with NimRAD's own arguments, offline against a fake
+  Gemini server and online up to the sign-in link. **No account has signed in and no
+  prompt has been sent to Google**, so the signed-in model list, limits and errors
+  are unproven.
+- [Google's terms](https://antigravity.google/terms), read on 28 December 2026,
+  allow other interfaces over ACP and bar using its tokens in other software.
+
+All 98 programs and groups passed, as did the 19 AI programs with trust enforced, four
+AI-free tests, both strict checks and the warnings script. The release build is
+20,983,480 bytes, so AI adds 7.0% of the agreed 8%.
+
 ### A6 measurements
 
 The A1 Linux host, sibling nimvcl revision and offscreen configuration were
