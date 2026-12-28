@@ -26,6 +26,7 @@ type
     google*: bool              ## Antigravity. Otherwise the program is Claude Code.
     explore*: bool          ## Recognize a single read request from a subscription chat.
     agent*: AgentTask
+    pictures*: seq[Picture] ## Put into `body` on the worker.
 
   Mailbox = object
     stop, done: Atomic[bool]
@@ -229,7 +230,8 @@ proc converse(a: Launch, key: string, cancel: Cancel, reply: var AcpReply) =
       a.post(AcpReply(event: AgentEvent(id: a.id, kind: aeText, text: chunk)), cancel.deadline)
     elif proposal.len + chunk.len > MaxProposal: overflow = true
     else: proposal.add(chunk)
-  let done = fetch(chatUrl(d.kind, d.endpoint, d.model), headers(d.kind, key), d.body,
+  let done = fetch(chatUrl(d.kind, d.endpoint, d.model), headers(d.kind, key),
+    withPictures(d.body, d.pictures),
     d.endpoint.local, cancel, proc(data: string): bool =
       var chunk = ""
       stream.feed(data, chunk)

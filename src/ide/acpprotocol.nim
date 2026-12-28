@@ -7,6 +7,7 @@ when defined(nimradNoAi):
 
 import std/[json, strutils]
 from std/unicode import validateUtf8
+from ./apiprotocol import Picture
 
 const
   AcpProtocolVersion = 1
@@ -22,6 +23,7 @@ type
   AcpConfig* = object
     models*, efforts*: seq[AcpChoice]
     model*, effort*: string
+    images*: bool           ## The agent says that it accepts pictures.
     variants*: seq[string]  ## Model and effort joined by "-", when the agent lists them.
 
   AcpStep = enum
@@ -32,6 +34,7 @@ type
     cwd*, session*: string  ## An empty `session` starts a new conversation.
     signIn*: bool           ## Offer Google's sign-in when the agent asks for one.
     signOut*: bool          ## Only forget the sign-in.
+    pictures*: seq[Picture]
     onlyTool*: string       ## End the run when any other tool is used.
 
   AcpProtocol* = object
@@ -133,7 +136,7 @@ proc parseConfigOptions(arr: JsonNode, cfg: var AcpConfig,
   if arr == nil or arr.kind != JArray:
     err = "Invalid ACP configOptions"
     return
-  var parsed = AcpConfig()
+  var parsed = AcpConfig(images: cfg.images)
   var nextModelId = ""
   var nextEffortId = ""
   for opt in arr.items:
@@ -196,12 +199,16 @@ func sendPromptOrFinish(p: var AcpProtocol): string =
     p.done = true
     p.step = asDone
     return ""
+  if p.options.pictures.len > 0 and not p.config.images:
+    return p.fail("This agent does not accept pictures. Nothing was sent.")
   let params = %*{
     "sessionId": p.sessionId,
     "prompt": [
       {"type": "text", "text": p.prompt}
     ]
   }
+  for item in p.options.pictures:
+    params["prompt"].add(%*{"type": "image", "mimeType": item.media, "data": item.data})
   p.prompted = true
   result = p.nextRequest(asPrompt, "session/prompt", params)
 
@@ -308,6 +315,7 @@ proc handleResponse(p: var AcpProtocol, msg: JsonNode): string =
         res["protocolVersion"].getBiggestInt() != int64(AcpProtocolVersion):
       return p.fail("Unsupported ACP protocol version")
     p.started = true
+    p.config.images = res{"agentCapabilities", "promptCapabilities", "image"}.getBool()
     result = if p.options.signOut: p.nextRequest(asSignOut, "logout", newJObject())
              else: p.openSession()
   of asSignIn: result = p.openSession()
@@ -325,7 +333,7 @@ proc handleResponse(p: var AcpProtocol, msg: JsonNode): string =
       if not p.applyConfigOptions(res["configOptions"]):
         return ""
     else:
-      p.config = AcpConfig()
+      p.config = AcpConfig(images: p.config.images)
       p.modelConfigId = ""
       p.effortConfigId = ""
     let listed = res{"models"}{"availableModels"}

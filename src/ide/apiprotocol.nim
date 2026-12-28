@@ -15,17 +15,27 @@ type
     base*, origin*: string
     local*: bool  ## Loopback only. A LAN host is remote.
 
+  Vision* = enum
+    viUnknown, viNo, viYes
+
+  Picture* = object
+    ## Encoded again by NimRAD. `data` is Base64 of exactly the bytes behind `hash`.
+    media*, data*, hash*, label*: string
+    width*, height*, bytes*: int
+
   ApiModel* = object
     id*, name*: string
     efforts*: seq[string]          ## Empty unless the provider advertises them.
     maxOutput*: int                ## 0 when not advertised.
     priceIn*, priceOut*: float     ## USD per million tokens, negative when unknown.
+    vision*: Vision                ## Whether it accepts pictures, as far as anyone says.
     forwarded*: bool               ## A local server passes this model to another host.
 
   AgentTask* = object
     ## One message for the user's own agent program. An empty `prompt` only reads
     ## the account and its models.
     prompt*, model*, effort*, session*: string
+    pictures*: seq[Picture]
     billing*: string  ## What the user approved. Any other account ends the run unsent.
     limit*: float     ## Dollars, for accounts billed by use. 0 leaves the plan's own limits.
 
@@ -147,9 +157,36 @@ func headers*(kind: ApiKind, key: string): seq[string] =
       of akAnthropic: "x-api-key: "
       of akGemini: "x-goog-api-key: ") & key)
 
-proc firstMessage*(kind: ApiKind, prompt: string): JsonNode =
-  result = if kind == akGemini: %*[{"role": "user", "parts": [{"text": prompt}]}]
-           else: %*[{"role": "user", "content": prompt}]
+func mark(p: Picture): string = "nimrad-picture-" & p.hash
+  # Stands for the data until the worker sends the request, so a body stays small.
+
+func withPictures*(body: string, pictures: openArray[Picture]): string =
+  ## Base64 needs no escaping in JSON.
+  result = body
+  for p in pictures: result = result.replace(p.mark(), p.data)
+
+func claudeContent*(prompt: string, pictures: openArray[Picture], marks = false): JsonNode =
+  ## Plain text stays a string, as before.
+  if pictures.len == 0: return %prompt
+  result = newJArray()
+  for p in pictures:
+    result.add(%*{"type": "image", "source": {"type": "base64", "media_type": p.media,
+      "data": if marks: p.mark() else: p.data}})
+  result.add(%*{"type": "text", "text": prompt})
+
+proc firstMessage*(kind: ApiKind, prompt: string, pictures: openArray[Picture] = []): JsonNode =
+  case kind
+  of akAnthropic: result = %*[{"role": "user", "content": claudeContent(prompt, pictures, marks = true)}]
+  of akGemini:
+    result = %*[{"role": "user", "parts": []}]
+    for p in pictures: result[0]["parts"].add(%*{"inlineData": {"mimeType": p.media, "data": p.mark()}})
+    result[0]["parts"].add(%*{"text": prompt})
+  of akOpenAi:
+    if pictures.len == 0: return %*[{"role": "user", "content": prompt}]
+    result = %*[{"role": "user", "content": [{"type": "text", "text": prompt}]}]
+    for p in pictures:
+      result[0]["content"].add(%*{"type": "image_url",
+        "image_url": {"url": "data:" & p.media & ";base64," & p.mark()}})
 
 proc buildBody*(kind: ApiKind, endpoint: Endpoint, model, effort: string, maxOutput: int,
                 messages, tools: JsonNode): string =
@@ -233,6 +270,9 @@ proc parseModels*(kind: ApiKind, body: string, local: bool): seq[ApiModel] =
     of akOpenAi:
       model.name = item{"name"}.getStr()
       model.maxOutput = item{"top_provider", "max_completion_tokens"}.getInt()
+      let inputs = item{"architecture", "input_modalities"}
+      if inputs != nil and inputs.kind == JArray:
+        model.vision = if %"image" in inputs.getElems(): viYes else: viNo
       let efforts = item{"reasoning", "supported_efforts"}
       if efforts != nil and efforts.kind == JArray:
         for i in countdown(efforts.len - 1, 0):
@@ -252,6 +292,8 @@ proc parseModels*(kind: ApiKind, body: string, local: bool): seq[ApiModel] =
     of akAnthropic:
       model.name = item{"display_name"}.getStr()
       model.maxOutput = item{"max_tokens"}.getInt()
+      let images = item{"capabilities", "image_input", "supported"}
+      if images != nil: model.vision = if images.getBool(): viYes else: viNo
       for effort in ["low", "medium", "high", "xhigh", "max"]:
         if item{"capabilities", "effort", effort, "supported"}.getBool():
           model.efforts.add(effort)

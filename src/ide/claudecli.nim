@@ -73,7 +73,8 @@ func parseModels(items: JsonNode): seq[ApiModel] =
     let id = item{"value"}.getStr()
     if not safeId(id) or result.len >= 100: continue
     let name = item{"displayName"}.getStr()
-    var model = ApiModel(id: id, name: if name.len > 0: name else: id, priceIn: -1, priceOut: -1)
+    var model = ApiModel(id: id, name: if name.len > 0: name else: id, priceIn: -1, priceOut: -1,
+                         vision: viYes)   # Every model that Claude Code offers reads pictures.
     let efforts = item{"supportedEffortLevels"}
     if efforts != nil and efforts.kind == JArray:
       for effort in efforts:
@@ -121,7 +122,7 @@ proc greeted(s: var ClaudeStream, response: JsonNode): string =
     s.done = true
   else:
     s.sent = true
-    result = $(%*{"type": "user", "message": {"role": "user", "content": s.task.prompt},
+    result = $(%*{"type": "user", "message": {"role": "user", "content": claudeContent(s.task.prompt, s.task.pictures)},
       "parent_tool_use_id": nil, "session_id": ""}) & "\n"
 
 proc receive*(s: var ClaudeStream, line: string, chunk: var string): string =

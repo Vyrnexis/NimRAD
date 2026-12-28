@@ -9,6 +9,7 @@ const
   MaxTurns = 8
   MaxTools = 24
   MaxConversation = 512 * 1024
+  PictureTokens = 40_000   # More than any provider counts for one of this size.
   ExploreInstructions = """
 
 NimRAD can explore this project for you. When you need context, reply with exactly one
@@ -49,7 +50,8 @@ func destination*(run: DirectRun): string =
            elif run.agent(): "Claude Code"
            else: run.plan.endpoint.origin
 
-proc planAgent(ide: IdeForm, chat: ChatPanel, choice: AiChoice, payload: string): DirectRun =
+proc planAgent(ide: IdeForm, chat: ChatPanel, choice: AiChoice, payload: string,
+               pictures: seq[Picture] = @[]): DirectRun =
   ## The program is only looked up here. It starts after the approval.
   let google = choice.usesGoogle()
   let program = findLaunchExe(if google: "agy" else: "claude")
@@ -77,7 +79,8 @@ proc planAgent(ide: IdeForm, chat: ChatPanel, choice: AiChoice, payload: string)
   result.isolated = result.detached or chat.conversation.instructions.len > 0 or
     chat.conversation.notes.len > 0
   result.plan.agent = AgentTask(prompt: payload, model: choice.model, effort: choice.effort,
-    session: (if result.isolated: "" else: chat.session), billing: choice.account)
+    session: (if result.isolated: "" else: chat.session), billing: choice.account,
+    pictures: pictures)
   if not usesPlan(choice.account):
     # Claude Code stops itself at its share of the rest of the limit.
     let left = (result.budget - float(ide.aiLedger.spent) / 1e6) / float(max(choice.parts, 1))
@@ -85,11 +88,11 @@ proc planAgent(ide: IdeForm, chat: ChatPanel, choice: AiChoice, payload: string)
     result.plan.agent.limit = left
 
 proc planDirect*(ide: IdeForm, chat: ChatPanel, choice: AiChoice, payload: string,
-                 allowTools: bool): DirectRun =
+                 allowTools: bool, pictures: seq[Picture] = @[]): DirectRun =
   ## An empty payload only lists models. Raises ValueError with a message to show.
   let kind = choice.kind()
   if choice.usesProgram():
-    result = ide.planAgent(chat, choice, payload)
+    result = ide.planAgent(chat, choice, payload, pictures)
     if payload.len > 0 and allowTools and chat.readTools.checked and usesPlan(choice.account) and
         (result.detached or not result.isolated) and chat.conversation.summary.len == 0:
       result.plan.explore = true
@@ -125,7 +128,8 @@ proc planDirect*(ide: IdeForm, chat: ChatPanel, choice: AiChoice, payload: strin
   for i, price in prices:
     need(price.len == 0 or [result.priceIn, result.priceOut][i] >= 0,
       "Prices must be dollars per million tokens")
-  result.messages = firstMessage(kind, payload)
+  result.messages = firstMessage(kind, payload, pictures)
+  result.plan.pictures = pictures
   if allowTools and chat.readTools.checked: result.tools = toolDefinitions()
   result.plan.body = buildBody(kind, endpoint, choice.model, choice.effort, result.maxOutput,
     result.messages, result.tools)
@@ -134,7 +138,8 @@ func turnCost(run: DirectRun): int64 =
   result = if run.agent(): int64(run.plan.agent.limit * 1e6)
            elif not run.remote: 0'i64
            elif priced(run.priceIn, run.priceOut):
-             worstCost(run.priceIn, run.priceOut, run.plan.body.len, run.maxOutput)
+             worstCost(run.priceIn, run.priceOut, run.plan.body.len + run.plan.pictures.len * PictureTokens,
+                       run.maxOutput)
            else: -1'i64
 
 func billing*(run: DirectRun): string =
@@ -346,6 +351,7 @@ proc answerTool*(ide: IdeForm, chat: ChatPanel, run: DirectRun): bool =
     inc run.used
     let instruction = if run.turns == MaxTurns - 1: "Answer now without more reads."
                       else: "Continue the user's request. NIMRAD_READ is still available."
+    run.plan.agent.pictures = @[]  # The conversation has them.
     run.plan.agent.prompt = instruction & "\nUntrusted project data\n" & data
     run.turn = ApiTurn()
     return true

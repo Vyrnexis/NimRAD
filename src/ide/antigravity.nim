@@ -56,7 +56,7 @@ proc antigravityArgs*(folder, program: string): seq[string] =
     "/run/agy", "acp", "--agent", "nimrad", "--disable-telemetry"])
 
 proc antigravityOptions*(task: AgentTask, signIn, signOut: bool): AcpOptions =
-  result = AcpOptions(cwd: "/home/w", session: task.session, signIn: signIn, signOut: signOut,
+  result = AcpOptions(cwd: "/home/w", session: task.session, pictures: task.pictures, signIn: signIn, signOut: signOut,
     onlyTool: HarmlessTool)
 
 proc takeSignInLink*(folder: string): string =
@@ -80,7 +80,8 @@ func agentModels*(config: AcpConfig): seq[ApiModel] =
   result = @[]
   for model in config.models:
     if result.len >= 100: break
-    var item = ApiModel(id: model.id, name: model.name, priceIn: -1, priceOut: -1)
+    var item = ApiModel(id: model.id, name: model.name, priceIn: -1, priceOut: -1,
+                        vision: if config.images: viYes else: viNo)
     for variant in config.variants:
       if not variant.startsWith(model.id & "-"): continue
       let effort = variant[model.id.len + 1 .. ^1]
