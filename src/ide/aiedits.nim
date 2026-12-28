@@ -51,6 +51,7 @@ type
 
 proc readClosedChecked(root, path, relPath: string): DiskRead =
   # Reuse the inspector's descriptor-relative no-follow walk for every component.
+  result = DiskRead()
   try:
     let before = getFileInfo(path, followSymlink = false)
     if before.kind != pcFile or before.isSpecial or before.linkCount != 1 or
