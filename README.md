@@ -277,6 +277,50 @@ services can retain messages. NimRAD never deletes those copies. After restart,
 fork, compact or provider change, NimRAD starts a new provider conversation.
 It never stores a provider resume ID. Normal edit recovery still applies.
 
+#### Profiles, skills and commands
+
+Select a provider in **Settings**, set the budget and connect to choose a
+model. Type `/save-profile daily`, then `/profile daily` to restore it on
+another day. Use `/profiles` to see names and the local folder. Loading a
+profile never connects. Connect separately to check the model and effort.
+New advertised prices take priority over saved estimates. Spending still
+counts across profiles for the whole IDE session.
+
+- Profiles remember the provider, API address and key source, mode, model,
+  effort, prices, reply limit, budget and preference for read tools. Keys,
+  account details, local agent commands and arguments are excluded. Loading
+  turns off read tools and automatic apply. Re-enable them yourself if needed.
+- Use `/save-profile daily review` to record a preferred skill. Activate it
+  separately. Put instructions and test expectations in `daily.md` next to
+  `daily.nif` to stage them when you load it.
+- `/routes` lists preferences. `/route review daily` associates a task name
+  with a profile and `/route review -` removes the preference. These are
+  stored for A8 and have no effect on execution yet.
+
+**Select instructions explicitly** in a trusted project. Check the source
+and the text shown in chat. A new selection replaces the previous one.
+`/unskill` clears it. Send your question separately and review the exact text
+in the approval dialog. A request with instructions or recalled memory starts a
+separate Claude Code or Antigravity conversation that NimRAD won't resume.
+Those programs can still retain it.
+
+| Command | Source |
+|---|---|
+| `/agents` | The project's top-level `AGENTS.md` |
+| `/skills` | List skills, conflicts, source folders and the current selection |
+| `/skill project/review` | `.agents/skills/review/SKILL.md` in the project |
+| `/skill user/review` | `ai/skills/review/SKILL.md` beside settings. Use `/skills-dir /absolute/path` for a different user directory in this project session. |
+| `/commands` | List project and user Markdown commands |
+| `/review unit1.nim` | `.nimrad/commands/review.md` in the project or `ai/commands/review.md` beside settings. Resolve conflicts with `/command user/review unit1.nim` or `/command project/review unit1.nim`. |
+
+Create and edit these Markdown files in the folders shown. Use letters, digits,
+hyphens and underscores for names. In a command, `$ARGUMENTS` inserts the
+text after the command name. Without a placeholder it goes at the end.
+Markdown is limited to 8 KiB after expansion. No scripts, includes or grants
+are evaluated. Project instructions follow folder trust and `.aiignore`.
+The protected Markdown reader currently requires POSIX. Private chat disables
+the local management commands until you start a new chat.
+
 #### Code changes
 
 - Attach the files to change, then choose **Edit**. Select files or individual
@@ -389,7 +433,7 @@ disabling AI ends it. Reconnecting requires fresh approval.
 
 This development build has been checked with local test servers only, not with a
 paid service. Details are in the
-[AI roadmap](docs/dev/roadmap-ai.md#a6-direct-and-local-providers).
+[AI roadmap](docs/dev/roadmap-ai.md#a7-sessions-skills-and-memory).
 Never enter keys in prompts. Build with `nim c -d:nimradNoAi src/nimrad.nim` to
 omit AI entirely.
 

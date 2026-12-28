@@ -12,7 +12,7 @@ when defined(nimradNoAi):
 
 import std/[json, os, strutils]
 import nimvcl
-import ./[acpprotocol, aihttp, apiprotocol, aisessions]
+import ./[aicustom, acpprotocol, aihttp, apiprotocol, aisessions]
 
 const
   MaxTranscriptBytes* = 256 * 1024
@@ -46,6 +46,8 @@ type
     blocks: seq[RichBlock]
 
   ChatPanel* = ref object
+    custom*: Custom
+    pendingProfile: bool
     conversation*: Conversation
     localJob*: LocalJob
     onLocal*: proc(raw: string) {.closure.}
@@ -466,6 +468,22 @@ proc setBusy*(chat: ChatPanel, busy: bool, status: string) =
     chat.setStatus(if busy: "Working..." else: "Idle")
   chat.syncEnabled()
 
+proc preferModel(chat: ChatPanel) =
+  if not chat.pendingProfile: return
+  let wanted = chat.custom.profile[pfModel]
+  if wanted.len > 0: chat.modelCombo.selectedValue = wanted
+
+proc restorePrices(chat: ChatPanel) =
+  if not chat.pendingProfile or chat.modelCombo.count == 0: return
+  chat.pendingProfile = false
+  let p = chat.custom.profile
+  if chat.selectedModel() != p[pfModel]: return
+  if p[pfEffort].len > 0: chat.effortCombo.selectedValue = p[pfEffort]
+  let model = chat.apiModel(p[pfModel])
+  if not priced(model.priceIn, model.priceOut):
+    chat.priceIn.text = p[pfInput]
+    chat.priceOut.text = p[pfOutput]
+
 proc setConfig*(chat: ChatPanel, config: AcpConfig) =
   ## Populate advertised models and reasoning efforts without firing `onRequest`.
   chat.updatingConfig = true
@@ -490,6 +508,8 @@ proc setConfig*(chat: ChatPanel, config: AcpConfig) =
   if chat.effortCombo.itemIndex < 0 and config.efforts.len > 0:
     chat.effortCombo.itemIndex = 0
 
+  chat.preferModel()
+  chat.restorePrices()
   chat.effortCombo.visible = config.efforts.len > 0
   chat.syncEnabled()
 
@@ -524,7 +544,9 @@ proc setApiModels*(chat: ChatPanel, models: seq[ApiModel]) =
       value = model.id)
   chat.modelCombo.selectedValue = previous
   if chat.modelCombo.itemIndex < 0 and models.len > 0: chat.modelCombo.itemIndex = 0
+  chat.preferModel()
   chat.showApiModel()
+  chat.restorePrices()
 
 proc setAccount*(chat: ChatPanel, billing: string) =
   ## A remembered conversation belongs to the account that started it.
@@ -544,6 +566,7 @@ proc keepSession*(chat: ChatPanel, session: string) =
 
 proc endpointChanged(chat: ChatPanel) =
   ## Models, prices and the key source never carry over to another endpoint.
+  chat.pendingProfile = false
   chat.setApiModels(@[])
   let parsed = parseEndpoint(chat.apiUrl.text)
   let env = if parsed.ok: parsed.value.envKey() else: ""
@@ -575,6 +598,37 @@ proc selectProvider(chat: ChatPanel) =
   chat.setConfig(AcpConfig())
   chat.endpointChanged()
   chat.setStatus(SetupNote)
+
+proc currentProfile*(chat: ChatPanel): Profile =
+  ## Never retain an executable, argument, account, credential or grant.
+  result = [$chat.provider.itemIndex, (if chat.directMode() and not chat.agentMode():
+    chat.apiUrl.text else: ""), $max(0, chat.auth.itemIndex), chat.selectedModel(),
+    chat.selectedEffort(), $chat.modeControl.itemIndex, chat.priceIn.text, chat.priceOut.text,
+    chat.maxOutput.text, chat.budget.text, chat.custom.profile[pfSkill],
+    (if chat.readTools.checked: "read" else: "off")]
+
+  if chat.pendingProfile:
+    for field in [pfModel, pfEffort, pfInput, pfOutput]:
+      result[field] = chat.custom.profile[field]
+
+proc loadProfile*(chat: ChatPanel) =
+  ## Reconnect explicitly. Only advertised choices can restore model-specific prices.
+  let p = chat.custom.profile
+  chat.provider.itemIndex = parseInt(p[pfProvider])
+  chat.selectProvider()
+  if not chat.directMode():
+    chat.command.text = ""
+    chat.arguments.text = ""
+  if p[pfUrl].len > 0:
+    chat.apiUrl.text = p[pfUrl]
+    chat.endpointChanged()
+    chat.auth.itemIndex = parseInt(p[pfSource])
+  chat.modeControl.itemIndex = parseInt(p[pfMode])
+  chat.readTools.checked = false
+  chat.autoOnce.checked = false
+  chat.maxOutput.text = p[pfLimit]
+  chat.budget.text = p[pfBudget]
+  chat.pendingProfile = true
 
 proc chooseService*(chat: ChatPanel, name: string) =
   ## One of `KeyServices`, or empty for a model server on this computer.

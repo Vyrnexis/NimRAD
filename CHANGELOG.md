@@ -2,6 +2,10 @@
 
 ## Unreleased on the AI integration branch
 
+- Save and load AI provider profiles, prices and budgets. Review project
+  instructions, skills and reusable Markdown commands before a single request.
+  Routing preferences can be edited now and take effect in a later phase.
+
 - AI Chat saves completed conversations per project. Search offline, resume,
   fork, export or delete a chat and review a summary before sending it.
   Save explicit notes as Markdown. `/private` skips NimRAD history and memory.

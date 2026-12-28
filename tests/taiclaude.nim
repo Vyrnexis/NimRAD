@@ -178,6 +178,14 @@ read -r line; sleep 0.2; echo saved >> $d/ends
     doAssert chat.conversation.history.id != original and not chat.conversation.history.unsaved
     doAssert "recover this" in chat.conversation.history.turns[^2].prompt
     doAssert loadHistory(store, folder, original).turns.len == 3
+    writeFile(folder / "AGENTS.md", "isolated guidance")
+    send("/agents")
+    send("use once")
+    doAssert "isolated guidance" in asked[^1] and "--resume" notin readFile(root / "args")
+    doAssert chat.session.len == 0
+    send("another turn")
+    doAssert "isolated guidance" notin readFile(root / "input")
+    doAssert "--resume" notin readFile(root / "args")
     # The account is read again on every run. A different one gets nothing.
     writeFile(root / "account", """{"apiKeySource":"ANTHROPIC_API_KEY"}""")
     send("private text")

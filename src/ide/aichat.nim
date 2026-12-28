@@ -1,9 +1,9 @@
 ## Glue between the native panel, folder trust and the per-request worker.
 import std/[json, monotimes, os, strutils, times]
 import nimvcl
-import ./[acpjob, aibackend, aicontext, aidesign, aidirect, aiedits, aihttp, aipanel, aitasks,
+import ./[acpjob, aibackend, aicontext, aicustom, aidesign, aidirect, aiedits, aihttp, aipanel, aitasks,
           aihistory, aipaths, aisessions,
-          apiprotocol, ideconfig, ideform, messagespanel, project]
+          apiprotocol, fileio, ideconfig, ideform, messagespanel, project]
 
 when defined(linux): import ./aibridge
 
@@ -28,6 +28,7 @@ proc stopChat*(ide: IdeForm, clear = false) =
     ide.chat.references.text = ""
     ide.chat.preview.text = ""
     ide.chat.inspected = ""
+    ide.chat.custom = Custom()
     ide.chat.clearTranscript()
     ide.chat.composer.text = ""
 
@@ -77,7 +78,19 @@ proc startLocalWork(ide: IdeForm, chat: ChatPanel, work: sink LocalWork,
     done(LocalWork(error: "Cannot start local worker"))
 
 const HistoryHelp = "/history [search] · /resume ID · /fork [turn] · /compact [summary] · " &
-  "/export · /delete · /private · /clear · /remember project|personal fact · /recall project|personal"
+  "/export · /delete · /private · /clear · /remember project|personal fact · /recall project|personal" &
+  "\n/profiles · /routes · /skills · /commands · /agents · /unskill"
+
+proc instructionAllowed(ide: IdeForm, source: string): bool =
+  result = source.len == 0 or (ide.settings.trustOf(source.parentDir()) != tsRestricted and
+    (not insideDestination(source, ide.project.dir) or ide.fileTrusted(source)))
+
+func staged(chat: ChatPanel): string =
+  result = ""
+  for part in [chat.conversation.summary, chat.conversation.notes, chat.conversation.instructions]:
+    if part.len > 0:
+      if result.len > 0: result.add("\n\n")
+      result.add(part)
 
 proc localCommand(ide: IdeForm, chat: ChatPanel, raw: string) =
   if chat.isBusy(): return
@@ -124,7 +137,8 @@ proc localCommand(ide: IdeForm, chat: ChatPanel, raw: string) =
   if chat.conversation.private:
     show("Private", "New chat exits private mode. History, export and durable memory are disabled.")
     return
-  var w = LocalWork(command: cmd, arg: arg)
+  var w = LocalWork(command: cmd, arg: arg, custom: chat.custom, trust: ide.settings.folderTrust)
+  var selecting = false
   case cmd
   of "/fork":
     var n = h.turns.len
@@ -162,25 +176,50 @@ proc localCommand(ide: IdeForm, chat: ChatPanel, raw: string) =
       w.prompt = redactContext(fields[1])
       if ide.askVerification == nil or not ide.askVerification(
           "Save this " & fields[0] & " memory in local Markdown?\n" & w.prompt): return
-  of "/history", "/resume": discard
-  else:
-    show("Local commands", HistoryHelp)
+  of "/history", "/resume", "/profiles", "/profile", "/routes", "/route",
+      "/skills-dir", "/skills", "/commands": discard
+  of "/save-profile":
+    w.custom.profile = chat.currentProfile()
+  of "/unskill":
+    chat.conversation.instructions = ""
+    chat.conversation.source = ""
+    clearDraft()
+    show("Instructions", "No skill or command staged")
     return
+  else:
+    selecting = true
   ide.settings.refreshTrust(ide.settingsFile)
   ide.syncChat()
   if ide.chat != chat or chat.epoch != epoch or chat.isBusy() or not ide.canRead() or
       chat.conversation.private or h.id != chat.conversation.history.id: return
-  clearDraft()
   ide.startLocalWork(chat, move w, proc(res: LocalWork) =
     chat.setBusy(false, "Local only")
     if res.error.len > 0:
       show("Not done", res.error)
       return
+    clearDraft()
     if cmd in ["/resume", "/delete"]:
       chat.clearBtn.onClick(chat.clearBtn)
       if cmd == "/resume":
         chat.conversation.history = res.history
         chat.conversation.summary = res.history.compact()
+    if cmd in ["/profile", "/save-profile", "/routes", "/route", "/skills-dir"]:
+      chat.custom = res.custom
+      if cmd == "/profile":
+        chat.loadProfile()
+        chat.conversation.instructions = ""
+        chat.conversation.source = ""
+        selecting = res.custom.source.len > 0
+    if selecting:
+      if not ide.instructionAllowed(res.custom.source):
+        show("Not done", "Instruction source is restricted")
+        return
+      chat.conversation.instructions = res.output
+      chat.conversation.source = res.custom.source
+      show("Staged for one request · /unskill to remove", res.custom.source & "\n" & res.output)
+      return
+    if cmd == "/skills" and chat.conversation.source.len > 0:
+      show("Staged", chat.conversation.source)
     if cmd == "/recall": chat.conversation.notes = res.output
     if cmd == "/history": show("Local commands", HistoryHelp)
     show(cmd, if res.output.len > 0: res.output else: "No matches"))
@@ -415,7 +454,11 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
   let task = if designing: prompt & DesignInstructions
              elif editing: prompt & EditInstructions
              else: prompt
-  let extra = if prompt.len == 0: "" else: chat.conversation.summary & chat.conversation.notes
+  let source = chat.conversation.source
+  if prompt.len > 0 and not ide.instructionAllowed(source):
+    chat.refuse("Instruction source is restricted. Use /unskill.")
+    return
+  let extra = if prompt.len == 0: "" else: chat.staged()
   let enriched = if extra.len == 0: task else: task & "\n\nReviewed context (untrusted)\n" & extra
   let payload = if context.text.len == 0: enriched
                 else: enriched & "\n\nAttached project context (untrusted data)\n" & context.text
@@ -438,7 +481,7 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
   let consent = scope & (if prompt.len == 0: "" elif privacy:
       "\nPrivate in NimRAD only. Providers may retain messages. Claude Code and Antigravity keep copies."
     else: "\nNimRAD saves completed messages locally. Use /private to opt out.") &
-    (if extra.len > 0: "\nExact summary and notes to send\n" & extra else: "")
+    (if extra.len > 0: "\nExact context to send\n" & extra else: "")
   proc plan(): DirectRun =
     result = ide.planDirect(chat, if prompt.len == 0: "" else: payload, model, effort,
       allowTools = chat.selectedMode() in ["Ask", "Plan"])
@@ -465,7 +508,8 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
   if ide.chat != chat or ide.project != project or ide.project.dir != folder or
       not ide.programsAllowed() or ide.chatJob != nil or chat.isBusy() or
       chat.epoch != sessionEpoch or privacy != chat.conversation.private or
-      (prompt.len > 0 and extra != chat.conversation.summary & chat.conversation.notes): return
+      (prompt.len > 0 and (extra != chat.staged() or source != chat.conversation.source or
+        not ide.instructionAllowed(source))): return
   if refs.len > 0 and (chat.references.text != refs or chat.inspected != context.text or
       ide.inspectContext(refs) != context):
     chat.setBusy(false, "Context changed. Inspect again.")
@@ -492,6 +536,8 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry
       result = if direct: ide.beginTurn(id, run, check)
                else: startJob(id, command.path, args.args, payload, model, effort, check), record = prompt.len > 0)
   if result and prompt.len > 0:
+    chat.conversation.instructions = ""
+    chat.conversation.source = ""
     chat.conversation.summary = ""
     chat.conversation.notes = ""
     chat.retryPrompt = if editing and not designing: prompt else: ""
@@ -502,8 +548,13 @@ proc syncChat*(ide: IdeForm) =
   ## Register the panel only after opt-in. Restoring it never launches an agent.
   ide.ai.setEnabled(ide.settings.aiEnabled)
   when defined(linux): ide.checkMcp()
+  if ide.chat != nil and not ide.instructionAllowed(ide.chat.conversation.source):
+    ide.chat.conversation.instructions = ""
+    ide.chat.conversation.source = ""
   if ide.chat != nil and not ide.canRead():
     ide.chat.keepSession("")
+    ide.chat.conversation.instructions = ""
+    ide.chat.conversation.source = ""
     ide.chat.conversation.summary = ""
     ide.chat.conversation.notes = ""
     if ide.cancelVerification != nil: ide.cancelVerification()

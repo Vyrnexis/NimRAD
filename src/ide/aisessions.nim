@@ -2,14 +2,16 @@
 ## the job alive and never reads the result before joining.
 import std/[atomics, os, strutils]
 from nimvcl import runOnUi, addShutdownHook
-import ./[aihistory, aipaths, fileio, sha1hex]
+import ./[aicustom, aihistory, aipaths, fileio, ideconfig, sha1hex]
 
 type
   Conversation* = object
     history*: History
     private*: bool
-    summary*, notes*: string
+    summary*, notes*, instructions*, source*: string
   LocalWork* = object
+    custom*: Custom
+    trust*: seq[FolderTrust]
     base*, project*, command*, arg*, prompt*, answer*, output*, error*: string
     history*: History
   LocalJob* = ref object
@@ -37,18 +39,6 @@ func compact*(h: History): string =
       var n = min(384, text.len)
       while n < text.len and n > 0 and (ord(text[n]) and 192) == 128: dec n
       result.add((if text.len > n: text[0..<n] & "…" else: text) & "\n")
-
-proc readNote*(path: string): string =
-  ## User-owned regular files only, including after manual edits.
-  let info = getFileInfo(path, followSymlink = false)
-  if info.kind != pcFile or info.linkCount != 1 or not isRegularFile(path) or
-      not isOwn(path) or info.size > 8192:
-    raise newException(ValueError, "Unsafe or oversized file")
-  var f = open(path)
-  defer: f.close()
-  result = newString(8193)
-  result.setLen(f.readBuffer(addr result[0], result.len))
-  if result.len > 8192 or '\0' in result: raise newException(ValueError, "Invalid file")
 
 proc local(w: var LocalWork, cancelled: var Atomic[bool]) =
   if not w.base.isAbsolute() or not w.project.isAbsolute():
@@ -89,7 +79,7 @@ proc local(w: var LocalWork, cancelled: var Atomic[bool]) =
     if not writeNewPrivateFile(path, body):
       raise newException(ValueError, "Export already exists")
     w.output = path
-  else:
+  of "/remember", "/recall":
     let personal = w.arg == "personal"
     let scope = if personal: "personal" else: projectKey(w.project)
     let dir = root / "memory"
@@ -103,6 +93,9 @@ proc local(w: var LocalWork, cancelled: var Atomic[bool]) =
       w.output = path
     else:
       w.output = redactContext(readNote(path))
+
+  else:
+    w.output = w.custom.customize(root, w.project, w.command, w.arg, w.trust, cancelled)
 
 # The UI owns these references until delivery, even after a panel is removed.
 # Only shutdown waits on unfinished I/O.

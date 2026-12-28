@@ -19,6 +19,7 @@ type DirectRun* = ref object
   remote*: bool         ## Leaves this computer, as far as NimRAD can tell.
   messages, tools: JsonNode
   turns, used: int
+  isolated: bool        # One-shot instructions must not survive native resume.
   connectNext*: bool    ## Read the models once the key is stored.
   worst: int64          # Reservation of the current turn, negative when unpriced.
   turn: ApiTurn         # Tool requests still being answered.
@@ -59,8 +60,9 @@ proc planAgent(ide: IdeForm, chat: ChatPanel, payload, model, effort: string): D
   result.effort = effort
   result.budget = parseAmount(chat.budget.text)
   need(result.budget >= 0, "Budget must be a dollar amount")
+  result.isolated = chat.conversation.instructions.len > 0 or chat.conversation.notes.len > 0
   result.plan.agent = AgentTask(prompt: payload, model: model, effort: effort,
-    session: chat.session, billing: chat.account)
+    session: (if result.isolated: "" else: chat.session), billing: chat.account)
   if not usesPlan(chat.account):
     # Claude Code stops itself at the rest of the limit.
     let left = result.budget - float(ide.aiLedger.spent) / 1e6
@@ -158,6 +160,8 @@ proc describeAgent(ide: IdeForm, run: DirectRun, action, grant: string, earlier:
       "charge usage credits if you turned those on.\n"
     else: "Claude Code stops near " & dollars(int64(d.agent.limit * 1e6)) &
       ", the rest of the session budget.\n")
+  if run.isolated:
+    result.add("One request only. Starts a separate conversation and will not resume it.\n")
   if d.agent.session.len > 0:
     result.add("Continues this conversation, so " & (if d.google: "the model" else: "Claude") &
       " also has the " & $earlier & " earlier message" & (if earlier == 1: "" else: "s") & ".\n")
@@ -246,7 +250,7 @@ proc settleTurn*(ide: IdeForm, chat: ChatPanel, run: DirectRun, reply: AcpReply)
            elif reply.unbilled: "not billed"
            else: "usage unavailable"
   if run.agent():
-    if reply.event.text.startsWith("No conversation found"): chat.keepSession("")
+    if run.isolated or reply.event.text.startsWith("No conversation found"): chat.keepSession("")
     elif reply.event.kind == aeCompleted: chat.keepSession(reply.session)
     if reply.notice.len > 0: result.add(" · " & reply.notice)
 

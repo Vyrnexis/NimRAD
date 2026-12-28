@@ -631,7 +631,7 @@ figures cover small loopback fixtures and exclude real network latency.
 
 - [x] Add local project history, search, resume, branching, export, deletion,
   private sessions, user-approved memory and context compaction.
-- [ ] Add NIF profiles, editable routing preferences, skills management,
+- [x] Add NIF profiles, editable routing preferences, skills management,
   compatible project instructions and reusable Markdown slash commands.
 
 **Exit check.** Read history offline, fork a conversation and approve a summary
@@ -667,6 +667,50 @@ fork, private storage, memory, export, deletion and a billing change with fakes.
 The independent review led to non-cancellable final saves, conflict recovery,
 pagination and deletion of corrupt copies. No live account was used.
 The 7A release was 21,091,152 bytes against 19,618,472 AI-free (+7.51%).
+
+### 7B. Customisation
+
+Profiles and routing preferences are user-local NIF records, written atomically
+under the same locking and revision policy. Loading is explicit and does not
+connect or grant tools. Reconnect to restore supported model choices. Only A8
+will consume routing preferences. The [command list](../../README.md#profiles-skills-and-commands)
+describes the directory layout, selection rules and limits.
+
+Instructions are one reviewed Markdown snapshot per request. The project
+root's AGENTS.md, one level of SKILL.md directories and named Markdown
+commands use the POSIX context reader. Discovery is explicit, lists up to
+128 names, and reports conflicts. No recursive rules, package installation,
+script execution or automatic skill activation. The user-selected directory
+lasts until the project closes. The Windows protected context reader remains
+unavailable. Local storage is separate from project files.
+
+`taicustom` exercises restricted projects and subfolders, ignored files,
+links, malformed text, source conflicts, hostile instructions, profile
+updates, prices and routing preferences. Independent review caught stale
+prices overriding current quotes, reconnect settings being lost on save,
+native resume after one-shot instructions, malformed UTF-8 and draft loss.
+The fixes include regression tests and a second fake Claude Code turn.
+
+### A7 measurements
+
+Linux x86-64, Nim 2.4.4, offscreen SDL with software rendering. Five fresh
+A1 harness processes per variant, medians shown. No idle AI jobs or timers.
+
+| Build | Startup (ms) | Idle CPU (ms/s) | Resident memory (KiB) | Release executable (bytes) |
+|---|---:|---:|---:|---:|
+| Standard, AI off | 325.8 | 6.0 | 117128 | 21147136 |
+| Standard, enabled idle | 348.7 | 5.7 | 118064 | 21147136 |
+| AI-free | 329.9 | 6.8 | 114860 | 19618472 |
+
+All 100 programs and groups passed with `scripts/test.sh`, plus 21 AI tests
+with trust enforced, four AI-free tests, both strict project checks and the
+warning baseline. Across five separate trust-enforced loopback runs after
+compilation, the longest `taidirect` pump was 9.1 ms. Median `tapijob` Stop
+latency was 19.8 ms while streaming and 1.2 ms waiting for a reply.
+
+The combined integration after 7B adds 7.79% over AI-free, leaving 40,813 bytes under the 8% limit.
+Recheck the budget before extending the integration. No live services,
+paid requests, real sign-ins or Windows and macOS runtime tests.
 
 ## A8. Task routing and subagents
 
