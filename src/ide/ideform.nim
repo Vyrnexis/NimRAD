@@ -283,6 +283,7 @@ type
         mcpTrust*: seq[FolderTrust]
         askMcp*: proc(details: string): bool
       askAgentLaunch*: proc(details: string): bool
+      aiCheckpoint*: ChangeBatch
     settings*: Settings
     trustUnknown*: bool        ## folders without an answer count as trusted (only in test builds)
     settingsFile*: string

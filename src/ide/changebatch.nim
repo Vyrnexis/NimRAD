@@ -571,6 +571,12 @@ proc detachHistory*(ide: IdeForm, ed: UnitEditor, closing = false, formText = fa
       if batch.anchor == c.model or (closing and ed.formText != nil and batch.anchor == ed.formText.model):
         if closing or batch.undone:
           ide.changeHistory.delete i
+          when not defined(nimradNoAi):
+            # The anchor only orders Ctrl+Z. Closing it must not erase a live
+            # disk-only task checkpoint, whose targets are all independent.
+            if closing and not batch.undone and ide.aiCheckpoint == batch:
+              batch.anchor = nil
+              continue
           ide.discardDiskStep batch
         elif lostUndo: batch.anchorId = 0
       continue
@@ -615,3 +621,26 @@ proc branchRestoreBlock*(ide: IdeForm, ed: UnitEditor, b: UndoBranch): string =
     if hit:
       return "A change to " & files(batch.targets.len) & " was made after this branch. " &
              "Undo it first, or compare the branch with the editor."
+
+when not defined(nimradNoAi):
+  proc undoCheckpoint*(ide: IdeForm, batch: ChangeBatch): string =
+    ## Never fall through to an unrelated native undo or offer to split the task.
+    result = "Checkpoint conflict. Undo later edits first or check closed files."
+    if batch == nil or batch.undone or batch.detached or batch.project != ide.project or
+        batch.targets.len == 0 or ide.steppingHistory or ide.historyDialogs > 0: return
+    if batch.diskOnly:
+      if batch notin ide.changeHistory and ide.aiCheckpoint != batch: return
+      for target in batch.targets:
+        if target.before == target.after: return
+    elif batch.targets.len > 1 and batch notin ide.changeHistory: return
+    if ide.blockedBy(batch, false).step != nil: return
+    var failure = ""
+    if not ide.runBatch(batch, baUndo, failure): return failure
+    batch.undone = true
+    if batch.diskOnly:
+      let index = ide.changeHistory.find(batch)
+      if index >= 0: ide.changeHistory.delete(index)
+      ide.discardDiskStep(batch)
+    for target in batch.targets:
+      if target.editor != nil: target.version = target.model.version
+    result = ""
