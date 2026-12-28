@@ -481,6 +481,12 @@ when defined(linux) and not defined(nimradNoAi):
     doAssert visibleEnd("NIMRAD", 0) == 0 and visibleEnd("NIMBLE", 0) == 6
     doAssert visibleEnd("NIMRAD_CHANGE", 0) == 0 and visibleEnd("NIMRAD_CHANGES\n[1]", 0) == 18
     doAssert foundProposal("No NIMRAD_CHANGE here\n").body == ""
+    # One file cannot join a scope twice.
+    var both = ide.captureEdits("@file sub/bom.nim")
+    both.add(ide.captureEdits("@file " & closed2Rel))
+    doAssert both.files().len == 2
+    expectValueError(proc() = both.add(ide.captureEdits("@file sub/bom.nim")))
+
     # Trust revoked after capture.
     let sTrust = ide.captureEdits("@file " & closed2Rel)
     ide.trustFolder(folder, false)

@@ -192,6 +192,30 @@ when not defined(nimradNoAi) and defined(posix):
     send("add an email field")
     doAssert reviews.len == 2 and "without reading it first" in chat.transcriptText()
 
+  proc teams() =
+    ## The coordinator may choose files that nobody attached.
+    let one = readFile(folder / "one.nim")
+    ide.reviewChanges = proc(review: ChangeReview): bool = allow
+    reset()
+    reply("neon", "NIMRAD_READ @file one.nim\n", plan(
+      task("first", "tests", "edit", "Raise one", @["one.nim"]),
+      task("look", "explore", "answer", "Describe the project")))
+    reply("helium", edit("one.nim", "one* = 1", "one* = 10"))
+    send("raise one")
+    doAssert "coordinator chooses which Nim files" in asked[0]
+    doAssert "let one* = 1" in text("in.helium") and "let one* = 1" notin text("in.light")
+    doAssert readFile(folder / "one.nim") == one and chat.reviewBtn.enabled, rows()
+    chat.reviewBtn.onClick(chat.reviewBtn)
+    doAssert "one* = 10" in readFile(folder / "one.nim"), chat.transcriptText()
+    chat.undoBtn.onClick(chat.undoBtn)
+    doAssert readFile(folder / "one.nim") == one
+    # An excluded file is refused, and so is the whole plan.
+    reset()
+    let bad = plan(task("first", "tests", "edit", "Raise it", @["hidden.nim"]))
+    reply("neon", bad, bad, bad, bad)
+    send("raise it")
+    doAssert text("in.helium").len == 0 and not chat.reviewBtn.enabled, rows()
+
   withTeam(proc() =
     ide.showError = proc(text: string) = doAssert false, text
     ide.askSave = proc(unitName: string): SaveChoice = scDiscard
@@ -202,5 +226,6 @@ when not defined(nimradNoAi) and defined(posix):
     addRoute("explore", "light")
     remembers()
     changes()
-    forms())
+    forms()
+    teams())
   echo "taiexplore ok, longest pump ", slowest, " us"

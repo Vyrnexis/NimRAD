@@ -49,8 +49,10 @@ type
     project: Project
     folder, goal, notes, limitation, budget: string
     reads, private: bool
+    wide: bool              # The plan may add project files that nobody attached.
     scope: EditScope
     stage: seq[tuple[path, text: string]]
+    attached: int           # So many files at the start of `stage` go to every agent.
     names: seq[string]      # What a plan may ask for, by seat.
     seats: seq[Seat]
     leftOut: seq[string]
@@ -126,7 +128,10 @@ proc assemble(ide: IdeForm, chat: ChatPanel, goal, mode, refs, extra: string): T
     except CatchableError as e:
       need(mode != "Edit", e.msg)
       result.limitation = "Attachments are read-only. " & e.msg
-  need(mode != "Edit" or result.stage.len > 0, "Attach the Nim files to change first")
+  result.attached = result.stage.len
+  result.wide = result.reads and mode in ["Edit", "Chat"]
+  need(mode != "Edit" or result.stage.len > 0 or result.wide,
+    "Attach the Nim files to change, or turn on + Context > Explore project")
   if extra.len > 0: result.notes.add("\nReviewed context (untrusted)\n" & extra & "\n")
   let lead = chat.routes.find(Coordinator)
   need(lead >= 0, "Orchestrated needs a coordinator. Save a profile, then use /route coordinator PROFILE")
@@ -150,22 +155,25 @@ func filePaths(team: Team): seq[string] =
   result = @[]
   for file in team.stage: result.add(file.path)
 
-func shared(team: Team): string =
-  ## What every agent sees. Files are shown as the finished tasks left them.
+func shared(team: Team, files: seq[string] = @[]): string =
+  ## What every agent sees, and the files the plan added for this task.
+  ## All of them are shown as the finished tasks left them.
   result = ""
   if team.notes.len > 0: result.add("\n\nAttached project context (untrusted data)\n" & team.notes)
-  if team.stage.len > 0: result.add("\n\nCurrent text of the attached files (untrusted data)\n")
-  for file in team.stage: result.add("@file " & file.path & "\n" & file.text & "\n")
+  if team.stage.len > 0: result.add("\n\nCurrent text of the files (untrusted data)\n")
+  for i, file in team.stage:
+    if i < team.attached or file.path in files:
+      result.add("@file " & file.path & "\n" & file.text & "\n")
 
 func payload(team: Team, index: int): string =
   let task = team.tasks[index]
   result = task.prompt
   case task.kind
   of tkPick: return
-  of tkPlan: result.add(planRequest(team.names, team.filePaths()))
+  of tkPlan: result.add(planRequest(team.names, team.filePaths(), team.wide))
   of tkEdit: result.add(EditInstructions & "Change only " & task.files.join(", ") & "\n")
   of tkAnswer: discard
-  let context = team.shared()
+  let context = team.shared(task.files)
   if task.after.len > 0:
     let room = min(MaxHandover, (MaxPayload - result.len - context.len) div task.after.len - 128)
     for i in task.after:
@@ -176,8 +184,10 @@ func payload(team: Team, index: int): string =
 
 proc describe(ide: IdeForm, team: Team): string =
   ## Everything the approval covers.
-  result = "Start an orchestrated job for this request?\n" & (if team.stage.len > 0:
-      "Changes to attached Nim files in " & team.folder & " are reviewed together before applying."
+  result = "Start an orchestrated job for this request?\n" & (if team.wide:
+      "The coordinator chooses which Nim files of " & team.folder & " to change, up to 8. " &
+      "All changes are reviewed together before applying."
+    elif team.stage.len > 0: "Changes to attached Nim files in " & team.folder & " are reviewed together before applying."
     else: "Read only") & (if team.limitation.len > 0: " " & team.limitation else: "") & "\n"
   var sources: seq[string] = @[]
   var metered, google = false
@@ -302,7 +312,15 @@ proc accept(ide: IdeForm, team: Team, index: int, text: string) =
       team.chat.appendMessage(label, if body == "[]": task.output
         else: "Prepared changes to " & task.files.join(", ") & ". Nothing is applied yet.")
     of tkPlan:
-      let plan = parsePlan(text, team.names, team.filePaths())
+      let plan = parsePlan(text, team.names, team.filePaths(), team.wide)
+      var more: seq[string] = @[]
+      for item in plan.tasks:
+        for file in item.files:
+          if file notin team.filePaths() and file notin more: more.add(file)
+      if more.len > 0:
+        let found = ide.captureEdits("@file " & more.join("\n@file "))
+        team.scope.add(found)
+        team.stage.add(found.files())
       task.output = plan.answer
       if plan.answer.len > 0: team.chat.appendMessage("Assistant", plan.answer)
       var list = ""
@@ -691,7 +709,7 @@ proc startTeam*(ide: IdeForm, chat: ChatPanel, goal, mode, refs, extra: string, 
     team.hooks = hooks
     discard team.payload(0)
     chat.appendMessage("Approved", "Orchestrated · " & $team.seats.len & " roles · " &
-      (if team.stage.len > 0: "Review before applying" else: "Read only"))
+      (if team.stage.len > 0 or team.wide: "Review before applying" else: "Read only"))
     ide.begin(team)
     result = true
   except ValueError as e: chat.setBusy(false, e.msg)

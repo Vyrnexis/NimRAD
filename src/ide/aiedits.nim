@@ -333,6 +333,20 @@ proc prepareEdits*(ide: IdeForm, scope: EditScope, reply: string): ReplacementPl
     grouped[idx].add(spanOf(scope.entries[idx].original, h))
   result = ide.planSpans(scope, grouped)
 
+proc add*(scope: var EditScope, more: EditScope) =
+  ## Files that were captured later, after the ones already there.
+  if scope.entries.len == 0:
+    scope = more
+    return
+  if scope.project != more.project or scope.root != more.root or scope.trust != more.trust:
+    raise newException(ValueError, "Project or folder trust changed since the first files were captured")
+  if scope.entries.len + more.entries.len > MaxScopeFiles:
+    raise newException(ValueError, "At most " & $MaxScopeFiles & " files can change at once")
+  for entry in more.entries:
+    for old in scope.entries:
+      if old.key == entry.key: raise newException(ValueError, "Two names for one file: " & entry.relPath)
+  scope.entries.add(more.entries)
+
 proc editedPaths*(reply: string): seq[string] =
   ## The files that a proposal names, unchecked. Raises ValueError for a malformed one.
   result = @[]

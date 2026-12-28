@@ -127,7 +127,7 @@ func picked*(routes: openArray[Route], reply: string): int =
 
 # ------------------------------------------------------------------- plans
 
-func planRequest*(names: openArray[string], files: seq[string]): string =
+func planRequest*(names: openArray[string], files: seq[string], others: bool): string =
   result = "\n\nYou coordinate other models. Split the request into at most " & $MaxTasks &
     """ tasks and reply with one JSON value, without fences.
 {"tasks":[{"name":"storage","route":"ROUTE","kind":"edit","prompt":"complete instructions","files":["src/a.nim"],"after":[]}]}
@@ -136,7 +136,8 @@ Each task sees only its own prompt, the attached context and the results of the 
 Tasks that share a file run one after another. Prefer few tasks. If no split helps, reply {"answer":"..."} instead.
 """
   result.add("Routes: " & names.join(", ") & "\nEditable files: " &
-    (if files.len > 0: files.join(", ") else: "none, so use only \"answer\"") & "\n")
+    (if others: (files & @["any other Nim file of this project that you have read"]).join(", ")
+     elif files.len > 0: files.join(", ") else: "none, so use only \"answer\"") & "\n")
 
 func jsonBody*(reply: string): string =
   ## Models often add a fence even when told not to.
@@ -162,10 +163,11 @@ proc list(item: JVal, key: string): seq[string] =
     require(entry.kind == jkString and entry.sVal notin result, "Invalid entry in \"" & key & "\"")
     result.add(entry.sVal)
 
-proc parsePlan*(reply: string, names: openArray[string], files: openArray[string]):
+proc parsePlan*(reply: string, names: openArray[string], files: openArray[string], others = false):
                tuple[answer: string, tasks: seq[TeamTask]] =
   ## `names` are the approved routes by position. Raises ValueError. A task may name
   ## only earlier tasks, so a plan has no cycles, and nothing can add tasks later.
+  ## With `others`, the caller still has to check files that are not in `files`.
   result = ("", @[])
   let plan = parseJson(jsonBody(reply))
   require(plan.kind == jkObject and plan.keys.len == 1, "The plan must be one JSON object")
@@ -190,7 +192,7 @@ proc parsePlan*(reply: string, names: openArray[string], files: openArray[string
     else: require(false, "Task " & task.name & " has an unknown kind")
     task.files = item.list("files")
     for file in task.files:
-      require(file in files, "Task " & task.name & " names a file that is not attached for editing")
+      require(others or file in files, "Task " & task.name & " names a file that is not attached for editing")
     require(task.kind != tkEdit or task.files.len > 0, "Task " & task.name & " edits no file")
     for name in item.list("after"):
       let i = known.find(name)

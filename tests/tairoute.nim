@@ -55,6 +55,9 @@ when not defined(nimradNoAi):
 ```""", names, files)
     doAssert good.tasks.len == 2 and good.tasks[1].after == @[0] and good.tasks[1].route == 1
     doAssert parsePlan("""{"answer":"no split"}""", names, files).answer == "no split"
+    let open = """{"tasks":[{"name":"a","route":"coder","kind":"edit","prompt":"p","files":["x.nim"],"after":[]}]}"""
+    doAssert parsePlan(open, ["coder"], ["y.nim"], others = true).tasks[0].files == @["x.nim"]
+    doAssertRaises ValueError: discard parsePlan(open, ["coder"], ["y.nim"])
     func task(fields: string): string = """{"tasks":[{"name":"x",""" & fields & "}]}"
     doAssert "not approved" in rejects(task(""""route":"opus","kind":"answer","prompt":"p""""), names, files)
     doAssert "not attached" in rejects(
