@@ -2,8 +2,8 @@
 ## and read tools are fixed by one approval and never fall back to another provider.
 import std/[json, os, strutils]
 import nimvcl
-import ./[acpjob, aibackend, aicontext, aihttp, aipanel, aipaths, apiprotocol, claudecli,
-          ideform, proctree]
+import ./[acpjob, aibackend, aicontext, aihttp, aipanel, aipaths, antigravity, apiprotocol,
+          claudecli, ideform, proctree]
 
 const
   MaxTurns = 8
@@ -27,33 +27,50 @@ type DirectRun* = ref object
 proc need(ok: bool, reason: string) =
   if not ok: raise newException(ValueError, reason)
 
-proc planClaude(ide: IdeForm, chat: ChatPanel, payload, model, effort: string): DirectRun =
+func agent*(run: DirectRun): bool =
+  ## The user's own program answers, not an address.
+  result = run != nil and run.plan.program.len > 0
+
+func destination*(run: DirectRun): string =
+  result = if run.plan.google: "Antigravity"
+           elif run.agent(): "Claude Code"
+           else: run.plan.endpoint.origin
+
+proc planAgent(ide: IdeForm, chat: ChatPanel, payload, model, effort: string): DirectRun =
   ## The program is only looked up here. It starts after the approval.
-  let program = findLaunchExe("claude")
-  need(program.len > 0, "Claude Code is not installed. Get it from claude.com/claude-code, " &
-    "sign in there, then connect again.")
+  let google = chat.googleMode()
+  let program = findLaunchExe(if google: "agy" else: "claude")
+  if google:
+    need(defined(linux), "Antigravity needs the Linux sandbox and is not available here yet")
+    need(program.len > 0, "Antigravity is not installed. Get its command line program from " &
+      "antigravity.google, then connect again.")
+    need(findLaunchExe("bwrap").len > 0, "Antigravity runs in a sandbox. Install the bubblewrap " &
+      "package, then connect again.")
+  else:
+    need(program.len > 0, "Claude Code is not installed. Get it from claude.com/claude-code, " &
+      "sign in there, then connect again.")
   result = DirectRun(remote: true, plan: DirectLaunch(task: dtModels, program: program,
-    folder: ide.settingsFile.parentDir() / "claude"))
+    google: google, folder: ide.settingsFile.parentDir() / (if google: "antigravity" else: "claude")))
   if payload.len == 0: return
   need(chat.account.len > 0 and chat.apiModel(model).id.len > 0,
-    "Connect to Claude Code in Settings, then choose a model")
+    "Connect to " & result.destination() & " in Settings, then choose a model")
   result.plan.task = dtChat
   result.plan.model = model
   result.effort = effort
   result.budget = parseAmount(chat.budget.text)
   need(result.budget >= 0, "Budget must be a dollar amount")
-  result.plan.claude = ClaudeTask(prompt: payload, model: model, effort: effort,
+  result.plan.agent = AgentTask(prompt: payload, model: model, effort: effort,
     session: chat.session, billing: chat.account)
   if not usesPlan(chat.account):
     # Claude Code stops itself at the rest of the limit.
     let left = result.budget - float(ide.aiLedger.spent) / 1e6
     need(left >= 0.01, "This account is billed by use. Set a spending limit in Settings first")
-    result.plan.claude.limit = left
+    result.plan.agent.limit = left
 
 proc planDirect*(ide: IdeForm, chat: ChatPanel, payload, model, effort: string,
                  allowTools: bool): DirectRun =
   ## An empty payload only lists models. Raises ValueError with a message to show.
-  if chat.claudeMode(): return ide.planClaude(chat, payload, model, effort)
+  if chat.agentMode(): return ide.planAgent(chat, payload, model, effort)
   let parsed = parseEndpoint(chat.apiUrl.text)
   need(parsed.ok, parsed.error)
   let endpoint = parsed.value
@@ -87,22 +104,15 @@ proc planDirect*(ide: IdeForm, chat: ChatPanel, payload, model, effort: string,
   result.plan.body = buildBody(result.plan.kind, endpoint, model, effort, result.maxOutput,
     result.messages, result.tools)
 
-func agent*(run: DirectRun): bool =
-  ## The user's Claude Code answers, not an address.
-  result = run != nil and run.plan.program.len > 0
-
-func destination*(run: DirectRun): string =
-  result = if run.agent(): "Claude Code" else: run.plan.endpoint.origin
-
 func turnCost(run: DirectRun): int64 =
-  result = if run.agent(): int64(run.plan.claude.limit * 1e6)
+  result = if run.agent(): int64(run.plan.agent.limit * 1e6)
            elif not run.remote: 0'i64
            elif priced(run.priceIn, run.priceOut):
              worstCost(run.priceIn, run.priceOut, run.plan.body.len, run.maxOutput)
            else: -1'i64
 
 func billing*(run: DirectRun): string =
-  if run.agent(): return run.plan.claude.billing
+  if run.agent(): return run.plan.agent.billing
   let endpoint = run.plan.endpoint
   let key = case run.plan.source
     of ksNone: "no key"
@@ -117,39 +127,51 @@ func metered(run: DirectRun): bool =
   result = run.remote and not usesPlan(run.billing())
 
 proc checkBudget*(ide: IdeForm, run: DirectRun) =
-  # `planClaude` has already fitted the request into the rest of the budget.
+  # `planAgent` has already fitted the request into the rest of the budget.
   let reason = if run.remote and not run.agent(): ide.aiLedger.refuse(run.budget, run.turnCost()) else: ""
   need(reason.len == 0, reason)
 
-proc describeClaude(ide: IdeForm, run: DirectRun, action, grant: string, earlier: int): string =
+proc describeAgent(ide: IdeForm, run: DirectRun, action, grant: string, earlier: int): string =
   let d = run.plan
-  let more = "\nProgram " & d.program & "\nIt runs in an empty folder with its tools, settings, " &
-    "hooks and MCP servers off, so it cannot open files or run commands. It also tells the " &
-    "model the date, your system and that folder's path. NimRAD never sees your sign-in."
+  let name = run.destination()
+  let more = "\nProgram " & d.program & "\n" & (if d.google:
+      "It runs in a sandbox that has the network but not your project, your files or your " &
+      "desktop. Its tools are off, and NimRAD ends the reply if it tries to use one. It also " &
+      "tells the model the time. Your sign-in for NimRAD is separate from the one in your " &
+      "terminal. Antigravity keeps it in " & d.folder & ", and NimRAD never reads it."
+    else: "It runs in an empty folder with its tools, settings, " &
+      "hooks and MCP servers off, so it cannot open files or run commands. It also tells the " &
+      "model the date, your system and that folder's path. NimRAD never sees your sign-in.")
   if d.task == dtModels:
-    return "Start Claude Code to read your account type and models?\n" &
-      "No prompt or project content is sent. It uses the sign-in you already have.\n" & more
+    return "Start " & name & " to read your " & (if d.google: "" else: "account type and ") &
+      "models?\nNo prompt or project content is sent. " & (if d.google:
+        "The first time, your browser opens Google's sign-in page."
+        else: "It uses the sign-in you already have.") & "\n" & more
   let grants = grant.split('\n', 1)
-  result = action & " to Claude Code?\n" & grants[0] &
+  result = action & " to " & name & "?\n" & grants[0] &
     "\nREMOTE. Data already sent cannot be recalled. The provider can retain it.\n" &
     "Billing " & run.billing() & "\n"
   if ide.aiLedger.billing.len > 0 and ide.aiLedger.billing != run.billing():
     result.add("BILLING SOURCE CHANGES from " & ide.aiLedger.billing & "\n")
-  result.add(if usesPlan(run.billing()): "Counts toward your plan's limits. Past them, Claude can " &
+  result.add(if d.google: "Counts toward the Antigravity limits of that account.\n"
+    elif usesPlan(run.billing()): "Counts toward your plan's limits. Past them, Claude can " &
       "charge usage credits if you turned those on.\n"
-    else: "Claude Code stops near " & dollars(int64(d.claude.limit * 1e6)) &
+    else: "Claude Code stops near " & dollars(int64(d.agent.limit * 1e6)) &
       ", the rest of the session budget.\n")
-  if d.claude.session.len > 0:
-    result.add("Continues this conversation, so Claude also has the " & $earlier & " earlier message" &
-      (if earlier == 1: "" else: "s") & ".\n")
-  result.add("Model " & d.model & "\n" & more & "\nClaude Code keeps the conversation in its own " &
+  if d.agent.session.len > 0:
+    result.add("Continues this conversation, so " & (if d.google: "the model" else: "Claude") &
+      " also has the " & $earlier & " earlier message" & (if earlier == 1: "" else: "s") & ".\n")
+  elif d.google:
+    result.add("Antigravity sends this first message a second time, to a small model that " &
+      "names the conversation.\n")
+  result.add("Model " & d.model & "\n" & more & "\n" & name & " keeps the conversation in its own " &
     "folder on this computer.\n" & (if grants.len > 1: grants[1].strip() & "\n" else: "") &
     "Effort " & (if run.effort.len > 0: run.effort else: "default") &
     "\nNo automatic retries or provider fallback by NimRAD.")
 
 proc describe*(ide: IdeForm, run: DirectRun, action, grant: string): string =
   ## Everything the approval covers. The caller compares it again after the dialog.
-  if run.agent(): return ide.describeClaude(run, action, grant, ide.chat.sessionTurns)
+  if run.agent(): return ide.describeAgent(run, action, grant, ide.chat.sessionTurns)
   let d = run.plan
   let origin = d.endpoint.origin
   result = action & (if d.endpoint.local: " to the local server at " else: " to ") & origin & "?\n"
@@ -191,7 +213,8 @@ proc describe*(ide: IdeForm, run: DirectRun, action, grant: string): string =
 proc beginTurn*(ide: IdeForm, id: RequestId, run: DirectRun, check: ReplyCheck): AcpJob =
   ## Reserve the maximum before anything is sent.
   result = nil
-  if run.agent():
+  if run.plan.google: prepareAntigravity(run.plan.folder)
+  elif run.agent():
     # Empty and private, so there is nothing for the program to pick up.
     createDir(run.plan.folder)
   if run.plan.task != dtChat: return startDirect(id, run.plan)
@@ -212,7 +235,7 @@ proc settleTurn*(ide: IdeForm, chat: ChatPanel, run: DirectRun, reply: AcpReply)
   if run.plan.task != dtChat: return
   let usage = reply.turn.usage
   if run.metered():
-    ide.aiLedger.settle(run.worst, if run.agent(): int64(reply.agent.cost * 1e6)
+    ide.aiLedger.settle(run.worst, if run.agent(): int64(reply.cost * 1e6)
       else: cost(max(run.priceIn, 0), max(run.priceOut, 0), usage.input, usage.output),
       usage, reply.unbilled)
   elif usage.measured:
@@ -224,8 +247,8 @@ proc settleTurn*(ide: IdeForm, chat: ChatPanel, run: DirectRun, reply: AcpReply)
            else: "usage unavailable"
   if run.agent():
     if reply.event.text.startsWith("No conversation found"): chat.keepSession("")
-    elif reply.event.kind == aeCompleted: chat.keepSession(reply.agent.session)
-    if reply.agent.notice.len > 0: result.add(" · " & reply.agent.notice)
+    elif reply.event.kind == aeCompleted: chat.keepSession(reply.session)
+    if reply.notice.len > 0: result.add(" · " & reply.notice)
 
 func answering*(run: DirectRun): bool =
   result = run != nil and run.turn.calls.len > 0
@@ -262,3 +285,16 @@ proc planKey*(chat: ChatPanel, key: string): DirectRun =
   need(key.len == 0 or validKey(key), "The key contains unsupported characters")
   result = DirectRun(plan: DirectLaunch(task: dtStoreKey, kind: chat.apiKind(),
     endpoint: parsed.value, source: ksStore, newKey: key))
+
+proc planSignOut*(ide: IdeForm, chat: ChatPanel): DirectRun =
+  result = ide.planAgent(chat, "", "", "")
+  result.plan.task = dtSignOut
+
+proc openSignIn*(ide: IdeForm, run: DirectRun) =
+  ## The sandbox leaves the link in its own folder. Only a connection may open a browser.
+  if not run.plan.google or run.plan.task != dtModels: return
+  let link = takeSignInLink(run.plan.folder)
+  if link.len == 0: return
+  let opened = if ide.openLink != nil: ide.openLink(link) else: Application.openUrl(link)
+  ide.chat.setBusy(true, if opened: "Finish signing in to Google in your browser"
+                         else: "Open this address in a browser to sign in: " & link)

@@ -59,6 +59,7 @@ proc pumpChat(ide: IdeForm, edit: PendingEdit, run: DirectRun) =
   if run.answering():
     ide.continueDirect(run)
     return
+  if run != nil: ide.openSignIn(run)
   var text = ""
   var reply = AcpReply()
   for i in 0..<16:
@@ -91,7 +92,7 @@ proc pumpChat(ide: IdeForm, edit: PendingEdit, run: DirectRun) =
         if run == nil: ide.chat.setConfig(reply.config)
         elif run.plan.task == dtModels:
           ide.chat.setApiModels(reply.models)
-          if run.agent(): ide.chat.setAccount(reply.agent.billing)
+          if run.agent(): ide.chat.setAccount(reply.account)
         if edit != nil:
           ide.chat.setBusy(true, "Reviewing proposal")
           if edit.design != nil:
@@ -109,10 +110,14 @@ proc pumpChat(ide: IdeForm, edit: PendingEdit, run: DirectRun) =
         else:
           ide.chat.setBusy(false, case run.plan.task
             of dtModels: "Connected · " & $reply.models.len & " models · " &
-              (if run.agent(): reply.agent.billing else: run.billing())
+              (if run.agent(): reply.account else: run.billing())
             of dtChat: "Ready · " & used
             of dtStoreKey: (if run.plan.newKey.len > 0: "Key stored for "
-                            else: "No stored key for ") & run.plan.endpoint.origin)
+                            else: "No stored key for ") & run.plan.endpoint.origin
+            of dtSignOut: "Signed out of Antigravity in NimRAD")
+          if run.plan.task == dtSignOut:
+            ide.chat.setApiModels(@[])
+            ide.chat.setAccount("")
           if run.plan.task == dtModels: ide.chat.openSettings(false)
           elif run.connectNext: ide.chat.requestRefresh()
       elif run != nil and run.plan.task == dtModels and run.plan.endpoint.local and
@@ -191,6 +196,14 @@ proc changeKey(ide: IdeForm, chat: ChatPanel) =
     if not ide.askKey(origin, key) or not ide.keyAllowed(chat): return
     if planKey(chat, "").plan.endpoint.origin != origin: return
     ide.storeKey(chat, key.strip(), connect = false)
+  except ValueError as e: chat.setBusy(false, e.msg)
+
+proc signOut(ide: IdeForm, chat: ChatPanel) =
+  if not ide.keyAllowed(chat): return
+  try:
+    let run = ide.planSignOut(chat)
+    discard ide.launch(chat, "Sign out", "", "Signing out", nil, run,
+      proc(id: RequestId): AcpJob = ide.beginTurn(id, run, nil))
   except ValueError as e: chat.setBusy(false, e.msg)
 
 proc request(ide: IdeForm, chat: ChatPanel, prompt, model, effort: string, retry = false): bool =
@@ -347,6 +360,7 @@ proc syncChat*(ide: IdeForm) =
       ide.chat.inspectBtn.onClick = nil
       ide.chat.keyBtn.onClick = nil
       ide.chat.addKeyBtn.onClick = nil
+      ide.chat.signOutBtn.onClick = nil
       ide.chat.mcpBtn.onClick = nil
       ide.chat.endMcpBtn.onClick = nil
       ide.chat.onAttach = nil
@@ -384,6 +398,7 @@ proc syncChat*(ide: IdeForm) =
     chat.usage.caption = ide.aiLedger.summary()
     chat.keyBtn.onClick = proc(sender: Control) = ide.changeKey(chat)
     chat.addKeyBtn.onClick = proc(sender: Control) = ide.setupKey(chat)
+    chat.signOutBtn.onClick = proc(sender: Control) = ide.signOut(chat)
     chat.onAttach = proc(what: string) = ide.attachContext(chat, what)
     chat.inspectBtn.onClick = proc(sender: Control) =
       ide.settings.refreshTrust(ide.settingsFile)

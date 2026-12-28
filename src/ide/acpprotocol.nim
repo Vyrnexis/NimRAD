@@ -11,6 +11,8 @@ from std/unicode import validateUtf8
 const
   AcpProtocolVersion = 1
   DeniedToolCode = -32601
+  AuthRequired = -32000
+  UnknownSession = -32002
   DeniedToolMessage = "Denied: tool disabled"
 
 type
@@ -20,13 +22,26 @@ type
   AcpConfig* = object
     models*, efforts*: seq[AcpChoice]
     model*, effort*: string
+    variants*: seq[string]  ## Model and effort joined by "-", when the agent lists them.
 
   AcpStep = enum
-    asIdle, asInit, asNewSession, asSetModel, asSetEffort, asPrompt, asDone
+    asIdle, asInit, asSignIn, asSignOut, asNewSession, asSetModel, asSetEffort, asPrompt, asDone
+
+  AcpOptions* = object
+    ## Everything a signed-in agent needs beyond the offline sandbox.
+    cwd*, session*: string  ## An empty `session` starts a new conversation.
+    signIn*: bool           ## Offer Google's sign-in when the agent asks for one.
+    signOut*: bool          ## Only forget the sign-in.
+    onlyTool*: string       ## End the run when any other tool is used.
 
   AcpProtocol* = object
     config*: AcpConfig
     done*: bool
+    started*: bool    ## The agent answered at all.
+    prompted*: bool   ## The prompt left NimRAD.
+    signedOut*: bool
+    input*, output*: int
+    options: AcpOptions
     error*: string
     step: AcpStep
     nextId: int
@@ -170,6 +185,12 @@ func sendSetConfig(p: var AcpProtocol, step: AcpStep, configId, value: string): 
   }
   result = p.nextRequest(step, "session/set_config_option", params)
 
+func openSession(p: var AcpProtocol): string =
+  let params = %*{"cwd": p.options.cwd, "mcpServers": newJArray()}
+  if p.options.session.len == 0: return p.nextRequest(asNewSession, "session/new", params)
+  params["sessionId"] = %p.options.session
+  result = p.nextRequest(asNewSession, "session/resume", params)
+
 func sendPromptOrFinish(p: var AcpProtocol): string =
   if p.prompt.len == 0:
     p.done = true
@@ -181,6 +202,7 @@ func sendPromptOrFinish(p: var AcpProtocol): string =
       {"type": "text", "text": p.prompt}
     ]
   }
+  p.prompted = true
   result = p.nextRequest(asPrompt, "session/prompt", params)
 
 func advanceAfterModel(p: var AcpProtocol): string =
@@ -210,11 +232,12 @@ func denyPermission(id: JsonNode, params: JsonNode): string =
       %*{"outcome": "cancelled"}
   result = makeResult(id, %*{"outcome": outcome})
 
-proc beginAcp*(p: var AcpProtocol, prompt, model, effort: string): string =
+proc beginAcp*(p: var AcpProtocol, prompt, model, effort: string,
+    options = AcpOptions(cwd: "/")): string =
   ## Reset `p` and return the `initialize` JSON-RPC line without a trailing
   ## newline. An empty `prompt` runs discovery (and any requested model/effort
   ## selection) without sending `session/prompt`.
-  p = AcpProtocol(prompt: prompt, wantModel: model, wantEffort: effort)
+  p = AcpProtocol(prompt: prompt, wantModel: model, wantEffort: effort, options: options)
   let params = %*{
     "protocolVersion": AcpProtocolVersion,
     "clientCapabilities": {
@@ -247,6 +270,9 @@ proc handleNotification(p: var AcpProtocol, meth: string, params: JsonNode,
       let content = update["content"]
       if content.kind == JObject and content.getString("type") == "text":
         chunk = content.getString("text")
+  elif kind == "tool_call":
+    if p.options.onlyTool.len > 0 and update.getString("name") != p.options.onlyTool:
+      discard p.fail("The agent tried to use a tool, so NimRAD ended the reply")
   elif kind == "config_option_update":
     if update.hasKey("configOptions"):
       discard p.applyConfigOptions(update["configOptions"])
@@ -264,6 +290,14 @@ proc handleResponse(p: var AcpProtocol, msg: JsonNode): string =
         errNode.getString("message")
       else:
         "ACP request failed"
+    let code = if errNode.kind == JObject: errNode{"code"}.getInt() else: 0
+    if code == AuthRequired and p.step == asNewSession:
+      if p.options.signIn:
+        p.options.signIn = false  # Ask once.
+        return p.nextRequest(asSignIn, "authenticate", %*{"methodId": "oauth-personal"})
+      p.signedOut = true
+    elif code == UnknownSession and p.options.session.len > 0:
+      return p.fail("No conversation found. Send again to start a new one")
     return p.fail(errMsg)
   if not msg.hasKey("result") or msg["result"].kind != JObject:
     return p.fail("ACP response missing result object")
@@ -273,13 +307,17 @@ proc handleResponse(p: var AcpProtocol, msg: JsonNode): string =
     if not res.hasKey("protocolVersion") or res["protocolVersion"].kind != JInt or
         res["protocolVersion"].getBiggestInt() != int64(AcpProtocolVersion):
       return p.fail("Unsupported ACP protocol version")
-    let params = %*{
-      "cwd": "/",
-      "mcpServers": newJArray()
-    }
-    result = p.nextRequest(asNewSession, "session/new", params)
+    p.started = true
+    result = if p.options.signOut: p.nextRequest(asSignOut, "logout", newJObject())
+             else: p.openSession()
+  of asSignIn: result = p.openSession()
+  of asSignOut:
+    p.done = true
+    p.step = asDone
+    result = ""
   of asNewSession:
-    let sid = res.getString("sessionId")
+    var sid = res.getString("sessionId")
+    if sid.len == 0: sid = p.options.session
     if sid.len == 0:
       return p.fail("ACP session/new missing sessionId")
     p.sessionId = sid
@@ -290,6 +328,9 @@ proc handleResponse(p: var AcpProtocol, msg: JsonNode): string =
       p.config = AcpConfig()
       p.modelConfigId = ""
       p.effortConfigId = ""
+    let listed = res{"models"}{"availableModels"}
+    if listed != nil and listed.kind == JArray:
+      for item in listed: p.config.variants.add(item.getString("modelId"))
     if p.wantModel.len > 0:
       if p.modelConfigId.len == 0 or not p.config.models.hasChoice(p.wantModel):
         return p.fail("Invalid model selection: " & p.wantModel)
@@ -318,6 +359,8 @@ proc handleResponse(p: var AcpProtocol, msg: JsonNode): string =
     let stopReason = res.getString("stopReason")
     if stopReason.len == 0:
       return p.fail("ACP session/prompt missing stopReason")
+    p.input = max(res{"usage"}{"inputTokens"}.getInt(), 0)
+    p.output = max(res{"usage"}{"outputTokens"}.getInt(), 0)
     p.done = true
     p.step = asDone
     if stopReason != "end_turn":
@@ -325,6 +368,10 @@ proc handleResponse(p: var AcpProtocol, msg: JsonNode): string =
     result = ""
   of asIdle, asDone:
     result = ""
+
+func session*(p: AcpProtocol): string =
+  ## The agent's name for this conversation.
+  result = p.sessionId
 
 proc receive*(p: var AcpProtocol, line: string, chunk: var string): string =
   ## Process one JSONL line from the agent. Sets `chunk` when streamed text

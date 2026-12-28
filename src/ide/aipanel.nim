@@ -29,8 +29,10 @@ const
     "opencode", "goose"
   ]
   ChatModes = ["Ask", "Plan", "Edit", "Design"]
-  Providers = ["Local agent (ACP)", "OpenAI-compatible", "Anthropic", "Gemini", "Claude Code"]
+  Providers = ["Local agent (ACP)", "OpenAI-compatible", "Anthropic", "Gemini", "Claude Code",
+               "Antigravity"]
   ClaudeProvider = 4
+  GoogleProvider = 5
   OpenAiBases = ["http://localhost:11434/v1", "http://localhost:1234/v1",
                  "https://api.openai.com/v1", "https://openrouter.ai/api/v1"]
   KeyServices = ["Anthropic", "Gemini", "OpenAI", "OpenRouter"]
@@ -69,12 +71,12 @@ type
     keyBtn*, apiConnectBtn*: Button
     maxOutput*, budget*, priceIn*, priceOut*: Edit
     readTools*: CheckBox
-    account*: string   ## How Claude Code bills, as read when connecting.
-    session*: string   ## Claude Code's name for the conversation it remembers.
+    account*: string   ## How the user's own agent program bills, as read when connecting.
+    session*: string   ## That program's name for the conversation it remembers.
     sessionTurns*: int
-    claudeBtn*, claudeConnectBtn*: Button
-    claudeAccount: Label
-    claudeRow: Panel
+    claudeBtn*, googleBtn*, accountBtn*, signOutBtn*: Button
+    accountLabel: Label
+    accountRow: Panel
     usage*: Label
     localBtn*, addKeyBtn*, settingsBtn*, endMcpBtn*: Button
     keyService*: ComboBox
@@ -230,9 +232,13 @@ func directMode*(chat: ChatPanel): bool =
   ## False for the sandboxed ACP agent.
   result = chat.provider.itemIndex > 0
 
-func claudeMode*(chat: ChatPanel): bool =
-  ## The user's own Claude Code answers.
-  result = chat.provider.itemIndex == ClaudeProvider
+func googleMode*(chat: ChatPanel): bool =
+  ## The user's own Antigravity answers.
+  result = chat.provider.itemIndex == GoogleProvider
+
+func agentMode*(chat: ChatPanel): bool =
+  ## A program with its own sign-in answers, Claude Code or Antigravity.
+  result = chat.provider.itemIndex >= ClaudeProvider
 
 func apiKind*(chat: ChatPanel): ApiKind =
   result = case chat.provider.itemIndex
@@ -289,7 +295,8 @@ proc syncEnabled(chat: ChatPanel) =
   chat.connectBtn.enabled = idle
   chat.localBtn.enabled = idle
   chat.claudeBtn.enabled = idle
-  chat.claudeRow.enabled = idle
+  chat.googleBtn.enabled = idle
+  chat.accountRow.enabled = idle
   chat.addKeyBtn.enabled = idle
   chat.discoverBtn.enabled = idle
   chat.command.enabled = idle
@@ -517,8 +524,10 @@ proc setAccount*(chat: ChatPanel, billing: string) =
     chat.session = ""
     chat.sessionTurns = 0
   chat.account = billing
-  chat.claudeAccount.caption = if billing.len > 0: "Billing " & billing
+  chat.accountLabel.caption = if billing.len > 0: "Billing " & billing
+                               elif chat.googleMode(): "Sign in with Google to use your plan"
                                else: "Uses the sign-in of your own Claude Code"
+  chat.signOutBtn.visible = billing.len > 0 and chat.googleMode()  # Its sign-in is only for NimRAD.
 
 proc keepSession*(chat: ChatPanel, session: string) =
   ## Later messages continue `session`. Empty starts a new conversation.
@@ -538,13 +547,13 @@ proc endpointChanged(chat: ChatPanel) =
 proc selectProvider(chat: ChatPanel) =
   let direct = chat.directMode()
   for row in chat.agentRows: row.visible = not direct
-  let claude = chat.claudeMode()
+  let agent = chat.agentMode()
   for row in chat.directRows: row.visible = direct
-  for row in chat.addressRows: row.visible = direct and not claude
-  chat.claudeRow.visible = claude
-  chat.readTools.parent.visible = not claude  # Claude Code runs without tools.
-  chat.maxOutput.enabled = not claude
-  let rows = if claude: chat.directRows.len - chat.addressRows.len + 3  # Provider, account and auto-apply.
+  for row in chat.addressRows: row.visible = direct and not agent
+  chat.accountRow.visible = agent
+  chat.readTools.parent.visible = not agent  # These programs run without tools.
+  chat.maxOutput.enabled = not agent
+  let rows = if agent: chat.directRows.len - chat.addressRows.len + 3  # Provider, account and auto-apply.
              else: 3 + (if direct: chat.directRows.len else: chat.agentRows.len)
   chat.options.height = float32(30 * rows)
   chat.setAccount("")
@@ -878,6 +887,10 @@ proc newChatPanel*(parent: Control): ChatPanel =
   let claudeCard = card("Claude Code", "Uses your Claude plan and sign-in")
   chat.claudeBtn = newButton(claudeCard, "Connect", width = 88)
   place(chat.claudeBtn)
+  let googleCard = card("Antigravity", "Uses your Google account and its plan")
+  chat.googleBtn = newButton(googleCard, "Connect", width = 88)
+  place(chat.googleBtn)
+  when not defined(linux): googleCard.visible = false  # It needs the Linux sandbox.
   let localCard = card("Model on this computer", "Free and private, through Ollama")
   chat.localBtn = newButton(localCard, "Set up", width = 88)
   place(chat.localBtn)
@@ -944,14 +957,17 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.apiUrl.align = alClient
   urlLabel.focusControl = chat.apiUrl
 
-  chat.claudeRow = newRow(setupPanel, 30)
-  chat.claudeRow.padding = spacing(0, 1, 0, 1)
-  chat.claudeConnectBtn = newButton(chat.claudeRow, "Connect", width = 76, height = 28)
-  chat.claudeConnectBtn.align = alRight
-  chat.claudeAccount = newLabel(chat.claudeRow, "")
-  chat.claudeAccount.align = alClient
-  chat.claudeAccount.layout = vaCenter
-  chat.claudeAccount.ellipsisPosition = epEndEllipsis
+  chat.accountRow = newRow(setupPanel, 30)
+  chat.accountRow.padding = spacing(0, 1, 0, 1)
+  chat.accountBtn = newButton(chat.accountRow, "Connect", width = 76, height = 28)
+  chat.accountBtn.align = alRight
+  chat.signOutBtn = newButton(chat.accountRow, "Sign out", width = 76, height = 28)
+  chat.signOutBtn.align = alRight
+  chat.signOutBtn.visible = false
+  chat.accountLabel = newLabel(chat.accountRow, "")
+  chat.accountLabel.align = alClient
+  chat.accountLabel.layout = vaCenter
+  chat.accountLabel.ellipsisPosition = epEndEllipsis
 
   let limitRow = newRow(setupPanel, 30)
   limitRow.padding = spacing(0, 1, 0, 1)
@@ -1024,12 +1040,14 @@ proc newChatPanel*(parent: Control): ChatPanel =
     chat.clearTranscript()
   chat.settingsBtn.onClick = proc(sender: Control) =
     chat.openSettings(not chat.settingsOpen)
-  chat.claudeBtn.onClick = proc(sender: Control) =
-    if not chat.claudeMode():
-      chat.provider.itemIndex = ClaudeProvider
+  proc connect(provider: int) =
+    if chat.provider.itemIndex != provider:
+      chat.provider.itemIndex = provider
       chat.selectProvider()
     chat.requestRefresh()
-  chat.claudeConnectBtn.onClick = proc(sender: Control) = chat.requestRefresh()
+  chat.claudeBtn.onClick = proc(sender: Control) = connect(ClaudeProvider)
+  chat.googleBtn.onClick = proc(sender: Control) = connect(GoogleProvider)
+  chat.accountBtn.onClick = proc(sender: Control) = chat.requestRefresh()
   chat.localBtn.onClick = proc(sender: Control) =
     chat.chooseService("")
     chat.requestRefresh()

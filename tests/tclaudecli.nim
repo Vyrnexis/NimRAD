@@ -2,7 +2,7 @@
 ## local stand-in server with a dummy key. No account, plan or network is used.
 when not defined(nimradNoAi):
   import std/[assertions, json, strutils]
-  import ide/claudecli
+  import ide/[apiprotocol, claudecli]
 
   const
     Plan = "your Claude Pro plan"
@@ -20,7 +20,7 @@ when not defined(nimradNoAi):
   proc finish(extra: string): string =
     result = """{"type":"result","session_id":"5bba06c6-db2f-42e4-a04c-c01a66eddd08",""" & extra & "}"
 
-  proc play(task: ClaudeTask, lines: openArray[string]):
+  proc play(task: AgentTask, lines: openArray[string]):
       tuple[stream: ClaudeStream, text, written: string] =
     result = (initClaude(task), "", "")
     for line in lines: result.written.add(result.stream.receive(line, result.text))
@@ -31,17 +31,17 @@ when not defined(nimradNoAi):
     Good = Usage & """"subtype":"success","is_error":false,"result":"Hello there""" & "\""
 
   # Arguments: tools stay off, and nothing can smuggle in another option.
-  let args = claudeArgs(ClaudeTask(model: "haiku", effort: "low", session: "ab-1", limit: 0.5))
+  let args = claudeArgs(AgentTask(model: "haiku", effort: "low", session: "ab-1", limit: 0.5))
   for expected in ["--tools=", "--strict-mcp-config", "--restricted", "--safe-mode",
       "--permission-prompts=none", "--disallowedTools=mcp__*", "--model=haiku", "--effort=low",
       "--resume=ab-1", "--max-budget-usd=0.5000"]:
     doAssert expected in args, expected
-  doAssert claudeArgs(ClaudeTask()).join(" ").count("--max-budget") == 0
-  for bad in [ClaudeTask(model: "--bare"), ClaudeTask(effort: "a b"), ClaudeTask(session: "a\nb")]:
+  doAssert claudeArgs(AgentTask()).join(" ").count("--max-budget") == 0
+  for bad in [AgentTask(model: "--bare"), AgentTask(effort: "a b"), AgentTask(session: "a\nb")]:
     doAssertRaises(ValueError): discard claudeArgs(bad)
 
   # Connecting reads the account and models, and sends no prompt.
-  var run = play(ClaudeTask(), [hello(Account)])
+  var run = play(AgentTask(), [hello(Account)])
   doAssert run.stream.done and run.stream.error.len == 0 and run.written.len == 0
   doAssert run.stream.billing == Plan and usesPlan(run.stream.billing)
   doAssert run.stream.models.len == 2 and run.stream.models[0].efforts == @["low", "high"]
@@ -52,12 +52,12 @@ when not defined(nimradNoAi):
       # A key wins over a signed-in plan, so it must be named.
       ("""{"tokenSource":"claude.ai","apiKeySource":"ANTHROPIC_API_KEY","subscriptionType":"Claude Pro"}""", "Claude Code with the API key from ANTHROPIC_API_KEY"),
       ("""{"apiProvider":"bedrock"}""", "Claude Code through bedrock")]:
-    run = play(ClaudeTask(), [hello(account)])
+    run = play(AgentTask(), [hello(account)])
     doAssert run.stream.billing == billing and not usesPlan(billing), account
     doAssert (run.stream.error == SignedOut) == (billing.len == 0)
 
   # A prompt goes out only for the approved account.
-  let task = ClaudeTask(prompt: "[Ask] hi\n\"quoted\"", billing: Plan)
+  let task = AgentTask(prompt: "[Ask] hi\n\"quoted\"", billing: Plan)
   run = play(task, [hello(Account), Init, delta("Hello "), delta("there"), finish(Good)])
   doAssert run.text == "Hello there" and run.stream.done and run.stream.error.len == 0
   doAssert parseJson(run.written)["message"]["content"].getStr() == task.prompt

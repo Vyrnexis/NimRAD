@@ -130,7 +130,7 @@ read -r line; sleep 0.2; echo saved >> $d/ends
     doAssert "private text" notin readFile(root / "input") and "private" in chat.transcriptText()
 
     # An account billed by use needs a limit, which Claude Code enforces too.
-    chat.claudeConnectBtn.onClick(chat.claudeConnectBtn)
+    chat.accountBtn.onClick(chat.accountBtn)
     pump()
     doAssert "ANTHROPIC_API_KEY" in chat.statusLabel.caption and chat.session.len == 0
     var prompts = asked.len
@@ -143,7 +143,7 @@ read -r line; sleep 0.2; echo saved >> $d/ends
     send("hello")
     doAssert "--max-budget-usd=0.7500" in readFile(root / "args") and ide.aiLedger.spent == 500_000
     writeFile(root / "account", Plan)
-    chat.claudeConnectBtn.onClick(chat.claudeConnectBtn)
+    chat.accountBtn.onClick(chat.accountBtn)
     pump()
 
     # Edits still go through the proposal format and review.

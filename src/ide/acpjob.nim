@@ -1,7 +1,7 @@
 ## One short-lived ACP session or direct provider exchange per explicit action.
 ## The UI owns the job until join, including when cancellation races a full queue.
 import std/[atomics, monotimes, os, strutils, times]
-import ./[aibackend, acpprotocol, aihttp, aipaths, apiprotocol, claudecli]
+import ./[aibackend, acpprotocol, aihttp, aipaths, antigravity, apiprotocol, claudecli]
 
 type
   AcpReply* = object
@@ -10,9 +10,10 @@ type
     models*: seq[ApiModel]
     turn*: ApiTurn
     unbilled*: bool  ## A direct request that the provider did not process.
-    agent*: ClaudeStream  ## Account, session and limits after a Claude Code run.
+    account*, session*, notice*: string  ## After a run of the user's own agent program.
+    cost*: float     ## Its own estimate, in dollars.
 
-  DirectTask* = enum dtModels, dtChat, dtStoreKey
+  DirectTask* = enum dtModels, dtChat, dtStoreKey, dtSignOut
 
   DirectLaunch* = object
     ## Holds no key except while storing one the user just entered.
@@ -21,8 +22,9 @@ type
     endpoint*: Endpoint
     source*: KeySource
     model*, body*, newKey*: string
-    program*, folder*: string  ## The user's Claude Code, and an empty folder to run it in.
-    claude*: ClaudeTask
+    program*, folder*: string  ## The user's own agent program, and its private folder.
+    google*: bool              ## Antigravity. Otherwise the program is Claude Code.
+    agent*: AgentTask
 
   Mailbox = object
     stop: Atomic[bool]
@@ -154,6 +156,16 @@ func providerText(text, key: string): string =
     while (ord(result[stop]) and 0xc0) == 0x80: dec stop
     result.setLen(stop)
 
+proc complete(a: Launch, proposal: string, cancel: Cancel, reply: var AcpReply) =
+  ## Checked text goes out only as a whole.
+  if a.check != nil:
+    try: a.check(proposal)
+    except CatchableError:
+      reply.event.text = "Invalid design JSON or native NIF. Revise the proposal."
+      return
+    a.post(AcpReply(event: AgentEvent(id: a.id, kind: aeText, text: proposal)), cancel.deadline)
+  reply.event.kind = aeCompleted
+
 proc converse(a: Launch, key: string, cancel: Cancel, reply: var AcpReply) =
   let d = a.direct
   var stream = initStream(d.kind)
@@ -184,13 +196,7 @@ proc converse(a: Launch, key: string, cancel: Cancel, reply: var AcpReply) =
   if stream.turn.calls.len > 0:
     reply.event.kind = aeToolCalls
     return
-  if a.check != nil:
-    try: a.check(proposal)
-    except CatchableError:
-      reply.event.text = "Invalid design JSON or native NIF. Revise the proposal."
-      return
-    a.post(AcpReply(event: AgentEvent(id: a.id, kind: aeText, text: proposal)), cancel.deadline)
-  reply.event.kind = aeCompleted
+  a.complete(proposal, cancel, reply)
 
 proc listModels(a: Launch, key: string, cancel: Cancel, reply: var AcpReply) =
   let d = a.direct
@@ -210,24 +216,36 @@ proc listModels(a: Launch, key: string, cancel: Cancel, reply: var AcpReply) =
     if get(d.endpoint.origin & "/api/tags", body).len == 0: reply.models.markForwarded(body)
   reply.event.kind = aeCompleted
 
-proc claude(a: Launch, cancel: Cancel, reply: var AcpReply) =
-  ## One process per message, so nothing runs between them.
-  let d = a.direct
-  var stream = initClaude(d.claude)
+proc runAgent(a: Launch, cancel: Cancel, exe: string, args: seq[string], opening: string,
+              receive: proc(line: string, chunk: var string, step: var Step): string {.closure, gcsafe.}):
+              tuple[ended, proposal: string] =
+  ## One process per message, so nothing runs between them. Text for review is held back.
   var proposal = ""
-  let ended = converse(d.program, claudeArgs(d.claude), d.folder, greeting(), cancel,
-    proc(line: string, done: var bool): string =
+  var overflow = false
+  let ended = converse(exe, args, a.direct.folder, opening, cancel,
+    proc(line: string, step: var Step): string =
       var chunk = ""
-      result = stream.receive(line, chunk)
-      done = stream.done
+      result = receive(line, chunk, step)
       if chunk.len == 0: return
       if a.check == nil:
         a.post(AcpReply(event: AgentEvent(id: a.id, kind: aeText, text: chunk)), cancel.deadline)
       elif proposal.len + chunk.len > MaxProposal:
-        stream.error = "Proposal exceeded 64 KiB"
-        done = true
+        overflow = true
+        step = stDone
       else: proposal.add(chunk))
-  reply.agent = stream
+  result = (ended: (if overflow: "too large" else: ended), proposal: proposal)
+
+proc claude(a: Launch, cancel: Cancel, reply: var AcpReply) =
+  let d = a.direct
+  var stream = initClaude(d.agent)
+  let (ended, proposal) = a.runAgent(cancel, d.program, claudeArgs(d.agent), greeting(),
+    proc(line: string, chunk: var string, step: var Step): string =
+      result = stream.receive(line, chunk)
+      if stream.done: step = stDone)
+  reply.account = stream.billing
+  reply.session = stream.session
+  reply.notice = stream.notice
+  reply.cost = stream.cost
   reply.models = stream.models
   reply.turn.usage = stream.usage
   reply.unbilled = not stream.sent
@@ -238,24 +256,49 @@ proc claude(a: Launch, cancel: Cancel, reply: var AcpReply) =
       "Claude Code did not start. Run \"claude update\" in a terminal, then try again."
     elif ended.len > 0: "Claude Code ended before finishing the reply"
     else: ""
-  if reply.event.text.len > 0: return
-  if a.check != nil:
-    try: a.check(proposal)
-    except CatchableError:
-      reply.event.text = "Invalid design JSON or native NIF. Revise the proposal."
-      return
-    a.post(AcpReply(event: AgentEvent(id: a.id, kind: aeText, text: proposal)), cancel.deadline)
-  reply.event.kind = aeCompleted
+  if reply.event.text.len == 0: a.complete(proposal, cancel, reply)
+
+proc antigravity(a: Launch, cancel: Cancel, reply: var AcpReply) =
+  ## The sandbox arguments are the protection here, see `antigravity`.
+  let d = a.direct
+  var protocol = AcpProtocol()
+  let opening = protocol.beginAcp(d.agent.prompt, d.agent.model, d.agent.effort,
+    antigravityOptions(d.agent, signIn = d.task == dtModels, signOut = d.task == dtSignOut)) & "\n"
+  let (ended, proposal) = a.runAgent(cancel, "bwrap", antigravityArgs(d.folder, d.program), opening,
+    proc(line: string, chunk: var string, step: var Step): string =
+      result = protocol.receive(line, chunk)
+      if result.len > 0: result.add('\n')
+      # After an error, a forbidden tool may already be running.
+      if protocol.done: step = if protocol.error.len > 0: stKill else: stDone)
+  reply.account = Account
+  reply.session = protocol.session()
+  reply.models = agentModels(protocol.config)
+  reply.turn.usage = ApiUsage(measured: protocol.input + protocol.output > 0,
+    input: protocol.input, output: protocol.output)
+  reply.unbilled = not protocol.prompted
+  reply.event.text = if protocol.signedOut: NotSignedIn
+    elif protocol.error.len > 0: protocol.error
+    elif ended == "too large": "Antigravity exceeded the response limit"
+    elif ended == "stopped": "Antigravity timed out"
+    elif ended.len > 0 and not protocol.started:
+      "Antigravity did not start. Check that \"agy\" and \"bwrap\" work in a terminal, then try again."
+    elif ended.len > 0: "Antigravity ended before finishing"
+    else: ""
+  if reply.event.text.len == 0: a.complete(proposal, cancel, reply)
 
 proc direct(a: Launch, reply: var AcpReply) =
   let d = a.direct
   let cancel = Cancel(flag: addr a.box.stop,
-    deadline: getMonoTime() + initDuration(minutes = (if d.task == dtChat: 10 else: 1)))
+    deadline: getMonoTime() + initDuration(minutes = (if d.task == dtChat: 10
+      elif d.google and d.task == dtModels: 5  # The user may be signing in.
+      else: 1)))
   reply.unbilled = true
   if d.program.len > 0:
-    try: a.claude(cancel, reply)
-    except OSError: reply.event.text = "Cannot start Claude Code"
-    except ValueError: reply.event.text = "Claude Code sent an unexpected reply. Update it and try again."
+    let name = if d.google: "Antigravity" else: "Claude Code"
+    try:
+      if d.google: a.antigravity(cancel, reply) else: a.claude(cancel, reply)
+    except OSError: reply.event.text = "Cannot start " & name
+    except ValueError: reply.event.text = name & " sent an unexpected reply. Update it and try again."
     reply.event.text = providerText(reply.event.text, "")
     return
   if d.task == dtStoreKey:

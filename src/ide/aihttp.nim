@@ -68,8 +68,12 @@ proc run(exe: string, args: seq[string], input: string, cancel: Cancel, sink: Si
     let code = child.waitChild()
     if ended: result = code
 
-type Talk* = proc(line: string, done: var bool): string {.closure, gcsafe.}
-  ## Handle one output line. Returns text to write next. Set `done` to finish.
+type
+  Step* = enum
+    stMore, stDone
+    stKill  ## Done, but without time to save or finish anything.
+  Talk* = proc(line: string, step: var Step): string {.closure, gcsafe.}
+    ## Handle one output line. Returns text to write next.
 
 proc converse*(exe: string, args: seq[string], dir, opening: string, cancel: Cancel,
                talk: Talk): string =
@@ -111,10 +115,10 @@ proc converse*(exe: string, args: seq[string], dir, opening: string, cancel: Can
       while true:
         let stop = pending.find('\n', start)
         if stop < 0: break
-        var done = false
-        let more = talk(pending[start..<stop], done)
-        if done:
-          finish()
+        var step = stMore
+        let more = talk(pending[start..<stop], step)
+        if step != stMore:
+          if step == stDone: finish()
           return ""
         if more.len > 0:
           outgoing = outgoing[sent..^1] & more

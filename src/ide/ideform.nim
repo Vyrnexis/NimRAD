@@ -285,6 +285,7 @@ type
         mcpTrust*: seq[FolderTrust]
         askMcp*: proc(details: string): bool
       askAgentLaunch*, askVerification*: proc(details: string): bool
+      openLink*: proc(url: string): bool  ## Default: the system's browser.
       askKey*: proc(origin: string, key: var string): bool
       askSetup*: proc(service, key, budget: string): tuple[ok: bool, key, budget: string]
         ## `key` explains the key field and is empty when none is needed.
