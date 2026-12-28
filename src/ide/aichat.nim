@@ -269,7 +269,9 @@ proc localCommand(ide: IdeForm, chat: ChatPanel, raw: string) =
 
 type Exchange = ref object
   prompt, answer: string
-  later: proc()  # A finished reply that waits for the user to close a dialog.
+  waiting: bool   # The finished reply waits for the user to close a dialog.
+  reply: AcpReply
+  used: string
 
 const ChatInstructions = """
 
@@ -505,11 +507,22 @@ proc completeReply(ide: IdeForm, edit: PendingEdit, run: DirectRun, reply: AcpRe
       (if run != nil and run.plan.task != dtStoreKey and run.plan.endpoint.local and
           not run.remote and reply.unbilled: " · No other provider was contacted" else: ""))
 
+proc finishReply(ide: IdeForm, edit: PendingEdit, run: DirectRun, pair: Exchange) =
+  ## A proposal opens dialogs and editors, which must not happen over an open dialog.
+  pair.waiting = edit != nil and modalForm() != nil
+  if not pair.waiting:
+    ide.completeReply(edit, run, pair.reply, pair.used)
+    return
+  try:
+    if not ide.chatTimer.enabled: ide.chatTimer.enabled = true
+    ide.chat.setBusy(true, "Close the open dialog to continue")
+  except CatchableError:
+    ide.stopChat()
+    ide.chat.setBusy(false, "Another dialog was open. Send it again.")
+
 proc pumpChat(ide: IdeForm, edit: PendingEdit, run: DirectRun, pair: Exchange) =
-  if pair.later != nil:
-    let next = pair.later
-    pair.later = nil
-    next()
+  if pair.waiting:
+    if modalForm() == nil: ide.finishReply(edit, run, pair)
     return
   if run.answering():
     ide.continueDirect(run)
@@ -552,12 +565,8 @@ proc pumpChat(ide: IdeForm, edit: PendingEdit, run: DirectRun, pair: Exchange) =
           ide.chat.setBusy(false, e.msg)
         return
       let chat = ide.chat
-      proc finish() =
-        # A proposal opens dialogs and editors, which must not happen over an open dialog.
-        if edit != nil and modalForm() != nil:
-          pair.later = finish
-          ide.chatTimer.enabled = true
-        else: ide.completeReply(edit, run, reply, used)
+      pair.reply = reply
+      pair.used = used
       if reply.event.kind == aeCompleted and pair.prompt.len > 0 and not chat.conversation.private:
         ide.chatTimer.enabled = false
         ide.startLocalWork(chat, LocalWork(command: "save", history: chat.conversation.history,
@@ -566,8 +575,8 @@ proc pumpChat(ide: IdeForm, edit: PendingEdit, run: DirectRun, pair: Exchange) =
           if w.error.len == 0 or w.history.unsaved: chat.conversation.history = w.history
           if w.error.len > 0:
             chat.appendMessage("History not saved", w.error & ". Use /fork or /export to recover.")
-          finish())
-      else: finish()
+          ide.finishReply(edit, run, pair))
+      else: ide.finishReply(edit, run, pair)
       break
   if text.len > 0: ide.chat.appendText(text)
 

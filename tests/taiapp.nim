@@ -276,6 +276,7 @@ removeDir(dir)
     discard dialog.showModal()
     open = false
     timer.free()
+    doAssert "Close the open dialog" in chat.statusLabel.caption and chat.stopBtn.enabled
     doAssert reviews == 0 and chat.isBusy() and "one* = 1\n" in readFile(folder / "one.nim")
     pump()
     doAssert reviews == 1 and chat.undoBtn.enabled, chat.transcriptText()
@@ -383,8 +384,16 @@ removeDir(dir)
       reply("light", marked(items))
       faketeam.send("/step " & remarks)
 
-    # A step may only touch its own files.
+    # A step may only touch its own files. Text typed meanwhile is kept.
     let at = tree()
+    writeFile(root / "slow", "")
+    reply("light", marked(%*[{"path": "other.nim", "new": "discard\n"}]))
+    submit("/step")
+    chat.composer.text = "typed meanwhile"
+    pump()
+    doAssert chat.composer.text == "typed meanwhile" and chat.app.next == 0, chat.composer.text
+    chat.composer.text = ""
+    removeFile(root / "slow")
     step(%*[{"path": "other.nim", "new": "discard\n"}])
     doAssert chat.app.next == 0 and tree() == at, chat.transcriptText()
     step(%*[{"path": "customers.nim", "new": Storage}, {"path": "tests/tcustomers.nim", "new": StorageTest}], "small")
