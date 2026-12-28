@@ -2,6 +2,10 @@
 
 ## Unreleased on the AI integration branch
 
+- Added **View > AI Chat** for opted-in users, with streaming Markdown, Ask
+  and Plan, model-specific reasoning choices and Stop. Offline ACP launches
+  require a trusted project, confirmation and a supported Linux sandbox.
+
 - Added the default-off **Enable AI integration** preference under **Tools >
   Options > Privacy** and an offline request test harness. Compile with
   `-d:nimradNoAi` to exclude the backend and its settings UI.

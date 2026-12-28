@@ -204,10 +204,21 @@ Each group is covered in the [user guide](docs/user-guide.md).
 ### AI integration branch
 
 **Tools > Options > Privacy > Enable AI integration** is off by default.
-This first milestone only exercises the offline request lifecycle. It has no
-chat panel, provider connections or background agents. Build with
-`nim c -d:nimradNoAi src/nimrad.nim` to omit the backend and checkbox.
-See the [integration roadmap](docs/dev/roadmap-ai.md).
+Enabling it adds **View > AI Chat**. You can draft a question without trusting
+a folder. To connect, open a trusted project, choose **Discover** or enter an
+absolute executable path, and supply any arguments as a JSON array of strings.
+**Connect** requests the agent’s model list. Selecting a model refreshes its
+reasoning choices. Confirm each launch separately.
+
+Choose **Ask** or **Plan** and press Enter to send, Shift+Enter for a new line,
+or Esc to stop from the composer. Each request starts a fresh offline session
+with only the mode and current prompt. The transcript stays in memory.
+**Stop** ends the process. Disabling AI removes the panel and cancels work.
+
+This development build supports [restricted offline ACP on Linux x86-64](docs/dev/roadmap-ai.md#a2-native-chat-and-acp).
+Discovery checks names on PATH only. A listed agent may require unavailable
+libraries, sign-in or network access. Never enter keys in arguments or prompts.
+Build with `nim c -d:nimradNoAi src/nimrad.nim` to omit AI entirely.
 
 ### Safety nets
 

@@ -11,6 +11,8 @@ proc main() =
   let path = root / "settings.json"
   var settings = defaultSettings()
   settings.lspEnabled = false
+  when not defined(nimradNoAi):
+    settings.aiEnabled = "--enabled" in commandLineParams()
   doAssert settings.saveSettings(path)
   let start = getMonoTime()
   Application.init()
@@ -27,6 +29,9 @@ proc main() =
   when defined(linux):
     for line in readFile("/proc/self/status").splitLines():
       if line.startsWith("VmRSS:"): echo "rss_KiB ", line.splitWhitespace()[1]
+  when not defined(nimradNoAi):
+    doAssert ide.chatJob == nil and ide.chatTimer == nil
+    doAssert (ide.chat != nil) == settings.aiEnabled
   ide.close()
 
 main()

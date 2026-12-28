@@ -97,21 +97,78 @@ expanding scope.
 
 **Any idle AI worker is a failure.**
 
-A1 handles cancellation synchronously. Frame timing during output
-and transport cancellation latency need the panel and agent in A2.
+A1 handles cancellation synchronously. A2 adds streaming and transport measurements.
 
 ## A2. Native chat and ACP
 
-- [ ] Add the dockable panel, keyboard navigation, streaming text, code blocks,
+- [x] Add the dockable panel, keyboard navigation, streaming text, code blocks,
   activity, Stop, model picker and advertised reasoning controls. Discover
   local agents on demand and support a custom executable and arguments.
-- [ ] Establish folder trust, explicit launch consent, restricted agent access
+- [x] Establish folder trust, explicit launch consent, restricted agent access
   and credential isolation before connecting. Start with Ask and Plan.
   Publish tested adapter versions, authentication and limitations.
 
 **Exit check.** A fake stdio agent advertises different effort levels for two
 models. Switching refreshes the picker. A restricted chat cannot change a
 workspace or run commands. A hung agent can be stopped without freezing the IDE.
+
+### A2 adapter support
+
+Tested with the [offline fixture](../../tests/fakeacp.nim) speaking ACP v1,
+Nim 2.4.4 and Bubblewrap 0.13.1 on Linux x86-64. The fixture requires no
+authentication, subscription or payment. No commercial adapter, provider
+account or billing entitlement has been verified. Discovery looks up local
+names only and makes no compatibility claims.
+
+Each confirmed launch creates a new session with cwd `/`, no MCP servers,
+no filesystem or terminal capabilities, and no permission grants. Only
+`select` options advertised as `model` or `thought_level` are used. Reconnecting
+or changing models requests the new defaults. Ask and Plan prefix the prompt.
+No project files, transcript, credentials or prior session are attached.
+Closing a project clears the transcript. No conversation is saved.
+
+The launcher requires glibc 2.34+, `/usr/bin/prlimit`, `/usr/bin/bwrap` with
+`--ro-bind-fd`, `--disable-userns` and seccomp support, and working unprivileged
+user namespaces. It exposes only the selected executable, the ELF loader,
+libc and libm in a read-only root. It clears inherited descriptors and the
+environment and sets only the sandbox library path. Network access, process
+creation and IDE tools are denied. Scripts, threaded runtimes, cloud adapters
+and agents needing other files or login are incompatible. Other platforms
+can draft locally. A failed launch never falls back to an unrestricted process.
+
+Each launch has a three-minute deadline, a 512 MiB address-space limit, a
+64 KiB JSON line limit and a 4 MiB output limit. The panel retains up to
+256 KiB of message text. Stop terminates the process group, including during
+startup. Closing the IDE, switching projects, revoking trust and disabling AI
+also cancel active work.
+
+Run the following on a supported host. The sandbox tests skip when Bubblewrap
+is absent. The trust test explicitly overrides the test directory’s default.
+
+```sh
+export SDL_VIDEO_DRIVER=offscreen SDL_RENDER_DRIVER=software
+nim c --undef:nimradTrustAll -d:checkAiTrust -r tests/taichat.nim
+scripts/test.sh tacpjob tacpprotocol taipanel taibackend tideconfig toptions
+```
+
+### A2 measurements
+
+Same host, debug build, nimvcl revision and five-process median as A1.
+Pass `--enabled` to the standard benchmark executable to measure enabled
+idle with the panel registered. Neither idle state had a chat job or timer.
+
+| Build | Startup (ms) | Idle CPU (ms/s) | Resident memory (KiB) | Executable (bytes) |
+|---|---:|---:|---:|---:|
+| Standard, AI off | 344.1 | 6.5 | 116820 | 30485168 |
+| Standard, enabled idle | 344.2 | 6.6 | 116508 | 30485168 |
+| AI-free | 349.3 | 6.7 | 116484 | 30188336 |
+
+All increases remained within the A1 investigation limits. With AI off,
+startup increased by 1.2% and executable size by 1.0%. In five offscreen
+runs of the trust test above, the longest message pump during a 100-chunk
+response took 2.83 ms. Median times to cancel and join a hung agent were
+0.80 ms for Stop, 1.94 ms for trust revocation and 0.71 ms for disabling AI.
+These measure the small fixture response, not sustained large output.
 
 ## A3. Project context and read-only MCP
 
