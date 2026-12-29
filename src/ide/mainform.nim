@@ -326,9 +326,6 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
     ide.askVerification = proc(details: string): bool =
       result = messageDlg(details, mtWarning, {mbYes, mbCancel}, mbCancel,
                           "Approve external effects?") == mrYes
-    ide.askPlan = proc(details: string): bool =
-      result = messageDlg(details, mtConfirmation, {mbYes, mbCancel}, mbCancel,
-                          "Build this application?") == mrYes
     ide.askAgentLaunch = proc(details: string): bool =
       # Question, then what matters, then after a blank line everything else.
       # Transferred conversation text must be visible before approval.

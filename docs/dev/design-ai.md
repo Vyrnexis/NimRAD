@@ -175,7 +175,7 @@ Plan decides what to do and Edit does it. Plan never proposes a change to a file
    not ask what the code already answers. Otherwise it has the attached files only.
 2. **Ask when it matters.** It asks only what would change the plan, up to five questions at a
    time, each with a recommended answer. The user picks an answer, types one or chooses **Use
-   your recommendations**. A small job may need no question. **Grill me** asks for a thorough
+   recommendations**. A small job may need no question. **Grill me** asks for a thorough
    interview, one decision after another, until nothing important is open. The user can end it
    at any time and gets a plan from the answers so far.
 3. **Show the plan** as a card with the goal, the decisions, the steps, the files of each step

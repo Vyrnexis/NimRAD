@@ -13,7 +13,7 @@ when defined(nimradNoAi):
 import std/[json, os, strutils, times]
 import nimvcl
 from ./claudecli import usesPlan
-import ./[aiapp, aicustom, acpprotocol, aihttp, aiimage, apiprotocol, aisessions]
+import ./[aiapp, aicustom, acpprotocol, aihttp, aiimage, aiplanbar, apiprotocol, aisessions]
 
 const
   MaxTranscriptBytes* = 256 * 1024
@@ -30,6 +30,7 @@ const
     "opencode", "goose"
   ]
   ChatModes = [("Ask", "Answers only. Changes nothing."),
+    ("Plan", "Decides with you what to do. Changes nothing."),
     ("Edit", "Changes code or forms. You review everything.")]
   Providers = ["Local agent (ACP)", "OpenAI-compatible", "Anthropic", "Gemini", "Claude Code",
                "Antigravity"]
@@ -107,13 +108,15 @@ type
     references*, preview*: Memo
     pictures*: seq[Picture]     ## For the next message only. Never kept in the history.
     acceptsPictures*: CheckBox  ## The user's word for a model whose provider does not say.
-    app*: AppPlan               ## The approved plan, in memory only.
+    app*: AppPlan               ## What is being planned, or built step by step.
+    questions*: seq[Question]   ## Of the last answer in Plan.
+    plan*: PlanBar
     outside*: seq[string]       ## External packages that the user allowed in this chat.
     endpoint*: Edit
     inspected*: string
     autoRefs*: string        ## What was attached because it is open, so it follows the editor.
     offerText: string        ## A message in Ask that wants a change, to send again in Edit.
-    editBtn*: Button
+    editBtn*, planBtn*: Button
     noAuto*: bool            ## The user removed it. Off again in a new chat.
     onFollow*: proc() {.closure.}  ## Attach what is open, just before sending.
     onStop*: proc() {.closure.}
@@ -128,7 +131,7 @@ type
     session*: string   ## That program's name for the conversation it remembers.
     sessionTurns*: int
     offerFollowups*, rememberFollowups*: bool
-    followupScope*: string  ## In-memory consent for one native conversation only.
+    followups*: seq[string]  ## In-memory consent for one native conversation only.
     claudeBtn*, googleBtn*, accountBtn*, signOutBtn*: Button
     accountLabel: Label
     accountRow: Panel
@@ -261,10 +264,6 @@ func modeHint(): string =
   result = ""
   for (mode, hint) in ChatModes: result.add((if result.len > 0: "\n" else: "") & mode & ": " & hint)
 
-proc setMode*(chat: ChatPanel, mode: string) =
-  for i, (name, _) in ChatModes:
-    if name == mode: chat.modeControl.itemIndex = i
-
 func selectedMode*(chat: ChatPanel): string =
   let idx = chat.modeControl.itemIndex
   if idx in 0 ..< ChatModes.len:
@@ -379,6 +378,12 @@ proc updateView(chat: ChatPanel) =
   chat.stopBtn.visible = chat.busy
   chat.changeBar.visible = chat.undoBtn.enabled or chat.retryPrompt.len > 0
   chat.offerBar.visible = chat.offerText.len > 0 and not chat.busy
+  chat.plan.show(chat.app, chat.questions, chat.selectedMode(), not chat.busy, not setup)
+
+proc setMode*(chat: ChatPanel, mode: string) =
+  for i, (name, _) in ChatModes:
+    if name == mode: chat.modeControl.itemIndex = i
+  chat.updateView()
 
 proc lendSettings*(chat: ChatPanel, lend: bool) =
   ## While lent, `setupView` shows every setting and can sit in another window.
@@ -575,7 +580,7 @@ proc setReads(chat: ChatPanel, on: bool) =
     chat.restoreReads()
     return
   chat.readTools.checked = on
-  chat.followupScope = ""
+  chat.followups = @[]
   if chat.onExplore != nil: chat.onExplore(on)
   chat.setStatus(if chat.readTools.checked: "The AI can read this project and propose changes · Approve on send"
                  else: "Project access off")
@@ -611,10 +616,17 @@ proc dropPictures*(chat: ChatPanel) =
   chat.pictures = @[]
   chat.showContext()
 
+proc dropPlan*(chat: ChatPanel) =
+  if chat.app == nil and chat.questions.len == 0 and not chat.plan.grill.checked: return
+  chat.app = nil
+  chat.questions = @[]
+  chat.plan.grill.checked = false
+  chat.updateView()
+
 proc clearTranscript*(chat: ChatPanel, closing = false) =
   ## Clear all transcript messages and reset truncation state.
   chat.conversation = Conversation()
-  chat.app = nil
+  chat.dropPlan()
   chat.outside = @[]
   # What the panel attached itself goes with the chat. The user's own choice stays.
   if chat.autoRefs.len > 0 and chat.references.text == chat.autoRefs: chat.references.text = ""
@@ -636,7 +648,7 @@ proc clearTranscript*(chat: ChatPanel, closing = false) =
   chat.streaming = false
   chat.truncated = false
   chat.session = ""
-  chat.followupScope = ""
+  chat.followups = @[]
   chat.pickScope = ""
   chat.pickedFor = ""
   chat.routesRead = false
@@ -812,7 +824,7 @@ proc setAccount*(chat: ChatPanel, billing: string) =
     chat.clearLimits()
     chat.restoreReads()
     chat.session = ""
-    chat.followupScope = ""
+    chat.followups = @[]
     chat.sessionTurns = 0
   chat.accountLabel.caption = if billing.len > 0: "Billing " & billing
                                elif chat.googleMode(): "Sign in with Google to use your plan"
@@ -877,10 +889,11 @@ func sameAs*(a, b: AiChoice): bool =
     a.account == b.account and
     (a.usesProgram() or (a.source == b.source and baseOf(a.url) == baseOf(b.url)))
 
-proc keepSession*(chat: ChatPanel, session: string) =
-  ## Later messages continue `session`. Empty starts a new conversation.
+proc keepSession*(chat: ChatPanel, session: string, sending = false) =
+  ## Later messages continue `session`. Empty starts a new conversation, unless the one
+  ## being sent still brings its name back.
+  if session.len == 0 and not sending: chat.followups = @[]
   chat.session = session
-  chat.followupScope = ""
   chat.sessionTurns = if session.len > 0: chat.sessionTurns + 1 else: 0
 
 proc endpointChanged(chat: ChatPanel) =
@@ -913,7 +926,7 @@ proc currentProfile*(chat: ChatPanel): Profile =
   ## Never retain an executable, argument, account, credential or grant.
   result = [$chat.provider.itemIndex, (if chat.directMode() and not chat.agentMode():
     chat.apiUrl.text else: ""), $max(0, chat.auth.itemIndex), chat.selectedModel(),
-    chat.selectedEffort(), (if chat.selectedMode() == "Ask": "0" else: "2"), chat.priceIn.text, chat.priceOut.text,
+    chat.selectedEffort(), $max(chat.modeControl.itemIndex, 0), chat.priceIn.text, chat.priceOut.text,
     chat.maxOutput.text, chat.budget.text, chat.custom.profile[pfSkill],
     (if chat.readTools.checked: "read" else: "off")]
 
@@ -934,7 +947,7 @@ proc loadProfile*(chat: ChatPanel) =
     chat.endpointChanged()
     chat.auth.itemIndex = parseInt(p[pfSource])
   # Saved numbers: 0 Ask, 1 Plan, 2 Edit, and 3 and 4 for Design and Chat, now part of Edit.
-  chat.setMode(if p[pfMode] in ["0", "1"]: "Ask" else: "Edit")
+  chat.setMode(if p[pfMode] == "0": "Ask" elif p[pfMode] == "1": "Plan" else: "Edit")
   chat.restoreReads()
   chat.maxOutput.text = p[pfLimit]
   chat.budget.text = p[pfBudget]
@@ -1019,6 +1032,7 @@ proc submitPrompt*(chat: ChatPanel) =
   if chat.onRequest(prompt, chat.selectedModel(), chat.selectedEffort()):
     chat.composer.text = ""
     chat.offerText = ""
+    if mode == "Plan": chat.questions = @[]
     chat.appendMessage("You (" & mode & ")", raw)
   elif chat.onRequest != nil and not chat.busy:  # Cleared when AI was disabled meanwhile.
     chat.refuse(chat.statusLabel.caption)
@@ -1043,8 +1057,8 @@ proc offerEdit*(chat: ChatPanel, raw: string) =
   chat.offerText = raw
   chat.updateView()
 
-proc takeOffer(chat: ChatPanel) =
-  ## Under the same approval and with the same context as if it had been typed in Edit.
+proc takeOffer(chat: ChatPanel, mode: string) =
+  ## Under the same approval and with the same context as if it had been typed there.
   if chat.busy or chat.offerText.len == 0: return
   if chat.composer.text.strip().len > 0:
     chat.refuse("Send or clear the message that you are writing first")
@@ -1052,7 +1066,7 @@ proc takeOffer(chat: ChatPanel) =
   chat.composer.setFocus()     # The button is about to go away.
   chat.composer.text = (if chat.offerText.startsWith("/"): "/" else: "") & chat.offerText
   chat.offerText = ""
-  chat.setMode("Edit")
+  chat.setMode(mode)
   chat.updateView()
   chat.submitPrompt()
 
@@ -1213,10 +1227,15 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.editBtn = newButton(chat.offerBar, "Do it in Edit", width = 100, height = 28)
   chat.editBtn.align = alLeft
   chat.editBtn.hint = "Send the same message in Edit. You review the change before it is applied."
+  chat.planBtn = newButton(chat.offerBar, "Plan it first", width = 96, height = 28)
+  chat.planBtn.align = alLeft
+  chat.planBtn.hint = "Send the same message in Plan and decide the steps before anything changes"
   let offerLabel = newLabel(chat.offerBar, "Ask changes nothing.", width = 160, height = 28)
   offerLabel.align = alLeft
   offerLabel.layout = vaCenter
   offerLabel.muted = true
+
+  chat.plan = newPlanBar(chat.root)
 
   chat.teamBox = newPanel(chat.root)
   chat.teamBox.align = alBottom
@@ -1508,7 +1527,10 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.localBtn.onClick = proc(sender: Control) =
     chat.chooseService("")
     chat.requestRefresh()
-  chat.editBtn.onClick = proc(sender: Control) = chat.takeOffer()
+  chat.editBtn.onClick = proc(sender: Control) = chat.takeOffer("Edit")
+  chat.planBtn.onClick = proc(sender: Control) = chat.takeOffer("Plan")
+  chat.modeControl.onSelect = proc(sender: Control) = chat.updateView()
+  chat.plan.grill.onChange = proc(sender: Control) = chat.updateView()
   viewBtn.onClick = proc(sender: Control) =
     # A copy, because the list can change while a picture is on show.
     let pictures = chat.pictures

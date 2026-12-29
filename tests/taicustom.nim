@@ -228,8 +228,8 @@ when not defined(nimradNoAi) and defined(posix):
     doAssert chat.provider.itemIndex == 1, "Expected provider index 1 after /profile demo"
     doAssert chat.apiUrl.text == "http://localhost:11434/v1", chat.apiUrl.text
     doAssert chat.budget.text == "0.75", chat.budget.text
-    # Profiles from before keep working: Plan only read, Design and Chat proposed changes.
-    for (saved, mode) in [("1", "Ask"), ("2", "Edit"), ("3", "Edit"), ("4", "Edit"), ("0", "Ask")]:
+    # Profiles from before keep working. Design and Chat are part of Edit now.
+    for (saved, mode) in [("1", "Plan"), ("2", "Edit"), ("3", "Edit"), ("4", "Edit"), ("0", "Ask")]:
       chat.custom.profile[pfMode] = saved
       chat.loadProfile()
       doAssert chat.selectedMode() == mode, saved

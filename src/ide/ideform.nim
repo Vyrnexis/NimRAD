@@ -307,7 +307,6 @@ type
       inlineKey*: proc(ed: UnitEditor, key: var Key, shift: ShiftState)
       inlineEdit*, inlineCaret*: proc(ed: UnitEditor)
       inlineLeave*: proc()        ## The code view is left or about to be freed.
-      askPlan*: proc(details: string): bool
       reviewPicture*: proc(encoded, about: string): bool
         ## Base64 of the picture that would be sent.
       reviewDesignProposal*: proc(before, after, summary, codeDiff: string): string

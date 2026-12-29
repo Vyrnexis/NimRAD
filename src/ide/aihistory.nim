@@ -19,6 +19,7 @@ when defined(posix):
 const
   StoreDirName = "ai-history"
   HistoryExt = ".nif"
+  PlanExt = ".plan"
   MaxIdLen* = 64
   MaxTurns* = 1024
   MaxFieldBytes* = 256 * 1024
@@ -250,6 +251,20 @@ proc saveTurn*(base, project: string, history: var History, prompt, answer: stri
   history.revision = sha1Hex(data)
   history.validSize = data.len
 
+proc savePlan*(base, project, id, text: string) =
+  ## One plan beside its transcript. A deleted transcript gets none.
+  checkDirsNoSymlink(base, project)
+  let path = historyPath(base, project, id)
+  checkFile(path)
+  if text.len > MaxFieldBytes: raise newException(ValueError, "The plan is too large")
+  writePrivateFile(path.changeFileExt(PlanExt), text)
+
+proc loadPlan*(base, project, id: string): string =
+  ## Empty when the conversation has none.
+  checkDirsNoSymlink(base, project)
+  let path = historyPath(base, project, id).changeFileExt(PlanExt)
+  result = if fileExists(path) or symlinkExists(path): contents(path) else: ""
+
 proc deleteHistory*(base, project: string, history: History, stop: ptr Atomic[bool] = nil) =
   ## Only delete the exact version that was reviewed.
   checkDirsNoSymlink(base, project)
@@ -259,6 +274,7 @@ proc deleteHistory*(base, project: string, history: History, stop: ptr Atomic[bo
   defer: lock.release()
   discard verified(path, history)
   checkStop(stop)
+  removeFile(path.changeFileExt(PlanExt))
   removeFile(path)
   syncDir(path.parentDir())
 

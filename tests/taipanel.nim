@@ -108,7 +108,7 @@ when not defined(nimradNoAi):
     doAssert requests.len == 1
     doAssert "JSON array" in chat.statusLabel.caption
 
-    doAssert chat.modeControl.count == 2 and chat.selectedMode() == "Edit"
+    doAssert chat.modeControl.count == 3 and chat.selectedMode() == "Edit"
     chat.arguments.text = """["--stdio"]"""
     chat.composer.text = "Explain MainForm"
     chat.sendBtn.click()

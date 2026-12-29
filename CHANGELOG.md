@@ -21,9 +21,11 @@
 - AI Chat works with the keyboard alone, every control has a name for screen readers, and
   requests end with NimRAD even when it crashes (on Linux, for direct API requests and Claude Code).
 
-- Describe an application with `/app`, approve the plan and let the AI build it with
-  `/step`, one reviewed step at a time, from storage and forms to tests and documentation.
-  A plan that needs an external package or a change to nimvcl asks separately.
+- Choose **Plan** in AI Chat to decide first what to do. The AI asks what it must know, with
+  recommended answers, or questions you thoroughly with **Grill me**. Edit the plan, save it to
+  the project, then let the AI build it in Edit, one reviewed step at a time and with any model.
+  Go back to Plan at any point. A plan is saved with its conversation. If it needs an external
+  package or a change to nimvcl, NimRAD asks separately.
 
 - The AI can create Nim files, forms and Markdown files. You review them together, existing
   files are never replaced, and one Undo removes them and their project entries.
@@ -56,10 +58,10 @@
   with Antigravity, Claude Code plans and direct APIs. Each read is visible in chat,
   every change is reviewed first, and the choice is remembered per project.
 
-- AI Chat has two modes. **Ask** answers and never changes anything. **Edit** answers
+- AI Chat has three modes. **Ask** answers and never changes anything. **Plan** works out the steps with you. **Edit** answers
   questions and proposes code or form changes that you review. If a message in Ask wants a
-  change, **Do it in Edit** sends it again without retyping. Each mode gives the AI its
-  own instructions.
+  change, **Do it in Edit** or **Plan it first** sends it again without retyping. Each mode
+  gives the AI its own instructions.
   On Antigravity or a Claude Code plan, **Allow chat** skips repeat send
   dialogs while the conversation, settings and shared context stay the same.
 

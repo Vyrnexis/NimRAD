@@ -181,11 +181,12 @@ esac; done
     ed.code.text = before
     chat.references.text = attached
     chat.inspectBtn.onClick(chat.inspectBtn)
+    # What this conversation was already allowed to send does not ask again.
     send("only the file")
-    confirmations = asked.len - 1
     chat.references.text = ""
     send("without the attachment")
-    doAssert asked.len == confirmations + 2
+    doAssert asked.len == withSearch + 1, asked[^1]
+    confirmations = asked.len - 2
     chat.clearBtn.onClick(chat.clearBtn)
     once = true
     send("start over")

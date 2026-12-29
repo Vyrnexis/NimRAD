@@ -1,7 +1,7 @@
 ## A grant lasts for one inspected request. ACP only supplies text, never commands.
 import std/[json, os, strutils]
 import nimvcl
-import ./[aiapp, aicontext, aidesign, aidesignpreview, aiedits, aipanel, aipaths, builder, changebatch,
+import ./[aiapp, aicontext, aidesign, aidesignpreview, aiedits, aihistory, aipanel, aipaths, builder, changebatch,
           ideconfig, ideeditors, ideform, messages, messagespanel, nimsource, project, replaceinfiles,
           uniteditor]
 
@@ -249,14 +249,24 @@ proc draftFix(ide: IdeForm, chat: ChatPanel) =
   chat.composer.text = "Fix the diagnostic at " & path & ":" & $msg.line & ":" & $msg.col
   chat.inspectBtn.onClick(chat.inspectBtn)
 
+proc keepPlan*(ide: IdeForm, chat: ChatPanel) =
+  ## Beside the saved conversation, so that /resume brings it back.
+  let h = chat.conversation.history
+  if chat.app == nil or chat.conversation.private or h.id.len == 0 or h.unsaved or h.damaged: return
+  try: savePlan(ide.settingsFile.parentDir() / "ai", ide.project.dir(), h.id, chat.app.saved())
+  except CatchableError as e:
+    chat.appendMessage("Plan not saved", redactContext(e.msg) & ". It is lost when you close NimRAD.")
+
 proc draftStep*(ide: IdeForm, chat: ChatPanel) =
   ## Attach what the next step needs and name it. The user still sends it.
   let app = chat.app
   if app == nil: return
+  ide.keepPlan(chat)
   if app.next >= app.steps.len:
     chat.dropPictures()
     chat.references.text = ""
-    chat.appendMessage("Application plan", "All " & $app.steps.len & " steps are done. Build it and run its tests.")
+    chat.appendMessage("Plan", "All " & $app.steps.len & " steps are done. Build it and run its tests." &
+      (if app.check.len > 0: "\n\n" & redactContext(app.check) else: ""))
     return
   let step = app.steps[app.next]
   var refs: seq[string] = @[]
@@ -265,10 +275,8 @@ proc draftStep*(ide: IdeForm, chat: ChatPanel) =
     if ide.exists(path) and line notin refs: refs.add(line)
   chat.references.text = refs.join("\n")
   if refs.len > 0: chat.inspectBtn.onClick(chat.inspectBtn)
-  if chat.composer.text.strip().len == 0 or chat.composer.text.startsWith("/step"):
-    chat.composer.text = "/step "
   chat.appendMessage("Next step", "Step " & $(app.next + 1) & " of " & $app.steps.len & " · " & step.title &
-    ". Send /step to continue, with remarks if you like. Build now and then.")
+    ". Choose Next step to send it. What you type in the message box goes along.")
 
 proc stepDone*(ide: IdeForm, chat: ChatPanel) =
   let app = chat.app

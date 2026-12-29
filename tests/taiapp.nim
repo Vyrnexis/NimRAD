@@ -3,7 +3,7 @@
 when not defined(nimradNoAi) and defined(posix):
   import std/[assertions, base64, json, os, osproc, strutils]
   import nimvcl
-  import ide/[aiapp, aiimage, aipanel, buildcontroller, ideeditors, ideform, mainform, project,
+  import ide/[aiapp, aiimage, aipanel, aiplanbar, buildcontroller, ideeditors, ideform, mainform, project,
     projectcommands, testcmds, trustcmds, testmodel, uniteditor]
   import ./faketeam
 
@@ -334,13 +334,9 @@ removeDir(dir)
       {"title": "Saving", "task": "Save on click", "files": ["customerform.nim"], "reads": ["customers.nim", "customerform.nif"]},
       {"title": "Navigation", "task": "Open the form from the main form", "files": ["unit1.nif"]},
       {"title": "Open it", "task": "Fill in the handler", "files": ["unit1.nim"], "reads": ["customerform.nim"]}]
-    var plans: seq[string] = @[]
-    ide.askPlan = proc(details: string): bool =
-      plans.add(details)
-      result = allow
     let before = tree()
 
-    # A plan can be refused as a whole, or for a package or library change it wants.
+    # A package or library change that the plan wants can be refused when it starts.
     if not mockup:
       for (extra, why) in [(%*{"packages": [{"name": "chronos", "why": "async"}]}, "chronos"),
                            (%*{"nimvcl": "Add a map control"}, "map control")]:
@@ -352,8 +348,11 @@ removeDir(dir)
           verified.add(details)
           result = false
         faketeam.send("/app " & goal)
-        doAssert why in verified[^1] and chat.app == nil and plans.len == 0, chat.transcriptText()
-        doAssert chat.composer.text.startsWith("/app " & goal & "\nDo not")
+        doAssert verified.len == 0 and chat.app.steps.len == 5, chat.transcriptText()
+        chat.plan.buttons[paStart].click()
+        doAssert why in verified[^1] and not chat.app.started, chat.transcriptText()
+        doAssert chat.selectedMode() == "Plan" and chat.composer.text.startsWith("Do not")
+        verified.setLen(0)
       ide.askVerification = proc(details: string): bool =
         verified.add(details)
         result = allow
@@ -363,21 +362,22 @@ removeDir(dir)
           """{"summary":"x","steps":[{"title":"a","task":"b","files":["unit1.nif","unit1.nim"]}]}"""]:
         reply("light", "NIMRAD_PLAN\n" & broken)
         faketeam.send("/app " & goal)
-        doAssert chat.app == nil and "cannot be used" in chat.transcriptText() and plans.len == 0
+        doAssert chat.app.steps.len == 0 and "cannot be used" in chat.transcriptText()
+        doAssert not chat.plan.buttons[paStart].visible
       reply("light", "Which customers do you mean?")
       faketeam.send("/app " & goal)
-      doAssert chat.app == nil and "Which customers" in chat.transcriptText()
+      doAssert chat.app.steps.len == 0 and "Which customers" in chat.transcriptText()
 
     asked.setLen(0)
     removeFile(root / "in.light")
     reply("light", "Here is a plan.\nNIMRAD_PLAN\n" & $(%*{"summary": "A customer list", "steps": steps}))
     faketeam.send("/app " & goal)
-    doAssert chat.app != nil and plans.len == 1 and tree() == before, chat.transcriptText()
+    doAssert chat.app.steps.len == 5 and not chat.app.started and tree() == before, chat.transcriptText()
     doAssert "Names of the project files" in asked[0] and "unit1.nim" in asked[0], asked[0]
     doAssert "Read only" in asked[0] and ("1 picture" in asked[0]) == mockup
     doAssert (sent in text("in.light")) == mockup or not mockup
     doAssert "image/png" in text("in.light") == mockup
-    doAssert chat.composer.text.startsWith("/step") and chat.pictures.len == ord(mockup)
+    doAssert chat.pictures.len == ord(mockup) and chat.composer.text.len == 0
 
     proc step(items: JsonNode, remarks = "") =
       removeFile(root / "in.light")

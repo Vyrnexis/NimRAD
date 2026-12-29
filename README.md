@@ -240,7 +240,8 @@ other context makes the form read-only, though eligible Nim files can still be e
 
 | Mode | What it does |
 |---|---|
-| **Ask** | Answers only and changes nothing. If your message wants a change, the answer describes it and offers **Do it in Edit**, which sends the same message in Edit. |
+| **Ask** | Answers only and changes nothing. If your message wants a change, the answer describes it and offers **Do it in Edit** and **Plan it first**, which send the same message there. |
+| **Plan** | Decides with you what to do and changes nothing. It asks what it must know, then writes steps that you start in Edit. See [Plan first, then build](#plan-first-then-build). |
 | **Edit** (default) | Changes code or forms: what is attached, or what it read with **Explore project**. You review every change. Questions get an ordinary answer. |
 
 Each mode gives the AI its own instructions. The model and effort stay as you picked them when
@@ -507,21 +508,38 @@ with "build this form", or attach your own form and ask what to improve.
 - For the spending limit NimRAD counts each picture as 40,000 tokens until the provider
   reports the real number.
 
-#### Build an application from a description
+#### Plan first, then build
+
+Use **Plan** for anything larger than one change, in a new application or an existing one.
 
 1. Create or open a project, save it, and connect an AI. If you have a mockup, attach it.
-2. Send `/app` with a description, such as `/app Keep a list of customers with name and
-   email`. The AI sees your description, any pictures and the names of the project files.
-3. Read the plan in the chat, then approve or decline it. A plan that needs an external
-   package or a change to nimvcl asks about each one first. NimRAD makes neither change.
-4. Send `/step` for the first step, with remarks if you like. Every step is a request that
-   you approve, limited to the files named in the plan. You review its result as above.
-5. Use **Build** and **Run tests** between steps and at the end.
+2. Choose **Plan** beside the message box and say what you want, such as “Keep a list of
+   customers with name and email”. The AI sees your message, any attachments and the names of
+   the project files. Turn on **Explore project** to let it read the code first.
+3. If something is open, up to five questions appear above the message box. Pick an answer or
+   type your own, then choose **Send answers**. **Use recommendations** accepts the suggested
+   answers. Turn on **Grill me** before you start for a thorough interview, and choose
+   **Plan now** to end it.
+4. Read the plan. Write what should be different to get a new version, or use **Change…** to
+   edit, add, remove and move the steps yourself. **Save to project…** writes the plan to a new
+   Markdown file.
+5. Choose **Start in Edit**. A plan that needs an external package or a change to nimvcl asks
+   about it first. NimRAD makes neither change.
+6. Choose **Next step** for each step. What you typed in the message box goes along. Every step
+   is a request that you approve, limited to the files that the plan names for it, and you
+   review its result as above.
+7. Use **Build** and **Run tests** between steps and at the end.
 
-If you reject a step, NimRAD sends the rejected proposal with your next `/step`, so say
-what to change. `/step skip` leaves one out, **Undo** takes back the last one, and `/app`
-alone shows the plan. The plan ends with the chat, the project or NimRAD, but the files
-stay. Pictures are optional. The same steps work from words alone.
+You can pick another model for the steps than for the plan. A strong model can plan and a
+lighter one can build, because each step sends the plan, its task and its files.
+
+If you reject a step, NimRAD sends the rejected proposal with your next try, so say what to
+change. **Skip** leaves a step out, **Undo** takes back the last one, and **Back to Plan** keeps
+what is done and plans the rest again. Pictures are optional.
+
+The plan is saved with the conversation, and `/resume` brings it back after a restart. A private
+chat saves none. `/app` with a description starts a new plan, `/app` alone shows it, and `/step`
+sends the next step.
 
 A step changes either one existing form or code and new files. It cannot change an
 existing Markdown file, and files are limited to 16 KB each.

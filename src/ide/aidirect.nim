@@ -314,7 +314,9 @@ proc settleTurn*(ide: IdeForm, chat: ChatPanel, run: DirectRun, reply: AcpReply)
       if run.plan.explore: chat.sessionTurns = run.previous + run.used
       chat.keepSession(reply.session)
       if reply.session.len > 0 and reply.notice.len == 0:
-        chat.followupScope = run.followupScope
+        if run.followupScope.len > 0 and run.followupScope notin chat.followups: chat.followups.add(run.followupScope)
+    if not run.detached and (reply.event.kind notin {aeCompleted, aeToolCalls} or reply.notice.len > 0):
+      chat.followups = @[]
     if reply.notice.len > 0: result.add(" · " & reply.notice)
 
 func answering*(run: DirectRun): bool =

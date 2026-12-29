@@ -1198,23 +1198,29 @@ one, so 63 KB are left. No live provider was used.
 
 ### 12B. Questions and the plan card
 
-- [ ] Write the instructions of Plan as a third file.
-- [ ] Ask only when needed, up to five questions at a time with recommended answers. Add
-  **Use your recommendations** and **Grill me**.
-- [ ] Show the plan as a card that the user can edit. Offer **Plan it first** in Ask.
-- [ ] Save plans with the conversation. Add **Save to project**.
+- [x] Write the instructions of Plan as a third file.
+- [x] Ask only when needed, up to five questions at a time with recommended answers. Add
+  **Use recommendations** and **Grill me**.
+- [x] Show the plan as a card that the user can edit. Offer **Plan it first** in Ask.
+- [x] Save plans with the conversation. Add **Save to project**.
 
 ### 12C. From Plan to Edit and back
 
-- [ ] Add **Start in Edit** and the checklist with **Next step**, **Skip** and **Back to Plan**.
-- [ ] Send each step the plan and its files only. Allow a different model and provider.
-- [ ] Turn `/app` and `/step` into shortcuts for the same flow.
+- [x] Add **Start in Edit** and the checklist with **Next step**, **Skip** and **Back to Plan**.
+- [x] Send each step the plan and its files only. Allow a different model and provider.
+- [x] Turn `/app` and `/step` into shortcuts for the same flow.
 - [ ] Add the user's own instructions for each mode, from `ai/modes` beside the settings.
 
 **Exit check.** With offline agents, one request goes from Ask to Edit without retyping. Another
 is planned by one provider, built by a second, replanned halfway, continued after a restart and
 undone step by step. A plan cannot change a file, and an edited or saved plan grants nothing.
 The user has done both once with a live model.
+
+**Result of 12B and 12C.** All 112 test programs pass, `taiantigravity` after its expectation was
+updated: going back to attachments that **Allow chat** already covers no longer asks again. The
+trust-enforced AI tests, the warnings check and the AI-free build pass. `tests/taiplan.nim` runs
+the exit check with offline agents, except for the part with a live model. The release executable
+is 21,674,096 bytes, 10.39% over the AI-free one.
 
 With 12A and the settings page the release executable is 21,566,112 bytes, 9.84% over the AI-free
 one. The user raised the limit to 12% on 29 December 2026 for Plan mode. An optimisation run

@@ -2,7 +2,7 @@
 import std/[json, monotimes, os, strutils, times]
 import nimvcl
 import ./[acpjob, aiapp, aibackend, aicontext, aicustom, aidesign, aidesignpreview, aidirect,
-          aiedits, aihttp, aiimage, aiinline, aipanel, aitasks,
+          aiedits, aihttp, aiimage, aiinline, aipanel, aiplan, aiplanbar, aitasks,
           aihistory, aipaths, airoute, aisessions, aiteam,
           apiprotocol, fileio, ideconfig, ideform, messagespanel, project]
 
@@ -42,7 +42,6 @@ type PendingEdit = ref object
   scope: EditScope
   design: DesignScope
   kind: AppRequest
-  goal: string    # Of the application to plan.
   prompt: string  # To try again if nothing gets applied.
   form: string    # An existing form that this step changes.
   state: string   # Its fingerprint when it was sent.
@@ -264,7 +263,8 @@ proc localCommand(ide: IdeForm, chat: ChatPanel, raw: string) =
       show("Staged", chat.conversation.source)
     if cmd == "/recall": chat.conversation.notes = res.output
     if cmd == "/history": show("Local commands", HistoryHelp)
-    show(cmd, if res.output.len > 0: res.output else: "No matches"))
+    show(cmd, if res.output.len > 0: res.output else: "No matches")
+    if cmd == "/resume": ide.resumePlan(chat))
 
 type Exchange = ref object
   prompt, answer: string
@@ -346,75 +346,6 @@ proc finishFound(ide: IdeForm, edit: PendingEdit, run: DirectRun, used: string) 
     chat.appendMessage("Conflict", redactContext(e.msg))
     chat.setBusy(false, "No changes applied")
 
-proc checkApp(ide: IdeForm, app: AppPlan) =
-  ## Every file must be one that a step may change, or a free name for a new one.
-  var later: seq[string] = @[]
-  for step in app.steps:
-    var form = ""
-    var fresh = EditScope()
-    var created: seq[string] = @[]
-    for path in step.files:
-      if ide.exists(path) or path in later:
-        require(not path.endsWith(".md"), path & " exists. Documentation goes to a new file.")
-        if path.endsWith(".nif"): form = path
-        elif ide.exists(path): discard ide.captureEdits("@file " & path)
-      else: created.add(path)
-    require(form.len == 0 or step.files.len == 1, "The step \"" & step.title & "\" changes the form " & form &
-      ", so it cannot name other files")
-    if created.len > 0: ide.captureNew(fresh, created)
-    later.add(fresh.creates())
-
-proc finishApp(ide: IdeForm, edit: PendingEdit, used: string) =
-  let chat = ide.chat
-  let body = planBody(edit.reply)
-  if body.len == 0:
-    chat.appendMessage("Assistant", edit.reply)
-    chat.setBusy(false, "Ready · " & used)
-    return
-  let before = chat.composer.text
-  template again(why, more: string) =
-    chat.appendMessage("Not done", why)
-    if chat.composer.text.strip().len == 0: chat.composer.text = "/app " & edit.goal & more
-    chat.setBusy(false, "No plan is active")
-  proc current(): bool =
-    ide.settings.refreshTrust(ide.settingsFile)
-    ide.syncChat()
-    result = ide.chat == chat and chat.epoch == edit.epoch and ide.canRead() and chat.composer.text == before
-  try:
-    let app = parseApp(edit.goal, body)
-    ide.checkApp(app)
-    chat.appendMessage("Application plan", redactContext(app.markdown()))
-    for item in app.packages:
-      let allowed = ide.askVerification != nil and ide.askVerification(redactContext("Let this plan use the " &
-        "external package " & item.name & "?\n" & item.why & "\nNimRAD does not install it. Check it, " &
-        "then add it to the project yourself, or the build fails."))
-      if not current(): return
-      if not allowed:
-        again("The plan needs " & item.name & ", which you did not allow.", "\nDo not use the package " & item.name & ".")
-        return
-    if app.library.len > 0:
-      let allowed = ide.askVerification != nil and ide.askVerification(redactContext("Follow a plan that needs " &
-        "a change of the nimvcl library?\n" & app.library & "\nNimRAD does not change nimvcl. You would " &
-        "have to do that yourself first."))
-      if not current(): return
-      if not allowed:
-        again("The plan needs a change of nimvcl, which you did not allow.", "\nDo not change nimvcl.")
-        return
-    var list = ""
-    for i, step in app.steps: list.add($(i + 1) & ". " & step.title & " · " & step.files.join(", ") & "\n")
-    let approved = ide.askPlan != nil and ide.askPlan(redactContext(app.summary & "\n\n" & list &
-      "\nNothing changes yet. Each step is a request that you approve, and you review its files before they are written."))
-    if not current(): return
-    if not approved:
-      again("You did not follow this plan.", "")
-      return
-    for item in app.packages: chat.outside.add(item.name.split('/')[0])
-    chat.app = app
-    chat.setBusy(false, "Plan approved")
-    ide.draftStep(chat)
-  except CatchableError as e:
-    if ide.chat == chat: again("The plan cannot be used. " & redactContext(e.msg), "")
-
 proc completeReply(ide: IdeForm, edit: PendingEdit, run: DirectRun, reply: AcpReply, used: string) =
   ide.stopChat()
   if reply.event.kind == aeCompleted:
@@ -431,8 +362,8 @@ proc completeReply(ide: IdeForm, edit: PendingEdit, run: DirectRun, reply: AcpRe
       let checkpoint = ide.aiCheckpoint
       if edit.kind == rkPlan:
         ide.chat.setBusy(true, "Reading the plan")
-        ide.finishApp(edit, used)
-        if ide.chat != nil and ide.chat.isBusy(): ide.chat.setBusy(false, "Plan expired")
+        if chat.epoch == edit.epoch and chat.app != nil: ide.receivePlan(chat, edit.reply, used)
+        if ide.chat == chat and chat.isBusy(): chat.setBusy(false, "Plan expired")
         return
       if edit.found:
         ide.finishFound(edit, run, used)
@@ -470,10 +401,9 @@ proc completeReply(ide: IdeForm, edit: PendingEdit, run: DirectRun, reply: AcpRe
       if edit.kind == rkStep and ide.chat == chat and chat.app != nil:
         if ide.aiCheckpoint != checkpoint and ide.aiCheckpoint != nil: ide.stepDone(chat)
         else:
-          if chat.isBusy(): chat.setBusy(false, "Proposal expired. Send /step again.")
+          if chat.isBusy(): chat.setBusy(false, "Proposal expired. Choose Next step again.")
           # The next try can then correct it instead of starting over.
           chat.app.rejected = if edit.reply.len <= 12288: redactContext(edit.reply) else: ""
-          if chat.composer.text.strip().len == 0: chat.composer.text = "/step "
         return
       # A reviewed change invalidates the old preview. Refresh it for the
       # next send, which still needs fresh consent for the changed bytes.
@@ -596,7 +526,8 @@ proc pumpChat(ide: IdeForm, edit: PendingEdit, run: DirectRun, pair: Exchange) =
       if reply.event.kind == aeCompleted and pair.prompt.len > 0 and not chat.conversation.private:
         ide.chatTimer.enabled = false
         ide.startLocalWork(chat, LocalWork(command: "save", history: chat.conversation.history,
-          prompt: pair.prompt, answer: pair.answer), proc(w: LocalWork) =
+          prompt: pair.prompt, answer: if edit != nil and edit.kind == rkPlan: pair.answer.readable()
+                                       else: pair.answer), proc(w: LocalWork) =
           if ide.chatJob == nil: return
           if w.error.len == 0 or w.history.unsaved: chat.conversation.history = w.history
           if w.error.len > 0:
@@ -714,7 +645,8 @@ func namesFiles(refs: string): bool =
     if item.len > 0 and not item.startsWith("@file ") and not item.startsWith("@form "): return false
 
 proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, retry = false,
-             kind = rkChat, goal = ""): bool =
+             kind = rkChat, fresh = false): bool =
+  ## `fresh` starts another plan instead of going on with the current one.
   result = false
   let model = choice.model
   let effort = choice.effort
@@ -749,10 +681,15 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
     chat.inspected = context.text
     chat.preview.text = context.text
     # Allow chat covers newer versions of the files that it named.
-    if not (refs.namesFiles() and $(%refs) in chat.followupScope):
+    if not (refs.namesFiles() and chat.followups.join("\n").contains($(%refs))):
       chat.setBusy(false, "The attached context changed. Choose View to check it, then send again.")
       return
   let mode = chat.selectedMode()
+  let kind = if kind == rkChat and prompt.len > 0 and mode == "Plan": rkPlan else: kind
+  let typed = prompt[prompt.find("] ") + (if prompt.len > 0: 2 else: 1) .. ^1]
+  let app = if kind != rkPlan: nil
+            elif fresh or chat.app == nil or chat.app.finished(): AppPlan(goal: typed)
+            else: chat.app
   let pictures = if prompt.len == 0 or (kind == rkStep and not chat.app.steps[chat.app.next].madesForm()): @[]
                  else: chat.pictures
   if pictures.len > 0:
@@ -772,7 +709,7 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
   var edit: PendingEdit = nil
   var limitation = ""
   if finding: edit = PendingEdit(found: true, epoch: chat.epoch)
-  elif kind == rkPlan: edit = PendingEdit(kind: kind, goal: goal, epoch: chat.epoch)
+  elif kind == rkPlan: edit = PendingEdit(kind: kind, epoch: chat.epoch)
   elif kind == rkStep:
     try: edit = ide.stepEdit(chat, refs)
     except CatchableError as e:
@@ -808,7 +745,7 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
                ide.openPaths() else: ""
   let opened = if open.len > 0: "\n\nOpen in the editor now: " & open else: ""
   let task = if finding: prompt & opened & EditMode & FoundInstructions
-             elif kind == rkPlan: prompt & planPrompt(formClasses(), listing)
+             elif kind == rkPlan: prompt & planPrompt(app, chat.plan.grill.checked, formClasses(), listing)
              elif kind == rkStep: prompt & stepPrompt(chat.app, formClasses(), unitText, edit.form.len > 0)
              elif editing:
                prompt & EditMode & ChatInstructions & (if designing: ChatFormInstructions else: "")
@@ -854,7 +791,7 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
       "\nPrivate in NimRAD only. Providers may retain messages. Claude Code and Antigravity keep copies."
     else: "\nNimRAD saves completed messages locally. Use /private to opt out.") &
     (if extra.len > 0: "\nExact context to send\n" & extra else: "") &
-    (if kind == rkPlan: "\nNames of the project files are sent too\n" & listing
+    (if kind == rkPlan: "\nNames of the project files are sent too\n" & listing & app.planContext()
      elif kind == rkStep: "\nThe plan is sent too\n" & chat.app.stepContext() else: "")
   proc plan(): DirectRun =
     result = ide.planDirect(chat, choice, if prompt.len == 0: "" else: payload,
@@ -882,14 +819,16 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
   # change that the AI proposes is reviewed anyway.
   # New inputs from history, memory or commands always get a separate preview.
   let session = chat.session
-  let followup = if kind == rkChat and pictures.len == 0 and run.agent() and not detached and prompt.len > 0 and usesPlan(run.billing()) and
+  let followup = if kind in {rkChat, rkPlan} and pictures.len == 0 and run.agent() and not detached and prompt.len > 0 and usesPlan(run.billing()) and
       extra.len == 0 and not retry:
       $(%[folder, run.plan.program, run.plan.folder, run.destination(), run.billing(),
-          refs, (if refs.namesFiles(): "" else: context.text), $privacy, $run.plan.explore])
+          refs, (if refs.namesFiles(): "" else: context.text), $privacy, $run.plan.explore,
+          (if kind == rkPlan and not run.plan.explore: "file names" else: "")])
     else: ""
-  let reuse = followup.len > 0 and followup == chat.followupScope and session.len > 0 and
+  let reuse = followup.len > 0 and followup in chat.followups and session.len > 0 and
     run.plan.agent.session == session and ide.aiLedger.billing == run.billing()
-  if not detached: chat.followupScope = ""
+  # Another conversation starts without them, even after Just once.
+  if session.len == 0 and not detached: chat.followups = @[]
   chat.offerFollowups = followup.len > 0
   chat.rememberFollowups = false
   let approved = reuse or (ide.askAgentLaunch != nil and ide.askAgentLaunch(details))
@@ -941,15 +880,18 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
     edit, run, proc(id: RequestId): AcpJob =
       result = if direct: ide.beginTurn(id, run)
                else: startJob(id, command.path, args.args, payload, model, effort), record = prompt.len > 0,
-      asked = if changing or finding or kind != rkChat or prompt.len == 0 or mode != "Ask": ""
-              else: prompt[prompt.find("] ") + 2 .. ^1])
+      asked = if changing or finding or kind != rkChat or mode != "Ask": "" else: typed)
   if result and prompt.len > 0:
+    if kind == rkPlan:
+      chat.app = app
+      app.started = false
+      app.say("User", redactContext(typed))
     ide.clearDone()
     # Pictures of a planned application stay for the steps that make its forms.
     if kind == rkChat: chat.dropPictures()
     # A cancelled exploration can leave partial reads in the provider's copy.
     # Only a completed answer may publish the native session again.
-    if run.agent() and run.plan.explore and not detached: chat.keepSession("")
+    if run.agent() and run.plan.explore and not detached: chat.keepSession("", sending = true)
     chat.conversation.instructions = ""
     chat.conversation.source = ""
     chat.conversation.summary = ""
@@ -960,45 +902,97 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
     chat.lastContext = if editing: context.text else: ""
     chat.retries = if retry: chat.retries + 1 else: 0
 
+proc sendStep(ide: IdeForm, chat: ChatPanel, words: string) =
+  if not chat.app.waiting():
+    chat.refuse("No step is waiting. Make a plan first, then choose Start in Edit.")
+    return
+  let prompt = formatModePrompt("Edit", "Step " & $(chat.app.next + 1) & " · " &
+    chat.app.steps[chat.app.next].title & (if words.len > 0: "\n" & words else: ""))
+  if ide.request(chat, prompt, chat.currentChoice(chat.selectedModel(), chat.selectedEffort()), kind = rkStep):
+    chat.composer.text = ""
+    chat.appendMessage("You (Step)", prompt[7 .. ^1])
+  elif ide.chat == chat and not chat.isBusy(): chat.refuse(chat.statusLabel.caption)
+
+proc skipStep(ide: IdeForm, chat: ChatPanel) =
+  if not chat.app.waiting(): return
+  inc chat.app.next
+  chat.app.applied.add(nil)
+  chat.app.rejected = ""
+  ide.draftStep(chat)
+
+proc sendAnswers(chat: ChatPanel, text: string) =
+  ## An ordinary message, so it needs the same approval as one that was typed.
+  if chat.composer.text.strip().len > 0:
+    chat.refuse("Send or clear the message that you are writing first")
+    return
+  let answers = (if text.startsWith("/"): "/" else: "") & text
+  chat.composer.setFocus()     # The questions are about to go away.
+  chat.composer.text = answers
+  chat.submitPrompt()
+  # Not sent, so the questions are still there and hold the answers.
+  if not chat.isBusy() and chat.composer.text == answers: chat.composer.text = ""
+
+proc planAction(ide: IdeForm, chat: ChatPanel, action: PlanAction) =
+  if chat.isBusy(): return
+  ide.settings.refreshTrust(ide.settingsFile)
+  ide.syncChat()
+  if ide.chat != chat: return
+  if not ide.canRead():
+    chat.refuse("Open a trusted project first")
+    return
+  if action in {paAnswer, paRecommend, paEnough}:
+    if chat.questions.len == 0: return
+    if action == paEnough: chat.plan.grill.checked = false
+    chat.sendAnswers(chat.plan.answerText(action == paRecommend) &
+      (if action == paEnough: "\nAsk nothing more and write the plan now." else: ""))
+    return
+  if chat.app == nil or chat.app.steps.len == 0: return
+  case action
+  of paStart: discard ide.startPlan(chat)
+  of paChange: ide.editPlan(chat)
+  of paSave: ide.writePlan(chat)
+  of paNext: ide.sendStep(chat, chat.composer.text.strip())
+  of paSkip: ide.skipStep(chat)
+  else:
+    chat.app.started = false
+    chat.setMode("Plan")
+    chat.composer.setFocus()
+    chat.setBusy(false, "Say what the rest of the plan should do differently")
+
 proc appCommand(ide: IdeForm, chat: ChatPanel, raw: string) =
-  ## `/app` asks for a plan and `/step` for the next part of it.
+  ## `/app` starts a new plan and `/step` sends the next part of it.
   if chat.isBusy(): return
   ide.settings.refreshTrust(ide.settingsFile)
   ide.syncChat()
   if ide.chat != chat: return
   let parts = raw.splitWhitespace(maxsplit = 1)
   let words = if parts.len > 1: parts[1].strip() else: ""
-  let planning = parts[0] == "/app"
   if not ide.canRead():
     chat.refuse("Open a trusted project first")
     return
-  if planning and words.len == 0:
-    chat.appendMessage("Application plan", if chat.app != nil: redactContext(chat.app.markdown())
-      else: "Describe what to build after /app. The AI plans it first, and nothing is written before you approve it.")
+  if parts[0] == "/app" and words.len == 0:
+    chat.appendMessage("Plan", if chat.app != nil and chat.app.steps.len > 0: redactContext(chat.app.markdown())
+      else: "Describe what to build after /app, or choose Plan and say what you want.")
     return
   if not chat.ready():
     chat.refuse("Connect an AI first. Your message is kept.")
     return
-  if not planning:
-    if chat.app == nil or chat.app.next >= chat.app.steps.len:
-      chat.refuse("No step is waiting. Start with /app and a description.")
-      return
-    if words == "skip":
+  if parts[0] == "/app":
+    chat.setMode("Plan")
+    if ide.request(chat, formatModePrompt("Plan", words), chat.currentChoice(chat.selectedModel(),
+        chat.selectedEffort()), fresh = true):
       chat.composer.text = ""
-      inc chat.app.next
-      chat.app.applied.add(nil)
-      chat.app.rejected = ""
-      ide.draftStep(chat)
-      return
-  let step = if planning: "" else: chat.app.steps[chat.app.next].title
-  let prompt = if planning: formatModePrompt("Plan", words)
-               else: formatModePrompt("Edit", "Step " & $(chat.app.next + 1) & " · " & step &
-                 (if words.len > 0: "\n" & words else: ""))
-  if ide.request(chat, prompt, chat.currentChoice(chat.selectedModel(), chat.selectedEffort()),
-      kind = if planning: rkPlan else: rkStep, goal = words):
+      chat.questions = @[]
+      chat.appendMessage("You (Plan)", words)
+    elif ide.chat == chat and not chat.isBusy(): chat.refuse(chat.statusLabel.caption)
+    return
+  if chat.app != nil and not chat.app.started and chat.app.steps.len > 0 and not chat.app.finished():
+    # The same questions as the button asks. The step itself is then sent.
+    if not ide.startPlan(chat): return
+  if words == "skip" and chat.app.waiting():
     chat.composer.text = ""
-    chat.appendMessage(if planning: "You (Application)" else: "You (Step)", if planning: words else: prompt[7 .. ^1])
-  elif ide.chat == chat and not chat.isBusy(): chat.refuse(chat.statusLabel.caption)
+    ide.skipStep(chat)
+  else: ide.sendStep(chat, words)
 
 proc attachPicture(ide: IdeForm, chat: ChatPanel, what: string) =
   ## Prepare one picture on a worker, show it, and only then attach it.
@@ -1150,7 +1144,7 @@ proc dispatch(ide: IdeForm, chat: ChatPanel, prompt: string, selected: AiChoice)
   if match.clear: return send(match.route, match.reason)
   # A form that the user or a designer command attached is for one model, because jobs
   # of several agents cannot change forms.
-  if strategy == stTeam and not ("@form " in chat.references.text and chat.references.text != chat.autoRefs):
+  if strategy == stTeam and mode != "Plan" and not ("@form " in chat.references.text and chat.references.text != chat.autoRefs):
     if chat.conversation.history.damaged or chat.conversation.history.unsaved:
       chat.refuse("History unavailable. Use /fork to keep readable turns or /clear for a new chat.")
       return
@@ -1216,7 +1210,7 @@ proc syncChat*(ide: IdeForm) =
     ide.chat.retryBtn.enabled = false
     ide.chat.preview.text = ""
     ide.chat.inspected = ""
-    ide.chat.app = nil
+    ide.chat.dropPlan()
     ide.chat.outside = @[]
     if ide.chat.pictures.len > 0: ide.chat.dropPictures()
   if (ide.chatJob != nil or ide.teamRunning() or
@@ -1244,6 +1238,7 @@ proc syncChat*(ide: IdeForm) =
       ide.chat.endMcpBtn.onClick = nil
       ide.chat.onAttach = nil
       ide.chat.onFollow = nil
+      ide.chat.plan.onAction = nil
       ide.chat.onLocal = nil
       ide.chat.onSettings = nil
       ide.chat.mayClear = nil
@@ -1297,6 +1292,7 @@ proc syncChat*(ide: IdeForm) =
     chat.onStop = proc() =
       if chat.localJob != nil and chat.localJob.saving: return
       inc chat.epoch
+      chat.followups = @[]
       ide.stopChat()
     chat.usage.caption = ide.aiLedger.summary()
     chat.keyBtn.onClick = proc(sender: Control) = ide.changeKey(chat)
@@ -1306,6 +1302,7 @@ proc syncChat*(ide: IdeForm) =
       if what.startsWith("picture "): ide.attachPicture(chat, what)
       else: ide.attachContext(chat, what)
     chat.onFollow = proc() = ide.followEditor(chat)
+    chat.plan.onAction = proc(action: PlanAction) = ide.planAction(chat, action)
     chat.inspectBtn.onClick = proc(sender: Control) =
       ide.settings.refreshTrust(ide.settingsFile)
       ide.syncChat()
