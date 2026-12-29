@@ -94,7 +94,7 @@ expanding scope.
 | Idle CPU time | > 5 ms per second |
 | Resident memory (RSS) | > 5% |
 | Executable size, until A5 | > 5% |
-| AI's share of a release build, from A8 | > 10% over AI-free |
+| AI's share of a release build, from A8 | > 12% over AI-free, 10% before 29 December 2026 |
 
 The project owner agreed the 8% release budget on 28 December 2026, before A6
 added provider code. It replaced the limit on debug executables. The owner raised
@@ -1217,7 +1217,8 @@ undone step by step. A plan cannot change a file, and an edited or saved plan gr
 The user has done both once with a live model.
 
 With 12A and the settings page the release executable is 21,566,112 bytes, 9.84% over the AI-free
-one. That leaves 32 KB under the 10% limit, so 12B needs space made first, or a new limit.
+one. The user raised the limit to 12% on 29 December 2026 for Plan mode. An optimisation run
+follows after A12 and should bring the share down again.
 
 ## Where changes belong
 
