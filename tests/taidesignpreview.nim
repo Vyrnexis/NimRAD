@@ -42,6 +42,18 @@ proc checks() =
   let resized = reviewDesign(tight, "proc saveClick() = discard")
   doAssert resized.has("nameEdit", "[resizing] at 320×192"), $resized
 
+  # What cannot be shown stays in the form, in its place, but is never created or added.
+  let kept = Clean.replace("  (object :saveButton",
+    "  (object :ask TaskDialog (caption \"Sure?\") (onVerificationClick asked))\n  (object :saveButton")
+  var canonical = ""
+  let clean = reviewDesign(kept, Code & "proc asked() = discard", canonical, kept)
+  doAssert clean.len == 0, $clean
+  doAssert "(object :ask TaskDialog" in canonical and "(onVerificationClick asked)" in canonical, canonical
+  doAssert canonical.find(":nameEdit") < canonical.find(":ask") and
+    canonical.find(":ask") < canonical.find(":saveButton"), canonical
+  doAssert "cannot be previewed" in reviewDesign(kept, Code, Clean)[0].message
+  doAssert "cannot be previewed" in reviewDesign(kept, Code)[0].message
+
   for bad in [
       "", "not nif", "(.nif27)\n(form :F Button)",
       "(.nif27)\n(form :F Form (width 100000))",

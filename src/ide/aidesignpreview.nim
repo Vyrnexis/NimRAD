@@ -12,7 +12,7 @@ import std/[sets, strutils, tables]
 from std/unicode import validateUtf8
 from sdl3 import createSoftwareRenderer, destroyRenderer, flushRenderer
 import nimvcl
-import nimvcl/dsl/[nfm, props]
+import nimvcl/dsl/[nfm, nifform, props]
 from nimvcl/platform/events import ensureTtf
 import ./[designerpreview, fastsyms, nimsource]
 from ./designerpreviewview import collectChecks, indexControls
@@ -41,6 +41,10 @@ const
     "TextView", "RichView", "ColorPicker", "ColorSwatchGrid", "DockSite",
     "DockPanel", "Timer", "Validator", "DataSource", "ImageList", "MainMenu",
     "PopupMenu", "MenuItem", "ActionList", "Action"]
+  # Without a picture of their own. A form that has them can still be changed: the
+  # copies leave them out, and a proposal cannot add one.
+  HiddenClasses = ["ColorDialog", "FontDialog", "OpenDialog", "SaveDialog",
+    "SelectFolderDialog", "TaskDialog", "PrintDialog", "FormStorage", "TrayIcon", "Notifier"]
 
 func formClasses*(): string = SafeClasses.join(", ")
   ## What a proposed form may contain.
@@ -85,14 +89,56 @@ proc checkNode(n: NfmNode, depth: int, count: var int) =
       bad(p.name & " must be a font name, not a path")
   for c in n.children: checkNode(c, depth + 1, count)
 
-proc parseDesign(nif: string): NfmNode =
+type HiddenNode = tuple[node: NfmNode, after: string]   # `after` names the one before it
+
+proc hiddenNames(nif: string): seq[string] =
+  result = @[]
+  if nif.len == 0: return
+  checkText(nif, "The form", MaxDesignNifBytes)
+  for c in parseFormText(nif).children:
+    if c.className in HiddenClasses and c.name.len > 0: result.add(c.className & " " & c.name)
+
+proc checkUnused(n: NfmNode, hidden: seq[HiddenNode]) =
+  for p in n.props:
+    for item in hidden:
+      if p.value.kind == nvIdent and p.value.text == item.node.name:
+        raise newException(ValueError, n.name & ": " & p.name & " uses " & item.node.name &
+          ", which cannot be previewed")
+  for c in n.children: checkUnused(c, hidden)
+
+proc parseDesign(nif, before: string, hidden: var seq[HiddenNode]): NfmNode =
+  ## Moves the `HiddenClasses` that `before` has as well to `hidden`.
   ## Raises `ValueError` or `NfmError`.
   checkText(nif, "The form", MaxDesignNifBytes)
   result = parseFormText(nif)
   if result.className notin ["Form", "Frame"]:
     raise newException(ValueError, "The root object must be a Form or a Frame")
-  var count = 0
+  let known = hiddenNames(before)
+  var shown: seq[NfmNode] = @[]
+  var last = ""
+  for c in result.children:
+    if c.className & " " & c.name in known: hidden.add((c, last))
+    else: shown.add(c)
+    last = c.name
+  result.children = shown
+  checkUnused(result, hidden)
+  var count = hidden.len
   checkNode(result, 0, count)
+
+proc parseDesign(nif, before: string): NfmNode =
+  var hidden: seq[HiddenNode] = @[]
+  result = parseDesign(nif, before, hidden)
+
+proc withHidden(nif: string, hidden: seq[HiddenNode]): string =
+  ## Puts them back where they were.
+  if hidden.len == 0: return nif
+  let root = parseFormText(nif)
+  for item in hidden:
+    var at = root.children.len
+    for i, c in root.children:
+      if item.after.len > 0 and c.name == item.after: at = i + 1
+    root.children.insert(item.node, at)
+  result = writeNifForm(root)
 
 proc buildDetached(root: NfmNode): Form =
   ## A window-less copy with inert timers and unbound events. The caller frees it.
@@ -204,17 +250,19 @@ proc checkNames(n: NfmNode, routines: HashSet[string], isRoot: bool,
         found.add (c.name, "[runtime] Enabled timer has no onTimer handler")
     checkNames(c, routines, false, found)
 
-proc reviewDesign*(nif, code: string, canonical: var string): seq[DesignFinding] =
+proc reviewDesign*(nif, code: string, canonical: var string, before = ""): seq[DesignFinding] =
   ## Deterministic findings for the proposed form `nif` with its unit source
   ## `code`: layout, accessibility, resizing (80% and 150% of a sizeable form),
   ## contrast in both themes, naming and handlers. Input that cannot be checked
-  ## gives a single `[validation]` finding. UI thread only; needs SDL_ttf.
+  ## gives a single `[validation]` finding. `before` is the form that it changes.
+  ## UI thread only; needs SDL_ttf.
   result = @[]
   var root: NfmNode = nil
   var form: Form = nil
+  var hidden: seq[HiddenNode] = @[]
   try:
     checkText(code, "The code", MaxDesignCodeBytes)
-    root = parseDesign(nif)
+    root = parseDesign(nif, before, hidden)
     form = buildDetached(root)
   except CatchableError as e:
     return @[("", "[validation] " & e.msg)]
@@ -236,20 +284,20 @@ proc reviewDesign*(nif, code: string, canonical: var string): seq[DesignFinding]
     if isRoutine(s.kind): routines.incl s.norm
   # Setters can normalize defaults and property ordering. Review and commit
   # exactly the representation the designer will serialize.
-  canonical = if root.className == "Form": formToNfm(form) else: nif
+  canonical = if root.className == "Form": withHidden(formToNfm(form), hidden) else: nif
   checkNames(root, routines, true, result)
   checkGeometry(form, result)
   checkLabels(form, result)
 
-proc reviewDesign*(nif, code: string): seq[DesignFinding] =
+proc reviewDesign*(nif, code: string, before = ""): seq[DesignFinding] =
   ## Run local review without retaining the normalized preview.
   var canonical = ""
-  result = reviewDesign(nif, code, canonical)
+  result = reviewDesign(nif, code, canonical, before)
 
 proc renderDesign*(nif: string): Image =
   ## The form at its design size, painted without a window from a detached copy. A
   ## very large form is scaled down. UI thread only. Raises like `previewDesign`.
-  let form = buildDetached(parseDesign(nif))
+  let form = buildDetached(parseDesign(nif, nif))
   defer: Control(form).free()
   ensureTtf()
   let scale = min(1'f32, 1568 / max(form.width, form.height))
@@ -277,7 +325,7 @@ type
     picture: PaintBox
     ctx: RenderContext
 
-proc newSide(dialog: Form, parent: Container, title, nif: string): Side =
+proc newSide(dialog: Form, parent: Container, title, nif, before: string): Side =
   result = Side()
   let head = newLabel(parent, title, 0, 0, 200, 24)
   head.align = alTop
@@ -287,7 +335,7 @@ proc newSide(dialog: Form, parent: Container, title, nif: string): Side =
   if nif.len == 0:
     discard newLabel(scroll, "No current form", 12, 12, 200, 24)
     return
-  result.form = buildDetached(parseDesign(nif))
+  result.form = buildDetached(parseDesign(nif, before))
   result.picture = newPaintBox(scroll, 12, 12)
   let side = result
   side.picture.onPaint = proc(s: Control, canvas: Canvas) =
@@ -376,8 +424,8 @@ proc previewDesign*(before, after, summary, codeDiff: string): string =
   right.align = alClient
   right.borderStyle = pbNone
   views.onResize = proc(s: Control) = left.width = views.width / 2
-  sides[0] = newSide(d, left, "Current", before)
-  sides[1] = newSide(d, right, "Proposed", after)
+  sides[0] = newSide(d, left, "Current", before, before)
+  sides[1] = newSide(d, right, "Proposed", after, before)
   var designSizes: array[2, SizeF]
   for i, side in sides:
     if side.form != nil: designSizes[i] = sizeF(side.form.width, side.form.height)

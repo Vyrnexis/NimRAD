@@ -137,7 +137,7 @@ proc finishDesign*(ide: IdeForm, chat: ChatPanel, scope: DesignScope, reply: str
     checkSize(proposal.code)
     var summary = proposal.summary & "\nAccept rebuilds the designer. Earlier designer undo " &
       "steps are lost. Undo restores the current unsaved form and code."
-    for finding in reviewDesign(proposal.nif, proposal.code, nif):
+    for finding in reviewDesign(proposal.nif, proposal.code, nif, scope.nif):
       requireDesign(not finding.message.startsWith("[validation]"), finding.message)
       summary.add("\n" & finding.component & " " & finding.message)
     checkSize(nif)
@@ -231,7 +231,7 @@ proc reportDesign*(ide: IdeForm) =
   if not ide.canRead() or ed == nil or ide.busy(): return
   try:
     let scope = ide.captureDesign(ide.designRefs(ed))
-    let findings = reviewDesign(scope.nif, scope.code)
+    let findings = reviewDesign(scope.nif, scope.code, scope.nif)
     let path = ed.watchedFiles()[1]
     for f in findings:
       let name = if f.component.len == 0: ed.designedForm().name else: f.component
