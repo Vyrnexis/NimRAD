@@ -47,6 +47,7 @@ type PendingEdit = ref object
   goal: string    # Of the application to plan.
   form: string    # An existing form that this step changes.
   state: string   # Its fingerprint when it was sent.
+  plain: bool     # An answer that is too long to be a proposal.
   found: bool     # Any file that the AI read in this question, instead of a captured scope.
   shown: int      # So much of the reply is in the transcript.
   epoch: int
@@ -300,18 +301,8 @@ form's unit. Change either code or one existing form per reply. To create files,
 """
 
 func proposalBody(text: string): string =
-  # Worker validation and UI dispatch must agree on the exact proposal boundary.
-  result = ""
-  let clean = text.strip()
-  let first = clean.find('\n')
-  if first >= 0 and clean[0..<first].strip() == "NIMRAD_CHANGE":
-    result = clean[first+1..^1].strip()
-    if result.endsWith("\n```") and (result.startsWith("```json\n") or result.startsWith("```\n")):
-      result = result[result.find('\n')+1..^5].strip()
-
-proc checkChatDesign(text: string) {.gcsafe.} =
-  let body = proposalBody(text)
-  if body.startsWith("{"): checkDesignReply(body)
+  # What streams and what is reviewed must agree on the proposal boundary.
+  result = foundProposal(text).body
 
 proc finishFound(ide: IdeForm, edit: PendingEdit, run: DirectRun, used: string) =
   ## The files were not known when the request was approved, so each one goes through
@@ -440,8 +431,8 @@ proc completeReply(ide: IdeForm, edit: PendingEdit, run: DirectRun, reply: AcpRe
         return
       if edit.flexible:
         let body = proposalBody(edit.reply)
-        if body.len == 0:
-          ide.chat.appendMessage("Assistant", edit.reply)
+        if edit.plain or body.len == 0:
+          if edit.shown < edit.reply.len: ide.chat.appendText(edit.reply[edit.shown .. ^1])
           ide.chat.setBusy(false, if run == nil: "Ready · Offline · No tools" else: "Ready · " & used)
           return
         if edit.form.len > 0 and body.startsWith("{"):
@@ -536,13 +527,21 @@ proc pumpChat(ide: IdeForm, edit: PendingEdit, run: DirectRun, pair: Exchange) =
     if reply.event.kind == aeText:
       if pair.prompt.len > 0 and pair.answer.len <= MaxFieldBytes:
         pair.answer.add(reply.event.text)
-      if edit != nil:
+      if edit != nil and not edit.plain:
+        let streams = edit.flexible and edit.kind == rkChat
         if edit.reply.len + reply.event.text.len > MaxReplyBytes:
+          if streams and not edit.found and foundProposal(edit.reply).body.len == 0:
+            # Only a long answer. Go on without keeping it as a possible proposal.
+            text.add(edit.reply[edit.shown .. ^1] & reply.event.text)
+            edit.plain = true
+            edit.reply = ""
+            edit.shown = 0
+            continue
           ide.stopChat()
           ide.chat.setBusy(false, "Proposal exceeded 64 KiB")
           return
         edit.reply.add(reply.event.text)
-        if edit.found:
+        if streams:
           let stop = visibleEnd(edit.reply, edit.shown)
           text.add(edit.reply[edit.shown ..< stop])
           edit.shown = stop
@@ -912,9 +911,9 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
       (if direct: run.destination() else: "offline ACP"))
   if finding:
     for line in refs.splitLines(): ide.remember(run, line)
-  let check: ReplyCheck = if designing and flexible: checkChatDesign
-                          elif designing: checkDesignReply
-                          else: nil
+  # A checked reply arrives only when it is complete. An answer in Chat has to stream,
+  # and `finishDesign` validates a proposal in it before anything is shown.
+  let check: ReplyCheck = if designing and not flexible: checkDesignReply else: nil
   result = ide.launch(chat, (if prompt.len == 0: action else: prompt), context.text,
     if direct: "Working · " & run.destination() else: "Working · Offline · No tools",
     edit, run, proc(id: RequestId): AcpJob =

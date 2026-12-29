@@ -133,6 +133,7 @@ when defined(linux) and defined(amd64) and not defined(nimradNoAi):
         result = false
       send("explain this form")
       doAssert "Ready" in chat.statusLabel.caption and reviews == 0 and codeReviews == 0
+      doAssert chat.transcriptText().count(repeat('.', 99)) == 1, "the streamed answer shows once"
       chat.autoOnce.checked = true
       send("code only")
       doAssert codeReviews == 1 and reviews == 0 and ed.code.text == code, chat.statusLabel.caption & chat.transcriptText()
