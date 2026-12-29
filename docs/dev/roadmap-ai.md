@@ -1,7 +1,7 @@
 # AI integration roadmap
 
 Development takes place on `feat/ai-integration`. The [design](design-ai.md) records the decisions and
-defaults. A1–A11 are internal development milestones. Users of `main` receive
+defaults. A1–A12 are internal development milestones. Users of `main` receive
 the complete, opt-in integration in one merge.
 
 ## Branch and merge policy
@@ -11,7 +11,7 @@ Target that branch for any phase-specific pull requests. Bring changes from
 `main` into the integration branch regularly. Do not merge individual phases
 into `main`, even behind a disabled feature flag.
 
-Open the final pull request to `main` only when all eleven phases are complete.
+Open the final pull request to `main` only when all twelve phases are complete.
 Before merging, verify the following on the combined branch.
 
 - [x] Every phase passes its exit check. The full workflow works from opt-in
@@ -1168,6 +1168,42 @@ The AI features add 9.60%, which leaves 77,619 bytes under the 10% limit.
 
 All 110 test programs and groups passed, plus 32 programs with trust enforced, five AI-free
 tests, both strict checks and the warning baseline.
+
+## A12. Three modes and planning
+
+Live use showed that five modes were hard to tell apart, and that Plan was only Ask with
+another name. The [design](design-ai.md#interaction-and-sessions-q6-q10-q1923-q3942) has the details.
+
+### 12A. Ask, Plan and Edit
+
+- [ ] Offer Ask, Plan and Edit in this order, each with a one-line hint. Edit is the default
+  and takes over Chat and Design. The **AI Design** commands use Edit.
+- [ ] Until 12B is done, leave Plan out of the list and keep `/app` and `/step` as they are.
+- [ ] Remove the option to skip the review once.
+- [ ] Offer **Do it in Edit** when a message in Ask wants a change, without retyping it.
+- [ ] Remember the model and effort for each mode.
+- [ ] Keep saved profiles, routes and conversations that name an old mode working.
+
+### 12B. Questions and the plan card
+
+- [ ] Ask only when needed, up to five questions at a time with recommended answers. Add
+  **Use your recommendations** and **Grill me**.
+- [ ] Show the plan as a card that the user can edit. Offer **Plan it first** in Ask.
+- [ ] Save plans with the conversation. Add **Save to project**.
+
+### 12C. From Plan to Edit and back
+
+- [ ] Add **Start in Edit** and the checklist with **Next step**, **Skip** and **Back to Plan**.
+- [ ] Send each step the plan and its files only. Allow a different model and provider.
+- [ ] Turn `/app` and `/step` into shortcuts for the same flow.
+
+**Exit check.** With offline agents, one request goes from Ask to Edit without retyping. Another
+is planned by one provider, built by a second, replanned halfway, continued after a restart and
+undone step by step. A plan cannot change a file, and an edited or saved plan grants nothing.
+The user has done both once with a live model.
+
+The release executable is 9.66% larger than the AI-free one. That leaves about 66 KB under the
+10% limit, so remove what the old modes needed before adding the new parts.
 
 ## Where changes belong
 
