@@ -1322,23 +1322,6 @@ proc generateCode(origCode, formType, nifText: string, root: NfmNode,
 
 # ------------------------------------------------------------ public API
 
-proc checkDesignReply*(reply: string) {.gcsafe.} =
-  ## Parse untrusted wire data before dispatch to the IDE. Registry access and
-  ## validation against the current editor belong to the IDE thread.
-  let payload = parseStrictJson(reply)
-  if payload.keys.len != 1:
-    raise newException(ValueError, "Expected one proposal")
-  case payload.keys[0]
-  of "nif":
-    if payload.vals[0].kind != jkString:
-      raise newException(ValueError, "Expected native NIF text")
-    discard parseAndCheckNif(payload.vals[0].sVal, "Proposed NIF")
-  of "edits":
-    let edits = payload.vals[0]
-    if edits.kind != jkArray or edits.elems.len notin 1..MaxEdits:
-      raise newException(ValueError, "Expected 1 to 64 edits")
-  else: raise newException(ValueError, "Unknown design proposal")
-
 proc prepareDesign*(originalNif, originalCode: string, payload: JVal):
     tuple[nif, code, summary: string] =
   ## Validate a native NIF design proposal (`{"nif": "..."}` or `{"edits": [...]}`)

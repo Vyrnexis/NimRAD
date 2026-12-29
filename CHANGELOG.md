@@ -52,8 +52,10 @@
   with Antigravity, Claude Code plans and direct APIs. Each read is visible in chat,
   every change is reviewed first, and the choice is remembered per project.
 
-- **Chat** now answers questions and proposes reviewed code or form changes in
-  one conversation. Attach a NIF form and its unit with **Form and code**.
+- AI Chat has two modes. **Ask** answers and never changes anything. **Edit** answers
+  questions and proposes code or form changes that you review. If a message in Ask wants a
+  change, **Do it in Edit** sends it again without retyping. Each mode gives the AI its
+  own instructions.
   On Antigravity or a Claude Code plan, **Allow chat** skips repeat send
   dialogs while the conversation, settings and shared context stay the same.
 
@@ -67,7 +69,7 @@
 
 - AI Chat can use your own signed-in Claude Code, billed to your Claude plan. It
   remembers the conversation and works in all modes. It runs without tools,
-  so Edit and Design changes still come to you for review.
+  so changes still come to you for review.
 
 - On Linux, AI Chat can use your Google account through your own Antigravity. You
   sign in once in the browser. Antigravity runs in a sandbox that cannot see your
@@ -75,26 +77,26 @@
 
 - AI Chat has a new layout. It opens with three ways to connect (a model on this
   computer, an API key, or Claude Code in a terminal) and then gives the space to
-  the conversation. Ask, Plan, Edit and Design share one menu, **+ Context** offers
+  the conversation. The modes share one menu, **+ Context** offers
   a list to pick from, and Undo, Build, Run tests and Retry appear after a change.
   Less common options moved to **Settings**. Approval dialogs are shorter, with
-  the rest under **Details**. Agent and Debug are now both **Edit**.
+  the rest under **Details**.
 
 - AI Chat can use a local model server such as Ollama or LM Studio, or call
   OpenAI-compatible, Anthropic and Gemini services directly. Every request shows
   its destination, billing source and highest estimated cost before you approve
   it. Remote requests need a session budget, which starts at $0. Keys stay in
   the system credential store or environment variables. Optional read tools let
-  the model look up more project context in Ask and Plan.
+  the model look up more project context.
 
-- Design proposes changes to an open form and its unit. Compare the current and
+- **Edit** can propose changes to an open form and its unit. Compare the current and
   proposed forms side by side, in both themes and three sizes, then accept,
   refine or reject. One Undo restores the unsaved form and code together.
   **AI Design** in the designer's right-click menu has commands for the selected controls and a local
   form review that lists findings in Messages.
 
 - **Edit** can propose edits to inspected Nim files. Review files and
-  hunks before applying, or approve automatic application once. Undo a batch
+  hunks before applying. Undo a batch
   without Git, draft a fix from Messages and approve builds and tests separately.
 
 - AI Chat can preview and attach project context, including unsaved code and

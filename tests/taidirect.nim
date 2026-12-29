@@ -174,7 +174,7 @@ when not defined(nimradNoAi) and defined(posix):
     # Without project access, an edit carries no read tools.
     connect(server.base("plain"))
     discard server.requests()
-    chat.modeControl.itemIndex = 2
+    chat.setMode("Edit")
     chat.readTools.checked = false
     writeFile(folder / "task.nim", "discard")
     chat.references.text = "@file task.nim"
@@ -187,7 +187,7 @@ when not defined(nimradNoAi) and defined(posix):
     # With it, a file that the model read can change after a review.
     connect(server.base("propose"))
     discard server.requests()
-    chat.modeControl.itemIndex = 4
+    chat.setMode("Edit")
     chat.readTools.checked = true
     writeFile(folder / "task.nim", "let oldName = 1\n")
     var reviewed = 0
@@ -201,7 +201,7 @@ when not defined(nimradNoAi) and defined(posix):
     doAssert readFile(folder / "task.nim") == "let newName = 1\n"
     doAssert "I will rename it." in chat.transcriptText() and "NIM" notin chat.transcriptText()
     doAssert "Review before applying" in asked[^1] and "Read tools allowed" in asked[^1]
-    chat.modeControl.itemIndex = 0
+    chat.setMode("Ask")
     chat.readTools.checked = false
 
     # Pictures reach only a model that takes them, once each, after they were on show.

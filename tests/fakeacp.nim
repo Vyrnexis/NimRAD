@@ -48,23 +48,22 @@ proc fakeAgent*() =
         respond(%*{"jsonrpc":"2.0","method":meth,"params":{},"id":"blocked"})
         doAssert parseJson(stdin.readLine())["error"]["code"].getInt() == -32601
       let prompt = message["params"]["prompt"][0]["text"].getStr()
-      if prompt.startsWith("[Chat] check attachment"):
+      if prompt.startsWith("[Edit] check attachment"):
         doAssert prompt.endsWith("@file attached.txt\ninspected value\n")
       if prompt == "oversize":
         echo newString(65537)
         stdout.flushFile()
         return
-      let hang = prompt == "hang" or prompt.startsWith("[Ask] hang") or prompt.startsWith("[Chat] hang")
-      let chat = not hang and "NIMRAD_CHANGE" in prompt and
-        (prompt.startsWith("[Chat]") or (prompt.startsWith("[Edit]") and "@form " in prompt))
-      if prompt.startsWith("[Design]") or (chat and not prompt.startsWith("[Chat] explain") and
-          not prompt.startsWith("[Chat] code only") and "@form " in prompt):
+      let hang = prompt == "hang" or prompt.startsWith("[Ask] hang")
+      let edits = "write NIMRAD_CHANGE alone" in prompt
+      if edits and "@form " in prompt and not prompt.startsWith("[Edit] explain") and
+          not prompt.startsWith("[Edit] code only"):
         doAssert "@form " in prompt and "Customer draft" in prompt and "# unsaved" in prompt
         let event = if "invalid event" in prompt: "onImaginary" else: "onChange"
         var props = %*{"left":32, "top":(if "move down" in prompt: 116 else: 76),
                        "width":180, "height":28}
         props[event] = %"emailChanged"
-        let proposal = (if chat: "NIMRAD_CHANGE\n" else: "") & $(%*{"edits":[{"add":"Edit","parent":"Form1","name":"emailEdit",
+        let proposal = "I add a field.\nNIMRAD_CHANGE\n" & $(%*{"edits":[{"add":"Edit","parent":"Form1","name":"emailEdit",
                                       "props":props}]})
         respond(%*{"jsonrpc":"2.0","method":"session/update","params":{
           "sessionId":"sandbox","update":{"sessionUpdate":"agent_message_chunk",
@@ -72,11 +71,11 @@ proc fakeAgent*() =
         response["stopReason"] = %"end_turn"
         respond(%*{"jsonrpc":"2.0","id":id,"result":response})
         continue
-      if prompt.startsWith("[Edit]") or (chat and prompt.startsWith("[Chat] code only")):
-        let patch = if chat:
+      if edits and not prompt.startsWith("[Edit] explain"):
+        let patch = if "@form " in prompt:
                       "\nNIMRAD_CHANGE\r\n```json\n" &
                         $(%*[{"path":"unit1.nim","old":"# unsaved","new":"# updated"}]) & "\n```"
-                    else: $(%*[{"path":"task.nim","old":"before","new":"after"}])
+                    else: "NIMRAD_CHANGE\n" & $(%*[{"path":"task.nim","old":"before","new":"after"}])
         respond(%*{"jsonrpc":"2.0","method":"session/update","params":{
           "sessionId":"sandbox","update":{"sessionUpdate":"agent_message_chunk",
           "content":{"type":"text","text":patch}}}})

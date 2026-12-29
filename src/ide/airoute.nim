@@ -98,8 +98,9 @@ func chooseRoute*(routes: openArray[Route], request, mode: string): Match =
       if word in Large and word notin best.words: clear = false
     if clear:
       return Match(route: best.route, clear: true, reason: "matched \"" & best.words.join(" ") & "\"")
-  for task in [mode.toLowerAscii(), Fallback]:
-    let i = routes.find(task)
+  # Edit was called Chat, so a route with that name still counts.
+  for task in [mode.toLowerAscii(), (if mode == "Edit": "chat" else: ""), Fallback]:
+    let i = if task.len == 0: -1 else: routes.find(task)
     if i >= 0: return Match(route: i, reason: "the " & task & " route")
 
 func workers*(routes: openArray[Route]): seq[int] =

@@ -28,7 +28,6 @@ proc stopChat*(ide: IdeForm, clear = false) =
     inc ide.chat.epoch
     ide.aiCheckpoint = nil
     ide.chat.setCheckpoint(false)
-    ide.chat.autoOnce.checked = false
     when defined(linux): ide.revokeMcp()
     ide.chat.references.text = ""
     ide.chat.preview.text = ""
@@ -42,9 +41,9 @@ proc syncChat*(ide: IdeForm)
 type PendingEdit = ref object
   scope: EditScope
   design: DesignScope
-  auto, flexible: bool
   kind: AppRequest
   goal: string    # Of the application to plan.
+  prompt: string  # To try again if nothing gets applied.
   form: string    # An existing form that this step changes.
   state: string   # Its fingerprint when it was sent.
   plain: bool     # An answer that is too long to be a proposal.
@@ -62,7 +61,7 @@ proc continueDirect(ide: IdeForm, run: DirectRun) =
   try:
     if not ide.answerTool(ide.chat, run): return
     stopJob(ide.chatJob)
-    ide.chatJob = ide.beginTurn(ide.chatId, run, nil)
+    ide.chatJob = ide.beginTurn(ide.chatId, run)
     ide.chat.usage.caption = ide.aiLedger.summary()
     ide.chat.setBusy(true, "Working · " & run.destination())
   except CatchableError as e:
@@ -270,14 +269,26 @@ proc localCommand(ide: IdeForm, chat: ChatPanel, raw: string) =
 
 type Exchange = ref object
   prompt, answer: string
+  asked: string   # What the user typed in Ask, in case the answer offers Edit.
+  held: string    # The end of an answer in Ask that can still be that offer.
+  offers: bool
   waiting: bool   # The finished reply waits for the user to close a dialog.
   reply: AcpReply
   used: string
 
+const
+  AskMode = staticRead("modes/ask.md")
+  EditMode = staticRead("modes/edit.md")
+  NothingOpen = """
+
+Nothing is attached that can change, so answer only. If the user wants a change, tell them to
+open the form or file, or to turn on + Context > Explore project, and send the message again.
+"""
+
 const ChatInstructions = """
 
-Answer questions normally in Markdown. Only when asked to change attached files,
-start with NIMRAD_CHANGE alone on the first line, then output one JSON value without fences.
+Only when asked to change attached files, write NIMRAD_CHANGE alone on a line, then one JSON
+value without fences and nothing after it.
 For code use an array [{"path":"relative.nim","old":"exact unique text","new":"replacement"}].
 Use only attached @file Nim sources, non-overlapping edits and nonempty old strings.
 """
@@ -288,7 +299,7 @@ Use inspected names and preserve existing bindings. NimRAD generates missing han
 
 const FoundInstructions = """
 
-Answer questions normally in Markdown. When asked to change this project, read every file
+When asked to change this project, read every file
 you will change during this question, even if you saw it before. Attached files count as read.
 Then write NIMRAD_CHANGE alone on a line, followed by one JSON value without fences and nothing else.
 For Nim code use an array [{"path":"relative.nim","old":"exact unique text","new":"replacement"}]
@@ -330,7 +341,7 @@ proc finishFound(ide: IdeForm, edit: PendingEdit, run: DirectRun, used: string) 
       for path in paths: ide.checkSeen(run, path)
       var scope = if paths.len > 0: ide.captureEdits("@file " & paths.join("\n@file ")) else: EditScope()
       if created.len > 0: ide.captureNew(scope, created)
-      ide.finishEdits(chat, scope, body, false, edit.epoch)
+      ide.finishEdits(chat, scope, body, edit.epoch)
   except CatchableError as e:
     if ide.chat != chat: return
     chat.appendMessage("Conflict", redactContext(e.msg))
@@ -429,32 +440,32 @@ proc completeReply(ide: IdeForm, edit: PendingEdit, run: DirectRun, reply: AcpRe
         if ide.chat != nil and ide.chatJob == nil and ide.chat.isBusy():
           ide.chat.setBusy(false, "Proposal expired")
         return
-      if edit.flexible:
-        let body = proposalBody(edit.reply)
-        if edit.plain or body.len == 0:
-          if edit.shown < edit.reply.len: ide.chat.appendText(edit.reply[edit.shown .. ^1])
-          ide.chat.setBusy(false, if run == nil: "Ready · Offline · No tools" else: "Ready · " & used)
+      let body = proposalBody(edit.reply)
+      if edit.plain or body.len == 0:
+        if edit.shown < edit.reply.len: ide.chat.appendText(edit.reply[edit.shown .. ^1])
+        ide.chat.setBusy(false, if run == nil: "Ready · Offline · No tools" else: "Ready · " & used)
+        return
+      if edit.form.len > 0 and body.startsWith("{"):
+        try:
+          require(edit.state.len > 0 and edit.state == ide.fingerprint(edit.form),
+            edit.form & " changed after the AI read it. Send the step again.")
+          edit.design = ide.openDesign(edit.form)
+        except CatchableError as e:
+          chat.appendMessage("Conflict", redactContext(e.msg))
+          chat.setBusy(false, "No changes applied")
           return
-        if edit.form.len > 0 and body.startsWith("{"):
-          try:
-            require(edit.state.len > 0 and edit.state == ide.fingerprint(edit.form),
-              edit.form & " changed after the AI read it. Send the step again.")
-            edit.design = ide.openDesign(edit.form)
-          except CatchableError as e:
-            chat.appendMessage("Conflict", redactContext(e.msg))
-            chat.setBusy(false, "No changes applied")
-            return
-        if body.startsWith("[") and edit.form.len == 0: edit.design = nil
-        elif edit.design == nil or not body.startsWith("{"):
-          ide.chat.appendMessage("Unsupported change proposal", edit.reply)
-          ide.chat.setBusy(false, "No changes applied")
-          return
-        edit.reply = body
+      if body.startsWith("[") and edit.form.len == 0: edit.design = nil
+      elif edit.design == nil or not body.startsWith("{"):
+        ide.chat.appendMessage("Unsupported change proposal", edit.reply)
+        ide.chat.setBusy(false, "No changes applied")
+        return
+      edit.reply = body
+      chat.retryPrompt = edit.prompt
       ide.chat.setBusy(true, "Reviewing proposal")
       if edit.design != nil:
         ide.finishDesign(ide.chat, edit.design, edit.reply, edit.epoch)
       else:
-        ide.finishEdits(ide.chat, edit.scope, edit.reply, edit.auto, edit.epoch)
+        ide.finishEdits(ide.chat, edit.scope, edit.reply, edit.epoch)
       if edit.kind == rkStep and ide.chat == chat and chat.app != nil:
         if ide.aiCheckpoint != checkpoint and ide.aiCheckpoint != nil: ide.stepDone(chat)
         else:
@@ -465,11 +476,14 @@ proc completeReply(ide: IdeForm, edit: PendingEdit, run: DirectRun, reply: AcpRe
         return
       # A reviewed change invalidates the old preview. Refresh it for the
       # next send, which still needs fresh consent for the changed bytes.
-      if edit.flexible and ide.chat == chat and ide.aiCheckpoint != checkpoint and
+      if ide.chat == chat and ide.aiCheckpoint != checkpoint and
           ide.aiCheckpoint != nil and chat.inspectBtn.onClick != nil:
         chat.inspectBtn.onClick(chat.inspectBtn)
       if ide.chat != nil and ide.chatJob == nil and ide.chat.isBusy():
         ide.chat.setBusy(false, "Proposal expired")
+      if ide.chat == chat and ide.aiCheckpoint != checkpoint:
+        chat.retryPrompt = ""     # It worked, so there is nothing to try again.
+        chat.setCheckpoint(ide.aiCheckpoint != nil)
     elif run == nil: ide.chat.setBusy(false, "Ready · Offline · No tools")
     elif run.plan.task == dtModels and reply.models.len == 0:
       ide.chat.setBusy(false, if run.plan.endpoint.local: "The model server is running but has " &
@@ -502,7 +516,9 @@ proc finishReply(ide: IdeForm, edit: PendingEdit, run: DirectRun, pair: Exchange
   ## A proposal opens dialogs and editors, which must not happen over an open dialog.
   pair.waiting = edit != nil and modalForm() != nil
   if not pair.waiting:
+    let chat = ide.chat
     ide.completeReply(edit, run, pair.reply, pair.used)
+    if pair.offers and ide.chat == chat and not chat.isBusy(): chat.offerEdit(pair.asked)
     return
   try:
     if not ide.chatTimer.enabled: ide.chatTimer.enabled = true
@@ -528,7 +544,7 @@ proc pumpChat(ide: IdeForm, edit: PendingEdit, run: DirectRun, pair: Exchange) =
       if pair.prompt.len > 0 and pair.answer.len <= MaxFieldBytes:
         pair.answer.add(reply.event.text)
       if edit != nil and not edit.plain:
-        let streams = edit.flexible and edit.kind == rkChat
+        let streams = edit.kind == rkChat
         if edit.reply.len + reply.event.text.len > MaxReplyBytes:
           if streams and not edit.found and foundProposal(edit.reply).body.len == 0:
             # Only a long answer. Go on without keeping it as a possible proposal.
@@ -545,10 +561,21 @@ proc pumpChat(ide: IdeForm, edit: PendingEdit, run: DirectRun, pair: Exchange) =
           let stop = visibleEnd(edit.reply, edit.shown)
           text.add(edit.reply[edit.shown ..< stop])
           edit.shown = stop
+      elif pair.asked.len > 0:
+        pair.held.add(reply.event.text)
+        let stop = visibleEnd(pair.held, 0, OfferMark)
+        text.add(pair.held[0 ..< stop])
+        pair.held.delete(0 ..< stop)
       else:
         text.add(reply.event.text)
       if text.len >= 8192: break
     else:
+      if reply.event.kind == aeCompleted and pair.held.strip(chars = Whitespace + {'`'}) == OfferMark:
+        pair.offers = true
+        let mark = pair.answer.rfind(OfferMark)
+        if mark >= 0: pair.answer = pair.answer[0 ..< mark].strip(leading = false, chars = Whitespace + {'`'})
+      else: text.add(pair.held)
+      pair.held = ""
       if text.len > 0: ide.chat.appendText(text)
       text = ""
       let used = if run != nil: ide.settleTurn(ide.chat, run, reply) else: ""
@@ -581,12 +608,12 @@ proc pumpChat(ide: IdeForm, edit: PendingEdit, run: DirectRun, pair: Exchange) =
 
 proc launch(ide: IdeForm, chat: ChatPanel, prompt, context, status: string, edit: PendingEdit,
             run: DirectRun, begin: proc(id: RequestId): AcpJob,
-            record = false): bool =
+            record = false, asked = ""): bool =
   ## Own the timer and worker for exactly one approved action.
   result = false
   ide.chatId = ide.ai.start(AgentRequest(prompt: prompt, context: context))
   if ide.chatId == RequestId(): return
-  let pair = Exchange(prompt: if record and not chat.conversation.private: prompt else: "")
+  let pair = Exchange(asked: asked, prompt: if record and not chat.conversation.private: prompt else: "")
   var checked = getMonoTime()
   ide.chatTimer = newTimer(nil, 16)
   ide.chatTimer.onTimer = proc(timer: Timer) =
@@ -620,7 +647,7 @@ proc storeKey(ide: IdeForm, chat: ChatPanel, key: string, connect: bool) =
   let run = planKey(chat, key)
   run.connectNext = connect
   discard ide.launch(chat, "Store key", "", "Updating the credential store", nil, run,
-    proc(id: RequestId): AcpJob = ide.beginTurn(id, run, nil))
+    proc(id: RequestId): AcpJob = ide.beginTurn(id, run))
 
 proc setupKey(ide: IdeForm, chat: ChatPanel) =
   ## Choose a service, enter its key and a limit once, then ask to connect.
@@ -653,13 +680,13 @@ proc signOut(ide: IdeForm, chat: ChatPanel) =
   try:
     let run = ide.planSignOut(chat)
     discard ide.launch(chat, "Sign out", "", "Signing out", nil, run,
-      proc(id: RequestId): AcpJob = ide.beginTurn(id, run, nil))
+      proc(id: RequestId): AcpJob = ide.beginTurn(id, run))
   except ValueError as e: chat.setBusy(false, e.msg)
 
 proc stepEdit(ide: IdeForm, chat: ChatPanel, refs: string): PendingEdit =
   ## What the next step of the plan may change. Raises ValueError.
   let step = chat.app.steps[chat.app.next]
-  result = PendingEdit(kind: rkStep, flexible: true, epoch: chat.epoch)
+  result = PendingEdit(kind: rkStep, epoch: chat.epoch)
   var old, created: seq[string] = @[]
   for path in step.files:
     if not ide.exists(path):
@@ -714,7 +741,6 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
     chat.setBusy(false, "The attached context changed. Choose View to check it, then send again.")
     return
   let mode = chat.selectedMode()
-  let automatic = chat.autoOnce.checked
   let pictures = if prompt.len == 0 or (kind == rkStep and not chat.app.steps[chat.app.next].madesForm()): @[]
                  else: chat.pictures
   if pictures.len > 0:
@@ -722,9 +748,6 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
     if problem.len > 0:
       chat.setBusy(false, problem)
       return
-  if kind == rkChat and prompt.len > 0 and mode == "Design" and automatic:
-    chat.setBusy(false, "Design always needs your review. Turn off automatic apply in Settings.")
-    return
   if retry and (mode != "Edit" or chat.retries >= 2 or context.text == chat.lastContext):
     chat.setBusy(false, "Retry limit reached or no change in inspected context")
     return
@@ -732,42 +755,31 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
   # With project access, the AI may propose changes to whatever it reads here. An
   # agent program cannot read after one-shot instructions, so then only attachments count.
   let finding = kind == rkChat and prompt.len > 0 and direct and chat.readTools.checked and
-    mode in ["Chat", "Edit"] and not automatic and
+    mode == "Edit" and
     (not choice.usesProgram() or (usesPlan(choice.account) and extra.len == 0))
   var edit: PendingEdit = nil
-  # Edit covers an attached form as well, except when it skips the review.
-  let flexible = mode == "Chat" or finding or kind != rkChat or
-    (mode == "Edit" and not automatic and "@form " in refs)
   var limitation = ""
-  if finding: edit = PendingEdit(found: true, flexible: true, epoch: chat.epoch)
+  if finding: edit = PendingEdit(found: true, epoch: chat.epoch)
   elif kind == rkPlan: edit = PendingEdit(kind: kind, goal: goal, epoch: chat.epoch)
   elif kind == rkStep:
     try: edit = ide.stepEdit(chat, refs)
     except CatchableError as e:
       chat.setBusy(false, e.msg)
       return
-  if prompt.len > 0 and edit == nil and (mode == "Design" or
-      (flexible and "@form " in refs and "@file " in refs)):
+  let changing = kind == rkChat and prompt.len > 0 and mode == "Edit" and not finding
+  if changing and "@form " in refs and "@file " in refs:
     try:
       let design = ide.captureDesign(refs)
-      edit = PendingEdit(design: design, scope: design.codeScope(), epoch: chat.epoch,
-                         flexible: flexible)
-    except CatchableError as e:
-      if not flexible:
-        chat.setBusy(false, e.msg)
-        return
+      edit = PendingEdit(design: design, scope: design.codeScope(), epoch: chat.epoch)
+    except CatchableError:
       limitation = "Form is read-only. Attach just Form and code from an eligible NIF designer."
-  if prompt.len > 0 and edit == nil and (mode == "Edit" or (flexible and "@file " in refs)):
+  if changing and edit == nil and "@file " in refs:
     var files = ""
     for line in refs.splitLines():
       if line.strip().startsWith("@file "): files.add(line & "\n")
     try:
-      edit = PendingEdit(scope: ide.captureEdits(files), auto: not flexible and automatic,
-                         epoch: chat.epoch, flexible: flexible)
-    except CatchableError as e:
-      if not flexible:
-        chat.setBusy(false, e.msg)
-        return
+      edit = PendingEdit(scope: ide.captureEdits(files), epoch: chat.epoch)
+    except CatchableError:
       limitation = "Attachments are read-only. Attach eligible Nim sources to propose changes."
   let editing = edit != nil
   let designing = editing and edit.design != nil
@@ -783,14 +795,14 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
   let open = if kind == rkChat and prompt.len > 0 and refs.len == 0 and direct and chat.readTools.checked:
                ide.openPaths() else: ""
   let opened = if open.len > 0: "\n\nOpen in the editor now: " & open else: ""
-  let task = if finding: prompt & opened & FoundInstructions
+  let task = if finding: prompt & opened & EditMode & FoundInstructions
              elif kind == rkPlan: prompt & planPrompt(formClasses(), listing)
              elif kind == rkStep: prompt & stepPrompt(chat.app, formClasses(), unitText, edit.form.len > 0)
-             elif flexible and editing:
-               prompt & ChatInstructions & (if designing: ChatFormInstructions else: "")
-             elif designing: prompt & DesignInstructions
-             elif editing: prompt & EditInstructions
-             else: prompt & opened
+             elif editing:
+               prompt & EditMode & ChatInstructions & (if designing: ChatFormInstructions else: "")
+             elif prompt.len == 0: prompt
+             elif mode == "Edit": prompt & opened & EditMode & NothingOpen
+             else: prompt & opened & AskMode
   let source = chat.conversation.source
   if prompt.len > 0 and not ide.instructionAllowed(source):
     chat.refuse("Instruction source is restricted. Use /unskill.")
@@ -812,7 +824,6 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
                elif context.text.len > 0: "Send prompt and inspected context (" & $context.text.len & " bytes)"
                else: "Send only this prompt"
   let grant = if not editing or kind == rkPlan: "Read only"
-              elif edit.auto: "Automatically apply this reply once"
               else: "Review before applying"
   let target = if finding: ", any Nim file or form that the AI reads and new files in " & folder
                elif kind == rkPlan: ""
@@ -835,7 +846,7 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
      elif kind == rkStep: "\nThe plan is sent too\n" & chat.app.stepContext() else: "")
   proc plan(): DirectRun =
     result = ide.planDirect(chat, choice, if prompt.len == 0: "" else: payload,
-      pictures = pictures, allowTools = finding or kind == rkPlan or (not editing and mode in ["Ask", "Plan", "Chat"]))
+      pictures = pictures, allowTools = finding or kind == rkPlan or not editing)
     if prompt.len > 0: ide.checkBudget(result)
   var run: DirectRun = nil
   if direct:
@@ -857,7 +868,7 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
   # New inputs from history, memory or commands always get a separate preview.
   let session = chat.session
   let followup = if kind == rkChat and pictures.len == 0 and run.agent() and not detached and prompt.len > 0 and usesPlan(run.billing()) and
-      mode in ["Chat", "Ask", "Plan"] and extra.len == 0 and not retry:
+      extra.len == 0 and not retry:
       $(%[folder, run.plan.program, run.plan.folder, run.destination(), run.billing(),
           model, effort, mode, refs, context.text, consent, $run.plan.explore])
     else: ""
@@ -897,8 +908,7 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
       chat.setBusy(false, e.msg)
       return
   if editing:
-    if edit.epoch != chat.epoch or chat.autoOnce.checked != automatic: return
-    if mode == "Edit": chat.autoOnce.checked = false
+    if edit.epoch != chat.epoch: return
   if not reuse and (editing or (direct and prompt.len > 0)):
     let exploring = run.agent() and run.plan.explore
     let approval = if run == nil or run.followupScope.len == 0: "Approved"
@@ -911,14 +921,13 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
       (if direct: run.destination() else: "offline ACP"))
   if finding:
     for line in refs.splitLines(): ide.remember(run, line)
-  # A checked reply arrives only when it is complete. An answer in Chat has to stream,
-  # and `finishDesign` validates a proposal in it before anything is shown.
-  let check: ReplyCheck = if designing and not flexible: checkDesignReply else: nil
   result = ide.launch(chat, (if prompt.len == 0: action else: prompt), context.text,
     if direct: "Working · " & run.destination() else: "Working · Offline · No tools",
     edit, run, proc(id: RequestId): AcpJob =
-      result = if direct: ide.beginTurn(id, run, check)
-               else: startJob(id, command.path, args.args, payload, model, effort, check), record = prompt.len > 0)
+      result = if direct: ide.beginTurn(id, run)
+               else: startJob(id, command.path, args.args, payload, model, effort), record = prompt.len > 0,
+      asked = if changing or finding or kind != rkChat or prompt.len == 0 or mode != "Ask": ""
+              else: prompt[prompt.find("] ") + 2 .. ^1])
   if result and prompt.len > 0:
     ide.clearDone()
     # Pictures of a planned application stay for the steps that make its forms.
@@ -930,7 +939,8 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
     chat.conversation.source = ""
     chat.conversation.summary = ""
     chat.conversation.notes = ""
-    chat.retryPrompt = if mode == "Edit" and kind == rkChat and not finding: prompt else: ""
+    chat.retryPrompt = ""
+    if editing and changing: edit.prompt = prompt
     chat.retryChoice = choice
     chat.lastContext = if editing: context.text else: ""
     chat.retries = if retry: chat.retries + 1 else: 0
@@ -1124,7 +1134,9 @@ proc dispatch(ide: IdeForm, chat: ChatPanel, prompt: string, selected: AiChoice)
       result = false
   let match = chooseRoute(chat.routes, goal, mode)
   if match.clear: return send(match.route, match.reason)
-  if strategy == stTeam and mode != "Design":
+  # A form that the user or a designer command attached is for one model, because jobs
+  # of several agents cannot change forms.
+  if strategy == stTeam and not ("@form " in chat.references.text and chat.references.text != chat.autoRefs):
     if chat.conversation.history.damaged or chat.conversation.history.unsaved:
       chat.refuse("History unavailable. Use /fork to keep readable turns or /clear for a new chat.")
       return
@@ -1192,7 +1204,6 @@ proc syncChat*(ide: IdeForm) =
     ide.chat.inspected = ""
     ide.chat.app = nil
     ide.chat.outside = @[]
-    ide.chat.autoOnce.checked = false
     if ide.chat.pictures.len > 0: ide.chat.dropPictures()
   if (ide.chatJob != nil or ide.teamRunning() or
       (ide.chat != nil and ide.chat.localJob != nil)) and
@@ -1257,8 +1268,9 @@ proc syncChat*(ide: IdeForm) =
     chat.onExplore = proc(on: bool) = ide.rememberExplore(on)
     chat.retryBtn.onClick = proc(sender: Control) =
       if chat.retryPrompt.len > 0 and not chat.isBusy():
-        if ide.request(chat, chat.retryPrompt, chat.retryChoice, true):
-          chat.appendMessage("Retry " & $chat.retries & "/2", chat.retryPrompt)
+        let again = chat.retryPrompt
+        if ide.request(chat, again, chat.retryChoice, true):
+          chat.appendMessage("Retry " & $chat.retries & "/2", again)
     chat.onLocal = proc(raw: string) =
       if raw.splitWhitespace()[0] in ["/app", "/step"]: ide.appCommand(chat, raw)
       else: ide.localCommand(chat, raw)

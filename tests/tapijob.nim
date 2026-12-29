@@ -24,9 +24,9 @@ when not defined(nimradNoAi) and defined(posix):
       result.body = buildBody(kind, endpoint.value, "small", "", 512,
         firstMessage(kind, "secret \"project\"\\\n@context é"), nil)
 
-  proc once(p: DirectLaunch, check: ReplyCheck = nil): tuple[text: string, reply: AcpReply] =
+  proc once(p: DirectLaunch): tuple[text: string, reply: AcpReply] =
     result = ("", AcpReply())
-    var job = startDirect(RequestId(), p, check)
+    var job = startDirect(RequestId(), p)
     result.reply = job.finish(result.text)
 
   proc script(path, body: string) =
@@ -53,10 +53,6 @@ when not defined(nimradNoAi) and defined(posix):
     # Ollama also serves the Anthropic format, with the same cloud models.
     let other = once(plan(server.base("plain"), dtModels, kind = akAnthropic))
     doAssert other.reply.models[1].forwarded and other.reply.models[2].forwarded
-    let failing: ReplyCheck = proc(text: string) {.nimcall, gcsafe.} =
-      raise newException(ValueError, text)
-    let rejected = once(plan(server.base("plain")), failing)
-    doAssert rejected.reply.event.kind == aeFailed and rejected.text == ""
 
     # No failure retries, follows a redirect, uses a proxy or reaches the cloud.
     discard server.requests()

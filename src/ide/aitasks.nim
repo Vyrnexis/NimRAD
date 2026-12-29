@@ -88,7 +88,7 @@ proc askForms(ide: IdeForm, review: ChangeReview, valid: proc(): bool): string =
     if not valid(): return "expired"
     if result != "accept": return
 
-proc finishPlan*(ide: IdeForm, chat: ChatPanel, scope: EditScope, auto: bool, epoch: int,
+proc finishPlan*(ide: IdeForm, chat: ChatPanel, scope: EditScope, epoch: int,
                  prepare: proc(): ReplacementPlan): bool =
   ## Revalidate after modal review as well as on receipt. True once applied.
   result = false
@@ -113,7 +113,7 @@ proc finishPlan*(ide: IdeForm, chat: ChatPanel, scope: EditScope, auto: bool, ep
     if answer != "accept":
       chat.setBusy(false, if answer == "refine": "Say what to change, then send again" else: "Design rejected")
       return
-    if (not auto or scope.creates().len > 0) and (ide.reviewChanges == nil or not ide.reviewChanges(review)):
+    if ide.reviewChanges == nil or not ide.reviewChanges(review):
       if mine(): chat.setBusy(false, "Changes rejected")
       return
     if not available(): return
@@ -143,20 +143,20 @@ proc finishPlan*(ide: IdeForm, chat: ChatPanel, scope: EditScope, auto: bool, ep
     chat.appendMessage("Conflict", redactContext(e.msg))
 
 proc finishEdits*(ide: IdeForm, chat: ChatPanel, scope: EditScope, reply: string,
-                  auto: bool, epoch: int) =
+                  epoch: int) =
   if reply.strip() == "[]":
     if ide.stillAllowed(chat, epoch):
       chat.retryPrompt = ""
       chat.setBusy(false, "No changes proposed")
     return
-  discard ide.finishPlan(chat, scope, auto, epoch,
+  discard ide.finishPlan(chat, scope, epoch,
     proc(): ReplacementPlan = ide.prepareEdits(scope, reply))
 
 proc verify(ide: IdeForm, chat: ChatPanel, tests: bool) =
   let epoch = chat.epoch
   if not ide.stillAllowed(chat, epoch) or chat.isBusy() or ide.busy() or
-      chat.selectedMode() notin ["Chat", "Edit", "Design"] or ide.verifyTask == nil:
-    chat.refuse("Building and testing need a trusted project, Chat, Edit or Design mode and an idle IDE")
+      chat.selectedMode() != "Edit" or ide.verifyTask == nil:
+    chat.refuse("Building and testing need a trusted project, Edit mode and an idle IDE")
     return
   let project = ide.project
   let folder = project.dir()
@@ -184,7 +184,7 @@ proc verify(ide: IdeForm, chat: ChatPanel, tests: bool) =
       project.dir() == folder and project.activeBuildProfile() == profile and
       ide.settings.nimPath == compiler and command() == args and
       project.profileWorkingDir(profile) == workingDir and
-      ide.settings.folderTrust == trust and chat.selectedMode() in ["Chat", "Edit", "Design"]
+      ide.settings.folderTrust == trust and chat.selectedMode() == "Edit"
   if not valid(): return
   chat.appendMessage(if approved: "Approved" else: "Denied", redactContext(details))
   if approved:
@@ -216,7 +216,7 @@ proc draftCode*(ide: IdeForm, chat: ChatPanel, instruction: string, edit: bool) 
     let sel = ed.code.selection()
     refs.add("\n@selection")
     place = ":" & $(sel.startPos().line + 1) & "-" & $(sel.endPos().line + 1)
-  chat.modeControl.itemIndex = if edit: 2 else: 0
+  chat.setMode(if edit: "Edit" else: "Ask")
   chat.references.text = refs
   chat.inspector.visible = true
   chat.composer.text = instruction & " " & path & place & ". "
@@ -243,7 +243,7 @@ proc draftFix(ide: IdeForm, chat: ChatPanel) =
   let path = relativePath(absolutePath(msg.file, root), root)
   if not path.endsWith(".nim") or '\n' in path or '\r' in path or
       ide.readTool("read_file", path).len == 0: return
-  chat.modeControl.itemIndex = 2
+  chat.setMode("Edit")
   chat.references.text = "@file " & path & "\n@diagnostics"
   chat.inspector.visible = true
   chat.composer.text = "Fix the diagnostic at " & path & ":" & $msg.line & ":" & $msg.col

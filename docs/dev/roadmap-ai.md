@@ -1176,13 +1176,18 @@ another name. The [design](design-ai.md#interaction-and-sessions-q6-q10-q1923-q3
 
 ### 12A. Ask, Plan and Edit
 
-- [ ] Offer Ask, Plan and Edit in this order, each with a one-line hint. Edit is the default
+- [x] Offer Ask, Plan and Edit in this order, each with a one-line hint. Edit is the default
   and takes over Chat and Design. The **AI Design** commands use Edit.
-- [ ] Until 12B is done, leave Plan out of the list and keep `/app` and `/step` as they are.
-- [ ] Remove the option to skip the review once.
-- [ ] Offer **Do it in Edit** when a message in Ask wants a change, without retyping it.
-- [ ] Keep the instructions of Ask and Edit as Markdown files that are built into the program.
-- [ ] Keep saved profiles, routes and conversations that name an old mode working.
+- [x] Until 12B is done, leave Plan out of the list and keep `/app` and `/step` as they are.
+- [x] Remove the option to skip the review once.
+- [x] Offer **Do it in Edit** when a message in Ask wants a change, without retyping it.
+- [x] Keep the instructions of Ask and Edit as Markdown files that are built into the program.
+- [x] Keep saved profiles, routes and conversations that name an old mode working.
+
+**Result of 12A.** All 110 test programs pass. `ide_editing` missed a 12 s completion wait in
+the parallel run and passed when run again. The trust-enforced AI tests, the warnings check and
+the AI-free build pass too. The release executable is 21,535,248 bytes, 9.68% over the AI-free
+one, so 63 KB are left. No live provider was used.
 
 ### 12B. Questions and the plan card
 

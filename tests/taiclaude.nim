@@ -21,7 +21,7 @@ if [ -f $d/read ]; then
   rm $d/read
   echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"NIMRAD_READ @files"}}}'
 else
-echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hello from Claude"}}}'
+echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"'"$(cat $d/text)"'"}}}'
 fi
 [ -f $d/hang ] && sleep 60
 cat $d/result
@@ -42,6 +42,7 @@ read -r line; sleep 0.2; echo saved >> $d/ends
       return
     writeFile(root / "account", Plan)
     writeFile(root / "result", Good)
+    writeFile(root / "text", "Hello from Claude")
     let prefs = root / "prefs" / "settings.json"
     createDir(root / "prefs")
     var settings = defaultSettings()
@@ -133,7 +134,7 @@ read -r line; sleep 0.2; echo saved >> $d/ends
       doAssert flag in args, flag
     doAssert "--resume" notin args and "what is this?" notin args and folder notin args
     let sent = parseJson(readFile(root / "input").splitLines()[1])
-    doAssert sent["message"]["content"].getStr() == "[Ask] what is this?"
+    doAssert sent["message"]["content"].getStr().startsWith("[Edit] what is this?\n\nMode: Edit.")
     let firstApproval = asked.len
     send("and then?")
     doAssert "--resume=s-1" in readFile(root / "args") and asked.len == firstApproval
@@ -244,16 +245,35 @@ read -r line; sleep 0.2; echo saved >> $d/ends
     # Edits still go through the proposal format and review.
     doAssert chat.readTools.checked      # Remembered for this project.
     chat.exploreItem.click()
-    chat.modeControl.itemIndex = 2
+    chat.setMode("Edit")
     chat.references.text = "@file unit1.nim"
     chat.inspectBtn.onClick(chat.inspectBtn)
     let unit = readFile(folder / "unit1.nim")
+    writeFile(root / "text", "I change it.\\nNIMRAD_CHANGE\\n[1]")
     send("change it")
+    writeFile(root / "text", "Hello from Claude")
     doAssert "Review before applying" in asked[^1]
     doAssert "Ready" notin chat.statusLabel.caption, chat.statusLabel.caption  # Not a valid proposal.
     doAssert readFile(folder / "unit1.nim") == unit and not chat.undoBtn.enabled
-    chat.modeControl.itemIndex = 0
+    chat.setMode("Ask")
     chat.references.text = ""
+
+    # An answer in Ask can offer to do it. The marker is not shown or saved.
+    writeFile(root / "text", "I would add a field.\\n\\nNIMRAD_EDIT\\n")
+    send("add a field here")
+    doAssert chat.editBtn.parent.visible and "NIMRAD_EDIT" notin chat.transcriptText()
+    doAssert chat.conversation.history.turns[^1].answer == "I would add a field."
+    writeFile(root / "text", "Hello from Claude")
+    chat.editBtn.click()
+    pump()
+    doAssert "[Edit] add a field here" in readFile(root / "input") and chat.selectedMode() == "Edit"
+    doAssert not chat.editBtn.parent.visible
+    chat.setMode("Ask")
+    # Words that only mention the marker are an ordinary answer.
+    writeFile(root / "text", "NIMRAD_EDIT is a marker.")
+    send("what is it?")
+    doAssert "NIMRAD_EDIT is a marker." in chat.transcriptText() and not chat.editBtn.parent.visible
+    writeFile(root / "text", "Hello from Claude")
 
     # New chat forgets the conversation. Stop ends the program at once.
     send("hello")

@@ -32,11 +32,7 @@ type
     stop, done: Atomic[bool]
     replies: Channel[AcpReply]
 
-  ReplyCheck* = proc(text: string) {.nimcall, gcsafe.}
-    ## Optional syntax gate on a completed, bounded reply, on the request worker.
-
   Launch = object
-    check: ReplyCheck
     box: ptr Mailbox
     id: RequestId
     path, prompt, model, effort: string
@@ -49,7 +45,6 @@ type
 
 const
   SandboxSupported* = defined(linux) and defined(amd64)
-  MaxProposal = 65536
 
 proc post(a: Launch, reply: AcpReply, deadline: MonoTime) =
   while not a.box.stop.load():
@@ -90,7 +85,6 @@ when SandboxSupported:
     var protocol = AcpProtocol()
     var outgoing = protocol.beginAcp(a.prompt, a.model, a.effort) & "\n"
     var incoming = ""
-    var proposal = ""
     var received = 0
     var buffer = default(array[8192, char])
     let deadline = getMonoTime() + initDuration(minutes = 3)
@@ -112,24 +106,11 @@ when SandboxSupported:
           incoming.delete(0..eol)
           if outgoing.len > 0: outgoing.add('\n')
           if chunk.len > 0:
-            if a.check != nil:
-              if proposal.len + chunk.len > MaxProposal:
-                reply.event.text = "Proposal exceeded 64 KiB"
-                return
-              proposal.add(chunk)
-            else:
-              a.post(AcpReply(event: AgentEvent(id: a.id, kind: aeText, text: chunk)), deadline)
+            a.post(AcpReply(event: AgentEvent(id: a.id, kind: aeText, text: chunk)), deadline)
           if protocol.done:
             reply.config = protocol.config
             reply.event.text = protocol.error
-            if protocol.error.len == 0:
-              if a.check != nil:
-                try: a.check(proposal)
-                except CatchableError:
-                  reply.event.text = "Invalid design JSON or native NIF. Revise the proposal."
-                  return
-                a.post(AcpReply(event: AgentEvent(id: a.id, kind: aeText, text: proposal)), deadline)
-              reply.event.kind = aeCompleted
+            if protocol.error.len == 0: reply.event.kind = aeCompleted
             return
         elif incoming.len >= 65536:
           reply.event.text = "Agent exceeded the 64 KiB line limit"
@@ -185,10 +166,10 @@ func feed(s: var ReadScan, chunk: string): string =
         s.held.setLen(0)
         s.ordinary = c != '\n'
 
-proc complete(a: Launch, proposal: string, cancel: Cancel, reply: var AcpReply) =
-  ## Checked text goes out only as a whole.
-  if a.direct.explore and proposal.startsWith(ReadPrefix):
-    let reference = proposal[ReadPrefix.len..^1].strip(chars = Whitespace + {'`'})
+proc complete(a: Launch, read: string, reply: var AcpReply) =
+  ## `read` is the project read that ended the reply, if any.
+  if a.direct.explore and read.startsWith(ReadPrefix):
+    let reference = read[ReadPrefix.len..^1].strip(chars = Whitespace + {'`'})
     if reference.len notin 1..1024 or reference.find({'\r', '\n', '\0'}) >= 0 or
         reply.session.len == 0 or reply.notice.len > 0 or
         (a.direct.agent.session.len > 0 and a.direct.agent.session != reply.session):
@@ -198,19 +179,11 @@ proc complete(a: Launch, proposal: string, cancel: Cancel, reply: var AcpReply) 
     reply.turn.calls = @[ApiCall(name: reference)]
     reply.event.kind = aeToolCalls
     return
-  if a.check != nil:
-    try: a.check(proposal)
-    except CatchableError:
-      reply.event.text = "Invalid design JSON or native NIF. Revise the proposal."
-      return
-    a.post(AcpReply(event: AgentEvent(id: a.id, kind: aeText, text: proposal)), cancel.deadline)
   reply.event.kind = aeCompleted
 
 proc converse(a: Launch, key: string, cancel: Cancel, reply: var AcpReply) =
   let d = a.direct
   var stream = initStream(d.kind)
-  var proposal = ""
-  var overflow = false
   var pending = ""
   proc take(data: string, final = false) =
     # Hold possible key prefixes across stream boundaries. Never deliver an
@@ -226,17 +199,14 @@ proc converse(a: Launch, key: string, cancel: Cancel, reply: var AcpReply) =
           pending = chunk[cut..^1]
           chunk.setLen(cut)
     if chunk.len == 0: return
-    if a.check == nil:
-      a.post(AcpReply(event: AgentEvent(id: a.id, kind: aeText, text: chunk)), cancel.deadline)
-    elif proposal.len + chunk.len > MaxProposal: overflow = true
-    else: proposal.add(chunk)
+    a.post(AcpReply(event: AgentEvent(id: a.id, kind: aeText, text: chunk)), cancel.deadline)
   let done = fetch(chatUrl(d.kind, d.endpoint, d.model), headers(d.kind, key),
     withPictures(d.body, d.pictures),
     d.endpoint.local, cancel, proc(data: string): bool =
       var chunk = ""
       stream.feed(data, chunk)
       take(chunk)
-      result = not overflow and not stream.ended())
+      result = not stream.ended())
   reply.unbilled = done.unbilled
   if done.error.len == 0:
     var chunk = ""
@@ -244,13 +214,12 @@ proc converse(a: Launch, key: string, cancel: Cancel, reply: var AcpReply) =
     take(chunk, true)
     reply.turn = stream.turn  # A failed transfer has only partial usage.
   reply.event.text = if done.error.len > 0: done.error
-                     elif overflow: "Proposal exceeded 64 KiB"
                      else: stream.error
   if reply.event.text.len > 0: return
   if stream.turn.calls.len > 0:
     reply.event.kind = aeToolCalls
     return
-  a.complete(proposal, cancel, reply)
+  a.complete("", reply)
 
 proc listModels(a: Launch, key: string, cancel: Cancel, reply: var AcpReply) =
   let d = a.direct
@@ -272,10 +241,8 @@ proc listModels(a: Launch, key: string, cancel: Cancel, reply: var AcpReply) =
 
 proc runAgent(a: Launch, cancel: Cancel, exe: string, args: seq[string], opening: string,
               receive: proc(line: string, chunk: var string, step: var Step): string {.closure, gcsafe.}):
-              tuple[ended, proposal: string] =
-  ## One process per message, so nothing runs between them. Text for review is held back.
-  var proposal = ""
-  var overflow = false
+              tuple[ended, read: string] =
+  ## One process per message, so nothing runs between them.
   var scan = ReadScan()
   proc show(text: string) =
     if text.len > 0:
@@ -285,20 +252,14 @@ proc runAgent(a: Launch, cancel: Cancel, exe: string, args: seq[string], opening
       var chunk = ""
       result = receive(line, chunk, step)
       if chunk.len == 0: return
-      if a.direct.explore: show(scan.feed(chunk))
-      elif a.check == nil: show(chunk)
-      elif proposal.len + chunk.len > MaxProposal:
-        overflow = true
-        step = stDone
-      else: proposal.add(chunk))
-  if scan.found: proposal = ReadPrefix & scan.reference
-  else: show(scan.held)
-  result = (ended: (if overflow: "too large" else: ended), proposal: proposal)
+      show(if a.direct.explore: scan.feed(chunk) else: chunk))
+  if not scan.found: show(scan.held)
+  result = (ended: ended, read: if scan.found: ReadPrefix & scan.reference else: "")
 
 proc claude(a: Launch, cancel: Cancel, reply: var AcpReply) =
   let d = a.direct
   var stream = initClaude(d.agent)
-  let (ended, proposal) = a.runAgent(cancel, d.program, claudeArgs(d.agent), greeting(),
+  let (ended, read) = a.runAgent(cancel, d.program, claudeArgs(d.agent), greeting(),
     proc(line: string, chunk: var string, step: var Step): string =
       result = stream.receive(line, chunk)
       if stream.done: step = stDone)
@@ -316,7 +277,7 @@ proc claude(a: Launch, cancel: Cancel, reply: var AcpReply) =
       "Claude Code did not start. Run \"claude update\" in a terminal, then try again."
     elif ended.len > 0: "Claude Code ended before finishing the reply"
     else: ""
-  if reply.event.text.len == 0: a.complete(proposal, cancel, reply)
+  if reply.event.text.len == 0: a.complete(read, reply)
 
 proc antigravity(a: Launch, cancel: Cancel, reply: var AcpReply) =
   ## The sandbox arguments are the protection here, see `antigravity`.
@@ -324,7 +285,7 @@ proc antigravity(a: Launch, cancel: Cancel, reply: var AcpReply) =
   var protocol = AcpProtocol()
   let opening = protocol.beginAcp(d.agent.prompt, d.agent.model, d.agent.effort,
     antigravityOptions(d.agent, signIn = d.task == dtModels, signOut = d.task == dtSignOut)) & "\n"
-  let (ended, proposal) = a.runAgent(cancel, "bwrap", antigravityArgs(d.folder, d.program), opening,
+  let (ended, read) = a.runAgent(cancel, "bwrap", antigravityArgs(d.folder, d.program), opening,
     proc(line: string, chunk: var string, step: var Step): string =
       result = protocol.receive(line, chunk)
       if result.len > 0: result.add('\n')
@@ -344,7 +305,7 @@ proc antigravity(a: Launch, cancel: Cancel, reply: var AcpReply) =
       "Antigravity did not start. Check that \"agy\" and \"bwrap\" work in a terminal, then try again."
     elif ended.len > 0: "Antigravity ended before finishing"
     else: ""
-  if reply.event.text.len == 0: a.complete(proposal, cancel, reply)
+  if reply.event.text.len == 0: a.complete(read, reply)
 
 proc direct(a: Launch, reply: var AcpReply) =
   let d = a.direct
@@ -408,15 +369,15 @@ proc launch(plan: Launch): AcpJob =
     raise
 
 proc startJob*(id: RequestId, path: string, args: seq[string],
-               prompt, model, effort: string, check: ReplyCheck = nil): AcpJob =
+               prompt, model, effort: string): AcpJob =
   ## Caller must check folder trust and obtain consent for this exact command.
   doAssert path.len > 0
-  result = launch(Launch(id: id, check: check, path: path, args: args,
+  result = launch(Launch(id: id, path: path, args: args,
     prompt: prompt, model: model, effort: effort))
 
-proc startDirect*(id: RequestId, plan: DirectLaunch, check: ReplyCheck = nil): AcpJob =
+proc startDirect*(id: RequestId, plan: DirectLaunch): AcpJob =
   ## Caller must obtain consent for this exact destination and billing source.
-  result = launch(Launch(id: id, check: check, direct: plan))
+  result = launch(Launch(id: id, direct: plan))
 
 proc requestStop*(job: AcpJob) =
   ## Signal without waiting, so several jobs can end at the same time.

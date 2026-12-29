@@ -115,7 +115,6 @@ proc exercise() =
         doAssert ide.chatTimer == nil and not ide.ai.active()
         let path = folder / "task.nim"
         writeFile(path, "before")
-        doAssert not chat.autoOnce.checked
         ide.messages.setLiveDiagnostics(@[Message(file: path, line: 1, col: 2, text: "broken")])
         ide.messages.list.itemIndex = 0
         ide.fixItem.click()
@@ -139,15 +138,20 @@ proc exercise() =
         doAssert not chat.retryBtn.enabled and reviews == 3
         writeFile(path, "before")
         chat.inspectBtn.onClick(chat.inspectBtn)
-        chat.modeControl.itemIndex = 2
+        chat.setMode("Edit")
+        var allow = false
+        ide.reviewChanges = proc(review: ChangeReview): bool =
+          doAssert allow
+          inc reviews
+          result = true
         for instruction in ["truncate", "dialog", "apply"]:
           if instruction == "dialog": inc ide.historyDialogs
-          chat.autoOnce.checked = true
+          allow = instruction == "apply"
           chat.composer.text = instruction
           chat.submitPrompt()
           pump()
           if instruction == "dialog": dec ide.historyDialogs
-          doAssert not chat.autoOnce.checked and reviews == 3
+          doAssert reviews == (if allow: 4 else: 3)
           doAssert readFile(path) == (if instruction == "apply": "after" else: "before"),
             chat.statusLabel.caption
         writeFile(path, "intervening")
@@ -179,9 +183,9 @@ proc exercise() =
         writeFile(folder / "tests" / "tverify.nim", "discard")
         chat.testsBtn.onClick(chat.testsBtn)
         doAssert ide.testDiscovering
-        chat.modeControl.itemIndex = 0
+        chat.setMode("Ask")
         doAssert ide.waitTests() and "tverify.nim" notin readFile(record)
-        chat.modeControl.itemIndex = 2
+        chat.setMode("Edit")
         chat.testsBtn.onClick(chat.testsBtn)
         doAssert ide.waitTests() and "tverify.nim" in readFile(record)
         var verified: seq[bool] = @[]
@@ -199,10 +203,10 @@ proc exercise() =
         chat.testsBtn.onClick(chat.testsBtn)
         chat.buildBtn.onClick(chat.buildBtn)
         doAssert verified == @[true, false]
-        chat.modeControl.itemIndex = 0
+        chat.setMode("Ask")
         chat.testsBtn.onClick(chat.testsBtn)
         doAssert verified.len == 2
-        chat.modeControl.itemIndex = 0
+        chat.setMode("Ask")
         chat.references.text = ""
         for action in ["stop", "revoke", "disable"]:
           chat.clearTranscript()

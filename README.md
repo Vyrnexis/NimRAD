@@ -221,7 +221,7 @@ AI Chat starts with these ways to connect:
 - **Claude Code in a terminal** (Linux, needs `socat`) copies a command that lets
   your own Claude Code read the open project. Its answers appear in the terminal.
 
-Once connected, type in **Chat**. Enter sends, Shift+Enter adds a line and Esc
+Once connected, type a message. Enter sends, Shift+Enter adds a line and Esc
 or **Stop** cancels.
 
 What is open goes along by itself: the form in the designer with its unit, or else the
@@ -240,10 +240,11 @@ other context makes the form read-only, though eligible Nim files can still be e
 
 | Mode | What it does |
 |---|---|
-| **Chat** (default) | Answer questions or propose changes, to attachments or to files it read with **Explore project**. |
-| **Ask**, **Plan** | Answer questions. They never change files. |
-| **Edit** | Proposes changes the same way, forms included, for when you always want a change. |
-| **Design** | Proposes changes to the attached form and its unit, shown side by side. |
+| **Ask** | Answers only and changes nothing. If your message wants a change, the answer describes it and offers **Do it in Edit**, which sends the same message in Edit. |
+| **Edit** (default) | Changes code or forms: what is attached, or what it read with **Explore project**. You review every change. Questions get an ordinary answer. |
+
+Each mode gives the AI its own instructions. The model and effort stay as you picked them when
+you change the mode.
 
 - **+ Context** attaches the selected code, open unit, open form or problems. Click
   an attached item to remove it. **View** shows the exact text that will be sent
@@ -253,13 +254,13 @@ other context makes the form read-only, though eligible Nim files can still be e
   POSIX file reads respect nested `.aiignore` files with Git-style patterns.
   Filtering and redaction can miss secrets.
 - With **Antigravity** or a **Claude Code plan**, choose **Allow chat** on the
-  first message to send ordinary follow-ups directly in Chat, Ask or Plan.
+  first message to send follow-ups directly in the same mode, if nothing sent along changed.
   **Just once** asks again next time. **New chat** ends the approval.
   Changing the model, effort, mode, provider, billing source or attached text
   needs fresh approval. So do summaries, memory, instructions and the next
   message after a reported Claude plan-limit warning. Removing an
   attachment cannot erase what the provider already saw.
-- Edit, Design, metered accounts, direct APIs and offline agents still ask
+- Metered accounts, direct APIs and offline agents still ask
   before each request. Check the destination and billing in the dialog.
   **Details** has the rest.
 - **History** works offline in a trusted project. After each successful reply
@@ -277,7 +278,7 @@ your own settings folder, until you switch it off under **Project ✓** or stop
 trusting the folder. Every new chat still asks before its first message. Turning
 it off cannot recall earlier data.
 
-- In **Chat** and **Edit** the AI can propose changes to the Nim files and NIF
+- In **Edit** the AI can propose changes to the Nim files and NIF
   forms it read for that question. You always review them, and **Undo** reverts
   them. A form opens in the designer first. One reply changes either code (up to 8
   files) or one existing form with its unit. It can also create
@@ -295,8 +296,7 @@ it off cannot recall earlier data.
   eight subscription messages including seven reads. This uses plan quota.
   A reported plan-limit warning stops further reads. Stopping mid-exploration
   drops the live conversation from NimRAD. The provider can retain its copy.
-- **Ask** and **Plan** can read but never change anything. **Design** and automatic
-  apply use only attachments. Subscription exploration pauses for a staged summary,
+- **Ask** can read but never changes anything. Subscription exploration pauses for a staged summary,
   memory or instructions. Large files and project lists can be truncated. The model
   chooses whether to request more context.
 - Direct API models with tool support use the same menu to toggle the read
@@ -346,8 +346,7 @@ counts across profiles for the whole IDE session.
 
 - Profiles remember the provider, API address and key source, mode, model,
   effort, prices, reply limit, budget and preference for read tools. Keys,
-  account details, local agent commands and arguments are excluded. Loading turns
-  off automatic apply. Project access follows your choice for the open project.
+  account details, local agent commands and arguments are excluded. Project access follows your choice for the open project.
 - Use `/save-profile daily review` to record a preferred skill. Activate it
   separately. Put instructions and test expectations in `daily.md` next to
   `daily.nif` to stage them when you load it.
@@ -397,7 +396,7 @@ Connect to each provider once per IDE session, then choose a **Strategy** in **S
 |---|---|
 | **Auto** (default) | A clear match such as “bump the version” goes straight to its route. Anything else uses the routes `classifier`, then the mode's name or `default`, if you set them, and otherwise the selected model. An ongoing Claude Code or Antigravity conversation stays where it is. Without routes nothing changes. |
 | **Single agent** | Always the selected model. |
-| **Orchestrated** | A clear match still goes straight to its route. For anything else, `coordinator` splits the work between your other routes. Design requests always go to one model. |
+| **Orchestrated** | A clear match still goes straight to its route. For anything else, `coordinator` splits the work between your other routes. Requests with a form that you attached always go to one model. |
 
 - **Route names** `version-bump`, `tests`, `explore`, `docs`, `debug`, `review` and
   `design` recognise common wordings. Any other name matches when all its words
@@ -433,10 +432,9 @@ is left of a plan. Agents cannot start other agents.
 
 #### Code changes
 
-- Attach the Nim files to change in **Chat** or **Edit**. Select files or individual
+- Use **Edit** with the Nim files to change open or attached. Select files or individual
   edits in Review Changes. Apply with everything checked to accept all, or
-  Cancel to reject all. Only **Edit** can skip review once. Tick **Apply the next Edit
-  without showing me the changes first** in **Settings**.
+  Cancel to reject all. Nothing is applied without this review.
 - Open files stay unsaved. Closed files change on disk. After a change, **Undo**
   restores the last accepted batch in the current project session without Git.
   Resolve conflicts such as a newer edit first.
@@ -444,7 +442,7 @@ is left of a plan. Agents cannot start other agents.
   verification workflow. These can run arbitrary project code. Undo cannot reverse
   saves or external effects. Use Program Reset to stop a running command. Results
   appear in Messages.
-- **Retry** in Edit needs approval and updated context, at most twice per prompt.
+- **Retry** after a change that was not applied needs approval and updated context, at most twice per prompt.
   No command output is automatically sent to a model.
 - **Fix with AI…** in the Messages context menu drafts an Edit for a located
   diagnostic. Clear any existing draft and attachments first.
@@ -452,7 +450,7 @@ is left of a plan. Agents cannot start other agents.
 #### Form changes
 
 Select the controls, right-click the designer and choose a command under
-**AI Design**. This opens **Design** mode with the form and its unit attached.
+**AI Design**. This opens **Edit** with the form and its unit attached.
 Edit the prompt and send.
 
 - NimRAD checks the reply against the registered components, properties, events
@@ -502,8 +500,8 @@ with "build this form", or attach your own form and ask what to improve.
 - Up to three pictures go with one message, after an approval of their own. They are not
   kept in the chat history. Providers may keep them.
 - A model that is known not to accept pictures gets none. If the provider does not say,
-  turn on **This model accepts pictures** in **Settings**. The offline agent and automatic
-  routing never get pictures.
+  turn on **This model accepts pictures** in **Settings**. The offline agent and the
+  `classifier` route never get pictures.
 - For the spending limit NimRAD counts each picture as 40,000 tokens until the provider
   reports the real number.
 

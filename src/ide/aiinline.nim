@@ -280,7 +280,7 @@ proc start(ide: IdeForm, a: Assist, ed: UnitEditor, automatic: bool) =
   let billing = ide.aiLedger.billing
   try:
     ide.wake(a)  # First, because a worker without a timer would never be joined.
-    a.job = ide.beginTurn(a.id, run, nil)
+    a.job = ide.beginTurn(a.id, run)
   except CatchableError as e:
     discard a.backend.cancel(a.id)
     need(false, if e of ValueError: e.msg else: "Cannot start the request")

@@ -16,7 +16,7 @@ when not defined(nimradNoAi):
     let routes = @[route("version-bump", "light"), route("tests", "helium"), route("review", "strong"),
       route("docs", "light"), route("coordinator", "lead"), route("classifier", "light"),
       route("escalate", "strong"), route("default", "main"), route("edit", "helium")]
-    proc pick(text: string, mode = "Chat"): string =
+    proc pick(text: string, mode = "Ask"): string =
       let m = chooseRoute(routes, text, mode)
       result = (if m.clear: "!" else: "") & (if m.route >= 0: routes[m.route].task else: "-")
 
@@ -30,10 +30,11 @@ when not defined(nimradNoAi):
     doAssert pick("Refactor the storage layer and bump the version") == "default"
     doAssert pick("bump " & "word ".repeat(60)) == "default"
     doAssert pick("hello") == "default" and pick("hello", "Edit") == "edit"
+    doAssert chooseRoute([route("chat", "main"), route("default", "light")], "hello", "Edit").route == 0  # Its old name.
     # Roles are not topics, and a word must match as a whole.
     doAssert pick("explain the coordinator and the classifier default") == "default"
     doAssert pick("the previewer is slow") == "default"
-    doAssert chooseRoute([], "bump the version", "Chat").route == -1
+    doAssert chooseRoute([], "bump the version", "Ask").route == -1
     doAssert routes.workers() == @[0, 1, 2, 3]
     doAssert [route("coordinator")].workers() == @[0]
     doAssert [route("coordinator"), route("default")].workers() == @[1]

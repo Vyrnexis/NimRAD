@@ -108,20 +108,19 @@ when not defined(nimradNoAi):
     doAssert requests.len == 1
     doAssert "JSON array" in chat.statusLabel.caption
 
-    # Unattached Chat is read-only.
-    doAssert chat.selectedMode() == "Chat"
+    doAssert chat.modeControl.count == 2 and chat.selectedMode() == "Edit"
     chat.arguments.text = """["--stdio"]"""
     chat.composer.text = "Explain MainForm"
     chat.sendBtn.click()
     doAssert requests.len == 2
-    doAssert requests[1].prompt == "[Ask] Explain MainForm"
+    doAssert requests[1].prompt == "[Edit] Explain MainForm"
     doAssert chat.composer.text == ""
 
-    chat.modeControl.itemIndex = 1
+    chat.setMode("Ask")
     chat.composer.text = "Add email validation"
     chat.sendBtn.click()
     doAssert requests.len == 3
-    doAssert requests[2].prompt == "[Plan] Add email validation"
+    doAssert requests[2].prompt == "[Ask] Add email validation"
 
     # setConfig updates models and efforts without firing onRequest.
     chat.setConfig(AcpConfig(
@@ -165,7 +164,7 @@ when not defined(nimradNoAi):
     chat.composer.onKeyDown(chat.composer, k, {})
     doAssert k == Key(0)
     doAssert requests.len == 5
-    doAssert requests[4].prompt == "[Plan] Line one"
+    doAssert requests[4].prompt == "[Ask] Line one"
 
     chat.setBusy(true, "Streaming")
     doAssert not chat.sendBtn.enabled
@@ -304,16 +303,20 @@ when not defined(nimradNoAi):
     doAssert chat.settingsBtn.caption == "Back to chat" and chat.provider.parent.parent.visible
     chat.settingsBtn.click()
     doAssert chat.transcript.visible and not chat.provider.parent.parent.visible
-    # Choosing Edit attaches its source. Attached items can be removed one by one.
-    var attached: seq[string] = @[]
-    chat.onAttach = proc(what: string) = attached.add(what)
-    chat.modeControl.itemIndex = 2
-    chat.modeControl.onSelect(chat.modeControl)
+    # An answer in Ask can offer to send the same message in Edit. A draft is kept.
+    chat.setBusy(false, "Ready")
+    chat.setMode("Ask")
+    chat.offerEdit("add a field")
+    doAssert chat.editBtn.parent.visible
+    let sent = requests
+    chat.composer.text = "a draft"
+    chat.editBtn.click()
+    doAssert requests == sent and chat.composer.text == "a draft" and chat.selectedMode() == "Ask"
+    chat.composer.text = ""
+    chat.editBtn.click()
+    doAssert requests == sent + 1 and chat.selectedMode() == "Edit" and not chat.editBtn.parent.visible
+    # Attached items can be removed one by one.
     chat.references.text = "@file src/a.nim\n@selection"
-    chat.modeControl.onSelect(chat.modeControl)
-    chat.modeControl.itemIndex = 3
-    chat.modeControl.onSelect(chat.modeControl)
-    doAssert attached == @["@file", "design"]
     host.syncMetrics()
     var chip: Button = nil
     for child in chat.contextBtn.parent.parent.controls:

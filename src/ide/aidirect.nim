@@ -258,7 +258,7 @@ proc googleFree*(ide: IdeForm): bool =
   ## Two processes in the one private Antigravity folder are not known to be safe.
   result = ide.googleJob == nil or ide.googleJob.ended()
 
-proc beginTurn*(ide: IdeForm, id: RequestId, run: DirectRun, check: ReplyCheck): AcpJob =
+proc beginTurn*(ide: IdeForm, id: RequestId, run: DirectRun): AcpJob =
   ## Reserve the maximum before anything is sent.
   result = nil
   if run.plan.google:
@@ -276,7 +276,7 @@ proc beginTurn*(ide: IdeForm, id: RequestId, run: DirectRun, check: ReplyCheck):
   run.worst = run.turnCost()
   if run.metered(): ide.aiLedger.reserve(run.worst)
   try:
-    result = startDirect(id, run.plan, check)
+    result = startDirect(id, run.plan)
     if run.plan.google: ide.googleJob = result
     inc run.turns
     ide.aiLedger.billing = run.billing()

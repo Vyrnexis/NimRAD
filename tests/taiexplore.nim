@@ -102,9 +102,8 @@ when not defined(nimradNoAi) and defined(posix):
 
     # The file is read first, then reviewed. Rejecting keeps it as it was.
     chat.exploreItem.click()
-    for mode in [4, 2]:
+    block:
       reset(stSingle)
-      chat.modeControl.itemIndex = mode
       doAssert chat.readTools.checked
       reply("light", "NIMRAD_READ @file one.nim\n", "I raised it.\n" & good)
       ide.reviewChanges = proc(review: ChangeReview): bool =
@@ -163,7 +162,7 @@ when not defined(nimradNoAi) and defined(posix):
     send("where is it documented?")
     doAssert "documented" in chat.transcriptText() and "Conflict" notin chat.transcriptText()
     reset(stSingle)
-    chat.modeControl.itemIndex = 0
+    chat.setMode("Ask")
     reply("light", "NIMRAD_READ @file one.nim\n", good)
     send("raise one")
     unchanged()

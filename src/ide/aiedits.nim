@@ -463,16 +463,18 @@ proc proposedPaths*(reply: string): tuple[changed, created: seq[string]] =
       if hunk.path notin result.changed: result.changed.add(hunk.path)
     elif hunk.path notin result.created: result.created.add(hunk.path)
 
-const ChangeMark = "NIMRAD_CHANGE"
+const
+  ChangeMark = "NIMRAD_CHANGE"
+  OfferMark* = "NIMRAD_EDIT"   ## Ends an answer in Ask to a message that wants a change.
 
-func visibleEnd*(text: string, start: int): int =
-  ## Up to a proposal, or up to a last line that can still become one. `start` begins
+func visibleEnd*(text: string, start: int, mark = ChangeMark): int =
+  ## Up to a proposal or another `mark`, or up to a last line that can still become one. `start` begins
   ## text that was not shown yet.
   result = start
   while result < text.len:
     var stop = text.find('\n', result)
     let line = strutils.strip(text[result ..< (if stop < 0: text.len else: stop)], chars = Whitespace + {'`'})
-    if line == ChangeMark or line.startsWith(ChangeMark & " ") or (stop < 0 and ChangeMark.startsWith(line)): return
+    if line == mark or line.startsWith(mark & " ") or (stop < 0 and mark.startsWith(line)): return
     result = if stop < 0: text.len else: stop + 1
 
 func foundProposal*(text: string): tuple[form, body: string] =

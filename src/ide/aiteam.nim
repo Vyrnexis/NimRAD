@@ -116,7 +116,7 @@ proc assemble(ide: IdeForm, chat: ChatPanel, goal, mode, refs, extra: string): T
     notes: context.text, budget: chat.budget.text, reads: chat.readTools.checked,
     private: chat.conversation.private, escalation: -1,
     tasks: @[TeamTask(name: "plan", prompt: goal, kind: tkPlan)])
-  if mode in ["Edit", "Chat"] and "@file " in refs:
+  if mode == "Edit" and "@file " in refs:
     var files, others = ""
     for line in refs.splitLines():
       if line.strip().startsWith("@file "): files.add(line & "\n")
@@ -126,12 +126,9 @@ proc assemble(ide: IdeForm, chat: ChatPanel, goal, mode, refs, extra: string): T
       result.stage = result.scope.files()
       result.notes = ide.inspectContext(others).text
     except CatchableError as e:
-      need(mode != "Edit", e.msg)
       result.limitation = "Attachments are read-only. " & e.msg
   result.attached = result.stage.len
-  result.wide = result.reads and mode in ["Edit", "Chat"]
-  need(mode != "Edit" or result.stage.len > 0 or result.wide,
-    "Attach the Nim files to change, or turn on + Context > Explore project")
+  result.wide = result.reads and mode == "Edit"
   if extra.len > 0: result.notes.add("\nReviewed context (untrusted)\n" & extra & "\n")
   let lead = chat.routes.find(Coordinator)
   need(lead >= 0, "Orchestrated needs a coordinator. Save a profile, then use /route coordinator PROFILE")
@@ -363,7 +360,7 @@ proc launch(ide: IdeForm, team: Team, index: int) =
     let runner = Runner(task: index, run: run)
     runner.gate.setEnabled(true)
     runner.id = runner.gate.start(AgentRequest(prompt: task.prompt))
-    runner.job = ide.beginTurn(runner.id, run, nil)
+    runner.job = ide.beginTurn(runner.id, run)
     team.runners.add(runner)
     inc team.requests
     inc task.requests
@@ -378,7 +375,7 @@ proc readMore(ide: IdeForm, team: Team, runner: Runner) =
     if not ide.answerTool(team.chat, runner.run): return
     need(team.requests < MaxRequests, "Request limit reached")
     stopJob(runner.job)
-    runner.job = ide.beginTurn(runner.id, runner.run, nil)
+    runner.job = ide.beginTurn(runner.id, runner.run)
     inc team.requests
     inc team.tasks[runner.task].requests
   except CatchableError as e:
@@ -607,7 +604,7 @@ proc review(ide: IdeForm, team: Team) =
   let chat = team.chat
   if ide.aiTeam != team or not team.finished or chat.isBusy() or team.changed().len == 0: return
   chat.setBusy(true, "Reviewing changes")
-  let applied = ide.finishPlan(chat, team.scope, false, chat.epoch,
+  let applied = ide.finishPlan(chat, team.scope, chat.epoch,
     proc(): ReplacementPlan = ide.prepareTexts(team.scope, team.stage))
   if ide.chat != chat: return
   if chat.isBusy(): chat.setBusy(false, "Review again when the project is available")

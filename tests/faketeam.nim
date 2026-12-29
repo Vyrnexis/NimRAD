@@ -80,7 +80,7 @@ proc reset*(strategy = stTeam) =
   for pattern in ["in.*", "args.*", "hang.*", "fail.*", "slow", "q/*"]:
     for file in walkFiles(root / pattern): removeFile(file)
   chat.clearBtn.onClick(chat.clearBtn)
-  chat.modeControl.itemIndex = 4
+  chat.setMode("Edit")
   chat.strategy.itemIndex = ord(strategy)
   asked.setLen(0)
   verified.setLen(0)

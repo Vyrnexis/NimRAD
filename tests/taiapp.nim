@@ -253,7 +253,7 @@ removeDir(dir)
 
     # A proposal waits until the user has closed an unrelated dialog.
     reset(stSingle)
-    chat.modeControl.itemIndex = 2
+    chat.setMode("Edit")
     attach("@file one.nim")
     var reviews = 0
     var open = false
@@ -262,7 +262,7 @@ removeDir(dir)
       inc reviews
       result = allow
     writeFile(root / "slow", "")
-    reply("light", edit("one.nim", "one* = 1", "one* = 7"))
+    reply("light", "NIMRAD_CHANGE\n" & edit("one.nim", "one* = 1", "one* = 7"))
     submit("change it")
     let dialog = newForm(width = 200, height = 100)
     var ticks = 0
@@ -285,14 +285,14 @@ removeDir(dir)
 
     # Trust that ends behind a question also ends the question's answer.
     reset(stSingle)
-    chat.modeControl.itemIndex = 2
+    chat.setMode("Edit")
     attach("@file one.nim")
     let ask = ide.askVerification
     ide.askVerification = proc(details: string): bool =
       verified.add(details)
       ide.trustFolder(folder, false)
       result = true
-    reply("light", edit("one.nim", "let one* = 1", "import chronos\nlet one* = 1"))
+    reply("light", "NIMRAD_CHANGE\n" & edit("one.nim", "let one* = 1", "import chronos\nlet one* = 1"))
     send("use chronos")
     doAssert verified.len == 1 and "chronos" in verified[0], chat.transcriptText()
     doAssert chat.outside.len == 0 and "chronos" notin readFile(folder / "one.nim")
@@ -443,7 +443,7 @@ removeDir(dir)
       {"path": "unit1.nim", "old": handlerBody(unit, "openCustomers"), "new": "  let list = newCustomerform()\n  discard list.showModal()\n"}])
     doAssert chat.app.next == 5 and "All 5 steps are done" in chat.transcriptText(), chat.transcriptText()
     doAssert chat.pictures.len == 0
-    chat.modeControl.itemIndex = 4
+    chat.setMode("Edit")
 
     # The picture of the finished form is itself something the AI can be asked about.
     doAssert ide.openUnit("customerform") != nil

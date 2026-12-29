@@ -39,7 +39,9 @@ while ask; do case "$line" in
       for part in "$@"; do
         say '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"'"$part"'"}}}}'
       done
-    else say '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hello from Gemini"}}}}'
+    else
+      text='Hello from Gemini'; if [ -f change ]; then text='NIMRAD_CHANGE\n[1]'; fi
+      say '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"'"$text"'"}}}}'
     fi
     if [ -f hang ]; then sleep 60; fi
     if [ -f tool ]; then say '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"tool_call","name":"read_file","kind":"read"}}}'; sleep 60; fi
@@ -143,7 +145,7 @@ esac; done
     doAssert "70 in, 9 out" in chat.statusLabel.caption and links.len == 2
     doAssert "Billing your Google account" in asked[^1] and "a second time" in asked[^1]
     doAssert ide.aiLedger.spent == 0 and ide.aiLedger.input == 70 and ide.aiLedger.unpriced == 0
-    doAssert "[Ask] what is this?" in readFile(home / "input")
+    doAssert "[Edit] what is this?" in readFile(home / "input")
     doAssert "acp --agent nimrad" in readFile(home / "args") and "what is" notin readFile(home / "args")
     let confirmations = asked.len
     send("and then?")
@@ -232,14 +234,16 @@ esac; done
     removeFile(home / "tool")
 
     # Edits still go through the proposal format and review.
-    chat.modeControl.itemIndex = 2
+    chat.setMode("Edit")
     chat.references.text = "@file unit1.nim"
     chat.inspectBtn.onClick(chat.inspectBtn)
     let unit = readFile(folder / "unit1.nim")
+    writeFile(home / "change", "")
     send("change it")
+    removeFile(home / "change")
     doAssert "Review before applying" in asked[^1] and "Ready" notin chat.statusLabel.caption
     doAssert readFile(folder / "unit1.nim") == unit and not chat.undoBtn.enabled
-    chat.modeControl.itemIndex = 0
+    chat.setMode("Ask")
     chat.references.text = ""
 
     # A conversation deleted outside NimRAD does not block the next message.
@@ -259,7 +263,7 @@ esac; done
     doAssert running == ide.chatJob and not running.ended()
     try:
       discard ide.beginTurn(RequestId(), DirectRun(plan: DirectLaunch(google: true, task: dtModels,
-        folder: home.parentDir())), nil)
+        folder: home.parentDir())))
       doAssert false
     except ValueError as e: doAssert "still busy" in e.msg
     doAssert ide.googleJob == running and chat.isBusy()

@@ -29,7 +29,8 @@ const
     "gemini", "antigravity",
     "opencode", "goose"
   ]
-  ChatModes = ["Ask", "Plan", "Edit", "Design", "Chat"]
+  ChatModes = [("Ask", "Answers only. Changes nothing."),
+    ("Edit", "Changes code or forms. You review everything.")]
   Providers = ["Local agent (ACP)", "OpenAI-compatible", "Anthropic", "Gemini", "Claude Code",
                "Antigravity"]
   ClaudeProvider = 4
@@ -91,7 +92,6 @@ type
     arguments*: Edit
     composer*: Memo
     modeControl*: ComboBox
-    autoOnce*: CheckBox           ## Skip the review of one approved edit, then reset.
     buildBtn*, testsBtn*, undoBtn*, retryBtn*: Button
     inspector*: Panel
     retryPrompt*, lastContext*: string
@@ -111,6 +111,8 @@ type
     endpoint*: Edit
     inspected*: string
     autoRefs*: string        ## What was attached because it is open, so it follows the editor.
+    offerText: string        ## A message in Ask that wants a change, to send again in Edit.
+    editBtn*: Button
     noAuto*: bool            ## The user removed it. Off again in a new chat.
     onFollow*: proc() {.closure.}  ## Attach what is open, just before sending.
     onStop*: proc() {.closure.}
@@ -136,7 +138,7 @@ type
       ## Add "@selection", "@file", "@form", "@diagnostics", the "design" pair, or a
       ## picture from a "picture file", the "picture clipboard" or the "picture form".
     setupView: ScrollBox
-    options, changeBar, contextBar, composerPanel, mcpBar: Panel
+    options, changeBar, offerBar, contextBar, composerPanel, mcpBar: Panel
     heading, note: Label
     chips: seq[Button]
     contextMenu: PopupMenu
@@ -182,8 +184,7 @@ func formatModePrompt*(mode, prompt: string): string =
   if body.len == 0:
     result = ""
   else:
-    let cleanMode = if mode in ChatModes: mode else: "Ask"
-    result = "[" & cleanMode & "] " & body
+    result = "[" & mode & "] " & body
 
 proc parseArguments*(text: string): tuple[ok: bool, args: seq[string], error: string] =
   ## Parse `arguments` as a JSON array of strings (empty text yields `@[]`).
@@ -252,10 +253,18 @@ proc discoverAgents*(names: openArray[string] = DefaultAgentExecutables): seq[Ac
 func isBusy*(chat: ChatPanel): bool =
   result = chat.busy
 
+func modeHint(): string =
+  result = ""
+  for (mode, hint) in ChatModes: result.add((if result.len > 0: "\n" else: "") & mode & ": " & hint)
+
+proc setMode*(chat: ChatPanel, mode: string) =
+  for i, (name, _) in ChatModes:
+    if name == mode: chat.modeControl.itemIndex = i
+
 func selectedMode*(chat: ChatPanel): string =
   let idx = chat.modeControl.itemIndex
   if idx in 0 ..< ChatModes.len:
-    result = ChatModes[idx]
+    result = ChatModes[idx][0]
   else:
     result = "Ask"
 
@@ -365,6 +374,7 @@ proc updateView(chat: ChatPanel) =
   chat.sendBtn.visible = not chat.busy
   chat.stopBtn.visible = chat.busy
   chat.changeBar.visible = chat.undoBtn.enabled or chat.retryPrompt.len > 0
+  chat.offerBar.visible = chat.offerText.len > 0 and not chat.busy
 
 proc openSettings*(chat: ChatPanel, open: bool) =
   chat.settingsOpen = open
@@ -380,7 +390,6 @@ proc syncEnabled(chat: ChatPanel) =
   let held = chat.holdsFocus()
   chat.clearBtn.enabled = idle
   chat.historyBtn.enabled = idle
-  chat.autoOnce.enabled = idle
   chat.readTools.enabled = idle
   chat.acceptsPictures.enabled = idle
   chat.buildBtn.enabled = idle
@@ -592,6 +601,7 @@ proc clearTranscript*(chat: ChatPanel, closing = false) =
     chat.readsFor = ""
   else: chat.restoreReads()
   chat.historyBtn.caption = "History"
+  chat.offerText = ""
   chat.retryPrompt = ""
   chat.lastContext = ""
   chat.retryBtn.enabled = false
@@ -844,7 +854,7 @@ proc currentProfile*(chat: ChatPanel): Profile =
   ## Never retain an executable, argument, account, credential or grant.
   result = [$chat.provider.itemIndex, (if chat.directMode() and not chat.agentMode():
     chat.apiUrl.text else: ""), $max(0, chat.auth.itemIndex), chat.selectedModel(),
-    chat.selectedEffort(), $chat.modeControl.itemIndex, chat.priceIn.text, chat.priceOut.text,
+    chat.selectedEffort(), (if chat.selectedMode() == "Ask": "0" else: "2"), chat.priceIn.text, chat.priceOut.text,
     chat.maxOutput.text, chat.budget.text, chat.custom.profile[pfSkill],
     (if chat.readTools.checked: "read" else: "off")]
 
@@ -864,9 +874,9 @@ proc loadProfile*(chat: ChatPanel) =
     chat.apiUrl.text = p[pfUrl]
     chat.endpointChanged()
     chat.auth.itemIndex = parseInt(p[pfSource])
-  chat.modeControl.itemIndex = parseInt(p[pfMode])
+  # Saved numbers: 0 Ask, 1 Plan, 2 Edit, and 3 and 4 for Design and Chat, now part of Edit.
+  chat.setMode(if p[pfMode] in ["0", "1"]: "Ask" else: "Edit")
   chat.restoreReads()
-  chat.autoOnce.checked = false
   chat.maxOutput.text = p[pfLimit]
   chat.budget.text = p[pfBudget]
   chat.pendingProfile = true
@@ -946,11 +956,11 @@ proc submitPrompt*(chat: ChatPanel) =
     return
   if chat.onFollow != nil: chat.onFollow()
   let mode = chat.selectedMode()
-  let prompt = formatModePrompt(if mode == "Chat" and chat.references.text.len == 0: "Ask"
-                                else: mode, raw)
+  let prompt = formatModePrompt(mode, raw)
   if chat.onRequest == nil: return
   if chat.onRequest(prompt, chat.selectedModel(), chat.selectedEffort()):
     chat.composer.text = ""
+    chat.offerText = ""
     chat.appendMessage("You (" & mode & ")", raw)
   elif chat.onRequest != nil and not chat.busy:  # Cleared when AI was disabled meanwhile.
     chat.refuse(chat.statusLabel.caption)
@@ -970,19 +980,23 @@ proc removeReference(chat: ChatPanel, index: int) =
   chat.references.text = refs.join("\n")
   if refs.len > 0 and chat.inspectBtn.onClick != nil: chat.inspectBtn.onClick(chat.inspectBtn)
 
-proc modeChosen(chat: ChatPanel) =
-  ## Edits need their source attached, so start with what is open.
-  if chat.onAttach == nil: return
-  chat.noAuto = false
-  case chat.selectedMode()
-  of "Design":
-    chat.onAttach("design")
-    chat.autoRefs = chat.references.text
-  of "Edit":
-    for line in chat.referenceLines():
-      if line.startsWith("@file "): return
-    chat.onAttach("@file")
-  else: discard
+proc offerEdit*(chat: ChatPanel, raw: string) =
+  ## The answer in Ask said that this message wants a change.
+  chat.offerText = raw
+  chat.updateView()
+
+proc takeOffer(chat: ChatPanel) =
+  ## Under the same approval and with the same context as if it had been typed in Edit.
+  if chat.busy or chat.offerText.len == 0: return
+  if chat.composer.text.strip().len > 0:
+    chat.refuse("Send or clear the message that you are writing first")
+    return
+  chat.composer.setFocus()     # The button is about to go away.
+  chat.composer.text = (if chat.offerText.startsWith("/"): "/" else: "") & chat.offerText
+  chat.offerText = ""
+  chat.setMode("Edit")
+  chat.updateView()
+  chat.submitPrompt()
 
 # --------------------------------------------------------- construction
 
@@ -1085,9 +1099,9 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.contextBtn.align = alLeft
   chat.modeControl = newComboBox(actionBar, style = csDropDownList, width = 84, height = 28)
   chat.modeControl.align = alLeft
-  for mode in ChatModes: discard chat.modeControl.addItem(mode)
+  for (mode, _) in ChatModes: discard chat.modeControl.addItem(mode)
   chat.modeControl.itemIndex = ChatModes.high
-  chat.modeControl.hint = "Chat answers or proposes changes for review. Ask and Plan only read."
+  chat.modeControl.hint = modeHint()
   chat.modelCombo = newComboBox(actionBar, style = csDropDownList)
   chat.modelCombo.align = alClient
   chat.modelCombo.hint = "Model"
@@ -1127,6 +1141,18 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.testsBtn.align = alLeft
   chat.retryBtn = newButton(chat.changeBar, "Retry", width = 60, height = 28)
   chat.retryBtn.align = alLeft
+
+  chat.offerBar = newRow(chat.root, 32)
+  chat.offerBar.align = alBottom
+  chat.offerBar.padding = spacing(6, 2, 6, 2)
+  chat.offerBar.visible = false
+  chat.editBtn = newButton(chat.offerBar, "Do it in Edit", width = 100, height = 28)
+  chat.editBtn.align = alLeft
+  chat.editBtn.hint = "Send the same message in Edit. You review the change before it is applied."
+  let offerLabel = newLabel(chat.offerBar, "Ask changes nothing.", width = 160, height = 28)
+  offerLabel.align = alLeft
+  offerLabel.layout = vaCenter
+  offerLabel.muted = true
 
   chat.teamBox = newPanel(chat.root)
   chat.teamBox.align = alBottom
@@ -1333,7 +1359,6 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.readTools.onClick = proc(sender: Control) = chat.setReads(chat.readTools.checked)
   chat.acceptsPictures = option("This model accepts pictures")
   chat.acceptsPictures.hint = "Only needed when the provider does not say so itself"
-  chat.autoOnce = option("Apply the next Edit without showing me the changes first")
 
   chat.transcript = newRichView(chat.root)
   chat.transcript.align = alClient
@@ -1408,7 +1433,7 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.localBtn.onClick = proc(sender: Control) =
     chat.chooseService("")
     chat.requestRefresh()
-  chat.modeControl.onSelect = proc(sender: Control) = chat.modeChosen()
+  chat.editBtn.onClick = proc(sender: Control) = chat.takeOffer()
   viewBtn.onClick = proc(sender: Control) =
     # A copy, because the list can change while a picture is on show.
     let pictures = chat.pictures

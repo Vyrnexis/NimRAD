@@ -47,7 +47,7 @@ when defined(linux) and defined(amd64) and not defined(nimradNoAi):
     doAssert chat.references.text == ""
     ide.trustFolder(folder)
     ide.draftDesign(chat, "Add email")
-    doAssert chat.selectedMode() == "Design" and "saveButton" in chat.inspected
+    doAssert chat.selectedMode() == "Edit" and "saveButton" in chat.inspected
     let refs = chat.references.text
     doAssertRaises ValueError: discard ide.captureDesign("@file unrelated.nim")
     # Real bookmarks: the IDE drops markers that no bookmark slot owns.
@@ -101,10 +101,10 @@ when defined(linux) and defined(amd64) and not defined(nimradNoAi):
       send("invalid event")
       doAssert reviews == 0 and ed.designNfmText() == original and ed.code.text == code
       doAssert "onImaginary" in chat.transcriptText(), chat.transcriptText()
-      chat.modeControl.itemIndex = 4
+      chat.setMode("Edit")
       chat.references.text = ""
       chat.onAttach("design")
-      doAssert chat.references.text == refs and chat.selectedMode() == "Chat"
+      doAssert chat.references.text == refs and chat.selectedMode() == "Edit"
       # The open form goes along by itself until the user removes it.
       chat.references.text = ""
       ide.followEditor(chat)
@@ -121,12 +121,12 @@ when defined(linux) and defined(amd64) and not defined(nimradNoAi):
       ide.followEditor(chat)
       doAssert chat.references.text == ""
       chat.noAuto = false
-      chat.modeControl.itemIndex = 2           # Edit covers the form as well
+      chat.setMode("Edit")
       send("Add email")
       doAssert reviews == 1 and "emailEdit" in chat.composer.text, chat.transcriptText()
       reviews = 0
       chat.composer.text = ""
-      chat.modeControl.itemIndex = 4
+      chat.setMode("Edit")
       var codeReviews = 0
       ide.reviewChanges = proc(review: ChangeReview): bool =
         inc codeReviews
@@ -134,7 +134,6 @@ when defined(linux) and defined(amd64) and not defined(nimradNoAi):
       send("explain this form")
       doAssert "Ready" in chat.statusLabel.caption and reviews == 0 and codeReviews == 0
       doAssert chat.transcriptText().count(repeat('.', 99)) == 1, "the streamed answer shows once"
-      chat.autoOnce.checked = true
       send("code only")
       doAssert codeReviews == 1 and reviews == 0 and ed.code.text == code, chat.statusLabel.caption & chat.transcriptText()
       chat.references.text = refs & "\n@schema Button"
@@ -146,9 +145,7 @@ when defined(linux) and defined(amd64) and not defined(nimradNoAi):
       doAssert reviews == 1 and "emailEdit" in chat.composer.text, chat.transcriptText()
       send(chat.composer.text & "move down")
       doAssert reviews == 2 and chat.undoBtn.enabled, chat.transcriptText()
-      doAssert chat.autoOnce.checked
-      chat.autoOnce.checked = false
-      doAssert "emailEdit" in chat.inspected and chat.selectedMode() == "Chat"
+      doAssert "emailEdit" in chat.inspected and chat.selectedMode() == "Edit"
     else:
       # The rest still tests review, undo and saving, with the reply given directly.
       echo "SKIP the offline agent of taidesign (Bubblewrap unavailable)"

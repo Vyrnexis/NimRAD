@@ -6,15 +6,6 @@ import ./[aicontext, aidesignpreview, aidesignproposal, aiedits, aipanel, aipath
           changebatch, ideconfig, ideeditors, ideform, messages, messagespanel, occurrences,
           project, reloaddiff, uniteditor]
 
-export aidesignproposal.checkDesignReply
-
-const DesignInstructions* = """
-
-Return ONLY one JSON object. Use {"edits":[{"add":"Edit","parent":"Form1","name":"Email","props":{"left":20,"top":40,"onChange":"emailChanged"}},{"name":"Email","props":{"top":60}}]} or {"nif":"complete native NIF text"}.
-Use exact inspected component names. Preserve unrelated properties and existing bindings.
-NimRAD generates missing handler stubs locally. No commands, paths or code patches.
-"""
-
 type DesignScope* = ref object
   ed: UnitEditor
   edits: EditScope
@@ -121,8 +112,7 @@ proc finishDesign*(ide: IdeForm, chat: ChatPanel, scope: DesignScope, reply: str
   proc validate() =
     requireDesign(ide.chat == chat and chat.epoch == epoch and not ide.steppingHistory and
       ide.historyDialogs == 0 and modalForm() == nil and
-      (chat.selectedMode() == "Chat" or not chat.autoOnce.checked) and
-      (scope.found or (chat.selectedMode() in ["Chat", "Edit", "Design"] and
+      (scope.found or (chat.selectedMode() == "Edit" and
         chat.inspected == scope.context and chat.references.text == scope.refs)),
       "Design approval expired")
     ide.validateEdits(scope.edits)
@@ -184,9 +174,7 @@ proc draftDesign*(ide: IdeForm, chat: ChatPanel, instruction: string, path = "")
   try:
     let refs = ide.designRefs(ed)
     ide.pages.activePageIndex = ide.editors.find(ed)
-    chat.modeControl.itemIndex = if instruction.startsWith("Explain") or instruction.startsWith("Look"): 0
-                                 else: 3
-    chat.autoOnce.checked = false
+    chat.setMode(if instruction.startsWith("Explain") or instruction.startsWith("Look"): "Ask" else: "Edit")
     chat.references.text = refs
     chat.inspector.visible = true
     chat.composer.text = instruction
@@ -250,8 +238,8 @@ proc followEditor*(ide: IdeForm, chat: ChatPanel) =
   ide.settings.refreshTrust(ide.settingsFile)
   if ide.chat != chat or chat.isBusy() or not ide.canRead() or chat.noAuto: return
   if chat.references.text.len > 0 and chat.references.text != chat.autoRefs: return
-  # An AI that explores reads the current files itself. Design never explores.
-  var refs = if chat.readTools.checked and chat.selectedMode() != "Design": "" else: ide.openRefs(false)
+  # An AI that explores reads the current files itself.
+  var refs = if chat.readTools.checked: "" else: ide.openRefs(false)
   let context = ide.inspectContext(refs)
   if not context.ok: refs = ""
   if chat.references.text != refs: chat.references.text = refs
