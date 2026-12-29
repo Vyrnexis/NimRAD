@@ -39,6 +39,13 @@ type
     pictures*: seq[Picture]
     billing*: string  ## What the user approved. Any other account ends the run unsent.
     limit*: float     ## Dollars, for accounts billed by use. 0 leaves the plan's own limits.
+    usage*: bool      ## Also ask how much of the plan is used. That is not a model request.
+
+  PlanLimit* = object
+    ## What the provider reports about one limit of a subscription.
+    name*: string
+    used*: int        ## Percent.
+    resets*: int64    ## Unix time, or 0 when it is not known.
 
   ApiUsage* = object
     ## Provider-reported counts. Never filled with a guess.

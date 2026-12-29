@@ -17,7 +17,9 @@ type
     models*: seq[ApiModel]
     usage*: ApiUsage
     cost*: float       ## Claude Code's own estimate.
+    limits*: seq[PlanLimit]
     sent*, done*: bool
+    finished*: bool    ## Only the usage of the plan can still arrive.
     task: AgentTask
     streamed: bool
 
@@ -93,6 +95,31 @@ proc limitNotice(info: JsonNode): string =
   if reset in 1'i64..99_999_999_999'i64:
     result.add(", resets " & fromUnix(reset).local().format("d MMM HH:mm"))
 
+const UsageRequest = """{"type":"control_request","request_id":"nimrad-usage","request":{"subtype":"get_usage"}}""" & "\n"
+
+proc parseLimits(limits: JsonNode): seq[PlanLimit] =
+  ## Claude Code calls this request experimental, so anything unknown is left out.
+  result = @[]
+  if limits == nil or limits.kind != JObject: return
+  for (key, name) in [("five_hour", "5 h"), ("seven_day", "Week"), ("seven_day_opus", "Week Opus"),
+                      ("seven_day_sonnet", "Week Sonnet")]:
+    let used = limits{key}{"utilization"}.getFloat(-1)
+    if used notin 0.0..1000.0: continue
+    var limit = PlanLimit(name: name, used: int(round(used)))
+    let reset = limits{key}{"resets_at"}.getStr()
+    if reset.len > 19 and (reset.endsWith("Z") or reset.endsWith("+00:00")):
+      try: limit.resets = parse(reset[0..<19], "yyyy-MM-dd'T'HH:mm:ss", utc()).toTime().toUnix()
+      except ValueError: discard
+    result.add(limit)
+
+func finish(s: var ClaudeStream): string =
+  ## Everything that was asked for is here. Returns the question about the plan, if any.
+  result = ""
+  if s.task.usage and usesPlan(s.billing):
+    s.finished = true
+    result = UsageRequest
+  else: s.done = true
+
 func failureText(node: JsonNode): string =
   result = node{"result"}.getStr()
   let errors = node{"errors"}
@@ -116,7 +143,7 @@ proc greeted(s: var ClaudeStream, response: JsonNode): string =
     s.done = true
   elif s.task.prompt.len == 0:
     s.models = parseModels(info{"models"})
-    s.done = true
+    result = s.finish()
   elif s.billing != s.task.billing:
     s.error = "Claude Code now uses another account. Nothing was sent. Connect again in Settings."
     s.done = true
@@ -133,8 +160,12 @@ proc receive*(s: var ClaudeStream, line: string, chunk: var string): string =
   let node = parseJson(line)
   case node{"type"}.getStr()
   of "control_response":
-    if not s.sent and node{"response"}{"request_id"}.getStr() == "nimrad":
-      result = s.greeted(node{"response"})
+    let id = node{"response"}{"request_id"}.getStr()
+    if s.finished:
+      if id == "nimrad-usage":
+        s.limits = parseLimits(node{"response"}{"response"}{"rate_limits"})
+        s.done = true
+    elif not s.sent and id == "nimrad": result = s.greeted(node{"response"})
   of "control_request":
     # Permission or hook questions. Nothing here may be granted.
     result = $(%*{"type": "control_response", "response": {"subtype": "error",
@@ -153,7 +184,7 @@ proc receive*(s: var ClaudeStream, line: string, chunk: var string): string =
       s.streamed = true
   of "rate_limit_event": s.notice = limitNotice(node{"rate_limit_info"})
   of "result":
-    if not s.sent: return
+    if not s.sent or s.finished: return
     let session = node{"session_id"}.getStr()
     if safeId(session): s.session = session
     let usage = node{"usage"}
@@ -166,5 +197,7 @@ proc receive*(s: var ClaudeStream, line: string, chunk: var string): string =
     if node{"is_error"}.getBool() or node{"subtype"}.getStr() != "success":
       s.error = failureText(node)
     elif not s.streamed: chunk.add(node{"result"}.getStr())
-    s.done = true
+    # A question that goes on after a read asks at its end.
+    if "NIMRAD_READ" in node{"result"}.getStr(): s.done = true
+    else: result = s.finish()
   else: discard

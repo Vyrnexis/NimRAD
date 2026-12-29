@@ -83,6 +83,7 @@ type
   Step* = enum
     stMore, stDone
     stKill  ## Done, but without time to save or finish anything.
+    stLast  ## Done, except for an extra that may still come within two seconds.
   Talk* = proc(line: string, step: var Step): string {.closure, gcsafe.}
     ## Handle one output line. Returns text to write next.
 
@@ -110,15 +111,22 @@ proc converse*(exe: string, args: seq[string], dir, opening: string, cancel: Can
     var pending = ""
     var received, sent = 0
     var buffer = newString(16384)
+    var extra = false
+    var last = MonoTime()
     while not cancel.expired():
+      if extra and getMonoTime() > last:
+        finish()
+        return ""
       if sent < outgoing.len:
         let n = child.offer(outgoing, sent)
-        if n < 0: return "closed"
+        if n < 0: return (if extra: "" else: "closed")
         sent += n
         if n > 0: continue
       if not child.readable(if sent < outgoing.len: 1 else: 20): continue
       let n = child.readSome(buffer)
-      if n <= 0: return "closed"
+      if n <= 0:
+        if extra: finish()
+        return (if extra: "" else: "closed")
       received += n
       if received > MaxDialog: return "too large"
       pending.add(buffer[0..<n])
@@ -128,7 +136,10 @@ proc converse*(exe: string, args: seq[string], dir, opening: string, cancel: Can
         if stop < 0: break
         var step = stMore
         let more = talk(pending[start..<stop], step)
-        if step != stMore:
+        if step == stLast:
+          if not extra: last = getMonoTime() + initDuration(seconds = 2)
+          extra = true
+        elif step != stMore:
           if step == stDone: finish()
           return ""
         if more.len > 0:

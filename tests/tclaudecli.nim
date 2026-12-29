@@ -56,6 +56,23 @@ when not defined(nimradNoAi):
     doAssert run.stream.billing == billing and not usesPlan(billing), account
     doAssert (run.stream.error == SignedOut) == (billing.len == 0)
 
+  # The plan's limits are asked for last, and never of an account billed by use.
+  const Limits = """{"type":"control_response","response":{"subtype":"success","request_id":"nimrad-usage","response":{"rate_limits":{"five_hour":{"utilization":15,"resets_at":"2026-12-29T04:50:00+00:00"},"seven_day":{"utilization":69.5,"resets_at":"soon"},"seven_day_opus":null,"extra_usage":{"utilization":null}}}}}"""
+  run = play(AgentTask(usage: true), [hello(Account)])
+  doAssert run.stream.finished and not run.stream.done and "get_usage" in run.written
+  run = play(AgentTask(usage: true), [hello(Account), Limits])
+  doAssert run.stream.done and run.stream.error.len == 0 and run.stream.models.len == 2
+  doAssert run.stream.limits == @[PlanLimit(name: "5 h", used: 15, resets: 1798519800),
+    PlanLimit(name: "Week", used: 70)], $run.stream.limits
+  for odd in ["""{"subtype":"error","request_id":"nimrad-usage","error":"no"}""",
+      """{"subtype":"success","request_id":"nimrad-usage","response":{"rate_limits":[1]}}"""]:
+    run = play(AgentTask(usage: true), [hello(Account), """{"type":"control_response","response":""" & odd & "}"])
+    doAssert run.stream.done and run.stream.error.len == 0 and run.stream.limits.len == 0
+  run = play(AgentTask(usage: true), [hello("""{"apiKeySource":"ANTHROPIC_API_KEY"}""")])
+  doAssert run.stream.done and run.written.len == 0
+  run = play(AgentTask(prompt: "hi", billing: Plan, usage: true), [hello(Account), Init, delta("Hello"), finish(Good), Limits])
+  doAssert run.text == "Hello" and run.stream.done and run.stream.limits.len == 2 and run.written.count('\n') == 2
+
   # A prompt goes out only for the approved account.
   let task = AgentTask(prompt: "[Ask] hi\n\"quoted\"", billing: Plan)
   run = play(task, [hello(Account), Init, delta("Hello "), delta("there"), finish(Good)])

@@ -12,6 +12,7 @@ type
     unbilled*: bool  ## A direct request that the provider did not process.
     account*, session*, notice*: string  ## After a run of the user's own agent program.
     cost*: float     ## Its own estimate, in dollars.
+    limits*: seq[PlanLimit]  ## Empty when the program does not report them.
 
   DirectTask* = enum dtModels, dtChat, dtStoreKey, dtSignOut
 
@@ -262,8 +263,10 @@ proc claude(a: Launch, cancel: Cancel, reply: var AcpReply) =
   let (ended, read) = a.runAgent(cancel, d.program, claudeArgs(d.agent), greeting(),
     proc(line: string, chunk: var string, step: var Step): string =
       result = stream.receive(line, chunk)
-      if stream.done: step = stDone)
+      if stream.done: step = stDone
+      elif stream.finished: step = stLast)
   reply.account = stream.billing
+  reply.limits = stream.limits
   reply.session = stream.session
   reply.notice = stream.notice
   reply.cost = stream.cost
