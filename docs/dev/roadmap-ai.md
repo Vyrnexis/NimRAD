@@ -723,8 +723,8 @@ Chat never applies changes automatically. The earlier mode indices still work
 in profiles. Answers with editable attachments wait for the complete reply
 (up to 64 KiB) so partial proposals cannot reach review.
 
-**Allow chat** reuses consent only for unchanged follow-ups in the same live
-Antigravity or Claude plan conversation in Chat, Ask or Plan. **Just once**
+**Allow chat** reuses consent only for follow-ups with the same files or otherwise unchanged attachments in the same live
+Antigravity or Claude plan conversation, whatever the model, effort and mode. **Just once**
 keeps per-message approval. A local summary, memory, command or skill always
 requires approval. New chat, lost trust and changing providers end the grant.
 A reported plan-limit warning requires approval on the next send. If extra

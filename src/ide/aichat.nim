@@ -705,6 +705,14 @@ proc stepEdit(ide: IdeForm, chat: ChatPanel, refs: string): PendingEdit =
   if old.len > 0: result.scope = ide.captureEdits("@file " & old.join("\n@file "))
   if created.len > 0: ide.captureNew(result.scope, created)
 
+func namesFiles(refs: string): bool =
+  ## Only whole files and forms, whose newer versions are still the same thing. A selection
+  ## or a search can become something else entirely.
+  result = refs.len > 0
+  for line in refs.splitLines():
+    let item = line.strip()
+    if item.len > 0 and not item.startsWith("@file ") and not item.startsWith("@form "): return false
+
 proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, retry = false,
              kind = rkChat, goal = ""): bool =
   result = false
@@ -740,8 +748,10 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
   if refs.len > 0 and context.text != chat.inspected:
     chat.inspected = context.text
     chat.preview.text = context.text
-    chat.setBusy(false, "The attached context changed. Choose View to check it, then send again.")
-    return
+    # Allow chat covers newer versions of the files that it named.
+    if not (refs.namesFiles() and $(%refs) in chat.followupScope):
+      chat.setBusy(false, "The attached context changed. Choose View to check it, then send again.")
+      return
   let mode = chat.selectedMode()
   let pictures = if prompt.len == 0 or (kind == rkStep and not chat.app.steps[chat.app.next].madesForm()): @[]
                  else: chat.pictures
@@ -866,13 +876,16 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
     "Executable and arguments " & $(%(@[command.path] & args.args)) & "\n" &
     "Model " & (if model.len > 0: model else: "agent default") &
     " · Effort " & (if effort.len > 0: effort else: "agent default") & "\n\n" & consent
-  # Consent covers only the exact inspected bytes in this live subscription chat.
+  # Consent covers the account and the attached files in this live subscription chat, or the
+  # exact inspected bytes of anything that is not a file.
+  # Model, effort and mode change neither who gets them nor who is billed, and every
+  # change that the AI proposes is reviewed anyway.
   # New inputs from history, memory or commands always get a separate preview.
   let session = chat.session
   let followup = if kind == rkChat and pictures.len == 0 and run.agent() and not detached and prompt.len > 0 and usesPlan(run.billing()) and
       extra.len == 0 and not retry:
       $(%[folder, run.plan.program, run.plan.folder, run.destination(), run.billing(),
-          model, effort, mode, refs, context.text, consent, $run.plan.explore])
+          refs, (if refs.namesFiles(): "" else: context.text), $privacy, $run.plan.explore])
     else: ""
   let reuse = followup.len > 0 and followup == chat.followupScope and session.len > 0 and
     run.plan.agent.session == session and ide.aiLedger.billing == run.billing()
@@ -915,7 +928,7 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
     let exploring = run.agent() and run.plan.explore
     let approval = if run == nil or run.followupScope.len == 0: "Approved"
                    elif exploring: "Follow-ups can request fresh project data · New chat resets this"
-                   else: "Follow-ups allowed for unchanged context · New chat resets this"
+                   else: "Follow-ups allowed, with newer versions of the same files · New chat resets this"
     if limitation.len > 0: chat.appendMessage("Context", limitation)
     let access = if exploring and finding: "Explore project · " & grant
                  elif exploring: "Explore project" else: grant

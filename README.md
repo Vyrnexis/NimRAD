@@ -250,14 +250,16 @@ you change the mode.
   an attached item to remove it. **View** shows the exact text that will be sent
   and lets you type other references, one per line, such as `@symbol saveCustomer`,
   `@references saveCustomer`, `@search TODO` or `@schema Button`. If the text has
-  changed since you last saw it, NimRAD shows it again before sending.
+  changed since you last saw it, NimRAD shows it again before sending,
+  unless **Allow chat** covers it.
   POSIX file reads respect nested `.aiignore` files with Git-style patterns.
   Filtering and redaction can miss secrets.
 - With **Antigravity** or a **Claude Code plan**, choose **Allow chat** on the
-  first message to send follow-ups directly in the same mode, if nothing sent along changed.
+  first message to send follow-ups directly. You can change the model, effort and mode
+  without being asked again, and newer versions of the attached files go along.
   **Just once** asks again next time. **New chat** ends the approval.
-  Changing the model, effort, mode, provider, billing source or attached text
-  needs fresh approval. So do summaries, memory, instructions and the next
+  Another provider, billing source or file needs fresh approval, and so does a
+  changed selection or search. So do summaries, memory, instructions and the next
   message after a reported Claude plan-limit warning. Removing an
   attachment cannot erase what the provider already saw.
 - Metered accounts, direct APIs and offline agents still ask

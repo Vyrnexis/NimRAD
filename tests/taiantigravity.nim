@@ -3,7 +3,7 @@
 when not defined(nimradNoAi) and defined(linux):
   import std/[assertions, monotimes, os, osproc, strutils, tempfiles, times]
   import nimvcl
-  import ide/[acpjob, aibackend, aidirect, aipanel, ideconfig, mainform, session, trustcmds]
+  import ide/[acpjob, aibackend, aidirect, aipanel, ideconfig, mainform, session, trustcmds, uniteditor]
 
   when defined(checkAiTrust):
     static: doAssert not defined(nimradTrustAll)
@@ -147,7 +147,7 @@ esac; done
     doAssert ide.aiLedger.spent == 0 and ide.aiLedger.input == 70 and ide.aiLedger.unpriced == 0
     doAssert "[Edit] what is this?" in readFile(home / "input")
     doAssert "acp --agent nimrad" in readFile(home / "args") and "what is" notin readFile(home / "args")
-    let confirmations = asked.len
+    var confirmations = asked.len
     send("and then?")
     doAssert asked.len == confirmations
     doAssert "session/resume" in readFile(home / "input"), readFile(home / "input")
@@ -157,6 +157,32 @@ esac; done
     doAssert "Review before applying" in asked[^1] and "Ready" in chat.statusLabel.caption
     send("which line?")
     doAssert asked.len == confirmations + 1
+    # A newer version of the same file goes along. Another kind of attachment asks when it changes.
+    let ed = ide.activeEditor()
+    let before = ed.code.text
+    ed.code.text = before & "\n# newer version\n"
+    send("and now?")
+    doAssert asked.len == confirmations + 1 and "newer version" in readFile(home / "input")
+    let attached = chat.references.text
+    chat.references.text = attached & "\n@search newer"
+    chat.inspectBtn.onClick(chat.inspectBtn)
+    allow = false
+    send("with a search")
+    doAssert asked.len == confirmations + 2
+    allow = true
+    send("with a search")
+    let withSearch = asked.len
+    ed.code.text = before & "\n# newer and newer version\n"
+    send("the search changed")
+    doAssert asked.len == withSearch and "context changed" in chat.statusLabel.caption
+    chat.composer.text = ""
+    send("the search changed")
+    doAssert asked.len == withSearch + 1
+    ed.code.text = before
+    chat.references.text = attached
+    chat.inspectBtn.onClick(chat.inspectBtn)
+    send("only the file")
+    confirmations = asked.len - 1
     chat.references.text = ""
     send("without the attachment")
     doAssert asked.len == confirmations + 2
@@ -168,9 +194,14 @@ esac; done
     once = false
     send("just once expired")
     doAssert asked.len == confirmations + 4 and "1 earlier message." in asked[^1]
-    chat.effortCombo.selectedValue = "high"
-    send("different effort")
-    doAssert asked.len == confirmations + 5 and "Effort high" in asked[^1]
+    # One approval covers the subscription, whatever the effort and mode.
+    for (effort, mode) in [("high", "Edit"), ("low", "Ask"), ("high", "Ask"), ("low", "Edit")]:
+      chat.effortCombo.selectedValue = effort
+      chat.setMode(mode)
+      send("with " & effort & " in " & mode)
+      doAssert "Ready" in chat.statusLabel.caption, chat.statusLabel.caption
+      doAssert "[" & mode & "] with " & effort in readFile(home / "input")
+    doAssert asked.len == confirmations + 4
 
     # Only a deliberate, approved project grant recognizes read requests.
     writeFile(home / "request", "@files\n")

@@ -346,8 +346,8 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
       dialog.defaultButton = 1
       let chat = ide.chat
       if chat.offerFollowups:
-        dialog.text = "Allow chat reuses these permissions for follow-ups with the same " &
-          "model, billing and attachments. New chat ends approval.\n" & dialog.text
+        dialog.text = "Allow chat covers follow-ups with the same billing and " &
+          "files, also after they change, for any model, effort and mode. New chat ends approval.\n" & dialog.text
         dialog.buttons = @["Allow chat", "Just once", "Cancel"]
         dialog.defaultButton = 2
         result = dialog.execute() and dialog.buttonIndex in [0, 1]
