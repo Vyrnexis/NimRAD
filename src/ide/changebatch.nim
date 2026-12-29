@@ -65,7 +65,7 @@ proc checkTarget(ide: IdeForm, t: ChangeTarget, expected: string, strict: bool) 
     if t.liveDesign:
       if t.editor notin ide.editors or not t.editor.hasDesigner() or
           t.editor.textPending() or t.buffer.readOnly or
-          t.editor.designNfmText().replace("\r\n", "\n") != expected or
+          t.editor.designNfmText().replace("\r\n", "\n") notin [expected, t.settled] or
           t.buffer.model != t.model or t.buffer.text != expected or
           (strict and t.model.version != t.version):
         raise newException(IOError, "live design changed")
@@ -292,6 +292,14 @@ proc moveBuffer(t: ChangeTarget, action: BatchAction) =
     if t.liveDesign and not failed:
       failed = not t.editor.publishDesign() or
         t.editor.designNfmText().replace("\r\n", "\n") != c.text
+    if t.liveDesign and not failed:
+      # The designer aligns and sizes controls when it lays the form out. Do that now,
+      # so that the result is not taken for an edit of the user later.
+      let form = t.editor.designedForm()
+      if form != nil:
+        form.relayoutAll()
+        form.layout()
+      t.settled = t.editor.designNfmText().replace("\r\n", "\n")
   if failed:
     if action == baUndo: discard c.redo()
     else:

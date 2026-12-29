@@ -195,6 +195,22 @@ when defined(linux) and defined(amd64) and not defined(nimradNoAi):
     doAssert reopened.designNfmText() == accepted
     doAssert reopened.code.text == acceptedCode
     reopened.view().free()
+    # The designer aligns the panel afterwards. That is not an edit that blocks Undo.
+    let settled = ed.designNfmText()
+    ide.reviewDesignProposal = proc(before, after, summary, diff: string): string = "accept"
+    chat.references.text = ""
+    ide.followEditor(chat)
+    ide.finishDesign(chat, ide.captureDesign(chat.references.text), """{"edits":[{"add":"Panel",
+      "parent":"Form1","name":"dockedPanel","props":{"align":"alBottom","top":3,"width":50,"height":40}}]}""", chat.epoch)
+    doAssert chat.undoBtn.enabled, chat.transcriptText()
+    for i in 0..3: Application.processMessages(5)
+    doAssert "dockedPanel" in ed.designNfmText() and "(width 50)" notin ed.designNfmText()
+    ide.editUndo()
+    doAssert ed.designNfmText() == settled
+    ide.editRedo()
+    for i in 0..3: Application.processMessages(5)
+    chat.undoBtn.click()
+    doAssert ed.designNfmText() == settled, chat.transcriptText()
     ide.settings.aiEnabled = false
     ide.applyPrivacy()
     doAssert ide.designItem == nil and ide.chat == nil

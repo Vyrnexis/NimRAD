@@ -78,6 +78,7 @@ type
     formText*: bool
     when not defined(nimradNoAi):
       liveDesign*, designCode*: bool
+      settled*: string       ## The form text once the designer has laid this change out.
       fresh*: bool                 ## The change creates this file, and its undo deletes it.
       madeDirs*: seq[string]       ## Folders made for it, outermost first.
     folderTarget*: bool            ## allow non-unit sources inside the project folder
