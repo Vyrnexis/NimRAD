@@ -1216,6 +1216,9 @@ proc applyStructuredEdits(origRoot: NfmNode,
             change.modifiedNodes.incl(node.name)
             inc change.modifiedPropCount
 
+  # Every new component exists before any property is set, because a label can name
+  # a control that the reply adds after it.
+  var pendingProps: seq[tuple[name: string, props: JVal]] = @[]
   for op in editsArr.elems:
     if op.kind != jkObject:
       raise newException(ValueError, "Each edit operation must be a JSON object")
@@ -1266,8 +1269,7 @@ proc applyStructuredEdits(origRoot: NfmNode,
       depthByName[newName] = parentDepth + 1
       newlyAdded.incl(newName)
       change.added.add(ci.name & " " & newName & " (" & parentName & ")")
-      if propsVal != nil:
-        applyPropsToNode(newNode, ci, propsVal, isNewlyAdded = true)
+      if propsVal != nil: pendingProps.add((newName, propsVal))
     else:
       for k in op.keys:
         if k notin ["name", "props"]:
@@ -1278,11 +1280,13 @@ proc applyStructuredEdits(origRoot: NfmNode,
         raise newException(ValueError, "Modify edit requires string 'name'")
       if propsVal == nil or propsVal.kind != jkObject or propsVal.keys.len == 0:
         raise newException(ValueError, "Modify edit requires non-empty object 'props'")
-      let targetName = nameVal.sVal
-      if not nodesByName.hasKey(targetName):
-        raise newException(ValueError, "Target component '" & targetName & "' does not exist")
-      let entry = nodesByName[targetName]
-      applyPropsToNode(entry.node, entry.ci, propsVal, isNewlyAdded = targetName in newlyAdded)
+      pendingProps.add((nameVal.sVal, propsVal))
+
+  for (targetName, props) in pendingProps:
+    if not nodesByName.hasKey(targetName):
+      raise newException(ValueError, "Target component '" & targetName & "' does not exist")
+    let entry = nodesByName[targetName]
+    applyPropsToNode(entry.node, entry.ci, props, isNewlyAdded = targetName in newlyAdded)
 
   result = (root: root, change: change)
 

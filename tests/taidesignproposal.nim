@@ -43,6 +43,16 @@ proc wrongFormSig(self: Form1) =
   discard
 """
 
+  block edits_may_name_a_later_component:
+    # From a live reply: the label came before the memo that it belongs to.
+    let res = prepareDesign(BaseNif, BaseCode, """{"edits":[
+      {"add":"Label","parent":"Form1","name":"NotesLabel","props":{"focusControl":"Notes"}},
+      {"add":"Memo","parent":"Form1","name":"Notes","props":{"left":20}}]}""")
+    doAssert "(focusControl Notes)" in res.nif
+    doAssertRaises ValueError:
+      discard prepareDesign(BaseNif, BaseCode, """{"edits":[
+        {"add":"Label","parent":"Form1","name":"NotesLabel","props":{"focusControl":"Missing"}}]}""")
+
   block edits_add_and_modify_with_handler_and_imports:
     let reply = """{"edits":[
       {"add":"Edit","parent":"Form1","name":"Email","props":{"left":20}},
