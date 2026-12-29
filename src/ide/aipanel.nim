@@ -10,7 +10,7 @@
 when defined(nimradNoAi):
   {.error: "AI-free builds must not import aipanel".}
 
-import std/[json, os, strutils]
+import std/[json, os, strutils, times]
 import nimvcl
 from ./claudecli import usesPlan
 import ./[aiapp, aicustom, acpprotocol, aihttp, aiimage, apiprotocol, aisessions]
@@ -100,6 +100,7 @@ type
     discoveredCombo*, modelCombo*, effortCombo*: ComboBox
     transcript*: RichView
     statusLabel*: Label
+    planLabel*: Label         ## How much of a subscription is used, as the provider reports it.
     sendBtn*, stopBtn*, clearBtn*: Button
     onRequest*: proc(prompt, model, effort: string): bool {.closure.}
     contextBtn*, inspectBtn*, mcpBtn*: Button
@@ -137,7 +138,10 @@ type
     onAttach*: proc(what: string) {.closure.}
       ## Add "@selection", "@file", "@form", "@diagnostics", the "design" pair, or a
       ## picture from a "picture file", the "picture clipboard" or the "picture form".
-    setupView: ScrollBox
+    setupView*: ScrollBox    ## Ways to connect, and all settings while the Options dialog shows it.
+    connectLabel, planNote: Label
+    limitRow, usageRow: Panel
+    onSettings*: proc() {.closure.}
     options, changeBar, offerBar, contextBar, composerPanel, mcpBar: Panel
     heading, note: Label
     chips: seq[Button]
@@ -355,11 +359,12 @@ proc setStatus(chat: ChatPanel, text: string) =
 
 proc updateView(chat: ChatPanel) =
   ## Setup takes the place of the conversation until there is something to talk to.
-  let setup = chat.settingsOpen or (chat.messages.len == 0 and not chat.ready())
-  chat.setupView.visible = setup
+  let setup = chat.messages.len == 0 and not chat.ready()
+  chat.setupView.visible = setup or chat.settingsOpen
   chat.transcript.visible = not setup
   chat.options.visible = chat.settingsOpen
-  chat.heading.caption = if chat.ready(): "Settings" else: "Connect an AI to start"
+  chat.connectLabel.visible = chat.settingsOpen
+  chat.heading.caption = if chat.settingsOpen: "Current connection" else: "Connect an AI to start"
   # Both at once would leave no room for the conversation in a small window.
   chat.teamBox.visible = chat.teamList.count > 0 and not setup and not chat.inspector.visible
   chat.statusLabel.visible = not setup  # The setup screen has its own copy.
@@ -369,16 +374,37 @@ proc updateView(chat: ChatPanel) =
   chat.contextBtn.hint = if chat.readTools.checked:
       "The AI can read this project and propose changes. Open to turn off or attach files."
     else: "Attach context, or let the AI explore this project"
-  chat.settingsBtn.caption = if chat.settingsOpen: "Back to chat" else: "Settings"
   chat.sendBtn.caption = if chat.ready(): "Send" else: "Connect"
   chat.sendBtn.visible = not chat.busy
   chat.stopBtn.visible = chat.busy
   chat.changeBar.visible = chat.undoBtn.enabled or chat.retryPrompt.len > 0
   chat.offerBar.visible = chat.offerText.len > 0 and not chat.busy
 
-proc openSettings*(chat: ChatPanel, open: bool) =
-  chat.settingsOpen = open
+proc lendSettings*(chat: ChatPanel, lend: bool) =
+  ## While lent, `setupView` shows every setting and can sit in another window.
+  chat.settingsOpen = lend
+  if not lend and chat.setupView.parent != Container(chat.root): chat.setupView.parent = chat.root
   chat.updateView()
+
+type SpendingLimits* = object
+  ## What Cancel in the Options dialog brings back. Connections stay.
+  budget, maxOutput, priceIn, priceOut, model: string
+  strategy: int
+  pictures: bool
+
+func currentLimits*(chat: ChatPanel): SpendingLimits =
+  result = SpendingLimits(budget: chat.budget.text, maxOutput: chat.maxOutput.text,
+    priceIn: chat.priceIn.text, priceOut: chat.priceOut.text, model: chat.selectedModel(),
+    strategy: chat.strategy.itemIndex, pictures: chat.acceptsPictures.checked)
+
+proc restoreLimits*(chat: ChatPanel, old: SpendingLimits) =
+  chat.budget.text = old.budget
+  chat.maxOutput.text = old.maxOutput
+  chat.strategy.itemIndex = old.strategy
+  if chat.selectedModel() == old.model:  # Prices belong to one model.
+    chat.priceIn.text = old.priceIn
+    chat.priceOut.text = old.priceOut
+    chat.acceptsPictures.checked = old.pictures
 
 proc holdsFocus(chat: ChatPanel): bool =
   let host = chat.root.host
@@ -734,11 +760,56 @@ proc setApiModels*(chat: ChatPanel, models: seq[ApiModel]) =
   chat.showApiModel()
   chat.restorePrices()
 
+proc layoutRows(chat: ChatPanel) =
+  ## Only what applies to the chosen provider. A plan has its own limits instead of dollars.
+  let direct = chat.directMode()
+  let agent = chat.agentMode()
+  let plan = agent and (chat.account.len == 0 or usesPlan(chat.account))
+  for row in chat.agentRows: row.visible = not direct
+  for row in chat.directRows: row.visible = direct
+  for row in chat.addressRows: row.visible = direct and not agent
+  chat.accountRow.visible = agent
+  chat.limitRow.visible = direct and not plan
+  chat.usageRow.visible = direct and not plan
+  chat.planNote.parent.visible = plan and chat.account.len > 0
+  chat.planNote.caption = if chat.googleMode(): "Antigravity does not report how much of your plan is used"
+    elif chat.planLabel.caption.len > 0: "Plan used: " & chat.planLabel.caption
+    else: "Claude Code has not reported how much of your plan is used"
+  chat.planNote.hint = chat.planLabel.hint
+  chat.acceptsPictures.parent.visible = direct and not agent
+  chat.maxOutput.enabled = not agent
+  var height = 0'f32
+  for row in chat.options.children:
+    if row.visible: height += row.height
+  chat.options.height = height
+
+proc clearLimits(chat: ChatPanel) =
+  chat.planLabel.caption = ""
+  chat.planLabel.hint = ""
+  chat.planLabel.width = 0
+
+proc showLimits*(chat: ChatPanel, limits: openArray[PlanLimit]) =
+  ## A reply without them keeps the last known ones, which name when they were read.
+  if limits.len == 0: return
+  var parts, lines: seq[string] = @[]
+  var high = false
+  for limit in limits:
+    parts.add(limit.name & " " & $limit.used & "%")
+    high = high or limit.used >= 75
+    lines.add(limit.name & ": " & $limit.used & "% of your plan used" & (if limit.resets == 0: "" else:
+      ", resets " & fromUnix(limit.resets).local().format("ddd d MMM HH:mm")))
+  chat.planLabel.caption = parts.join(" · ")
+  chat.planLabel.hint = lines.join("\n") & "\nReported at " & now().format("HH:mm")
+  chat.planLabel.muted = not high
+  chat.planLabel.width = chat.planLabel.measure(chat.planLabel.caption, chat.planLabel.font).w + 8
+  chat.layoutRows()
+
 proc setAccount*(chat: ChatPanel, billing: string) =
   ## A remembered conversation belongs to the account that started it.
   let changed = chat.account != billing
   chat.account = billing
   if changed:
+    chat.clearLimits()
     chat.restoreReads()
     chat.session = ""
     chat.followupScope = ""
@@ -747,6 +818,7 @@ proc setAccount*(chat: ChatPanel, billing: string) =
                                elif chat.googleMode(): "Sign in with Google to use your plan"
                                else: "Uses the sign-in of your own Claude Code"
   chat.signOutBtn.visible = billing.len > 0 and chat.googleMode()  # Its sign-in is only for NimRAD.
+  chat.layoutRows()
 
 func baseOf(url: string): string =
   let parsed = parseEndpoint(url)
@@ -823,20 +895,7 @@ proc endpointChanged(chat: ChatPanel) =
   chat.auth.itemIndex = ord(source)
 
 proc selectProvider(chat: ChatPanel) =
-  let direct = chat.directMode()
-  for row in chat.agentRows: row.visible = not direct
-  let agent = chat.agentMode()
-  for row in chat.directRows: row.visible = direct
-  for row in chat.addressRows: row.visible = direct and not agent
-  chat.accountRow.visible = agent
   chat.readTools.checked = false
-  chat.readTools.parent.visible = direct and not agent
-  chat.acceptsPictures.parent.visible = direct and not agent
-  chat.maxOutput.enabled = not agent
-  let rows = if agent: chat.directRows.len - chat.addressRows.len + 4  # Provider, strategy, account and auto-apply.
-             elif direct: chat.directRows.len + 5
-             else: chat.agentRows.len + 3
-  chat.options.height = float32(30 * rows)
   chat.setAccount("")
   chat.updatingConfig = true
   chat.apiUrl.clear()
@@ -947,7 +1006,6 @@ proc submitPrompt*(chat: ChatPanel) =
     chat.onLocal(raw)
     return
   if not chat.ready():
-    chat.settingsOpen = false
     chat.setStatus("Connect an AI first. Your message is kept.")
     chat.updateView()
     return
@@ -1048,6 +1106,7 @@ proc newChatPanel*(parent: Control): ChatPanel =
   # nimvcl buttons lower than 30 cut off the tail of a "g".
   chat.settingsBtn = newButton(headerBar, "Settings", width = 96, height = 30)
   chat.settingsBtn.align = alRight
+  chat.settingsBtn.hint = "Connections, limits and other AI options"
   chat.clearBtn = newButton(headerBar, "New chat", width = 76, height = 30)
   chat.clearBtn.align = alRight
   chat.clearBtn.hint = "Start over and end follow-up approval"
@@ -1064,8 +1123,13 @@ proc newChatPanel*(parent: Control): ChatPanel =
   composerPanel.borderStyle = pbNone
   composerPanel.padding = spacing(6, 2, 6, 6)
 
-  chat.statusLabel = newLabel(composerPanel, "", width = 100, height = 20)
-  chat.statusLabel.align = alTop
+  let statusRow = newRow(composerPanel, 20)
+  chat.planLabel = newLabel(statusRow, "", width = 0, height = 20)
+  chat.planLabel.align = alRight
+  chat.planLabel.layout = vaCenter
+  chat.planLabel.muted = true
+  chat.statusLabel = newLabel(statusRow, "", width = 100, height = 20)
+  chat.statusLabel.align = alClient
   chat.statusLabel.layout = vaCenter
   chat.statusLabel.muted = true
   chat.statusLabel.ellipsisPosition = epEndEllipsis
@@ -1209,6 +1273,9 @@ proc newChatPanel*(parent: Control): ChatPanel =
   setupPanel.align = alTop
   setupPanel.borderStyle = pbNone
   setupPanel.margins = spacing(0, 0, 0, 8)
+  chat.connectLabel = newLabel(setupView, "Connect another", width = 100, height = 28)
+  chat.connectLabel.align = alTop
+  chat.connectLabel.font = chat.connectLabel.font.bold
   proc card(title, about: string): Panel =
     result = newPanel(setupView)
     result.align = alTop
@@ -1345,6 +1412,8 @@ proc newChatPanel*(parent: Control): ChatPanel =
 
   let usageRow = newRow(setupPanel, 30)
   usageRow.padding = spacing(0, 1, 0, 1)
+  chat.limitRow = limitRow
+  chat.usageRow = usageRow
   chat.usage = newLabel(usageRow, "No usage reported in this session")
   chat.usage.align = alClient
   chat.usage.layout = vaCenter
@@ -1355,10 +1424,17 @@ proc newChatPanel*(parent: Control): ChatPanel =
   proc option(caption: string): CheckBox =
     result = newCheckBox(newRow(setupPanel, 30), caption, height = 28)
     result.align = alClient
-  chat.readTools = option("Let the model read this project and propose changes to it")
-  chat.readTools.onClick = proc(sender: Control) = chat.setReads(chat.readTools.checked)
+  # The state of + Context > Explore project, which belongs to the project.
+  chat.readTools = option("Explore project")
+  chat.readTools.parent.visible = false
   chat.acceptsPictures = option("This model accepts pictures")
   chat.acceptsPictures.hint = "Only needed when the provider does not say so itself"
+
+  let planRow = newRow(setupPanel, 30)
+  chat.planNote = newLabel(planRow, "")
+  chat.planNote.align = alClient
+  chat.planNote.layout = vaCenter
+  chat.planNote.muted = true
 
   chat.transcript = newRichView(chat.root)
   chat.transcript.align = alClient
@@ -1418,10 +1494,9 @@ proc newChatPanel*(parent: Control): ChatPanel =
     chat.references.text = ""
     chat.inspected = ""
     chat.preview.text = ""
-    chat.settingsOpen = false
     chat.clearTranscript()
   chat.settingsBtn.onClick = proc(sender: Control) =
-    chat.openSettings(not chat.settingsOpen)
+    if chat.onSettings != nil: chat.onSettings()
   proc connect(provider: int) =
     if chat.provider.itemIndex != provider:
       chat.provider.itemIndex = provider

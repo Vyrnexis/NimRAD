@@ -66,7 +66,9 @@ proc planAgent(ide: IdeForm, chat: ChatPanel, choice: AiChoice, payload: string,
       "sign in there, then connect again.")
   result = DirectRun(remote: true, plan: DirectLaunch(task: dtModels, program: program,
     google: google, folder: ide.settingsFile.parentDir() / (if google: "antigravity" else: "claude")))
-  if payload.len == 0: return
+  if payload.len == 0:
+    result.plan.agent.usage = not google
+    return
   need(choice.account.len > 0 and choice.info.id.len > 0,
     "Connect to " & result.destination() & " in Settings, then choose a model")
   result.plan.task = dtChat
@@ -80,7 +82,7 @@ proc planAgent(ide: IdeForm, chat: ChatPanel, choice: AiChoice, payload: string,
     chat.conversation.notes.len > 0
   result.plan.agent = AgentTask(prompt: payload, model: choice.model, effort: choice.effort,
     session: (if result.isolated: "" else: chat.session), billing: choice.account,
-    pictures: pictures)
+    pictures: pictures, usage: not google and not result.detached)
   if not usesPlan(choice.account):
     # Claude Code stops itself at its share of the rest of the limit.
     let left = (result.budget - float(ide.aiLedger.spent) / 1e6) / float(max(choice.parts, 1))
@@ -297,6 +299,7 @@ proc settleTurn*(ide: IdeForm, chat: ChatPanel, run: DirectRun, reply: AcpReply)
     ide.aiLedger.input += int64(usage.input)
     ide.aiLedger.output += int64(usage.output)
   chat.usage.caption = ide.aiLedger.summary()
+  if not run.detached: chat.showLimits(reply.limits)
   result = if usage.measured: $usage.input & " in, " & $usage.output & " out"
            elif reply.unbilled: "not billed"
            else: "usage unavailable"

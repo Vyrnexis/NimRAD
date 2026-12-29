@@ -299,6 +299,7 @@ type
       aiLedger*: AiLedger          ## survives disabling, so a budget cannot be reset by it
       verifyingBuild*: bool
       cancelVerification*: proc()
+      openAiOptions*: proc()      ## Tools > Options at the AI page
       verifyTask*: proc(tests: bool, valid: proc(): bool): bool
       fixItem*, designItem*, codeItem*: MenuItem
       # Set only while AI is enabled, so editing costs one nil check otherwise.

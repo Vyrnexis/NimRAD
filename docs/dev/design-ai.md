@@ -28,6 +28,10 @@ configuration. Enabling alone sends nothing. Opening provider setup can discover
 installed executables locally. Launch or authenticate only on an explicit connect
 or request. External MCP access and automatic inline requests need separate opt-ins.
 
+The settings of AI Chat are on the AI page of Tools > Options. They are the chat's own controls,
+which move into the dialog while it is open, so no state exists twice. Connecting, signing in and
+storing a key act at once. OK keeps the limits and Cancel brings the old ones back.
+
 Turning AI off immediately blocks new work, revokes tool access, cancels requests
 and queued tasks, stops owned processes, discards late events and removes AI UI
 and bindings. Preserve accepted edits. Offer explicit deletion of local history
@@ -300,7 +304,10 @@ uncommitted files. NimRAD records what it wrote there, and deletes a worktree wi
 any other change only after asking.
 
 Track session and project tokens, context remaining, estimated costs and
-subscription limits when available. Label estimates and unknowns. Enforce
+subscription limits when available. A spending limit in dollars is only for services billed by
+use. For a Claude plan, NimRAD asks Claude Code for the 5-hour and weekly usage after connecting
+and after each reply. Claude Code calls that request experimental, so a missing or unknown answer
+changes nothing else. Antigravity offers no supported way to read its quota. Label estimates and unknowns. Enforce
 configured budgets across descendants. When a hard cap cannot be verified,
 pause for a decision before incurring unknown charges.
 

@@ -473,7 +473,6 @@ proc showSent(ide: IdeForm, a: Assist) =
     ide.say("Wait until the chat has finished")
     return
   ide.chatItem.click()
-  a.chat.openSettings(false)
   a.chat.appendMessage("Last suggestion request", if a.sent.len > 0: "```\n" & a.sent & "\n```"
     else: "None was sent for this project.")
 

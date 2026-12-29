@@ -203,7 +203,7 @@ Each group is covered in the [user guide](docs/user-guide.md).
 
 ### AI integration
 
-**Tools > Options > Privacy > Enable AI integration** is off by default.
+**Tools > Options > AI > Enable AI integration** is off by default.
 Enabling it adds **View > AI Chat**. Nothing is contacted or sent until you
 approve it. Open a project and trust it before connecting.
 
@@ -561,7 +561,9 @@ and review work as usual.
 
 #### Settings
 
-**Settings** in the chat header has the provider, server address, keys, spending
+**Settings** in the chat header opens the **AI** page of **Tools > Options**.
+Connecting and storing keys work there at once. Limits, prices and the strategy apply when
+you choose **OK**. The page has the provider, server address, keys, spending
 limit, prices and longest reply. LM Studio and other OpenAI-compatible servers
 work here too. Remote servers need `https`. Requests are sent by the system's `curl`.
 
@@ -570,21 +572,27 @@ work here too. Remote servers need `https`. Requests are sent by the system's `c
   credential store (`secret-tool` on Linux). A stored key is used only for the
   server it was entered for. NimRAD never saves keys itself.
 - **The spending limit** covers estimated remote spending in this IDE session and
-  is $0 until you set one, which refuses remote requests. Prices are per million
+  is $0 until you set one, which refuses remote requests. NimRAD remembers the limit and
+  starts counting again in the next session. A subscription has its own limits instead, so
+  the page does not show this one for it. Prices are per million
   tokens. They are filled in if the provider lists them, otherwise enter them
   yourself. Without prices the dialog says **COST UNKNOWN** and the limit cannot
   hold the request back. Check the provider's own billing page for actual charges.
 - A failed request is never sent again or to another provider by itself. The usage line
   separates tokens the provider reported from estimates.
-- **Let the model read this project and propose changes to it** is the same switch as
-  **Explore project**. Each read appears in the chat. One approval covers up to 24 reads.
-  Turn it off for models without tool support.
+- With **+ Context > Explore project** each read appears in the chat. One approval covers up
+  to 24 reads. Turn it off for models without tool support.
 - A local server can forward requests elsewhere. Ollama cloud models are treated
   as remote, but NimRAD cannot detect every such setup.
 - **Local agent (ACP)** starts an ACP agent in a sandbox without
   network access (Linux x86-64), so agents that need a sign-in or a cloud model cannot work there.
 
 #### Claude Code
+
+With a Claude plan, the line above the message box shows how much of the 5-hour and weekly
+limits is used. Point at it for the reset times. Claude Code reports this after you connect
+and after each reply, without a message to a model. Your other use of the plan counts too.
+Antigravity does not report its limits to other programs.
 
 NimRAD starts the unmodified `claude` program once per message and nothing keeps
 running in between. Its tools, settings files, hooks, skills, `CLAUDE.md` and MCP

@@ -28,7 +28,7 @@ from ./formatjob import shutdownFormatJob
 from ./findjob import shutdownFindJob
 from ./nimsuggest import stopSuggest
 when not defined(nimradNoAi):
-  import ./[aibackend, aichat]
+  import ./[aibackend, aichat, aipanel]
   from ./apiprotocol import parseAmount, validKey
 from ./terminalpanel import shutdown
 from ./gitdiff import GitHeadReply, deliverGitHead, GitDiffReply, GitBranchReply, setGitPosters, deliverGitDiff,
@@ -243,7 +243,19 @@ proc newIdeForm*(settingsFile = settingsPath(), width = 1360, height = 860,
     var clear: proc(): string = nil
     if ide.project != nil:
       clear = proc(): string = ide.clearProjectHistory().msg
-    askEditorOptionsDefault(o, ide.optionsInitialPage, clear)
+    when defined(nimradNoAi): result = askEditorOptionsDefault(o, ide.optionsInitialPage, clear)
+    else:
+      # The AI page holds the chat's own settings, so its state exists only once.
+      let chat = ide.chat
+      if chat == nil: return askEditorOptionsDefault(o, ide.optionsInitialPage, clear)
+      let limits = chat.currentLimits()
+      chat.lendSettings(true)
+      try: result = askEditorOptionsDefault(o, ide.optionsInitialPage, clear, chat.setupView)
+      finally: chat.lendSettings(false)
+      if result: ide.settings.aiLimit = chat.budget.text.strip()
+      else: chat.restoreLimits(limits)
+  when not defined(nimradNoAi):
+    ide.openAiOptions = proc() = ide.editorOptions(OptionsPageAi)
   ide.askBuildProfiles = askBuildProfilesDefault
   ide.askOutsideFolders = askOutsideFoldersDefault
   ide.askTrust = askTrustDefault

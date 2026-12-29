@@ -615,11 +615,11 @@ suite "options":
     check not off.styleCheck
     check "--styleCheck:hint" notin compileArgs(ide.project, off)
 
-  test "the Options dialog: six pages, a live preview, Reset Defaults":
+  test "the Options dialog: its pages, a live preview, Reset Defaults":
     var o = ide.currentEditorOptions()
     o.colorScheme = "one-dark"
     let d = newOptionsDialog(o)
-    check d.pages.pageCount == 6
+    check d.pages.pageCount == (when defined(nimradNoAi): 6 else: 7)
     check d.scheme.items.count == builtinSchemes().len and builtinSchemes().len == 14
     check d.tokens.items.count == EditableTokenKinds.len
     check d.preview.readOnly and d.preview.highlighter != nil

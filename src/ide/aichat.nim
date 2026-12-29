@@ -130,7 +130,6 @@ proc localCommand(ide: IdeForm, chat: ChatPanel, raw: string) =
     ide.syncChat()
     result = ide.chat == chat and chat.epoch == epoch and ide.canRead()
   template show(label, body: string) =
-    chat.openSettings(false)
     chat.appendMessage(label, body)
   template clearDraft() =
     if chat.composer.text.strip() == raw: chat.composer.text = ""
@@ -422,7 +421,9 @@ proc completeReply(ide: IdeForm, edit: PendingEdit, run: DirectRun, reply: AcpRe
     if run == nil: ide.chat.setConfig(reply.config)
     elif run.plan.task == dtModels:
       ide.chat.setApiModels(reply.models)
-      if run.agent(): ide.chat.setAccount(reply.account)
+      if run.agent():
+        ide.chat.setAccount(reply.account)
+        ide.chat.showLimits(reply.limits)
       ide.chat.rememberLink(reply.models)
     elif run.plan.task in {dtStoreKey, dtSignOut}: ide.chat.rememberLink(@[])
     if edit != nil:
@@ -501,8 +502,7 @@ proc completeReply(ide: IdeForm, edit: PendingEdit, run: DirectRun, reply: AcpRe
       if run.plan.task == dtSignOut:
         ide.chat.setApiModels(@[])
         ide.chat.setAccount("")
-      if run.plan.task == dtModels: ide.chat.openSettings(false)
-      elif run.connectNext: ide.chat.requestRefresh()
+      if run.connectNext: ide.chat.requestRefresh()
   elif run != nil and run.plan.task == dtModels and run.plan.endpoint.local and
       reply.event.text.startsWith("Cannot connect"):
     ide.chat.setBusy(false, "Nothing answers at " & run.plan.endpoint.origin & ". Install Ollama " &
@@ -660,6 +660,8 @@ proc setupKey(ide: IdeForm, chat: ChatPanel) =
                                       else: "", "1")
   if not entered.ok or not ide.keyAllowed(chat) or chat.apiUrl.text != endpoint: return
   chat.budget.text = entered.budget
+  ide.settings.aiLimit = entered.budget.strip()
+  ide.saveSettings()
   try:
     if entered.key.len > 0: ide.storeKey(chat, entered.key, connect = true)
     else: chat.requestRefresh()
@@ -958,7 +960,6 @@ proc appCommand(ide: IdeForm, chat: ChatPanel, raw: string) =
     chat.refuse("Open a trusted project first")
     return
   if planning and words.len == 0:
-    chat.openSettings(false)
     chat.appendMessage("Application plan", if chat.app != nil: redactContext(chat.app.markdown())
       else: "Describe what to build after /app. The AI plans it first, and nothing is written before you approve it.")
     return
@@ -1231,6 +1232,7 @@ proc syncChat*(ide: IdeForm) =
       ide.chat.onAttach = nil
       ide.chat.onFollow = nil
       ide.chat.onLocal = nil
+      ide.chat.onSettings = nil
       ide.chat.mayClear = nil
       ide.chat.remembered = nil
       ide.chat.onExplore = nil
@@ -1263,6 +1265,9 @@ proc syncChat*(ide: IdeForm) =
     ide.bindInline(chat, proc() =
       ide.settings.refreshTrust(ide.settingsFile)
       ide.syncChat(), proc(done: proc()): bool = ide.readRoutes(chat, done))
+    if ide.settings.aiLimit.len > 0: chat.budget.text = ide.settings.aiLimit
+    chat.onSettings = proc() =
+      if ide.openAiOptions != nil: ide.openAiOptions()
     chat.mayClear = proc(): bool = ide.mayDrop()
     chat.remembered = proc(): bool = ide.exploreRemembered()
     chat.onExplore = proc(on: bool) = ide.rememberExplore(on)

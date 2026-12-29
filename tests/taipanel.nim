@@ -298,11 +298,30 @@ when not defined(nimradNoAi):
     chat.composer.text = "test"
     for i in 0..1: chat.submitPrompt()
     doAssert requests == 2 and chat.composer.text == "test" and chat.transcriptText().count("Reason") == 1
-    # Settings cover the conversation only while open.
-    chat.settingsBtn.click()
-    doAssert chat.settingsBtn.caption == "Back to chat" and chat.provider.parent.parent.visible
-    chat.settingsBtn.click()
+    # The Options dialog borrows the settings and gives them back. Cancel restores the limits.
+    let page = newPanel(nil)
+    let budget = chat.budget.text
+    let limits = chat.currentLimits()
+    chat.lendSettings(true)
+    chat.setupView.parent = page
+    doAssert chat.transcript.visible and chat.provider.parent.parent.visible
+    chat.budget.text = "9"
+    chat.restoreLimits(limits)
+    chat.lendSettings(false)
+    doAssert chat.setupView.parent == chat.root and chat.budget.text == budget
     doAssert chat.transcript.visible and not chat.provider.parent.parent.visible
+    # Dollars are only for what is billed by use.
+    chat.provider.itemIndex = 4
+    chat.provider.onSelect(chat.provider)
+    chat.setAccount("your Claude Pro plan")
+    doAssert not chat.budget.parent.visible
+    chat.showLimits([PlanLimit(name: "5 h", used: 80)])
+    doAssert chat.planLabel.caption == "5 h 80%" and not chat.planLabel.muted
+    chat.setAccount("Claude Code with the API key from X")
+    doAssert chat.budget.parent.visible and chat.planLabel.caption == ""
+    chat.provider.itemIndex = 3
+    chat.provider.onSelect(chat.provider)
+    chat.setApiModels(@[ApiModel(id: "a", name: "A", priceIn: -1, priceOut: -1)])
     # An answer in Ask can offer to send the same message in Edit. A draft is kept.
     chat.setBusy(false, "Ready")
     chat.setMode("Ask")

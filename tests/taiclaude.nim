@@ -14,7 +14,12 @@ d=ROOT
 echo "$@" > $d/args; pwd > $d/cwd; echo $$ > $d/pid; echo run >> $d/runs
 read -r line; echo "$line" > $d/input
 echo '{"type":"control_response","response":{"subtype":"success","request_id":"nimrad","response":{"account":'"$(cat $d/account)"',"models":[{"value":"haiku","displayName":"Haiku 5.5","supportedEffortLevels":["low","high"]}]}}}'
+usage() {
+  [ -f $d/silent ] && return
+  echo '{"type":"control_response","response":{"subtype":"success","request_id":"nimrad-usage","response":{"rate_limits":{"five_hour":{"utilization":15,"resets_at":"2026-12-29T04:50:00+00:00"},"seven_day":{"utilization":70,"resets_at":null}}}}}'
+}
 read -r line || { echo closed >> $d/ends; exit 0; }
+case "$line" in *get_usage*) usage; read -r line; echo closed >> $d/ends; exit 0 ;; esac
 echo "$line" >> $d/input
 echo '{"type":"system","subtype":"init","session_id":"s-1","tools":[]}'
 if [ -f $d/read ]; then
@@ -25,7 +30,7 @@ echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"typ
 fi
 [ -f $d/hang ] && sleep 60
 cat $d/result
-read -r line; sleep 0.2; echo saved >> $d/ends
+read -r line && case "$line" in *get_usage*) usage; read -r line ;; esac; sleep 0.2; echo saved >> $d/ends
 """
     Plan = """{"subscriptionType":"Claude Pro","apiProvider":"firstParty"}"""
     Good = """{"type":"result","subtype":"success","is_error":false,"session_id":"s-1","result":"Hello from Claude","total_cost_usd":0.25,"usage":{"input_tokens":70,"output_tokens":9}}""" & "\n"
@@ -109,6 +114,7 @@ read -r line; sleep 0.2; echo saved >> $d/ends
     doAssert chat.ready() and chat.selectedModel() == "haiku", chat.statusLabel.caption
     doAssert "your Claude Pro plan" in chat.statusLabel.caption
     doAssert readFile(root / "input").count('\n') == 1 and "No prompt" in asked[^1]
+    doAssert chat.planLabel.caption == "5 h 15% · Week 70%" and "resets" in chat.planLabel.hint
     doAssert readFile(root / "cwd").strip() == expandFilename(root / "prefs" / "claude")
 
     # A message needs no budget on a plan, runs without tools and is remembered.
@@ -274,6 +280,14 @@ read -r line; sleep 0.2; echo saved >> $d/ends
     send("what is it?")
     doAssert "NIMRAD_EDIT is a marker." in chat.transcriptText() and not chat.editBtn.parent.visible
     writeFile(root / "text", "Hello from Claude")
+
+    # A Claude Code that never reports the plan's usage only costs a short wait.
+    writeFile(root / "silent", "")
+    let asking = getMonoTime()
+    send("no usage")
+    doAssert "Ready" in chat.statusLabel.caption and (getMonoTime() - asking).inMilliseconds < 4000
+    doAssert chat.planLabel.caption.len > 0  # The last known numbers stay, with their time.
+    removeFile(root / "silent")
 
     # New chat forgets the conversation. Stop ends the program at once.
     send("hello")

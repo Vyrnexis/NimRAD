@@ -107,14 +107,14 @@ when not defined(nimradNoAi) and defined(posix):
     for i in 0..5:
       chat.provider.itemIndex = i
       chat.provider.onSelect(chat.provider)
-      chat.openSettings(true)
+      chat.lendSettings(true)
       look("settings " & $i)
-    chat.openSettings(false)
+    chat.lendSettings(false)
 
     # From here on only keys: choose the server, connect, ask, stop and ask again.
     chat.provider.itemIndex = 1
     chat.provider.onSelect(chat.provider)
-    chat.openSettings(true)
+    chat.lendSettings(true)   # As on the Options page, which holds the same controls.
     ide.settle()
     chat.apiUrl.text = server.base("hang")
     chat.composer.setFocus()
@@ -123,6 +123,7 @@ when not defined(nimradNoAi) and defined(posix):
     ide.pressKey(keySpace)
     pump(idle)
     doAssert chat.ready() and asked == 1, chat.statusLabel.caption
+    chat.lendSettings(false)
     ide.settle()
     look("ready")
     chat.composer.setFocus()

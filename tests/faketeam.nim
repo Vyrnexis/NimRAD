@@ -13,6 +13,7 @@ for a in "$@"; do case $a in --model=*) model=${a#--model=};; esac; done
 read -r line
 echo '{"type":"control_response","response":{"subtype":"success","request_id":"nimrad","response":{"account":'"$(cat $d/account)"',"models":[{"value":"light","displayName":"Light"},{"value":"helium","displayName":"Helium","supportedEffortLevels":["low","high"]},{"value":"neon","displayName":"Neon"},{"value":"strong","displayName":"Strong"}]}}}'
 read -r line || exit 0
+case "$line" in *get_usage*) exit 0 ;; esac   # No plan numbers, as from an older version.
 echo "$model start" >> $d/runs
 printf '%s\n' "$line" >> $d/in.$model
 echo "$@" >> $d/args.$model

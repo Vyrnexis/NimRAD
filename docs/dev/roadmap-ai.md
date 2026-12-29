@@ -1189,6 +1189,13 @@ the parallel run and passed when run again. The trust-enforced AI tests, the war
 the AI-free build pass too. The release executable is 21,535,248 bytes, 9.68% over the AI-free
 one, so 63 KB are left. No live provider was used.
 
+### Settings in the Options dialog
+
+- [x] Move the settings from the chat to an AI page in Tools > Options, with the opt-in switch.
+- [x] Remember the spending limit, and hide it for subscriptions.
+- [x] Show the 5-hour and weekly usage of a Claude plan in the chat.
+- [ ] Add lists for profiles and routes, and the options for suggestions.
+
 ### 12B. Questions and the plan card
 
 - [ ] Write the instructions of Plan as a third file.
@@ -1209,8 +1216,8 @@ is planned by one provider, built by a second, replanned halfway, continued afte
 undone step by step. A plan cannot change a file, and an edited or saved plan grants nothing.
 The user has done both once with a live model.
 
-The release executable is 9.66% larger than the AI-free one. That leaves about 66 KB under the
-10% limit, so remove what the old modes needed before adding the new parts.
+With 12A and the settings page the release executable is 21,566,112 bytes, 9.84% over the AI-free
+one. That leaves 32 KB under the 10% limit, so 12B needs space made first, or a new limit.
 
 ## Where changes belong
 

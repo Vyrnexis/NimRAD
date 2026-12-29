@@ -20,8 +20,7 @@ when not defined(nimradNoAi) and defined(posix):
     doAssert chat.readTools.checked
     chat.exploreItem.click()
     doAssert not chat.readTools.checked and not fileExists(marker)
-    chat.readTools.checked = true
-    chat.readTools.onClick(chat.readTools)   # The same switch in Settings.
+    chat.exploreItem.click()
     doAssert fileExists(marker)
 
     # Another project starts without it, whatever its own folder contains.
@@ -74,8 +73,7 @@ when not defined(nimradNoAi) and defined(posix):
     let provider = chat.provider.itemIndex
     chat.provider.itemIndex = 0
     chat.provider.onSelect(chat.provider)
-    chat.readTools.checked = true
-    chat.readTools.onClick(chat.readTools)
+    chat.exploreItem.click()
     doAssert not chat.readTools.checked and not fileExists(marker)
     doAssert not chat.readTools.parent.visible
     chat.provider.itemIndex = provider

@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **Optional AI integration.** Everything below about AI is off until you turn on
-  **Tools > Options > Privacy > Enable AI integration**, and `-d:nimradNoAi` builds without it.
+  **Tools > Options > AI > Enable AI integration**, and `-d:nimradNoAi` builds without it.
 
 - Undo or redo in the form designer no longer crashes after **Replace in Files** changed
   only files that were not open.
@@ -13,6 +13,10 @@
 
 - AI Chat attaches the open form and its unit, or the open file, by itself, so you can ask
   for a change at once. The approval names what is sent.
+
+- The settings of AI Chat are on the **AI** page of **Tools > Options**. The spending limit is
+  remembered, and only shown for services that are billed by use. With a Claude plan, the chat
+  shows how much of the 5-hour and weekly limits is used.
 
 - AI Chat works with the keyboard alone, every control has a name for screen readers, and
   requests end with NimRAD even when it crashes (on Linux, for direct API requests and Claude Code).
@@ -79,7 +83,7 @@
   computer, an API key, or Claude Code in a terminal) and then gives the space to
   the conversation. The modes share one menu, **+ Context** offers
   a list to pick from, and Undo, Build, Run tests and Retry appear after a change.
-  Less common options moved to **Settings**. Approval dialogs are shorter, with
+  Approval dialogs are shorter, with
   the rest under **Details**.
 
 - AI Chat can use a local model server such as Ollama or LM Studio, or call
@@ -108,7 +112,7 @@
   require a trusted project, confirmation and a supported Linux sandbox.
 
 - Added the default-off **Enable AI integration** preference under **Tools >
-  Options > Privacy** and an offline request test harness. Compile with
+  Options > AI** and an offline request test harness. Compile with
   `-d:nimradNoAi` to exclude the backend and its settings UI.
 
 ## 0.14.1 - 2026-12-27

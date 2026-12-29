@@ -498,6 +498,8 @@ the page to reach settings at larger font sizes. Choose **OK** to apply your cha
   largest clipboard text kept (see *Privacy* below).
 * **Recovery & History** controls recovery copies, saved versions and retention
   limits. See [Recovery and local history](#recovery-and-local-history).
+* **AI:** the opt-in switch and, once it is on, the connections and limits of AI Chat.
+  Connecting applies at once, everything else when you choose OK.
 
 **Tools > Project Health Check...** reports your toolchain (see *Project Health Check* under Building and running).
 
@@ -1488,7 +1490,7 @@ available on Windows).
 
 ## Privacy
 
-**Enable AI integration** is a user preference under **Tools > Options > Privacy**.
+**Enable AI integration** is a user preference under **Tools > Options > AI**.
 It starts off, including when upgrading. Press OK to save your choice. Cancel
 leaves it unchanged. Reset Defaults followed by OK turns it off. Other open
 windows pick up the choice when activated. Projects cannot enable it.

@@ -121,6 +121,7 @@ type
     when not defined(nimradNoAi):
       aiEnabled*: bool  ## User opt-in, independent of project trust.
       aiBase: bool      # Last saved choice in this window.
+      aiLimit*: string  ## Dollars per session for services billed by use. Empty is none allowed.
     recordTerminalHistory*: bool   ## commands are remembered (and saved), shown or not
     terminalKeys*: string          ## while a program runs in the Terminal: "shared" or "program" (all keys)
     recordClipboardHistory*: bool  ## clipboard texts are remembered (in memory), shown or not
@@ -655,6 +656,8 @@ proc loadSettings*(path = settingsPath()): Settings =
   when not defined(nimradNoAi):
     result.aiEnabled = j{"aiEnabled"}.getBool(false)
     result.aiBase = result.aiEnabled
+    let limit = j{"aiLimit"}.getStr()
+    if limit.len in 1..9 and limit.allCharsInSet(Digits + {'.'}): result.aiLimit = limit
   if j.hasKey("window") and j["window"].kind == JObject:
     let w = j["window"]
     proc num(k: string, lo, hi: int): int =
@@ -729,6 +732,8 @@ proc saveSettings*(s: var Settings, path = settingsPath()): bool =
     when not defined(nimradNoAi):
       if s.aiEnabled != s.aiBase: optIn = s.aiEnabled
     if optIn: j["aiEnabled"] = %true
+    when not defined(nimradNoAi):
+      if s.aiLimit.len > 0: j["aiLimit"] = %s.aiLimit
     writeFileAtomic(path, j.pretty & "\n")
     when not defined(nimradNoAi): s.aiBase = s.aiEnabled
     s.trustBase = s.folderTrust
