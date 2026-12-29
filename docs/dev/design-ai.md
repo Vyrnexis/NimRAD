@@ -129,10 +129,15 @@ Without a choice of the user, a message takes along what is open: the form in th
 designer with its unit, or the active file. The approval names it, the user can remove
 it, and exploration replaces it. A file that AI may not read is left out.
 
-Each mode remembers its own model and effort, so a strong model can plan and a cheaper one
-can edit, also from another provider. Until the user picks one for a mode, it uses the model
-on show. Inline completion has its own light model. Show the effective choice before sending
-and allow an override for a single request.
+Each mode has its own instructions, kept as `ask.md`, `plan.md` and `edit.md` in the source
+and built into the program. They say how to work, and Edit adds the reply format that NimRAD
+can review. A user can later add to them with files of the same names in `ai/modes` beside the
+settings. These are added to the built-in text, never put in its place, and the approval names
+them. Like all text, they grant nothing. NimRAD itself keeps Ask and Plan from changing files.
+A skill is separate: it adds knowledge for one task and works in any mode.
+
+The model and effort stay as the user picked them when the mode changes. Any mode works with
+any model. Inline completion has its own light model.
 
 **Read-only and review before applying** are the only two ways to work. Nothing is applied
 without a review. A mode or profile cannot widen a permission. Inline completion is separately enabled,

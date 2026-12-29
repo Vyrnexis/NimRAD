@@ -1181,11 +1181,12 @@ another name. The [design](design-ai.md#interaction-and-sessions-q6-q10-q1923-q3
 - [ ] Until 12B is done, leave Plan out of the list and keep `/app` and `/step` as they are.
 - [ ] Remove the option to skip the review once.
 - [ ] Offer **Do it in Edit** when a message in Ask wants a change, without retyping it.
-- [ ] Remember the model and effort for each mode.
+- [ ] Keep the instructions of Ask and Edit as Markdown files that are built into the program.
 - [ ] Keep saved profiles, routes and conversations that name an old mode working.
 
 ### 12B. Questions and the plan card
 
+- [ ] Write the instructions of Plan as a third file.
 - [ ] Ask only when needed, up to five questions at a time with recommended answers. Add
   **Use your recommendations** and **Grill me**.
 - [ ] Show the plan as a card that the user can edit. Offer **Plan it first** in Ask.
@@ -1196,6 +1197,7 @@ another name. The [design](design-ai.md#interaction-and-sessions-q6-q10-q1923-q3
 - [ ] Add **Start in Edit** and the checklist with **Next step**, **Skip** and **Back to Plan**.
 - [ ] Send each step the plan and its files only. Allow a different model and provider.
 - [ ] Turn `/app` and `/step` into shortcuts for the same flow.
+- [ ] Add the user's own instructions for each mode, from `ai/modes` beside the settings.
 
 **Exit check.** With offline agents, one request goes from Ask to Edit without retyping. Another
 is planned by one provider, built by a second, replanned halfway, continued after a restart and
