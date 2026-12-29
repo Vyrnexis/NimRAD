@@ -110,6 +110,9 @@ type
     outside*: seq[string]       ## External packages that the user allowed in this chat.
     endpoint*: Edit
     inspected*: string
+    autoRefs*: string        ## What was attached because it is open, so it follows the editor.
+    noAuto*: bool            ## The user removed it. Off again in a new chat.
+    onFollow*: proc() {.closure.}  ## Attach what is open, just before sending.
     onStop*: proc() {.closure.}
     provider*, auth*, apiUrl*: ComboBox
     keyBtn*, apiConnectBtn*: Button
@@ -578,6 +581,10 @@ proc clearTranscript*(chat: ChatPanel, closing = false) =
   chat.conversation = Conversation()
   chat.app = nil
   chat.outside = @[]
+  # What the panel attached itself goes with the chat. The user's own choice stays.
+  if chat.autoRefs.len > 0 and chat.references.text == chat.autoRefs: chat.references.text = ""
+  chat.autoRefs = ""
+  chat.noAuto = false
   chat.dropPictures()
   if closing:
     # The next project has its own choice.
@@ -937,6 +944,7 @@ proc submitPrompt*(chat: ChatPanel) =
   if not chat.validateInputsIfPresent():
     chat.refuse(chat.statusLabel.caption)
     return
+  if chat.onFollow != nil: chat.onFollow()
   let mode = chat.selectedMode()
   let prompt = formatModePrompt(if mode == "Chat" and chat.references.text.len == 0: "Ask"
                                 else: mode, raw)
@@ -958,14 +966,18 @@ proc removeReference(chat: ChatPanel, index: int) =
   let i = index - chat.pictures.len
   if i >= refs.len: return
   refs.delete(i)
+  if refs.len == 0: chat.noAuto = true
   chat.references.text = refs.join("\n")
   if refs.len > 0 and chat.inspectBtn.onClick != nil: chat.inspectBtn.onClick(chat.inspectBtn)
 
 proc modeChosen(chat: ChatPanel) =
   ## Edits need their source attached, so start with what is open.
   if chat.onAttach == nil: return
+  chat.noAuto = false
   case chat.selectedMode()
-  of "Design": chat.onAttach("design")
+  of "Design":
+    chat.onAttach("design")
+    chat.autoRefs = chat.references.text
   of "Edit":
     for line in chat.referenceLines():
       if line.startsWith("@file "): return
@@ -1086,7 +1098,7 @@ proc newChatPanel*(parent: Control): ChatPanel =
   chat.composer.wantReturns = true
   chat.composer.wantTabs = false
   chat.composer.scrollBars = msVertical
-  chat.composer.placeholder = "Ask a question. + Context > Explore project lets the AI read this project and propose changes."
+  chat.composer.placeholder = "Ask about the open form or file, or say what to change. You approve what is sent and review every change."
 
   chat.mcpBar = newRow(chat.root, 32)
   chat.mcpBar.align = alBottom

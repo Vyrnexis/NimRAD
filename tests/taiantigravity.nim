@@ -137,6 +137,7 @@ esac; done
     # A message needs no budget and is remembered. The first one is also used for a title.
     doAssert chat.budget.text == "0"
     chat.effortCombo.selectedValue = "low"
+    chat.onFollow = nil    # Bare messages. taichat and taidesign attach what is open.
     send("what is this?")
     doAssert "Hello from Gemini" in chat.transcriptText(), chat.statusLabel.caption
     doAssert "70 in, 9 out" in chat.statusLabel.caption and links.len == 2

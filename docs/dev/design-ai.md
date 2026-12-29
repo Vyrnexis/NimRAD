@@ -117,6 +117,10 @@ editor and designer only when enabled and available in the user's keymap.
 | Design | Work with selected controls, forms and handlers |
 | Review | Report findings and navigate to affected code or controls, read-only |
 
+Without a choice of the user, a message takes along what is open: the form in the
+designer with its unit, or the active file. The approval names it, the user can remove
+it, and exploration replaces it. A file that AI may not read is left out.
+
 Each mode can select its own profile. For example, use a fast model with
 minimal effort for inline completion, a balanced model for a form, and higher
 effort for a difficult review. Show the effective choice before sending and

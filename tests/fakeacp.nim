@@ -54,7 +54,9 @@ proc fakeAgent*() =
         echo newString(65537)
         stdout.flushFile()
         return
-      let chat = prompt.startsWith("[Chat]") and "NIMRAD_CHANGE" in prompt
+      let hang = prompt == "hang" or prompt.startsWith("[Ask] hang") or prompt.startsWith("[Chat] hang")
+      let chat = not hang and "NIMRAD_CHANGE" in prompt and
+        (prompt.startsWith("[Chat]") or (prompt.startsWith("[Edit]") and "@form " in prompt))
       if prompt.startsWith("[Design]") or (chat and not prompt.startsWith("[Chat] explain") and
           not prompt.startsWith("[Chat] code only") and "@form " in prompt):
         doAssert "@form " in prompt and "Customer draft" in prompt and "# unsaved" in prompt
@@ -85,7 +87,7 @@ proc fakeAgent*() =
         respond(%*{"jsonrpc":"2.0","method":"session/update","params":{
           "sessionId":"sandbox","update":{"sessionUpdate":"agent_message_chunk",
           "content":{"type":"text","text": if i == 0: model & "/" & effort else: "."}}}})
-        if prompt in ["hang", "[Ask] hang"]:
+        if hang:
           while true: sleep(1000)
       response["stopReason"] = %"end_turn"
     else: quit(1)

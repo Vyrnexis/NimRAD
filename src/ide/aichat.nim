@@ -736,7 +736,9 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
     mode in ["Chat", "Edit"] and not automatic and
     (not choice.usesProgram() or (usesPlan(choice.account) and extra.len == 0))
   var edit: PendingEdit = nil
-  let flexible = mode == "Chat" or finding or kind != rkChat
+  # Edit covers an attached form as well, except when it skips the review.
+  let flexible = mode == "Chat" or finding or kind != rkChat or
+    (mode == "Edit" and not automatic and "@form " in refs)
   var limitation = ""
   if finding: edit = PendingEdit(found: true, flexible: true, epoch: chat.epoch)
   elif kind == rkPlan: edit = PendingEdit(kind: kind, goal: goal, epoch: chat.epoch)
@@ -779,14 +781,17 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
       chat.setBusy(false, e.msg)
       return
   let listing = if kind == rkPlan: ide.readTool("list_files") else: ""
-  let task = if finding: prompt & FoundInstructions
+  let open = if kind == rkChat and prompt.len > 0 and refs.len == 0 and direct and chat.readTools.checked:
+               ide.openPaths() else: ""
+  let opened = if open.len > 0: "\n\nOpen in the editor now: " & open else: ""
+  let task = if finding: prompt & opened & FoundInstructions
              elif kind == rkPlan: prompt & planPrompt(formClasses(), listing)
              elif kind == rkStep: prompt & stepPrompt(chat.app, formClasses(), unitText, edit.form.len > 0)
              elif flexible and editing:
                prompt & ChatInstructions & (if designing: ChatFormInstructions else: "")
              elif designing: prompt & DesignInstructions
              elif editing: prompt & EditInstructions
-             else: prompt
+             else: prompt & opened
   let source = chat.conversation.source
   if prompt.len > 0 and not ide.instructionAllowed(source):
     chat.refuse("Instruction source is restricted. Use /unskill.")
@@ -820,7 +825,7 @@ proc request(ide: IdeForm, chat: ChatPanel, prompt: string, choice: AiChoice, re
   var shown = ""
   for picture in pictures: shown.add(" · Picture " & picture.label & " " & picture.describe())
   let scope = grant & target & shown & (if limitation.len > 0: " · " & limitation else: "") &
-              (if editing and refs.len > 0: "\n" & refs else: "")
+              (if refs.len > 0: "\n" & refs else: "")
   let sessionEpoch = chat.epoch
   let privacy = chat.conversation.private
   let consent = scope & (if prompt.len == 0: "" elif privacy:
@@ -1214,6 +1219,7 @@ proc syncChat*(ide: IdeForm) =
       ide.chat.mcpBtn.onClick = nil
       ide.chat.endMcpBtn.onClick = nil
       ide.chat.onAttach = nil
+      ide.chat.onFollow = nil
       ide.chat.onLocal = nil
       ide.chat.mayClear = nil
       ide.chat.remembered = nil
@@ -1270,6 +1276,7 @@ proc syncChat*(ide: IdeForm) =
     chat.onAttach = proc(what: string) =
       if what.startsWith("picture "): ide.attachPicture(chat, what)
       else: ide.attachContext(chat, what)
+    chat.onFollow = proc() = ide.followEditor(chat)
     chat.inspectBtn.onClick = proc(sender: Control) =
       ide.settings.refreshTrust(ide.settingsFile)
       ide.syncChat()

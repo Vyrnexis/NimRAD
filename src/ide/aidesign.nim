@@ -122,7 +122,7 @@ proc finishDesign*(ide: IdeForm, chat: ChatPanel, scope: DesignScope, reply: str
     requireDesign(ide.chat == chat and chat.epoch == epoch and not ide.steppingHistory and
       ide.historyDialogs == 0 and modalForm() == nil and
       (chat.selectedMode() == "Chat" or not chat.autoOnce.checked) and
-      (scope.found or (chat.selectedMode() in ["Chat", "Design"] and
+      (scope.found or (chat.selectedMode() in ["Chat", "Edit", "Design"] and
         chat.inspected == scope.context and chat.references.text == scope.refs)),
       "Design approval expired")
     ide.validateEdits(scope.edits)
@@ -223,6 +223,41 @@ proc attachContext*(ide: IdeForm, chat: ChatPanel, what: string) =
       if before.len > 0: chat.inspectBtn.onClick(chat.inspectBtn)
       chat.refuse("Nothing to attach. It may be empty, too large or excluded from AI.")
   except ValueError as e: chat.refuse(e.msg)
+
+proc openRefs(ide: IdeForm, exploring: bool): string =
+  ## The open form with its unit, or else the open file. Empty when AI may not read it.
+  result = ""
+  let ed = ide.activeEditor()
+  if ed == nil or ed.project != ide.project or ed.isExternal: return
+  try:
+    result = ide.designRefs(ed)
+    if not exploring: discard ide.captureDesign(result)
+    return
+  except CatchableError: result = ""
+  let files = ed.watchedFiles()
+  if files.len > 0: result = "@file " & relativePath(files[0], ide.project.dir())
+
+proc openPaths*(ide: IdeForm): string =
+  ## Names what is open for an AI that reads the project itself.
+  result = ""
+  for line in ide.openRefs(true).splitLines():
+    let path = line.split(' ', 1)[^1]
+    if path.len > 0 and ide.fingerprint(path).len > 0:
+      result.add((if result.len > 0: ", " else: "") & path)
+
+proc followEditor*(ide: IdeForm, chat: ChatPanel) =
+  ## Attach what is open, unless the user chose the context. The approval names it.
+  ide.settings.refreshTrust(ide.settingsFile)
+  if ide.chat != chat or chat.isBusy() or not ide.canRead() or chat.noAuto: return
+  if chat.references.text.len > 0 and chat.references.text != chat.autoRefs: return
+  # An AI that explores reads the current files itself. Design never explores.
+  var refs = if chat.readTools.checked and chat.selectedMode() != "Design": "" else: ide.openRefs(false)
+  let context = ide.inspectContext(refs)
+  if not context.ok: refs = ""
+  if chat.references.text != refs: chat.references.text = refs
+  chat.autoRefs = refs
+  chat.inspected = if refs.len > 0: context.text else: ""
+  chat.preview.text = chat.inspected
 
 proc reportDesign*(ide: IdeForm) =
   ## Local checks are independent of the provider and never launch a request.

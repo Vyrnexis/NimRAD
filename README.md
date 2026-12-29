@@ -222,20 +222,27 @@ AI Chat starts with these ways to connect:
   your own Claude Code read the open project. Its answers appear in the terminal.
 
 Once connected, type in **Chat**. Enter sends, Shift+Enter adds a line and Esc
-or **Stop** cancels. To work with the whole project, choose **+ Context >
+or **Stop** cancels.
+
+What is open goes along by itself: the form in the designer with its unit, or else the
+open file. So “Add a notes field below the phone number” works at once. The approval names
+the files, and they appear above the message box. Click both to leave them out until the
+next **New chat**. If you edit or switch files, the next message asks for approval again.
+
+To work with the whole project, choose **+ Context >
 Explore project** once. Then ask “How does Save work?”, “Add an email field to
 the customer form” or “Update the validation”. The AI finds and reads the files,
 and you review each proposed change before it is applied.
 
-To share only chosen files instead, leave exploration off and attach **Open unit**
-or **Form and code**. Form changes then need just the form and unit pair. Adding
+With exploration on, the AI is told which file is open and reads it when needed. To share
+only chosen files instead, leave exploration off and attach **Open unit** or **Form and code**. Form changes then need just the form and unit pair. Adding
 other context makes the form read-only, though eligible Nim files can still be edited.
 
 | Mode | What it does |
 |---|---|
 | **Chat** (default) | Answer questions or propose changes, to attachments or to files it read with **Explore project**. |
 | **Ask**, **Plan** | Answer questions. They never change files. |
-| **Edit** | Proposes changes the same way, for when you always want a change. |
+| **Edit** | Proposes changes the same way, forms included, for when you always want a change. |
 | **Design** | Proposes changes to the attached form and its unit, shown side by side. |
 
 - **+ Context** attaches the selected code, open unit, open form or problems. Click

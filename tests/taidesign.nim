@@ -105,6 +105,28 @@ when defined(linux) and defined(amd64) and not defined(nimradNoAi):
       chat.references.text = ""
       chat.onAttach("design")
       doAssert chat.references.text == refs and chat.selectedMode() == "Chat"
+      # The open form goes along by itself until the user removes it.
+      chat.references.text = ""
+      ide.followEditor(chat)
+      doAssert chat.references.text == refs and "saveButton" in chat.inspected
+      ed.editCode(proc(src: string): string = src & "# followed")
+      ide.followEditor(chat)
+      doAssert "# followed" in chat.inspected
+      discard ed.code.undo()
+      chat.references.text = refs & "\n@schema Button"
+      ide.followEditor(chat)
+      doAssert chat.references.text == refs & "\n@schema Button", "the user's own choice stays"
+      chat.references.text = ""
+      chat.noAuto = true
+      ide.followEditor(chat)
+      doAssert chat.references.text == ""
+      chat.noAuto = false
+      chat.modeControl.itemIndex = 2           # Edit covers the form as well
+      send("Add email")
+      doAssert reviews == 1 and "emailEdit" in chat.composer.text, chat.transcriptText()
+      reviews = 0
+      chat.composer.text = ""
+      chat.modeControl.itemIndex = 4
       var codeReviews = 0
       ide.reviewChanges = proc(review: ChangeReview): bool =
         inc codeReviews

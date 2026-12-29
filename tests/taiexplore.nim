@@ -94,6 +94,7 @@ when not defined(nimradNoAi) and defined(posix):
 
     # Without project access, nothing outside the attachments can change.
     reset(stSingle)
+    chat.noAuto = true
     reply("light", good)
     send("raise one")
     unchanged()

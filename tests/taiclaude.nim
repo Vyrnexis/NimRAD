@@ -113,6 +113,14 @@ read -r line; sleep 0.2; echo saved >> $d/ends
     # A message needs no budget on a plan, runs without tools and is remembered.
     doAssert chat.budget.text == "0"
     chat.effortCombo.selectedValue = "low"
+    # What is open goes along and is named in the approval. The rest is about bare messages.
+    allow = false
+    send("with the open form")
+    doAssert "@form unit1.nif" in asked[^1] and "@file unit1.nim" in asked[^1], asked[^1]
+    allow = true
+    chat.clearBtn.onClick(chat.clearBtn)
+    doAssert chat.references.text == ""
+    chat.onFollow = nil
     send("what is this?")
     doAssert "Hello from Claude" in chat.transcriptText(), chat.statusLabel.caption
     doAssert "70 in, 9 out" in chat.statusLabel.caption
@@ -179,6 +187,7 @@ read -r line; sleep 0.2; echo saved >> $d/ends
     let privateApproval = asked.len
     writeFile(root / "result", """{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","utilization":0.85}}""" & "\n" & Good)
     send("how much is left?")
+    doAssert "Open in the editor now: unit1.nif, unit1.nim" in readFile(root / "input")
     doAssert asked.len == privateApproval and "85% used" in chat.statusLabel.caption
     writeFile(root / "read", "")
     send("check a file near the limit")

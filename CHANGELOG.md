@@ -11,6 +11,9 @@
 - **View Form as Text** keeps its undo history when you return to it and the form has not
   changed since. Before, opening it again always started a new history.
 
+- AI Chat attaches the open form and its unit, or the open file, by itself, so you can ask
+  for a change at once. The approval names what is sent.
+
 - AI Chat works with the keyboard alone, every control has a name for screen readers, and
   requests end with NimRAD even when it crashes (on Linux, for direct API requests and Claude Code).
 
