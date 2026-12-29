@@ -1209,7 +1209,7 @@ one, so 63 KB are left. No live provider was used.
 - [x] Add **Start in Edit** and the checklist with **Next step**, **Skip** and **Back to Plan**.
 - [x] Send each step the plan and its files only. Allow a different model and provider.
 - [x] Turn `/app` and `/step` into shortcuts for the same flow.
-- [ ] Add the user's own instructions for each mode, from `ai/modes` beside the settings.
+- [x] Add the user's own instructions for each mode, from `ai/modes` beside the settings.
 
 **Exit check.** With offline agents, one request goes from Ask to Edit without retyping. Another
 is planned by one provider, built by a second, replanned halfway, continued after a restart and

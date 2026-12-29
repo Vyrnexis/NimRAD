@@ -61,7 +61,7 @@
 - AI Chat has three modes. **Ask** answers and never changes anything. **Plan** works out the steps with you. **Edit** answers
   questions and proposes code or form changes that you review. If a message in Ask wants a
   change, **Do it in Edit** or **Plan it first** sends it again without retyping. Each mode
-  gives the AI its own instructions.
+  gives the AI its own instructions, and you can add yours in `ai/modes` beside the settings.
   On Antigravity or a Claude Code plan, **Allow chat** skips repeat send
   dialogs while the conversation, settings and shared context stay the same.
 

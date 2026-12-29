@@ -261,7 +261,24 @@ when not defined(nimradNoAi) and defined(posix):
     send("fifth")
     doAssert asked.len == 2, asked[^1]
 
+    # The user's own words for a mode are named in the approval.
+    let own = prefs.parentDir() / "ai" / "modes"
+    createDir(own)
+    writeFile(own / "plan.md", "Always plan a test.")
     chat.setMode("Plan")
+    discard given("light")
+    send("sixth")
+    doAssert asked.len == 3 and "Always plan a test." in asked[2] and own / "plan.md" in asked[2]
+    doAssert "Always plan a test." in given("light")
+    chat.setMode("Ask")
+    send("seventh")
+    doAssert "Always plan a test." notin given("light")
+    writeFile(own / "plan.md", repeat('x', 9000))
+    chat.setMode("Plan")
+    send("eighth")
+    doAssert "Limit " in chat.transcriptText() and not chat.isBusy()
+    removeFile(own / "plan.md")
+
     # Trust that ends takes the plan and its buttons away.
     reply("light", planned("Alpha"))
     send("ninth")

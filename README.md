@@ -244,7 +244,8 @@ other context makes the form read-only, though eligible Nim files can still be e
 | **Plan** | Decides with you what to do and changes nothing. It asks what it must know, then writes steps that you start in Edit. See [Plan first, then build](#plan-first-then-build). |
 | **Edit** (default) | Changes code or forms: what is attached, or what it read with **Explore project**. You review every change. Questions get an ordinary answer. |
 
-Each mode gives the AI its own instructions. The model and effort stay as you picked them when
+Each mode gives the AI its own instructions. To add yours, write `ask.md`, `plan.md` or `edit.md`
+in the folder `ai/modes` beside your settings. The approval shows what they add. The model and effort stay as you picked them when
 you change the mode.
 
 - **+ Context** attaches the selected code, open unit, open form or problems. Click
