@@ -588,13 +588,14 @@ func redactUrlCredentials(text: string): string =
     while authorityEnd < text.len and
         text[authorityEnd] notin {'/', '?', '#', ' ', '\t', '\r', '\n', '"', '\''}:
       inc authorityEnd
-    var atPos = -1
+    # The last "@" ends the user information: a password may hold one itself.
+    var atPos = authorityEnd - 1
+    while atPos >= authorityStart and text[atPos] != '@': dec atPos
     var colonPos = -1
-    for j in authorityStart..<authorityEnd:
-      if text[j] == '@' and atPos < 0:
-        atPos = j
-      elif text[j] == ':' and atPos < 0 and colonPos < 0:
+    for j in authorityStart..<atPos:
+      if text[j] == ':':
         colonPos = j
+        break
     if colonPos >= authorityStart and atPos > colonPos + 1:
       result.add(text[i..colonPos])
       result.add(RedactedMarker)

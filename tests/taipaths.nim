@@ -296,6 +296,9 @@ when defined(posix) and not defined(nimradNoAi):
       let url = "DATABASE_URL=postgres://admin:s3cr3tP4ss@db.local:5432/app"
       doAssert redactContext(url) == "DATABASE_URL=postgres://admin:[REDACTED]@db.local:5432/app"
       doAssert redactContext("https://example.com/docs") == "https://example.com/docs"
+      # The last "@" ends the user information, so a password may hold one.
+      doAssert redactContext("https://admin:p@ss@db.local/app") ==
+        "https://admin:[REDACTED]@db.local/app"
 
       let authH = "Authorization: Bearer abcdef1234567890"
       doAssert redactContext(authH) == "Authorization: Bearer [REDACTED]"
