@@ -73,7 +73,10 @@ proc indentOf(s: string): int =
   while result < s.len and s[result] == ' ': inc result
 
 proc clip(s: string): string =
-  if s.len > MaxLineChars: s[0 ..< MaxLineChars] & "..." else: s
+  if s.len <= MaxLineChars: return s
+  var stop = MaxLineChars
+  while stop > 0 and s[stop] in '\x80'..'\xBF': dec stop
+  result = s[0 ..< stop] & "..."
 
 proc locate(line: string, file: var string, ln, col: var int, rest: var string,
             wantColon: bool): bool =

@@ -91,6 +91,11 @@ suite "unittest output":
     check evs[2].name == "slow" and evs[2].durationMs == 1500
     check evs[3].name == "odd (name) (x)" and evs[3].durationMs == -1
 
+  test "clipping output preserves complete UTF-8 characters":
+    let prefix = repeat("x", MaxLineChars - 1)
+    let (events, _) = parse("[Suite] S\n" & prefix & "😀\n  [OK] sample")
+    check events[1].output == @[prefix & "..."]
+
   test "ANSI colours and CR are ignored":
     let (evs, _) = parse("\e[36m[Suite] S\e[0m\r\n  \e[32m[OK]\e[0m a\r\n")
     check evs.len == 2
