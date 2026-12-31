@@ -293,12 +293,17 @@ proc collapseLine(s: string): string =
   if result.len > 0 and result[^1] == ' ':
     result.setLen(result.len - 1)
 
+func boundary(s: string, i: int): int =
+  ## The start of the UTF-8 character that holds byte `i`.
+  result = i
+  while result > 0 and result < s.len and (ord(s[result]) and 0xc0) == 0x80: dec result
+
 proc buildSnippet(text, queryLower: string): string =
   let flat = collapseLine(text)
   if flat.len == 0:
     return ""
   if queryLower.len == 0:
-    let stop = min(flat.len, SnippetRadius * 2)
+    let stop = flat.boundary(min(flat.len, SnippetRadius * 2))
     result = flat[0 ..< stop]
     if stop < flat.len:
       result.add("...")
@@ -306,8 +311,8 @@ proc buildSnippet(text, queryLower: string): string =
   let pos = flat.toLowerAscii().find(queryLower)
   if pos < 0:
     return ""
-  let start = max(0, pos - SnippetRadius)
-  let stop = min(flat.len, pos + queryLower.len + SnippetRadius)
+  let start = flat.boundary(max(0, pos - SnippetRadius))
+  let stop = flat.boundary(min(flat.len, pos + queryLower.len + SnippetRadius))
   result = ""
   if start > 0:
     result.add("...")

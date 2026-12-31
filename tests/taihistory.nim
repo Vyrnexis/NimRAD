@@ -1,4 +1,5 @@
 import std/[os, strutils, unittest]
+from std/unicode import validateUtf8
 when defined(posix):
   import std/posix
 import ide/[aihistory, projlock, sha1hex]
@@ -114,6 +115,12 @@ suite "aihistory":
       check allRes.contains(h2.id & ": ")
 
       check searchHistory(base, proj, "nonexistent-needle-xyz") == ""
+
+      # Snippet cuts must not split a UTF-8 character.
+      var h3 = History()
+      saveTurn(base, proj, h3, "x" & repeat("é", 60) & "needle" & repeat("é", 60), "ok")
+      for query in ["", "needle"]:
+        check validateUtf8(searchHistory(base, proj, query)) == -1
 
   test "validation rejects bad ids, paths, unloaded handles, and oversized fields":
     withTempDir("validate") do (tmp: string):
