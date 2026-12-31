@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.15.0 - 2026-12-31
+
+- **Built-in Nim & Nimony navigation engine (`nimnav`).** Extracted `foxoman/ned`'s
+  navigation engine into a standalone MIT-licensed sub-package (`packages/nimnav/`)
+  and wired it into Go to Definition, Find Usages, Hover, Code Completion, and
+  Parameter Hints—giving accurate cross-unit, UFCS, and Nimony (Nim 3) navigation
+  in-process without requiring an external language server.
 
 - **AI Chat** opens settings from Connect and keeps your draft. Code and design
   commands can replace automatic context. A **+N** button shows attachments

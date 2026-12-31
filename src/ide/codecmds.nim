@@ -37,7 +37,7 @@ import std/[os, strutils, sequtils, monotimes, times, tables, algorithm, sets]
 import nimvcl
 import nimvcl/dsl/props
 import ./[ideconfig, nimsource, uniteditor, ideform, ideeditors, codeinsight, codepicker,
-          lspproto, lspcmds, project, folderproject, nimsuggest, fastsyms, findinfiles, actions, quickopen,
+          lspproto, lspcmds, navengine, project, folderproject, nimsuggest, fastsyms, findinfiles, actions, quickopen,
           occurrences, refactor, fileio, changebatch, messagespanel, icons, wordindex]
 from ./navhistory import NavLocation, record
 from ./buildcontroller import runProfile
@@ -206,6 +206,7 @@ proc resetAutoComplete*() =
   shownFor = (nil, 0, 0)
   lastSeen = (nil, 0, 0)
   projSymsCache.clear()
+  resetNavEngine()
 
 proc cachedDiskSyms(file: string, mtimeNs, size: int64): FileSyms =
   ## The declarations of `file` for `(mtimeNs, size)`: cached, else read from disk.
@@ -287,6 +288,11 @@ proc openCompletion(ide: IdeForm, ed: UnitEditor, auto: bool): bool =
   # still be based on the text without that word, so it cannot offer itself.
   var pool = if start == pos: candidatePoolAt(ed.codeSymbols, pos.line, w, infos, others)
              else: candidatePoolAt(withoutRange(c, start, pos), pos.line, w, infos, others)
+  let navFile = editorNimFile(ed)
+  if navFile.len > 0 and (not auto or w.dotted) and not (w.dotted and infos.len > 0):
+    let navCands = navComplete(ide, ed, navFile, pos.line, pos.col)
+    if navCands.len > 0:
+      pool = mergeLspCandidates(pool, navCands)
   var cands = rank(pool, w.prefix)
   shownFor = (ed, start.line, start.col)        # whatever happens, not again by itself
   let hasLsp = ide.lspFor(ed)
@@ -503,14 +509,27 @@ proc gotoDefinition*(ide: IdeForm): bool {.discardable.} =
       ide.say suggestFailed("Cannot ask nimsuggest for this file")
       return false
   else:
-    # neither can be asked: what the units of the project declare
+    # neither can be asked: try the built-in nimnav engine first, then fastsyms
+    let file = editorNimFile(ed)
+    if file.len > 0:
+      let navHits = navDefinition(ide, ed, file, pos.line, pos.col)
+      if navHits.len > 0:
+        let hit = navHits[0]
+        if hit.file == file:
+          let origin = navLocOf(ed)
+          ed.gotoLine(hit.line + 1, hit.col + 1)
+          ide.activeControl = ed.code
+          ide.pushNav origin
+          ide.pushNav navLocOf(ed)
+        else:
+          ide.jumpToFile(hit.file, hit.line, proc(text: string): int = min(hit.col, text.len))
+        return true
     let line = c.lineAt(pos.line)
     var a = min(pos.col, line.len)
     var b = a
     while a > 0 and isIdentByte(line[a - 1]): dec a
     while b < line.len and isIdentByte(line[b]): inc b
     let w = wordBefore(line, b)
-    let file = lspFileOf(ed)
     let loc = findLocalDefinition(file, ed.codeSymbols, line[a ..< b], pos.line,
                                   (if w.dotted: w.qualifier else: ""), ide.otherUnitSyms(ed))
     if not loc.found:
@@ -633,6 +652,20 @@ proc findUsages*(ide: IdeForm): bool {.discardable.} =
   let gen = ide.messages.requestSearch()     # a reply of an older request is dropped
 
   proc local(label: string) =
+    let navFile = editorNimFile(ed)
+    if navFile.len > 0:
+      let projFiles = ide.collectProjectFiles().mapIt(it[0])
+      let navHits = navReferences(ide, ed, navFile, pos.line, pos.col, projFiles)
+      if navHits.len > 0:
+        var cache: LineCache
+        var refHits = newSeqOfCap[RefHit](navHits.len)
+        for h in navHits:
+          let nf = normalizedPath(h.file)
+          let lines = ide.linesOf(cache, nf)
+          let text = if h.line >= 0 and h.line < lines.len: lines[h.line] else: ""
+          refHits.add RefHit(file: nf, line: h.line, col: h.col, endCol: h.col + name.len, lineText: text)
+        ide.showUsagesInMessages(gen, name, refHits, "nimnav")
+        return
     ide.showUsagesInMessages(gen, name, findProjectReferences(ide.collectProjectFiles(), name), label)
 
   if ide.lspFor(ed) and file.len > 0:
@@ -942,7 +975,11 @@ proc hintsAt(ide: IdeForm, ed: UnitEditor, quiet: bool): bool =
     hideTip()
     ide.say "No call at the caret"
     return false
-  let sigs = signaturesOfAt(c.text, name, ed.codeSymbols, ide.otherUnitSyms(ed).symsOnly).mapIt(it.text)
+  var sigs = signaturesOfAt(c.text, name, ed.codeSymbols, ide.otherUnitSyms(ed).symsOnly).mapIt(it.text)
+  if sigs.len == 0:
+    let navFile = editorNimFile(ed)
+    if navFile.len > 0:
+      sigs = navSignatures(ide, ed, navFile, pos.line, pos.col)
   let remote = ide.lspFor(ed) or (not quiet and ide.suggestFallback(ed))
   if sigs.len > 0:
     ide.showSignatures(c, pos, sigs, name)
