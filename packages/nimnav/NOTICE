@@ -1,0 +1,6 @@
+nimnav — Reusable Nim & Nimony IDE Navigation Engine
+
+The core Nim indexing, type resolution, completion, hover, signature help,
+definition, and Nimony support modules in `src/nimnav/` are extracted from
+`ned` (https://github.com/foxoman/ned) by Sultan Al Isaiee (@foxoman),
+used and relicensed under the MIT License with the author's permission.
