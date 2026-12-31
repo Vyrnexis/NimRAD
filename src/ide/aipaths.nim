@@ -547,6 +547,28 @@ func isSensitiveKeyName(rawKey: string): bool =
       return true
   result = false
 
+func hasSuffixWord(rawKey, word: string): bool =
+  ## True when `rawKey` ends with `word` (case-insensitive) at a word boundary
+  ## (`_`, `-`, start of key, or camelCase uppercase boundary).
+  if rawKey.len < word.len:
+    return false
+  let start = rawKey.len - word.len
+  for j in 0..<word.len:
+    if toLowerAscii(rawKey[start + j]) != word[j]:
+      return false
+  if start == 0:
+    return true
+  let prev = rawKey[start - 1]
+  if prev in {'_', '-'}:
+    return true
+  result = rawKey[start] in {'A'..'Z'} and prev in {'a'..'z', '0'..'9'}
+
+func isSoftSensitiveKeyName(rawKey: string): bool =
+  ## Keys like `DISCORD_TOKEN`, `telegramToken`, `DB_PASS`, `dbPass` that should
+  ## be redacted when assigned a string literal or as an uppercase env variable,
+  ## without masking ordinary code like `nextToken = lexer.next`.
+  result = hasSuffixWord(rawKey, "token") or hasSuffixWord(rawKey, "pass")
+
 func redactPrivateKeys(text: string): string =
   result = newStringOfCap(text.len)
   var i = 0
@@ -601,6 +623,16 @@ func redactUrlCredentials(text: string): string =
       result.add(RedactedMarker)
       result.add(text[atPos..<authorityEnd])
       i = authorityEnd
+    elif atPos > authorityStart:
+      let userinfo = text[authorityStart..<atPos]
+      if userinfo != RedactedMarker and userinfo.len >= 8:
+        result.add(text[i..<authorityStart])
+        result.add(RedactedMarker)
+        result.add(text[atPos..<authorityEnd])
+        i = authorityEnd
+      else:
+        result.add(text[i..<authorityEnd])
+        i = authorityEnd
     else:
       result.add(text[i..<authorityEnd])
       i = authorityEnd
@@ -675,22 +707,32 @@ func redactKeyValues(text: string): string =
       result.add(text[i])
       inc i
       continue
-    var keyQuote = '\0'
+    var keyQuote = ""
     var keyStart = i
-    if text[i] in {'"', '\''}:
-      keyQuote = text[i]
+    if startsAt(text, i, "\\\""):
+      keyQuote = "\\\""
+      keyStart = i + 2
+    elif text[i] in {'"', '\''}:
+      keyQuote = $text[i]
       keyStart = i + 1
     var keyEnd = keyStart
     while keyEnd < text.len and isKeyChar(text[keyEnd]):
       inc keyEnd
     var afterKey = keyEnd
-    if keyQuote != '\0':
-      if keyEnd == keyStart or keyEnd >= text.len or text[keyEnd] != keyQuote:
+    if keyQuote.len > 0:
+      if keyEnd == keyStart or not startsAt(text, keyEnd, keyQuote):
         result.add(text[i])
         inc i
         continue
-      afterKey = keyEnd + 1
-    if keyEnd == keyStart or not isSensitiveKeyName(text[keyStart..<keyEnd]):
+      afterKey = keyEnd + keyQuote.len
+    if keyEnd == keyStart:
+      result.add(text[i])
+      inc i
+      continue
+    let rawKey = text[keyStart..<keyEnd]
+    let strictKey = isSensitiveKeyName(rawKey)
+    let softKey = not strictKey and isSoftSensitiveKeyName(rawKey)
+    if not strictKey and not softKey:
       result.add(text[i])
       inc i
       continue
@@ -729,12 +771,37 @@ func redactKeyValues(text: string): string =
         if p >= text.len:
           result.add(text[i..^1])
           break
-    let rawKey = text[keyStart..<keyEnd]
     # Nim raw and prefixed literals (r"…", fmt"…"): the value starts at the quote.
     var quoteAt = p
     while quoteAt < text.len and text[quoteAt] in IdentChars: inc quoteAt
     let prefixed = quoteAt > p and quoteAt < text.len and text[quoteAt] == '"'
     if prefixed: p = quoteAt
+    if startsAt(text, p, "\\\""):
+      var vEnd = p + 2
+      var closed = false
+      while vEnd < text.len and text[vEnd] notin {'\r', '\n'}:
+        if startsAt(text, vEnd, "\\\""):
+          closed = true
+          break
+        elif text[vEnd] == '\\' and vEnd + 1 < text.len:
+          vEnd += 2
+        else:
+          inc vEnd
+      if not closed:
+        result.add(text[i..<(p + 2)] & RedactedMarker)
+        i = vEnd
+        continue
+      if vEnd > p + 2:
+        let val = text[(p + 2)..<vEnd]
+        if val != RedactedMarker and val != RedactedKeyMarker:
+          result.add(text[i..<(p + 2)])
+          result.add(RedactedMarker)
+          result.add("\\\"")
+          i = vEnd + 2
+          continue
+      result.add(text[i])
+      inc i
+      continue
     let triple = repeat('"', 3)
     if startsAt(text, p, triple):
       let stop = text.find(triple, p + 3)
@@ -785,7 +852,8 @@ func redactKeyValues(text: string): string =
       let isAlready = isAlreadyRedactedAt(text, p)
       let isEnvRef = val.startsWith('$')
       let minLen = if isUpperEnvKey(rawKey): 1 elif sep == ':': 6 else: 4
-      if val.len >= minLen and not isCall and not isSafeType and
+      let softAllowed = not softKey or isUpperEnvKey(rawKey)
+      if softAllowed and val.len >= minLen and not isCall and not isSafeType and
           not isAuthScheme and not isBoolOrNil and not isAlready and not isEnvRef:
         result.add(text[i..<p])
         result.add(RedactedMarker)

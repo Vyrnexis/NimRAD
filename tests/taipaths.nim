@@ -320,6 +320,21 @@ when defined(posix) and not defined(nimradNoAi):
       doAssert "bsecret" notin redEnv
       doAssert "\"name\": \"demo\"" in redEnv
 
+      # Soft token/pass keys, userinfo-only URLs, and escaped JSON inside Nim strings
+      doAssert "disc123" notin redactContext("DISCORD_TOKEN=disc123")
+      doAssert "bot999" notin redactContext("BOT_TOKEN = \"bot999\"")
+      doAssert "tg777" notin redactContext("const telegramToken = \"tg777\"")
+      doAssert "dbsecret" notin redactContext("DB_PASS=dbsecret")
+      doAssert redactContext("https://tok1234567890@github.com/org/repo") ==
+        "https://[REDACTED]@github.com/org/repo"
+      doAssert redactContext("ssh://git@github.com/org/repo") ==
+        "ssh://git@github.com/org/repo"
+      let escJson = "let body = \"{\\\"password\\\": \\\"escsecret\\\", \\\"user\\\": \\\"alice\\\"}\""
+      let redEsc = redactContext(escJson)
+      doAssert "escsecret" notin redEsc, redEsc
+      doAssert "alice" in redEsc, redEsc
+      doAssert redactContext(redEsc) == redEsc, redEsc
+
       let prefixes = [
         "sk-proj-1234567890abcdefghijklmnop",
         "sk-ant-1234567890abcdefghijklmnop",
@@ -342,6 +357,7 @@ when defined(posix) and not defined(nimradNoAi):
 
       let benign = "proc login(username, password: string): bool =\n" &
         "  let password = getPassword()\n" &
+        "  let nextToken = lexer.next\n" &
         "  let maxTokens = 1024\n" &
         "  let secretCount = 0\n" &
         "  if password == \"\": return false\n" &
