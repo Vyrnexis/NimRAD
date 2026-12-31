@@ -151,15 +151,9 @@ proc navHover*(ide: IdeForm, ed: UnitEditor, file: string, line, col: int): stri
   result = hoverInfo(file, lines, line, col)
 
 proc navCandKind(k: NxKind, member: bool): CandKind =
-  if member:
-    return ckMember
-  case k
-  of nxField, nxEnumVal:
-    result = ckMember
-  of nxParam, nxForVar, nxResult, nxLet, nxVar, nxConst:
-    result = ckUnit
-  else:
-    result = ckSymbol
+  discard k
+  discard member
+  result = ckLsp
 
 proc navComplete*(ide: IdeForm, ed: UnitEditor, file: string, line, col: int): seq[Candidate] =
   ## Compute completion candidates via `nimnav` at 0-based `(line, col)`.
