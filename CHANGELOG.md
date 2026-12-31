@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **AI Chat** opens settings from Connect and keeps your draft. Code and design
+  commands can replace automatic context. A **+N** button shows attachments
+  that do not fit in the panel.
+- AI Chat processes fragmented replies faster, keeps parallel tool calls separate,
+  and retains the budget reservation when usage or cost is unavailable. Context
+  redaction now covers prefixed Nim strings and passwords containing an @ in URLs.
+- **Save As** keeps split view. Moving focus to a dock panel remembers which
+  pane you were using. **View Units** lists the folder entry point once.
+- Undo protects existing empty files and avoids overwriting a concurrent save.
+  Project renames clean up recovery copies in their original directory.
+- On Linux and macOS, pressing Enter as a terminal command finishes runs the
+  next command once the last output arrives, provided the input is unchanged.
+
 - **Optional AI integration.** Everything below about AI is off until you turn on
   **Tools > Options > AI > Enable AI integration**, and `-d:nimradNoAi` builds without it.
 
