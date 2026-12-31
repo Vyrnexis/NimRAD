@@ -100,6 +100,14 @@ when not defined(nimradNoAi):
     chat.sendBtn.click()
     doAssert requests.len == 1 and chat.composer.text == "Hello"
     doAssert chat.sendBtn.caption == "Connect" and "Connect an AI" in chat.statusLabel.caption
+    var opened = 0
+    chat.onSettings = proc() = inc opened
+    chat.sendBtn.click()
+    doAssert opened == 1 and requests.len == 1 and chat.composer.text == "Hello"
+    chat.composer.text = ""
+    chat.sendBtn.click()
+    doAssert opened == 2, "Connect works without a draft"
+    chat.onSettings = nil
     chat.command.text = getAppFilename()
     doAssert chat.sendBtn.caption == "Send"
     chat.arguments.text = "not-json"

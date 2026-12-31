@@ -1504,7 +1504,9 @@ proc newChatPanel*(parent: Control): ChatPanel =
       chat.effortCombo.visible = false
       chat.requestRefresh()
   chat.sendBtn.onClick = proc(sender: Control) =
-    chat.submitPrompt()
+    # Disconnected, the button reads Connect. The draft stays in the composer.
+    if not chat.ready() and chat.onSettings != nil: chat.onSettings()
+    else: chat.submitPrompt()
   chat.stopBtn.onClick = proc(sender: Control) =
     chat.requestStop()
   chat.clearBtn.onClick = proc(sender: Control) =
