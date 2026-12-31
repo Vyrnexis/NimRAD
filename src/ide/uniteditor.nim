@@ -152,8 +152,6 @@ const
     "Nested linked frame children are read-only; edit the source frame instead."
   DataModuleOnlyMsg = "DataModules hold non-visual components only."
 
-var gClipboard = ""   ## fallback when the system clipboard cannot hold the text
-
 # ------------------------------------------------------------------ painting
 
 method paint(p: DesignTitle, c: Canvas) =
@@ -1781,7 +1779,6 @@ proc copySelection*(e: UnitEditor): bool {.discardable.} =
   if Application.clipboard.normEol != clip.normEol:
     e.say "Could not copy the selected controls"
     return false
-  gClipboard = clip
   e.fPasteCount = 0
   true
 
@@ -2053,9 +2050,7 @@ proc insertFrameCopy*(e, source: UnitEditor, frame: Frame): bool =
 proc paste*(e: UnitEditor): bool {.discardable.} =
   ## Pastes the clipboard's controls (see `pasteText`).
   if e.fDesigner == nil: return false
-  var text = Application.clipboard
-  if not text.normEol.startsWith(ClipMark): text = gClipboard
-  e.pasteText(text)
+  e.pasteText(Application.clipboard)
 
 proc undo*(e: UnitEditor): bool {.discardable.} =
   e.fDesigner != nil and e.fDesigner.undo()
