@@ -69,6 +69,9 @@ type
       ## editor shows read-only ("" for an editor of a project unit), see
       ## `newExternalEditor`. Such an editor has no project, no designer, is
       ## never modified and never saved.
+    navBufferId*: uint64
+      ## Monotonic, never-reused identity for this editor instance (used by `navengine`
+      ## buffer stamps so closing and reopening a file never hits stale parse caches).
     fUnit: ProjectUnit
     fView: Panel
     fScroll: ScrollBox
@@ -3181,6 +3184,12 @@ proc applyTextForSave(e: UnitEditor) =
 
 # ------------------------------------------------------------------ creation
 
+var gNextNavBufferId: uint64 = 0
+
+proc nextNavBufferId(): uint64 =
+  inc gNextNavBufferId
+  result = gNextNavBufferId
+
 proc newUnitEditor*(project: Project, unitName: string, parent: Container,
                     content = "", preloaded = false): UnitEditor =
   ## Builds a Panel (alClient in `parent`) holding the form designer (form
@@ -3189,6 +3198,7 @@ proc newUnitEditor*(project: Project, unitName: string, parent: Container,
   if idx < 0: raise newException(ProjectError, "no unit " & unitName)
   new result
   let e = result
+  e.navBufferId = nextNavBufferId()
   e.project = project
   e.unitName = unitName
   e.fUnit = project.units[idx]
@@ -3241,6 +3251,7 @@ proc newExternalEditor*(parent: Container, filePath: string, title = "",
   let path = normalizedPath(absolutePath(filePath))
   new result
   let e = result
+  e.navBufferId = nextNavBufferId()
   e.project = nil
   e.externalPath = path
   e.unitName = if title.len > 0: title else: path.extractFilename & " [RO]"

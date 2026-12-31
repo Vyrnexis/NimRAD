@@ -23,7 +23,7 @@ const UnitCode = """import helper
 proc runCounter*() =
   var c = Counter(value: 1)
   c.increment(5)
-  let text = c.describe()
+  let text = c.describe() # café
   discard text
 
 proc unrelated() =
@@ -43,9 +43,27 @@ suite "nimnav IDE integration":
     # Line 4 (0-based): "  c.increment(5)" -> col 5 is inside `increment`
     e1.gotoLine(5, 6)
     check ide.gotoDefinition()
-    check ide.activeEditor != nil
+    require ide.activeEditor != nil
     check ide.activeEditor.unitName == "helper"
     check ide.activeEditor.code.caretPos.line == 4
+    check ide.activeEditor.code.caretPos.col == 5
+
+  test "navDefinition handles UTF-8 prefix byte columns accurately":
+    let e1 = ide.openUnit("unit1")
+    e1.showCode()
+    let origText = e1.code.text
+    defer:
+      e1.code.text = origText
+    var lines = origText.splitLines()
+    # "café" is 5 bytes (c=1, a=1, f=1, é=2), so byte col of `increment` is 18
+    lines[4] = "  let café = 0; c.increment(5)"
+    e1.code.text = lines.join("\n")
+    let colByte = lines[4].find("increment")
+    let hits = navDefinition(ide, e1, unit1Path, 4, colByte)
+    require hits.len >= 1
+    check hits[0].file == helperPath
+    check hits[0].line == 4
+    check hits[0].col == 5
 
   test "navHover returns signature and doc comment for imported UFCS proc":
     let e1 = ide.openUnit("unit1")
@@ -75,25 +93,52 @@ suite "nimnav IDE integration":
     let e1 = ide.openUnit("unit1")
     e1.showCode()
     let sigs = navSignatures(ide, e1, unit1Path, 4, 15)
-    check sigs.len >= 1
+    require sigs.len >= 1
     check "increment" in sigs[0]
     check "delta" in sigs[0]
 
-  test "navReferences finds cross-file usages and scopes locals":
+  test "navReferences finds cross-file usages with exact tuples and scopes locals":
     let e1 = ide.openUnit("unit1")
     e1.showCode()
     let refs = navReferences(ide, e1, unit1Path, 4, 5, @[unit1Path, helperPath])
-    check refs.len == 2
-    var files: seq[string] = @[]
-    for r in refs:
-      files.add r.file
-    check unit1Path in files
-    check helperPath in files
+    check not refs.truncated
+    check refs.hits.len == 2
+    var tuples: seq[(string, int, int)] = @[]
+    for r in refs.hits:
+      tuples.add (r.file, r.line, r.col)
+    check (unit1Path, 4, 4) in tuples
+    check (helperPath, 4, 5) in tuples
 
     # Local variable `c` in `runCounter` does not include `c` in `unrelated`
     let localRefs = navReferences(ide, e1, unit1Path, 3, 6, @[unit1Path, helperPath])
-    check localRefs.len == 3
-    for r in localRefs:
-      check r.line <= 5
+    check not localRefs.truncated
+    check localRefs.hits.len == 3
+    var localTuples: seq[(string, int, int)] = @[]
+    for r in localRefs.hits:
+      localTuples.add (r.file, r.line, r.col)
+    check (unit1Path, 3, 6) in localTuples
+    check (unit1Path, 4, 2) in localTuples
+    check (unit1Path, 5, 13) in localTuples
+
+  test "closing, externally modifying, and reopening a unit invalidates navengine buffer cache":
+    let e1 = ide.openUnit("unit1")
+    e1.showCode()
+    # Warm cache on initial unit1
+    discard navHover(ide, e1, unit1Path, 4, 5)
+    let savedDisk = readFile(unit1Path)
+    defer:
+      writeFile(unit1Path, savedDisk)
+      discard ide.openUnit("unit1")
+    # Close tab, rewrite file on disk with a new proc `freshSymbol`, reopen (model.version starts at 0 again)
+    check ide.closeEditor(e1)
+    let updatedSrc = "proc freshSymbol*() = discard\nfreshSymbol()\n"
+    writeFile(unit1Path, updatedSrc)
+    let e2 = ide.openUnit("unit1")
+    e2.showCode()
+    let defs = navDefinition(ide, e2, unit1Path, 1, 2)
+    require defs.len >= 1
+    check defs[0].file == unit1Path
+    check defs[0].line == 0
+    check defs[0].col == 5
 
 demo.finish()

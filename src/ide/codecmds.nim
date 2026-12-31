@@ -480,11 +480,52 @@ proc jumpToSuggestion*(ide: IdeForm, it: SuggestItem) =
   ## column) with the caret there; see `jumpToFile`.
   ide.jumpToFile(it.file, it.line - 1, proc(text: string): int = min(max(it.col, 0), text.len))
 
+proc gotoDefinitionLocal(ide: IdeForm, ed: UnitEditor, pos: TextPos): bool =
+  ## Try the built-in `nimnav` engine first, then `fastsyms` local lookup.
+  if ide == nil or ed == nil or ed.code == nil:
+    return false
+  let file = editorNimFile(ed)
+  if file.len > 0:
+    let navHits = navDefinition(ide, ed, file, pos.line, pos.col)
+    if navHits.len > 0:
+      let hit = navHits[0]
+      if hit.file == file:
+        let origin = navLocOf(ed)
+        ed.gotoLine(hit.line + 1, hit.col + 1)
+        ide.activeControl = ed.code
+        ide.pushNav origin
+        ide.pushNav navLocOf(ed)
+      else:
+        ide.jumpToFile(hit.file, hit.line, proc(text: string): int = min(hit.col, text.len))
+      return true
+  let c = ed.code
+  if pos.line < 0 or pos.line >= c.lineCount:
+    return false
+  let line = c.lineAt(pos.line)
+  var a = min(pos.col, line.len)
+  var b = a
+  while a > 0 and isIdentByte(line[a - 1]): dec a
+  while b < line.len and isIdentByte(line[b]): inc b
+  let w = wordBefore(line, b)
+  let loc = findLocalDefinition(file, ed.codeSymbols, line[a ..< b], pos.line,
+                                (if w.dotted: w.qualifier else: ""), ide.otherUnitSyms(ed))
+  if not loc.found:
+    return false
+  if loc.file == file:
+    let origin = navLocOf(ed)
+    ed.gotoLine(loc.line + 1, loc.col + 1)
+    ide.activeControl = ed.code
+    ide.pushNav origin
+    ide.pushNav navLocOf(ed)
+  else:
+    ide.jumpToFile(loc.file, loc.line, proc(text: string): int = min(loc.col, text.len))
+  result = true
+
 proc gotoDefinition*(ide: IdeForm): bool {.discardable.} =
   ## Search > Go to Definition: asks the language server (or, while it is not
   ## ready, nimsuggest) where the identifier at the caret is declared and jumps
-  ## there when it answers. False (and said) when there is no code view or
-  ## neither can be asked.
+  ## there when it answers, falling back to the built-in `nimnav` engine and
+  ## local symbol lookup when no answer is returned.
   let ed = ide.activeNimCode
   if ed == nil: return false
   let c = ed.code
@@ -494,55 +535,29 @@ proc gotoDefinition*(ide: IdeForm): bool {.discardable.} =
     result = lspRequestDefinition(lspFileOf(ed), pos.line,
       utf8ColToUtf16(c.lineAt(pos.line), pos.col),
       proc(locs: seq[LspLocation]) =
-        if locs.len == 0: ide.say "No declaration found"
-        else: ide.jumpToLocation(locs[0]))
+        if locs.len > 0:
+          ide.jumpToLocation(locs[0])
+        elif not ide.gotoDefinitionLocal(ed, pos):
+          ide.say "No declaration found")
   elif ide.suggestFallback(ed):
     let file = lspFileOf(ed)
     if file.len > 0 and ide.project.hasMainFile():
+      let onSuggest = proc(locs: seq[SuggestItem]) =
+        if locs.len > 0:
+          ide.jumpToSuggestion(locs[0])
+        elif not ide.gotoDefinitionLocal(ed, pos):
+          ide.say suggestFailed("No declaration found")
       result = suggestDefinition(ide.project.mainPath, file, pos.line + 1, pos.col,
-        dirtyTextOf(ed),
-        proc(locs: seq[SuggestItem]) =
-          if locs.len == 0: ide.say suggestFailed("No declaration found")
-          else: ide.jumpToSuggestion(locs[0]),
-        ide.suggestOptions)
+        dirtyTextOf(ed), onSuggest, ide.suggestOptions)
     if not result:
+      if ide.gotoDefinitionLocal(ed, pos):
+        return true
       ide.say suggestFailed("Cannot ask nimsuggest for this file")
       return false
   else:
-    # neither can be asked: try the built-in nimnav engine first, then fastsyms
-    let file = editorNimFile(ed)
-    if file.len > 0:
-      let navHits = navDefinition(ide, ed, file, pos.line, pos.col)
-      if navHits.len > 0:
-        let hit = navHits[0]
-        if hit.file == file:
-          let origin = navLocOf(ed)
-          ed.gotoLine(hit.line + 1, hit.col + 1)
-          ide.activeControl = ed.code
-          ide.pushNav origin
-          ide.pushNav navLocOf(ed)
-        else:
-          ide.jumpToFile(hit.file, hit.line, proc(text: string): int = min(hit.col, text.len))
-        return true
-    let line = c.lineAt(pos.line)
-    var a = min(pos.col, line.len)
-    var b = a
-    while a > 0 and isIdentByte(line[a - 1]): dec a
-    while b < line.len and isIdentByte(line[b]): inc b
-    let w = wordBefore(line, b)
-    let loc = findLocalDefinition(file, ed.codeSymbols, line[a ..< b], pos.line,
-                                  (if w.dotted: w.qualifier else: ""), ide.otherUnitSyms(ed))
-    if not loc.found:
+    if not ide.gotoDefinitionLocal(ed, pos):
       ide.say "Language server is not ready"
       return false
-    if loc.file == file:
-      let origin = navLocOf(ed)
-      ed.gotoLine(loc.line + 1, loc.col + 1)
-      ide.activeControl = ed.code
-      ide.pushNav origin
-      ide.pushNav navLocOf(ed)
-    else:
-      ide.jumpToFile(loc.file, loc.line, proc(text: string): int = min(loc.col, text.len))
     return true
   if result: ide.say "Looking for the declaration..."
 
@@ -655,16 +670,17 @@ proc findUsages*(ide: IdeForm): bool {.discardable.} =
     let navFile = editorNimFile(ed)
     if navFile.len > 0:
       let projFiles = ide.collectProjectFiles().mapIt(it[0])
-      let navHits = navReferences(ide, ed, navFile, pos.line, pos.col, projFiles)
-      if navHits.len > 0:
+      let navRes = navReferences(ide, ed, navFile, pos.line, pos.col, projFiles)
+      if navRes.hits.len > 0:
         var cache: LineCache
-        var refHits = newSeqOfCap[RefHit](navHits.len)
-        for h in navHits:
+        var refHits = newSeqOfCap[RefHit](navRes.hits.len)
+        for h in navRes.hits:
           let nf = normalizedPath(h.file)
           let lines = ide.linesOf(cache, nf)
           let text = if h.line >= 0 and h.line < lines.len: lines[h.line] else: ""
           refHits.add RefHit(file: nf, line: h.line, col: h.col, endCol: h.col + name.len, lineText: text)
-        ide.showUsagesInMessages(gen, name, refHits, "nimnav")
+        let navLabel = if navRes.truncated: "nimnav, partial — time budget reached" else: "nimnav"
+        ide.showUsagesInMessages(gen, name, refHits, navLabel)
         return
     ide.showUsagesInMessages(gen, name, findProjectReferences(ide.collectProjectFiles(), name), label)
 
