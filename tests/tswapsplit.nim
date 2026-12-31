@@ -217,14 +217,23 @@ suite "View > Swap Split Panes":
     check ed1.code.modified
     check ed1.modified
 
-    # Focus a non-code control (designer active) and swap back
+    # Focusing a dock panel preserves code as the last focused split pane
     ide.inspector.setFocus()
     check Control(ide.inspector).focused
+    check not Control(ed1.code).focused
+    check not ed1.designerVisible
+    check ide.swapSplitPanes()
+    ide.settle()
+    check Control(ide.inspector).focused
+    check not Control(ed1.code).focused
+    check not ed1.designerVisible
+
+    # Focus the designer pane explicitly and swap back
+    ed1.focusDesigner()
     check not Control(ed1.code).focused
     check ed1.designerVisible
     check ide.swapSplitPanes()
     ide.settle()
-    check Control(ide.inspector).focused
     check not Control(ed1.code).focused
     check ed1.designerVisible
     check ed1.code.text == editedCode

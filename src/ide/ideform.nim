@@ -874,7 +874,7 @@ proc updateTabs*(ide: IdeForm) =
 
 proc updateStatus*(ide: IdeForm) =
   let ed = ide.activeEditor
-  if ed != nil and not (ed.isForm and ed.designerVisible):
+  if ed != nil and not (ed.isForm and ed.designerVisible and not ed.splitView):
     let p = ed.activeCode.caretPos
     if ide.lastCaretEd != ed or ide.lastCaretLine != p.line or ide.lastCaretCol != p.col:
       ide.lastCaretEd = ed

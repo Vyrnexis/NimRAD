@@ -76,4 +76,37 @@ suite "Split Form & Code View":
     check not e1.splitView
     check not ide.acts[aSplitView].checked
 
+  test "split view keeps code active across dock focus and shows caret status":
+    let e1 = ide.openUnit("unit1")
+    e1.showDesigner()
+    ide.updateStatus()
+    check ide.status.panels[ord spCaret].text == ""
+
+    check e1.showSplitView()
+    ide.updateStatus()
+    check ide.status.panels[ord spCaret].text.len > 0
+
+    e1.code.setFocus()
+    check not e1.designerVisible
+    check not ide.routeToDesigner
+    ide.inspector.setFocus()
+    check Control(ide.inspector).focused
+    check not Control(e1.code).focused
+    check not e1.designerVisible
+    check not ide.routeToDesigner
+    ide.updateStatus()
+    check ide.status.panels[ord spCaret].text.len > 0
+    check e1.toggleSplitView()
+    check not e1.splitView
+    check e1.code.visible
+    check not e1.designerVisible
+
+    check e1.showSplitView()
+    e1.focusDesigner()
+    check e1.designerVisible
+    check ide.routeToDesigner
+    ide.updateStatus()
+    check ide.status.panels[ord spCaret].text.len > 0
+    e1.showDesigner()
+
 demo.finish()
