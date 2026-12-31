@@ -203,7 +203,7 @@ proc draftCode*(ide: IdeForm, chat: ChatPanel, instruction: string, edit: bool) 
   let files = if ed == nil: @[] else: ed.watchedFiles()
   if files.len == 0 or not files[0].endsWith(".nim"): return
   ide.chatItem.click()
-  if chat.composer.text.len > 0 or chat.references.text.len > 0:
+  if chat.hasOwnDraft():
     chat.refuse("Clear the message and its context before starting on this code")
     return
   let path = relativePath(files[0], ide.project.dir())
@@ -217,6 +217,7 @@ proc draftCode*(ide: IdeForm, chat: ChatPanel, instruction: string, edit: bool) 
     refs.add("\n@selection")
     place = ":" & $(sel.startPos().line + 1) & "-" & $(sel.endPos().line + 1)
   chat.setMode(if edit: "Edit" else: "Ask")
+  chat.autoRefs = ""  # The draft's context must not follow the editor.
   chat.references.text = refs
   chat.inspector.visible = true
   chat.composer.text = instruction & " " & path & place & ". "
@@ -226,7 +227,7 @@ proc draftCode*(ide: IdeForm, chat: ChatPanel, instruction: string, edit: bool) 
 proc draftFix(ide: IdeForm, chat: ChatPanel) =
   if not ide.stillAllowed(chat, chat.epoch) or chat.isBusy(): return
   ide.chatItem.click()
-  if chat.composer.text.len > 0 or chat.references.text.len > 0:
+  if chat.hasOwnDraft():
     chat.refuse("Clear the message and its context before starting a fix")
     return
   let m = ide.messages
@@ -244,6 +245,7 @@ proc draftFix(ide: IdeForm, chat: ChatPanel) =
   if not path.endsWith(".nim") or '\n' in path or '\r' in path or
       ide.readTool("read_file", path).len == 0: return
   chat.setMode("Edit")
+  chat.autoRefs = ""
   chat.references.text = "@file " & path & "\n@diagnostics"
   chat.inspector.visible = true
   chat.composer.text = "Fix the diagnostic at " & path & ":" & $msg.line & ":" & $msg.col

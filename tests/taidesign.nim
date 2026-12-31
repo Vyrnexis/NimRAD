@@ -50,6 +50,12 @@ when defined(linux) and defined(amd64) and not defined(nimradNoAi):
     doAssert chat.selectedMode() == "Edit" and "saveButton" in chat.inspected
     let refs = chat.references.text
     doAssertRaises ValueError: discard ide.captureDesign("@file unrelated.nim")
+    chat.composer.text = ""
+    chat.references.text = ""
+    ide.followEditor(chat)
+    doAssert chat.references.text == refs and chat.autoRefs == refs
+    ide.draftDesign(chat, "Add email")
+    doAssert chat.composer.text == "Add email" and chat.autoRefs == ""
     # Real bookmarks: the IDE drops markers that no bookmark slot owns.
     let lastLine = ed.code.model.lineCount - 2
     doAssert ed.code.lineAt(lastLine) == "# unsaved"

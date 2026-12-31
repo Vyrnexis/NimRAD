@@ -601,6 +601,11 @@ func chipCaption(reference: string): string =
   if result.len > 24: result = result[0..<utf8BoundaryAtOrAfter(result, 22)] & "…"
   result.add(" ×")
 
+func hasOwnDraft*(chat: ChatPanel): bool =
+  ## A message, or context the user chose. What followed the editor may be replaced.
+  result = chat.composer.text.len > 0 or
+    (chat.references.text.len > 0 and chat.references.text != chat.autoRefs)
+
 proc showContext*(chat: ChatPanel) =
   ## A fixed pool of buttons, because a click can change the list it belongs to.
   var names: seq[string] = @[]

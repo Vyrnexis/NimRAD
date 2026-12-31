@@ -209,9 +209,15 @@ when not defined(nimradNoAi) and defined(posix):
     choose("Explain this code")
     doAssert "Fix the code at" in chat.composer.text  # A draft is never replaced.
     chat.composer.text = ""
-    chat.references.text = ""
+    chat.references.text = "@schema Button"
+    chat.autoRefs = ""
     choose("Explain this code")
-    doAssert chat.selectedMode() == "Ask"
+    doAssert chat.composer.text == "" and chat.references.text == "@schema Button",
+      "chosen context is never replaced"
+    chat.autoRefs = chat.references.text
+    choose("Explain this code")
+    doAssert chat.selectedMode() == "Ask" and chat.autoRefs == "" and
+      "@file " in chat.references.text, "what followed the editor is replaced"
     chat.composer.text = ""
     chat.references.text = ""
 

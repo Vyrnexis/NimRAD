@@ -168,13 +168,14 @@ proc draftDesign*(ide: IdeForm, chat: ChatPanel, instruction: string, path = "")
   let ed = ide.designEditor(path)
   if ed == nil: return
   ide.chatItem.click()
-  if chat.composer.text.len > 0 or chat.references.text.len > 0:
+  if chat.hasOwnDraft():
     chat.refuse("Clear the message and its context before starting a design")
     return
   try:
     let refs = ide.designRefs(ed)
     ide.pages.activePageIndex = ide.editors.find(ed)
     chat.setMode(if instruction.startsWith("Explain") or instruction.startsWith("Look"): "Ask" else: "Edit")
+    chat.autoRefs = ""  # The draft's context must not follow the editor.
     chat.references.text = refs
     chat.inspector.visible = true
     chat.composer.text = instruction
