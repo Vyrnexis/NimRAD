@@ -1401,7 +1401,9 @@ proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil,
       d.aiNote.caption = if not d.aiEnabled.checked: "Off. Nothing about AI is shown, contacted or sent."
         elif aiSettings == nil: "Choose OK, then connect an AI in View > AI Chat. Its settings will be on this page."
         else: "Connections and keys apply at once. Limits apply when you choose OK."
-    d.aiEnabled.onChange = proc(s: Control) = showAi()
+    d.aiEnabled.onChange = proc(s: Control) =
+      showAi()
+      d.syncOptionsLayout()
     showAi()
 
   # ----------------------------------------------------------- buttons
