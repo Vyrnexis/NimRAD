@@ -512,10 +512,12 @@ proc dispatch(s: var ApiStream, data: string, chunk: var string) =
 proc feed*(s: var ApiStream, bytes: string, chunk: var string) =
   ## Append visible text to `chunk`. Input may split anywhere, including inside UTF-8.
   if s.ended: return
+  # Pending bytes were already scanned and contain no newline.
+  var scan = s.pending.len
   s.pending.add(bytes)
   var start = 0
   while not s.ended:
-    let eol = s.pending.find('\n', start)
+    let eol = s.pending.find('\n', scan)
     if eol < 0: break
     var stop = eol
     if stop > start and s.pending[stop - 1] == '\r': dec stop
@@ -535,8 +537,10 @@ proc feed*(s: var ApiStream, bytes: string, chunk: var string) =
         return
       s.event.add(s.pending[value..<stop])
     start = eol + 1
-  s.pending = s.pending[start..^1]
-  if s.pending.len > MaxEventBytes or s.event.len > MaxEventBytes:
+    scan = start
+  if start > 0: s.pending = s.pending[start..^1]
+  # A complete data line can still be waiting for its LF after "data: " and CR.
+  if s.pending.len > MaxEventBytes + 7 or s.event.len > MaxEventBytes:
     s.fail("Provider event exceeded 1 MiB")
 
 proc complete(s: var ApiStream, calling: bool) =

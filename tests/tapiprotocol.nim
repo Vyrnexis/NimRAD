@@ -166,6 +166,10 @@ when not defined(nimradNoAi):
     for step in [0, 65536]:
       doAssert "1 MiB" in replay(akOpenAi, large, step).s.error
 
+    let payload = "{}" & repeat(' ', 1024 * 1024 - 2)
+    let partial = replay(akOpenAi, "data: " & payload & "\r\n\r\n", 128)
+    doAssert "ended before completion" in partial.s.error
+
   block endpoints:
     for (url, origin, local) in [
         ("http://localhost:11434/v1/", "http://localhost:11434", true),
