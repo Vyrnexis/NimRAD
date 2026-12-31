@@ -156,6 +156,11 @@ when not defined(nimradNoAi):
     for i in 0..16: s.feed(block64, text)
     doAssert "1 MiB" in s.error and s.ended()
 
+    # The terminating blank line may arrive in the same read as the payload.
+    let large = sse([repeat(' ', 1024 * 1024) & "{}"])
+    for step in [0, 65536]:
+      doAssert "1 MiB" in replay(akOpenAi, large, step).s.error
+
   block endpoints:
     for (url, origin, local) in [
         ("http://localhost:11434/v1/", "http://localhost:11434", true),

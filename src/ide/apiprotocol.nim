@@ -520,6 +520,9 @@ proc feed*(s: var ApiStream, bytes: string, chunk: var string) =
       if value < stop and s.pending[value] == ' ': inc value
       if s.hasEvent: s.event.add('\n')
       s.hasEvent = true
+      if stop - value > MaxEventBytes - s.event.len:
+        s.fail("Provider event exceeded 1 MiB")
+        return
       s.event.add(s.pending[value..<stop])
     start = eol + 1
   s.pending = s.pending[start..^1]
