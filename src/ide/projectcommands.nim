@@ -1164,21 +1164,27 @@ proc renameUnit*(ide: IdeForm, oldName, newName: string): bool =
   let ed = ide.editorOf(oldName)
   let wasOpen = ed != nil
   let wasDesigner = ed != nil and ed.designerVisible
+  let wasSplit = ed != nil and ed.splitView
+  proc reopen(unit: string) =
+    let ne = ide.openUnit(unit)
+    if ne == nil or not ne.isForm: return
+    if wasSplit:
+      discard ne.showSplitView()
+      if not wasDesigner: ne.code.setFocus()
+    elif not wasDesigner: ne.showCode()
   if wasOpen and not ide.closeEditor(ed): return false
   try:
     ide.project.renameUnit(oldName, name)   # saves the `.nimproj`; all or nothing
   except CatchableError as e:
     ide.fail "Cannot rename " & oldName & ": " & e.msg
-    if wasOpen: discard ide.openUnit(oldName)
+    if wasOpen: reopen(oldName)
     return false
   ide.historyUnitRenamed(oldName, name)
   discard ide.messages.requestSearch()
   ide.messages.clearSearchRows()
   ide.reloadOthers()
   ide.refreshProject()
-  if wasOpen:
-    let ne = ide.openUnit(name)
-    if ne != nil and ne.isForm and not wasDesigner: ne.showCode()
+  if wasOpen: reopen(name)
   ide.say "Saved as " & name
   true
 
