@@ -36,6 +36,14 @@ proc plan(r: FindResult): ReplacementPlan =
   result = prepareReplacements(sample, r, ReplaceSnapshot(), fsUnits)
   for f in result.review.files: f.refresh()  # the review builds proposed text on demand
 
+when not defined(nimradNoAi):
+  block:
+    var whole = plan(FindResult())
+    whole.addWhole(scratch, "", "existing")
+    whole.addWhole(root / "created.nim", "", "new", fresh = true)
+    let batch = whole.selectedBatch()
+    doAssert not batch.targets[0].fresh and batch.targets[1].fresh
+
 proc expectPreview(view: DiffView, firstLine: string) =
   ## The debounce timer queues a UI event. A busy runner can deliver it late.
   let deadline = getMonoTime() + initDuration(seconds = 60)

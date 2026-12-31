@@ -605,7 +605,7 @@ proc prepareTexts*(ide: IdeForm, scope: EditScope,
       for finding in reviewDesign(text, texts[texts.find(e.relPath.changeFileExt(".nim"))].text, text):
         if finding.message.startsWith("[validation]"):
           raise newException(ValueError, e.relPath & ": " & finding.message)
-    result.addWhole(e.path, "", text)
+    result.addWhole(e.path, "", text, fresh = true)
   if units.len == 0: return
   for i, e in scope.entries:
     if e.fresh or e.path != canonicalPath(scope.project.mainPath()): continue

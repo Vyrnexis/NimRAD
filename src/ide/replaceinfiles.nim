@@ -151,16 +151,16 @@ proc prepareReplacements*(p: Project, r: FindResult, snapshot: ReplaceSnapshot,
     result.review.notice.add " Skipped " & $outside & " files outside the project folder."
 
 when not defined(nimradNoAi):
-  proc addWhole*(plan: var ReplacementPlan, path, before, after: string) =
-    ## A closed file as one change. An empty `before` creates it. The files of such a
-    ## plan depend on each other, so the review takes all of them or none.
+  proc addWhole*(plan: var ReplacementPlan, path, before, after: string, fresh = false) =
+    ## Only a fresh file is deleted on undo. Existing files can also start empty.
+    ## The review takes all dependent files or none.
     for file in plan.review.files:
       file.refresh()
       file.rebuild = nil
     plan.review.files.add(ReviewFile(path: relPosix(path, canonicalPath(plan.project.dir)),
       current: decodeFileText(before), proposed: decodeFileText(after), changes: 1, onDisk: true))
     plan.targets.add(ChangeTarget(path: path, before: before, after: after, folderTarget: true,
-      fresh: before.len == 0))
+      fresh: fresh))
 
 proc selectedBatch*(plan: ReplacementPlan): ChangeBatch =
   result = ChangeBatch(project: plan.project, replacement: true)
