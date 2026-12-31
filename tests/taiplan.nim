@@ -59,6 +59,11 @@ when not defined(nimradNoAi) and defined(posix):
   proc planning() =
     reset(stSingle)
     chat.setMode("Plan")
+    reply("light", repeat("x", 1999) & "😀")
+    send("Discuss the lists")
+    doAssert chat.app.talk.endsWith(repeat("x", 1999) & "\n")
+    reset(stSingle)
+    chat.setMode("Plan")
     doAssert chat.plan.grill.showing() and not chat.plan.ask.showing()
     let before = readFile(folder / "one.nim")
     reply("light", Questions)

@@ -46,7 +46,10 @@ proc receivePlan*(ide: IdeForm, chat: ChatPanel, reply, used: string) =
   let app = chat.app
   if part.said.len > 0:
     chat.appendMessage("Assistant", part.said)
-    if part.kind.len == 0: app.say("Assistant", part.said[0 ..< min(part.said.len, 2000)])
+    if part.kind.len == 0:
+      var stop = min(part.said.len, 2000)
+      while stop > 0 and stop < part.said.len and part.said[stop] in '\x80'..'\xBF': dec stop
+      app.say("Assistant", part.said[0 ..< stop])
   if part.kind.len == 0:
     chat.setBusy(false, "Ready · " & used)
     ide.keepPlan(chat)
