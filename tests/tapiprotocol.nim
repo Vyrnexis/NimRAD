@@ -279,6 +279,8 @@ when not defined(nimradNoAi):
     doAssert ledger.refuse(1, worst) == "" and "session budget" in ledger.refuse(0, -1)
     ledger.reserve(worst)
     doAssert ledger.spent == worst and "at maximum" in ledger.summary()
+    ledger.settle(worst, -1, ApiUsage(measured: true, output: 1), false)
+    doAssert ledger.spent == worst and ledger.assumed == 1 and ledger.output == 1
     ledger.settle(worst, 5, ApiUsage(measured: true, input: 1, output: 2), false)
     doAssert ledger.spent == 5 and ledger.input == 1 and ledger.assumed == 0
     ledger.reserve(worst)

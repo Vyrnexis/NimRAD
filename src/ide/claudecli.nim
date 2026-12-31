@@ -16,7 +16,7 @@ type
     billing*, version*, session*, error*, notice*: string
     models*: seq[ApiModel]
     usage*: ApiUsage
-    cost*: float       ## Claude Code's own estimate.
+    cost*: float       ## Claude Code's estimate in dollars, or -1 for unavailable.
     limits*: seq[PlanLimit]
     sent*, done*: bool
     finished*: bool    ## Only the usage of the plan can still arrive.
@@ -191,7 +191,8 @@ proc receive*(s: var ClaudeStream, line: string, chunk: var string): string =
     let counts = reportedUsage(usage{"input_tokens"}, usage{"output_tokens"}, nil,
       usage{"cache_read_input_tokens"}, usage{"cache_creation_input_tokens"})
     if counts.input > 0 or counts.output > 0: s.usage = counts
-    s.cost = max(node{"total_cost_usd"}.getFloat(), 0)
+    let reported = node{"total_cost_usd"}.getFloat(-1.0)
+    s.cost = if reported in 0.0..1e9: reported else: -1.0
     if node{"is_error"}.getBool() or node{"subtype"}.getStr() != "success":
       s.error = failureText(node)
     elif not s.streamed: chunk.add(node{"result"}.getStr())

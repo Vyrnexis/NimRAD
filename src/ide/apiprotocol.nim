@@ -633,7 +633,7 @@ func settle*(ledger: var AiLedger, worst, actual: int64, usage: ApiUsage, unbill
   if usage.measured:
     ledger.input += int64(usage.input)
     ledger.output += int64(usage.output)
-  if not usage.measured and not unbilled: return
+  if (not usage.measured or actual < 0) and not unbilled: return
   if worst >= 0:
     ledger.spent += (if unbilled: 0'i64 else: actual) - worst
     dec ledger.assumed

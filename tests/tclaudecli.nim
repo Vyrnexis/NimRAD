@@ -48,6 +48,11 @@ when not defined(nimradNoAi):
     let malformed = play(AgentTask(prompt: "hi", billing: Plan), [hello(Account), Init, line])
     doAssert not malformed.stream.usage.measured
 
+  for bad in ["null", "-1", "1e100"]:
+    let line = finish(Good.replace("0.002", bad))
+    let malformed = play(AgentTask(prompt: "hi", billing: Plan), [hello(Account), Init, line])
+    doAssert malformed.stream.usage.measured and malformed.stream.cost < 0
+
   # Connecting reads the account and models, and sends no prompt.
   var run = play(AgentTask(), [hello(Account)])
   doAssert run.stream.done and run.stream.error.len == 0 and run.written.len == 0
