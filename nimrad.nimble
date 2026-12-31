@@ -1,7 +1,6 @@
 # Package
 
-# Development version: numeric because nimble cannot read back "0.15.0-dev".
-version       = "0.14.99"
+version       = "0.15.0"
 author        = "Vyrnexis"
 description   = "A Delphi 7-style IDE for building nimvcl applications"
 license       = "MIT"
