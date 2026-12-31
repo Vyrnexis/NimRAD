@@ -46,11 +46,15 @@ proc expandLong(path: string): string =
     # A drive root (`D:\`) needs its own.
     while result.len > 3 and result[^1] in {'/', '\\'}: result.setLen(result.len - 1)
 
+proc resolveDestination*(path: string): string {.gcsafe.}
+
 proc canonicalPath*(path: string): string =
   ## Absolute path with symlinks resolved (and long names on Windows); when
   ## `path` itself does not exist yet, resolves its deepest existing parent.
-  # The system resolves `..` after a link to the link's target, which a
-  # lexical normalisation first would get wrong for a path that exists.
+  # absolutePath can fold a parent step before the preceding link is resolved.
+  if ".." in path:
+    for component in path.split({'/', DirSep}):
+      if component == "..": return resolveDestination(path)
   try: return expandLong(absolutePath(path))
   except OSError: discard
   var cur = normalizedPath(absolutePath(path))

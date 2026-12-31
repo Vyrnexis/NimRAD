@@ -193,6 +193,16 @@ suite "writeFileAtomic":
     check relPosix(dir / "sub" / "x.nim", dir) == "sub/x.nim"
 
   when defined(posix):
+    test "a parent step follows a symlink before a missing leaf":
+      let base = dir / "base"
+      let target = dir / "outside"
+      createDir(base)
+      createDir(target / "sub")
+      createSymlink(target / "sub", base / "link")
+      let path = base / "link" & "/../new.nim"
+      check canonicalPath(path) == canonicalPath(target / "new.nim")
+      check not isInside(path, base)
+
     test "canonicalPath resolves symlinked parent even for non-existent child":
       let realDir = dir / "real_parent"
       let linkDir = dir / "link_parent"
