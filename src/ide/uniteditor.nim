@@ -1756,12 +1756,18 @@ proc stripOverrideEvents(o: NfmNode) =
   for sub in o.overrides:
     stripOverrideEvents(sub)
 
+proc canCopySelection*(e: UnitEditor): bool =
+  ## True when `copySelection` accepts the current designer selection (only
+  ## non-root visual controls; tiles and the form itself are refused).
+  if e == nil or e.fDesigner == nil: return false
+  let sel = e.topSelected
+  sel.len > 0 and sel.len == e.fDesigner.selection.len
+
 proc copySelection*(e: UnitEditor): bool {.discardable.} =
   ## Puts the selected controls (with their children) on the clipboard as
   ## form file text. Tiles and the form itself are not copied.
-  if e.fDesigner == nil: return false
+  if not e.canCopySelection(): return false
   let sel = e.topSelected
-  if sel.len == 0 or sel.len != e.fDesigner.selection.len: return false
   let root = newNfmNode("nvclipboard", "Panel")
   var references: seq[Obj]
   for (comp, _) in e.componentTree: references.add Obj(comp)

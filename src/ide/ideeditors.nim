@@ -1170,6 +1170,7 @@ proc refreshActions*(ide: IdeForm) =
   let ro = ed != nil and ed.isExternal       # a read-only file outside the project
   let writable = ed != nil and not ro
   let hasSel = designer and ed.designer.selection.len > 0
+  let canCopySel = designer and ed.canCopySelection()
   var hasCompSel = false
   if hasSel:
     for c in ed.designer.selection:
@@ -1193,8 +1194,8 @@ proc refreshActions*(ide: IdeForm) =
   a[aUndo].enabled = ide.diskStepReady(false) or (writable and (not designer or ed.designer.canUndo))
   a[aRedo].enabled = ide.diskStepReady(true) or (writable and (not designer or ed.designer.canRedo))
   a[aUndoBranches].enabled = writable and codeView
-  a[aCut].enabled = writable and (not designer or hasCompSel)
-  a[aCopy].enabled = ed != nil and (not designer or hasCompSel)
+  a[aCut].enabled = writable and (not designer or canCopySel)
+  a[aCopy].enabled = ed != nil and (not designer or canCopySel)
   a[aPaste].enabled = writable
   a[aDelete].enabled = writable and (not designer or hasCompSel)
   a[aSelectAll].enabled = ed != nil
