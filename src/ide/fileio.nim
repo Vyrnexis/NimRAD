@@ -581,13 +581,21 @@ proc isAt*(path, base: string): bool =
   ## `path` is `base`, or something inside the folder `base`. Both absolute or
   ## both relative to the same root.
   path.len >= base.len and base.len > 0 and
-    (path.len == base.len or path[base.len] in {'/', DirSep}) and
+    (path.len == base.len or base[^1] in {'/', DirSep} or path[base.len] in {'/', DirSep}) and
     cmpPaths(path[0 ..< base.len], base) == 0
 
 proc movedPath*(path, oldBase, newBase: string): string =
   ## Where `path` is after the file or folder `oldBase` became `newBase`;
   ## unchanged when it has nothing to do with it.
-  if isAt(path, oldBase): newBase & path[oldBase.len .. ^1] else: path
+  if not isAt(path, oldBase): return path
+  if path.len == oldBase.len: return newBase
+  # Workspace unit names use forward slashes even on Windows.
+  var first = oldBase.len
+  while first < path.len and path[first] in {'/', DirSep}: inc first
+  result = newBase
+  if first == path.len: return
+  if result.len > 0 and result[^1] notin {'/', DirSep}: result.add(path[first - 1])
+  result.add(path[first..^1])
 
 proc renameFileNew*(path, dest: string): bool =
   ## Renames the file or folder `path` to `dest` unless something has that name: false (and

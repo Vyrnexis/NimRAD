@@ -5,6 +5,14 @@ when defined(windows): import std/winlean
 import ide/fileio
 when defined(posix): from std/posix import geteuid
 
+suite "folder boundaries":
+  test "roots and trailing separators keep a boundary when moved":
+    check isAt("/foo", "/")
+    check movedPath("/foo", "/", "/new") == "/new/foo"
+    check movedPath("old/file", "old/", "new") == "new/file"
+    check movedPath("old/a/b.nim", "old", "new") == "new/a/b.nim"
+    check not isAt("older/file", "old")
+
 suite "writeFileAtomic":
   let dir = createTempDir("nimrad-fileio", "")
   defer: removeDir dir
