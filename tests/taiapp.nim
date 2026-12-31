@@ -1,7 +1,7 @@
 ## New files and whole applications through the full IDE. A recording stand-in for
 ## Claude Code answers, and the real compiler builds and tests the result.
 when not defined(nimradNoAi) and defined(posix):
-  import std/[assertions, base64, json, os, osproc, strutils]
+  import std/[algorithm, assertions, base64, json, os, osproc, strutils]
   import nimvcl
   import ide/[aiapp, aiimage, aipanel, aiplanbar, buildcontroller, ideeditors, ideform, mainform, project,
     projectcommands, testcmds, trustcmds, testmodel, uniteditor]
@@ -94,6 +94,7 @@ removeDir(dir)
   proc tree(): seq[string] =
     result = @[]
     for path in walkDirRec(folder, relative = true): result.add(path)
+    result.sort()  # Atomic replacement may change directory iteration order.
 
   proc filesInChat() =
     ## Project access: the AI can propose new files, under one review and one undo.
@@ -192,7 +193,8 @@ removeDir(dir)
       if path == tools: writeFile(tools, made) else: removeFile(path)
     doAssert ide.openUnit("customerform") != nil
     chat.undoBtn.onClick(chat.undoBtn)
-    doAssert tree() == before and not dirExists(folder / "lib"), $tree() & chat.transcriptText()
+    doAssert tree() == before, $tree() & " expected " & $before & chat.transcriptText()
+    doAssert not dirExists(folder / "lib"), chat.transcriptText()
     doAssert readFile(folder / "Demo.nimproj") == manifest and ide.project.findUnit("tools") < 0
     doAssert not ide.project.projectModified()
 
