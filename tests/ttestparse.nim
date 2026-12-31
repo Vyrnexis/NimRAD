@@ -75,6 +75,13 @@ suite "unittest output":
     check evs[1].name == "café (1s)" and evs[1].durationMs == -1
     check evs[2].name == "fast (0.01s)"
 
+  test "out-of-range timings remain part of the test name":
+    for value in ["1e100", "inf", "NaN"]:
+      var p = UnittestParser(durations: true)
+      let name = "sample (" & value & "s)"
+      let events = p.feed("[OK] " & name)
+      check events[0].name == name and events[0].durationMs == -1
+
   test "durations of unittest2":
     var p = UnittestParser(durations: true)
     var evs: seq[TestEvent]

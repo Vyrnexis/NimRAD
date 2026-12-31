@@ -118,7 +118,8 @@ proc splitDuration(name: string, ms: var int): string =
     if open > 0:
       let body = name[open + 2 ..< name.len - 2]
       var secs = 0.0
-      if body.len > 0 and parseFloat(body, secs) == body.len and secs >= 0:
+      if body.len > 0 and parseFloat(body, secs) == body.len and
+          secs >= 0 and secs * 1000 + 0.5 < float(high(int)):
         ms = int(secs * 1000 + 0.5)
         result = name[0 ..< open]
 
