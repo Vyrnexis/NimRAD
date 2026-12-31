@@ -2582,7 +2582,7 @@ proc newBuildProfilesDialog*(project: Project, profiles: seq[BuildProfile],
   newLabel(f, "Compiler args:", rx, 202, 130).focusControl = d.compilerArgsEdit
   d.compilerArgsEdit.placeholder = "e.g. --opt:speed -d:myFlag"
 
-  let compHint = newLabel(f, "Structured flags passed directly to nim (no shell). Quote args with spaces.",
+  let compHint = newLabel(f, "Quote arguments containing spaces.",
                           fx, 228, fw)
   compHint.muted = true
 
@@ -2590,7 +2590,7 @@ proc newBuildProfilesDialog*(project: Project, profiles: seq[BuildProfile],
   newLabel(f, "Run args:", rx, 260, 130).focusControl = d.runArgsEdit
   d.runArgsEdit.placeholder = "e.g. --port 8080 \"data file.txt\""
 
-  let runHint = newLabel(f, "Structured program arguments passed directly without a shell.",
+  let runHint = newLabel(f, "Passed directly without a shell.",
                          fx, 286, fw)
   runHint.muted = true
 
