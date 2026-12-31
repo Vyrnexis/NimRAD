@@ -28,3 +28,9 @@ SOFTWARE.
 File watching uses dmon.h from septag/dmon (https://github.com/septag/dmon),
 BSD 2-Clause License, vendored with local changes in src/ide/third_party/dmon/
 (see the LICENSE and README.md there).
+
+--------------------------------------------------------------------------------
+
+The built-in `nimnav` Nim & Nimony navigation engine in packages/nimnav/ is
+extracted from foxoman/ned (https://github.com/foxoman/ned), MIT License, with
+the author's permission (see packages/nimnav/LICENSE and packages/nimnav/NOTICE).

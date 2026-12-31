@@ -38,7 +38,9 @@ runtime. (NimRAD was called nimvcl-ide before 0.2.0; see
 </p>
 
 **Status:** version 0.15.0, built on nimvcl 0.11.5 (`nimrad.nimble` requires
-`>= 0.11.5 & < 0.12.0`), with optional `nimlangserver` LSP integration (and on-demand `nimsuggest` fallback). Linux is the supported platform; Windows and macOS are
+`>= 0.11.5 & < 0.12.0`), with the built-in `nimnav` Nim & Nimony navigation
+engine, optional `nimlangserver` LSP integration (and on-demand `nimsuggest`
+fallback), and opt-in AI integration. Linux is the supported platform; Windows and macOS are
 experimental. New to it? Start with the [tutorial](docs/tutorial.md); the
 [user guide](docs/user-guide.md) covers the rest, and the online
 [nimvcl Component Reference](https://vyrnexis.github.io/nimvcl/) documents every
@@ -110,14 +112,18 @@ Each group is covered in the [user guide](docs/user-guide.md).
   Editor**).
 - **Multi-cursor editing** (`Ctrl+D`, `Shift+Ctrl+L`, `Alt+Click`), automatic
   Highlight Occurrences, **Maximize Editor / Focus Mode** (`Shift+Ctrl+F12`).
-- **Code Insight**: instant local completion, signatures and Go to Definition
-  (scoped locals, UFCS and inherited fields, camel-hump matching, cross-unit
-  exports), with a **word-completion fallback** (`[word]`) from the open files when
-  nothing else answers.
-- **Language server** (optional `nimlangserver`, falling back to on-demand
-  `nimsuggest`): live diagnostic squiggles, **hover tooltips**, async merged
-  completion, parameter hints and **Go to Definition** (`Ctrl+Alt+G`). Changed
-  ranges are sent incrementally to servers that support it.
+- **Code Insight & built-in `nimnav` engine**: instant local completion,
+  signatures, hover tooltips, Go to Definition and Find Usages powered by the
+  in-process `nimnav` Nim & Nimony (Nim 3) navigation engine (scoped locals,
+  UFCS, generics, inherited fields, cross-unit exports, stdlib, camel-hump
+  matching, and automatic Nimony project detection via `nimony.args` /
+  `nimony.paths` / `pnak.nif`) — no external language server required. Falls
+  back to **word completion** (`[word]`) from open files when nothing else
+  answers.
+- **Language server** (optional `nimlangserver`, falling back to `nimnav` and
+  on-demand `nimsuggest`): live diagnostic squiggles, **hover tooltips**, async
+  merged completion, parameter hints and **Go to Definition** (`Ctrl+Alt+G`).
+  Changed ranges are sent incrementally to servers that support it.
 - **Refactoring**: **Rename Symbol** (`F2`) with a per-file review before it is
   applied, **Introduce Variable** (`Shift+Ctrl+V`), **Extract Proc**
   (`Shift+Ctrl+M`), **Format Unit** (`Shift+Alt+F`, via `nimpretty` or `nph`).
@@ -780,7 +786,7 @@ instead of the nimble package (see `config.nims`).
 | `Alt+G` | Go to Line | `Shift+Ctrl+F11` | Project Options |
 | `Ctrl+F12` | View Units | `F8` / `Ctrl+Alt+Down` | Next compiler message |
 | `Shift+F12` | View Forms | `Alt+F4` | Exit |
-| `Shift+Ctrl+A` | Find Unit | `Ctrl+Alt+G` | Go to Definition (LSP) |
+| `Shift+Ctrl+A` | Find Unit | `Ctrl+Alt+G` | Go to Definition (LSP / nimnav) |
 | `Shift+Ctrl+F` / `Shift+Ctrl+H` | Find / Replace in Files | `Alt+F12` | Toggle Form / Text |
 | `F7` / `Shift+F7` | Next / previous change (diff views) | `Shift+Ctrl+F9` | Rerun Last |
 
@@ -840,4 +846,4 @@ MIT, see [LICENSE](LICENSE).
 
 ### Third-party notices
 
-Parts of the terminal and the word completion fallback are ported from [Araq/focim](https://github.com/Araq/focim) (MIT), and file watching uses [septag/dmon](https://github.com/septag/dmon) (BSD-2-Clause). See [NOTICE](NOTICE).
+Parts of the terminal and the word completion fallback are ported from [Araq/focim](https://github.com/Araq/focim) (MIT), the built-in `nimnav` navigation engine (`packages/nimnav/`) is extracted from [foxoman/ned](https://github.com/foxoman/ned) (MIT), and file watching uses [septag/dmon](https://github.com/septag/dmon) (BSD-2-Clause). See [NOTICE](NOTICE).

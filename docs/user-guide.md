@@ -590,8 +590,11 @@ routines across the project; elsewhere the parameters and locals in scope for th
 routine, top-level declarations of the unit, exported declarations of other project units, the
 components, any `nimlangserver` (LSP) completions, the names nimvcl exports and the Nim
 keywords. Local candidates appear immediately and LSP completions merge into the open list as
-they arrive. When neither `nimlangserver` nor `nimsuggest` answers (not running, failed, timed out,
-or empty), NimRAD falls back to words collected from all open files, ranked by prefix/fuzzy match,
+they arrive. On manual `Ctrl+Space` and dot-member popups, the built-in `nimnav` engine also
+provides in-process Nim and Nimony (Nim 3) completions (including UFCS methods, fields, and
+stdlib symbols) when `nimlangserver` is unavailable. When neither `nimlangserver`, `nimnav`,
+nor `nimsuggest` answers (not running, failed, timed out, or empty), NimRAD falls back to words
+collected from all open files, ranked by prefix/fuzzy match,
 proximity to the caret, and frequency, and marked with `[word]`. Names match as in Nim (first letter exact, rest ignoring case and underscores) and
 also support camel-hump queries (for example `btnC` for `btnCancel`). `Up`, `Down`, `PageUp`
 and `PageDown` choose, `Enter` or `Tab` replace the typed word, `Esc` closes. Keep typing to
@@ -616,29 +619,36 @@ first one; none: the end), and each pair of leading spaces in `code` is one inde
 **Parameter hints** (`Shift+Ctrl+Space`, Edit menu). With the caret inside `name(` (on the
 same line), a hint over the line shows the declaration of `name` in the current unit and
 exported routines in other project units, one per overload; it goes away when the caret leaves
-the call. When `nimlangserver` is running, parameter hints also resolve procedures from
-`nimvcl` and the standard library.
+the call. Both `nimlangserver` and the built-in `nimnav` engine resolve procedures from
+`nimvcl`, UFCS receivers, and the standard library.
 
-**Language server (`nimlangserver`, optional) & `nimsuggest` fallback.** When `nimlangserver`
-is installed on `PATH` (or in `~/.nimble/bin`), NimRAD starts it automatically for the open
-project. When `nimlangserver` is missing or disabled, explicit **Go to Definition**
-(`Ctrl+Alt+G`), **Complete Code** (`Ctrl+Space`), and **Parameter Hints** (`Shift+Ctrl+Space`)
-fall back to an on-demand `nimsuggest` process from your Nim toolchain (stopped automatically
-when idle, past 500 MB RSS, or when the project closes), alongside the built-in code insight:
+**Built-in `nimnav` engine, language server (`nimlangserver`, optional) & `nimsuggest` fallback.**
+NimRAD includes `nimnav`, an in-process Nim 2 and Nimony (Nim 3) navigation engine that powers
+**Go to Definition**, **Find Usages**, **Hover tooltips**, manual/member **Code Completion**,
+and **Parameter Hints** without requiring an external language server. Projects containing
+`nimony.args`, `nimony.paths`, or `pnak.nif` are automatically detected as Nimony projects with
+case-sensitive symbol matching and Nimony stdlib indexing.
+
+When `nimlangserver` is installed on `PATH` (or in `~/.nimble/bin`), NimRAD starts it
+automatically for the open project to add live diagnostics and LSP refactoring. When
+`nimlangserver` is missing, disabled, or returns no match, navigation falls back to `nimnav`
+and on-demand `nimsuggest` from your Nim toolchain (stopped automatically when idle, past
+500 MB RSS, or when the project closes):
 
 * **Live diagnostics:** errors and warnings appear as inline squiggles in the editor, gutter
   markers, and `[live]` rows in **Messages** (separate from compiler build messages). Hovering
   over a squiggle or placing the caret on the line shows the message. Unsaved components added
   in the form designer are filtered out of `undeclared` diagnostics until the form is saved.
-* **Hover tooltips:** resting the mouse over an identifier shows its type/documentation from
-  `nimlangserver` (combined with any diagnostic on that span).
+* **Hover tooltips:** resting the mouse over an identifier shows its type and doc comment from
+  `nimlangserver` or the built-in `nimnav` engine (combined with any diagnostic on that span).
 * **Go to Definition** (`Ctrl+Alt+G`, Search menu): jumps to the declaration of the identifier
-  at the caret across project units, or opens `nimvcl` and standard-library files in a
-  read-only `[RO]` tab (compiler errors and runtime tracebacks outside the project open in
-  read-only `[RO]` tabs too).
+  at the caret across project units via `nimlangserver`, `nimnav`, or `nimsuggest`, or opens
+  `nimvcl` and standard-library files in a read-only `[RO]` tab (compiler errors and runtime
+  tracebacks outside the project open in read-only `[RO]` tabs too).
 * **Find Usages** (`Shift+F7` / `Alt+F7`, Search menu): lists all references to the identifier
   at the caret across the project via `nimlangserver` (`textDocument/references`), `nimsuggest use`,
-  or a fast lexer-aware local fallback on the **Search** page of **Messages** for one-click / `F8` jumping.
+  `nimnav`, or a fast lexer-aware local fallback on the **Search** page of **Messages** for
+  one-click / `F8` jumping.
 * **Rename Symbol** (`F2`, Edit menu) uses `nimlangserver` to rename symbols across
   the project. In **Review Changes**, select a file to compare its current and
   proposed text. Use `F7` and `Shift+F7` to move between changes. Apply covers
@@ -1598,7 +1608,7 @@ The table below shows the factory shortcuts.
 | `Ctrl+E` | Recent Files |
 | `Shift+Ctrl+O` | Go to Symbol in File (`#`) |
 | `Alt+G` | Go to Line |
-| `Ctrl+Alt+G` / `Ctrl+Click` | Go to Definition (LSP / nimsuggest / local) |
+| `Ctrl+Alt+G` / `Ctrl+Click` | Go to Definition (LSP / nimnav / nimsuggest / local) |
 | `Shift+F7` / `Alt+F7` | Find Usages / References |
 | `F7` / `Shift+F7` | Next / previous change in a side-by-side comparison |
 | `F2` | Rename Symbol |
