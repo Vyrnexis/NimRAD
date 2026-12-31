@@ -353,6 +353,29 @@ when not defined(nimradNoAi):
     doAssert chip != nil and chip.visible
     chip.click()
     doAssert chat.references.text == "@selection" and not chat.changeShown()
+    proc button(caption: string): Button =
+      result = nil
+      for child in chat.contextBtn.parent.parent.controls:
+        if child of Panel:
+          for inner in Panel(child).controls:
+            if inner of Button and Button(inner).caption == caption: result = Button(inner)
+    var files: seq[string] = @[]
+    for i in 1..7: files.add("@file src/f" & $i & ".nim")
+    chat.references.text = files.join("\n")
+    var more: Button = nil
+    for child in Panel(chip.parent).controls:
+      if child of Button and Button(child).caption.startsWith("+"): more = Button(child)
+    doAssert more != nil and more.visible and "f7.nim" in more.hint and not chat.inspector.visible
+    let hidden = 7 - int(more.tag)
+    doAssert hidden >= 2 and more.caption == "+" & $hidden
+    more.click()
+    doAssert chat.inspector.visible
+    button("f1.nim ×").click()
+    doAssert more.caption == "+" & $(hidden - 1)
+    chat.references.text = files[^1]
+    doAssert not more.visible and button("f7.nim ×") != nil
+    chat.inspector.visible = false
+    chat.references.text = "@selection"
     chat.setCheckpoint(true)
     doAssert chat.changeShown()
     for (name, kind, base) in [("Anthropic", akAnthropic, "https://api.anthropic.com/v1"),

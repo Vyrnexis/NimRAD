@@ -148,6 +148,7 @@ type
     options, changeBar, offerBar, contextBar, composerPanel, mcpBar: Panel
     heading, note: Label
     chips: seq[Button]
+    moreBtn: Button           ## Counts the attachments that have no chip.
     contextMenu: PopupMenu
     exploreItem*: MenuItem
     settingsOpen: bool
@@ -611,9 +612,21 @@ proc showContext*(chat: ChatPanel) =
   var names: seq[string] = @[]
   for picture in chat.pictures: names.add(picture.label)
   names.add(chat.referenceLines())
+  # Keep View and the overflow count reachable when the dock gets narrower.
+  let space = max(0, int(chat.contextBar.width) - 52)
+  let overflow = names.len > min(MaxChips, space div 96)
+  let available = if overflow: max(0, space - 40) else: space
+  let shown = min(names.len, min(MaxChips, available div 96))
   for i, chip in chat.chips:
-    chip.visible = i < names.len
-    if i < names.len: chip.caption = chipCaption(names[i])
+    chip.visible = i < shown
+    if i < shown:
+      chip.width = min(118, available div shown).float32
+      chip.caption = chipCaption(names[i])
+  chat.moreBtn.visible = overflow
+  if overflow:
+    chat.moreBtn.tag = shown
+    chat.moreBtn.caption = "+" & $(names.len - shown)
+    chat.moreBtn.hint = "Also attached:\n" & names[shown..^1].join("\n")
   chat.contextBar.visible = names.len > 0
   chat.composerPanel.height = if names.len > 0: 162 else: 130
 
@@ -1159,6 +1172,10 @@ proc newChatPanel*(parent: Control): ChatPanel =
   let viewBtn = newButton(chat.contextBar, "View", width = 52, height = 28)
   viewBtn.align = alRight
   viewBtn.hint = "Show exactly what will be sent"
+  # On the right, where a narrow panel cannot clip it.
+  chat.moreBtn = newButton(chat.contextBar, "", width = 40, height = 28)
+  chat.moreBtn.align = alRight
+  chat.moreBtn.visible = false
   for i in 0..<MaxChips:
     let chip = newButton(chat.contextBar, "", width = 118, height = 28)
     chip.align = alLeft
@@ -1543,6 +1560,12 @@ proc newChatPanel*(parent: Control): ChatPanel =
     let pictures = chat.pictures
     for picture in pictures: discard showPicture(picture, attach = false)
     if pictures.len == 0 or chat.references.text.len > 0: inspector.visible = not inspector.visible
+    chat.updateView()
+  chat.contextBar.onResize = proc(sender: Control) = chat.showContext()
+  chat.moreBtn.onClick = proc(sender: Control) =
+    let pictures = chat.pictures
+    for i in int(sender.tag)..<pictures.len: discard showPicture(pictures[i], attach = false)
+    if chat.references.text.len > 0: inspector.visible = true
     chat.updateView()
   chat.references.onChange = proc(sender: Control) =
     chat.preview.text = ""
