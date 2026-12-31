@@ -46,11 +46,15 @@ proc expandLong(path: string): string =
     # A drive root (`D:\`) needs its own.
     while result.len > 3 and result[^1] in {'/', '\\'}: result.setLen(result.len - 1)
 
+proc resolveDestination*(path: string): string {.gcsafe.}
+
 proc canonicalPath*(path: string): string =
   ## Absolute path with symlinks resolved (and long names on Windows); when
   ## `path` itself does not exist yet, resolves its deepest existing parent.
-  # The system resolves `..` after a link to the link's target, which a
-  # lexical normalisation first would get wrong for a path that exists.
+  # absolutePath can fold a parent step before the preceding link is resolved.
+  if ".." in path:
+    for component in path.split({'/', DirSep}):
+      if component == "..": return resolveDestination(path)
   try: return expandLong(absolutePath(path))
   except OSError: discard
   var cur = normalizedPath(absolutePath(path))
@@ -297,7 +301,7 @@ proc fileStamp*(path: string): string =
     $i.size & "|" & $i.lastWriteTime.toUnixFloat
   except OSError: ""
 
-var atomicWriteHook*: proc(path: string) {.closure.}
+var atomicWriteHook* {.threadvar.}: proc(path: string) {.closure.}
   ## Tests only: called with the path before every `writeFileAtomic`; raising
   ## from it simulates a write that fails.
 
@@ -461,7 +465,7 @@ elif defined(windows):
 else:
   {.error: "fileio needs exclusive file creation on this system".}
 
-var syncDirHook*: proc(dir: string): bool {.closure.}
+var syncDirHook* {.threadvar.}: proc(dir: string): bool {.closure.}
   ## Tests only: called with the folder by every `syncDir`; false makes it
   ## a sync that failed.
 
@@ -479,7 +483,7 @@ proc syncDir*(dir: string): bool {.discardable.} =
   else:
     true
 
-var tmpCounter = 0
+var tmpCounter {.threadvar.}: int
 
 type WriteGuard* = proc(): string {.closure.}
   ## Called right before a staged file replaces `path`: "" lets it, anything else
@@ -577,13 +581,21 @@ proc isAt*(path, base: string): bool =
   ## `path` is `base`, or something inside the folder `base`. Both absolute or
   ## both relative to the same root.
   path.len >= base.len and base.len > 0 and
-    (path.len == base.len or path[base.len] in {'/', DirSep}) and
+    (path.len == base.len or base[^1] in {'/', DirSep} or path[base.len] in {'/', DirSep}) and
     cmpPaths(path[0 ..< base.len], base) == 0
 
 proc movedPath*(path, oldBase, newBase: string): string =
   ## Where `path` is after the file or folder `oldBase` became `newBase`;
   ## unchanged when it has nothing to do with it.
-  if isAt(path, oldBase): newBase & path[oldBase.len .. ^1] else: path
+  if not isAt(path, oldBase): return path
+  if path.len == oldBase.len: return newBase
+  # Workspace unit names use forward slashes even on Windows.
+  var first = oldBase.len
+  while first < path.len and path[first] in {'/', DirSep}: inc first
+  result = newBase
+  if first == path.len: return
+  if result.len > 0 and result[^1] notin {'/', DirSep}: result.add(path[first - 1])
+  result.add(path[first..^1])
 
 proc renameFileNew*(path, dest: string): bool =
   ## Renames the file or folder `path` to `dest` unless something has that name: false (and

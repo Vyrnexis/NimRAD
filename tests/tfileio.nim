@@ -5,6 +5,14 @@ when defined(windows): import std/winlean
 import ide/fileio
 when defined(posix): from std/posix import geteuid
 
+suite "folder boundaries":
+  test "roots and trailing separators keep a boundary when moved":
+    check isAt("/foo", "/")
+    check movedPath("/foo", "/", "/new") == "/new/foo"
+    check movedPath("old/file", "old/", "new") == "new/file"
+    check movedPath("old/a/b.nim", "old", "new") == "new/a/b.nim"
+    check not isAt("older/file", "old")
+
 suite "writeFileAtomic":
   let dir = createTempDir("nimrad-fileio", "")
   defer: removeDir dir
@@ -193,6 +201,16 @@ suite "writeFileAtomic":
     check relPosix(dir / "sub" / "x.nim", dir) == "sub/x.nim"
 
   when defined(posix):
+    test "a parent step follows a symlink before a missing leaf":
+      let base = dir / "base"
+      let target = dir / "outside"
+      createDir(base)
+      createDir(target / "sub")
+      createSymlink(target / "sub", base / "link")
+      let path = base / "link" & "/../new.nim"
+      check canonicalPath(path) == canonicalPath(target / "new.nim")
+      check not isInside(path, base)
+
     test "canonicalPath resolves symlinked parent even for non-existent child":
       let realDir = dir / "real_parent"
       let linkDir = dir / "link_parent"

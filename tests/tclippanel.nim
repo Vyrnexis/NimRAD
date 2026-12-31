@@ -310,4 +310,30 @@ suite "IDE wiring":
     ide.refreshActions()
     check ide.acts[aPasteClip1].enabled
 
+  test "split view keeps code as the paste target when clipboard history is focused":
+    check ed.showSplitView()
+    ed.code.setFocus()
+    ed.code.caretPos = (0, 0)
+    let before = ed.code.text
+    check not ed.designerVisible
+    ide.pnlClipboard.show()
+    ide.clipboard.add "from-split-history"
+    ide.clipboard.list.setFocus()
+    check Control(ide.clipboard.list).focused
+    check not Control(ed.code).focused
+    check not ed.designerVisible
+    check not ide.routeToDesigner
+    ide.clipboard.pasteRow(0)
+    check ed.code.text == "from-split-history" & before
+    check Control(ed.code).focused
+    ed.code.undo()
+    check ed.code.text == before
+    ed.focusDesigner()
+    check ed.designerVisible
+    ide.clipboard.list.setFocus()
+    check ed.designerVisible
+    check ide.routeToDesigner
+    ed.showDesigner()
+    ide.pnlClipboard.hide()
+
 removeDir root

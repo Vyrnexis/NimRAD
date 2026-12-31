@@ -226,6 +226,24 @@ suite "form designer context menu":
     let o = ed.designedForm.formOrigin
     ide.click pointF(o.x + tile.left + tile.width/2, o.y + tile.top + tile.height/2)
     check ed.designer.primary == Control(tile)
+    ide.refreshActions()
+    check not ide.acts[aCut].enabled
+    check not ide.acts[aCopy].enabled
+    check ide.acts[aDelete].enabled
+    # Mixed selection with a visual control and a tile also disables Cut/Copy
+    if ed.designedForm.children.len > 0:
+      ed.designer.select(@[ed.designedForm.children[0], Control(tile)])
+      ide.refreshActions()
+      check not ide.acts[aCut].enabled
+      check not ide.acts[aCopy].enabled
+      check ide.acts[aDelete].enabled
+      ed.designer.select(ed.designedForm.children[0])
+      ide.refreshActions()
+      check ide.acts[aCut].enabled
+      check ide.acts[aCopy].enabled
+      check ide.acts[aDelete].enabled
+      ed.designer.select(Control(tile))
+      ide.refreshActions()
     Application.clipboard = "sentinel"
     ide.pressKey(key('x'), {ssCtrl})
     check Application.clipboard == "sentinel"

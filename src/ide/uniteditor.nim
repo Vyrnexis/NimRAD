@@ -93,6 +93,7 @@ type
     fPendingVal: bool              ## `textPending` then
     fTextProblem: string           ## why the last `applyText` could not build the form
     fSplit: bool                   ## form and code are shown side by side (see `showSplitView`)
+    fSplitCodeActive: bool         ## last focused split pane (true: code, false: designer)
     fSplitCodeLeft: bool           ## false: designer left / code right (default); true: code left / designer right
     fDividerX: float32             ## desired left pane width, negative until dragged
     fSplitter: Splitter            ## the divider between them, made on first use
@@ -150,8 +151,6 @@ const
   NestedLinkedReadOnlyMsg =
     "Nested linked frame children are read-only; edit the source frame instead."
   DataModuleOnlyMsg = "DataModules hold non-visual components only."
-
-var gClipboard = ""   ## fallback when the system clipboard cannot hold the text
 
 # ------------------------------------------------------------------ painting
 
@@ -241,12 +240,29 @@ proc designerView*(e: UnitEditor): ScrollBox = e.fScroll
   ## The scroll container holding the form designer surface (nil for non-form units).
 proc splitter*(e: UnitEditor): Splitter = e.fSplitter
   ## The divider between the form designer and code panes (nil until split view is used).
+proc splitCodeActive(e: UnitEditor): bool =
+  if not e.fSplit: return false
+  if Control(e.fCode).focused: return true
+  if not e.fSplitCodeActive: return false
+  let root = e.fCode.root
+  if root of Form and Form(root).activeControl == nil: return false
+  true
+
+proc noteCodeExit(e: UnitEditor) =
+  if not e.fSplit: return
+  let root = e.fCode.root
+  if root of Form:
+    let ac = Form(root).activeControl
+    if ac == nil or (e.fScroll != nil and (ac == Control(e.fScroll) or e.fScroll.isAncestorOf(ac))):
+      e.fSplitCodeActive = false
+
 proc designerVisible*(e: UnitEditor): bool =
   ## The designer is the active view. In split view both are on screen and the
-  ## one that has the keyboard focus is the active one: the code when its
-  ## editor is focused, the designer otherwise.
+  ## one that last had the keyboard focus is the active one: the code when its
+  ## editor is focused (or was the last focused split pane while focus sits in
+  ## a dock panel), the designer otherwise.
   e.fDesigner != nil and e.fScroll != nil and e.fScroll.visible and
-    not (e.fSplit and Control(e.fCode).focused)
+    not e.splitCodeActive()
 
 proc isInherited*(e: UnitEditor): bool =
   ## The unit's form inherits from another form of the project.
@@ -604,6 +620,7 @@ proc leaveSplit(e: UnitEditor) =
   ## Back to the single-view layout: both views fill the editor again.
   if not e.fSplit: return
   e.fSplit = false
+  e.fSplitCodeActive = false
   if e.fSplitter != nil: e.fSplitter.visible = false
   if e.fScroll != nil: e.fScroll.align = alClient
   e.fCode.align = alClient
@@ -669,7 +686,9 @@ proc revealCode*(e: UnitEditor) =
   ## Makes the code visible for an action that works in it (a new handler, a
   ## jump to a line): in split view the code is already shown, so only the
   ## focus moves to it and the split stays; otherwise as `showCode`.
-  if e.fSplit and e.fCode.visible: e.fCode.setFocus()
+  if e.fSplit and e.fCode.visible:
+    e.fSplitCodeActive = true
+    e.fCode.setFocus()
   else: e.showCode()
 
 proc revealDesigner*(e: UnitEditor) =
@@ -681,7 +700,9 @@ proc revealDesigner*(e: UnitEditor) =
 
 proc focusDesigner*(e: UnitEditor) =
   ## Gives the keyboard focus to the form's surface.
-  if e.fScroll != nil: e.fScroll.setFocus()
+  if e.fScroll != nil:
+    e.fSplitCodeActive = false
+    e.fScroll.setFocus()
 
 proc splitSpace(e: UnitEditor): float32 =
   max(0'f32, e.fView.width - e.fView.padding.horizontal - e.fSplitter.width)
@@ -720,6 +741,7 @@ proc showSplitView*(e: UnitEditor): bool {.discardable.} =
   e.fSplitter.bringToFront()
   e.fCode.align = alClient
   e.fCode.visible = true
+  e.fSplitCodeActive = Control(e.fCode).focused
   e.fSplit = true
   e.sizeSplit()
   e.fView.layout()
@@ -748,7 +770,7 @@ proc toggleSplitView*(e: UnitEditor): bool {.discardable.} =
   ## Enters split view, or leaves it for the view that had the focus.
   if e.isExternal or not (e.fUnit.isForm and e.fDesigner != nil): return false
   if e.fSplit:
-    if Control(e.fCode).focused: e.showCode() else: e.showDesigner()
+    if e.splitCodeActive(): e.showCode() else: e.showDesigner()
     return true
   e.showSplitView()
 
@@ -902,6 +924,8 @@ proc className(c: Component): string =
 
 proc selectionChanged(e: UnitEditor) =
   if e.fBusy: return
+  if e.fSplit and e.fCode.root of Form and Form(e.fCode.root).activeControl == nil:
+    e.fSplitCodeActive = false
   let selected = e.fDesigner.primary
   for i in countdown(e.previewPages.high, 0):
     let (pages, original, shown) = e.previewPages[i]
@@ -1086,7 +1110,9 @@ proc buildDesign(e: UnitEditor, text: string, strict = true) =
   for m in menus: e.addTile(m, "MainMenu")
   for c in comps: e.addTile(c, c.className)
   title.onMouseDown = proc(s: Control, b: MouseButton, sh: ShiftState, x, y: float32) =
-    if b == mbLeft and e.fDesigner != nil: e.fDesigner.select(Control(e.fBody))
+    if b == mbLeft and e.fDesigner != nil:
+      e.fSplitCodeActive = false
+      e.fDesigner.select(Control(e.fBody))
   e.syncNames()
 
 proc stopCopyServices(o: Obj)
@@ -1730,22 +1756,28 @@ proc stripOverrideEvents(o: NfmNode) =
   for sub in o.overrides:
     stripOverrideEvents(sub)
 
+proc canCopySelection*(e: UnitEditor): bool =
+  ## True when `copySelection` accepts the current designer selection (only
+  ## non-root visual controls; tiles and the form itself are refused).
+  if e == nil or e.fDesigner == nil: return false
+  let sel = e.topSelected
+  sel.len > 0 and sel.len == e.fDesigner.selection.len
+
 proc copySelection*(e: UnitEditor): bool {.discardable.} =
   ## Puts the selected controls (with their children) on the clipboard as
   ## form file text. Tiles and the form itself are not copied.
-  if e.fDesigner == nil: return false
+  if not e.canCopySelection(): return false
   let sel = e.topSelected
-  if sel.len == 0 or sel.len != e.fDesigner.selection.len: return false
   let root = newNfmNode("nvclipboard", "Panel")
   var references: seq[Obj]
   for (comp, _) in e.componentTree: references.add Obj(comp)
   for c in sel:
     let n = objectToNfmNode(Obj(c), references = references)
     if n != nil:
-      if c.parent == Container(e.fBody) and e.fForm != nil and e.fForm.name.len > 0:
+      if c.parent == Container(e.fBody):
         for k in Anchor:
           if c.anchorSide(k).control == Control(e.fBody):
-            setOrReplaceProp(n, AnchorControlProps[k], nfmIdent(e.fForm.name))
+            setOrReplaceProp(n, AnchorControlProps[k], nfmIdent("nvclipboard"))
       root.children.add n
   if root.children.len != sel.len: return false
   let clip = writeNifForm(root)
@@ -1753,7 +1785,6 @@ proc copySelection*(e: UnitEditor): bool {.discardable.} =
   if Application.clipboard.normEol != clip.normEol:
     e.say "Could not copy the selected controls"
     return false
-  gClipboard = clip
   e.fPasteCount = 0
   true
 
@@ -2025,9 +2056,7 @@ proc insertFrameCopy*(e, source: UnitEditor, frame: Frame): bool =
 proc paste*(e: UnitEditor): bool {.discardable.} =
   ## Pastes the clipboard's controls (see `pasteText`).
   if e.fDesigner == nil: return false
-  var text = Application.clipboard
-  if not text.normEol.startsWith(ClipMark): text = gClipboard
-  e.pasteText(text)
+  e.pasteText(Application.clipboard)
 
 proc undo*(e: UnitEditor): bool {.discardable.} =
   e.fDesigner != nil and e.fDesigner.undo()
@@ -2464,6 +2493,7 @@ proc ensureScroll(e: UnitEditor): bool =
   sb.align = alClient
   sb.autoContentSize = true
   sb.padding = spacing(0)
+  sb.onEnter = proc(s: Control) = e.fSplitCodeActive = false
   e.fScroll = sb
   true
 
@@ -3017,7 +3047,9 @@ proc viewFormAsText*(e: UnitEditor, preferFile = false): bool {.discardable.} =
     e.say "The form file is a retired .nfm; use Project > Convert Forms to NIF"
     return false
   if not e.textPending:
-    e.loadFormText(e.currentFormText(preferFile))
+    let current = e.currentFormText(preferFile)
+    if e.fFormText == nil or e.designAheadOfText() or e.formTextNow() != current:
+      e.loadFormText(current)
   e.showFormText()
   true
 
@@ -3073,6 +3105,20 @@ proc applyText(e: UnitEditor, reveal = true): bool =
   e.fTextSync = (e.fDesignEdits, e.fDesignGen)
   if e.onSelectionChanged != nil: e.onSelectionChanged(e)
   true
+
+when not defined(nimradNoAi):
+  proc designBuffer*(e: UnitEditor): CodeEdit =
+    ## Keep consecutive reviewed designs in the form text editor's native history.
+    if e.textPending() or e.textViewVisible() or not e.hasDesigner():
+      raise newException(ValueError, "Return to the designer before applying")
+    let current = e.currentFormText()
+    if e.fFormText == nil or e.designAheadOfText() or e.formTextNow() != current:
+      e.loadFormText(current)
+    result = e.fFormText
+
+  proc publishDesign*(e: UnitEditor): bool =
+    ## Rebuild only after the paired code step succeeded. No file is saved.
+    result = e.applyText(reveal = false)
 
 proc applyPendingText(e: UnitEditor): bool =
   not e.textPending or e.applyText()
@@ -3163,6 +3209,9 @@ proc newUnitEditor*(project: Project, unitName: string, parent: Container,
   ed.onModifiedChanged = proc(s: Control) =
     e.branches.noteModified(ed.modified)
     e.checkModified()
+  ed.onEnter = proc(s: Control) =
+    if e.fSplit: e.fSplitCodeActive = true
+  ed.onExit = proc(s: Control) = e.noteCodeExit()
   # the designer
   if e.fUnit.isForm and e.fUnit.nfmPath.len > 0 and
      fileExists(project.nfmPathOf(e.fUnit)):

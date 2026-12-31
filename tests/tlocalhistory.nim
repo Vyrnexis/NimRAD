@@ -348,7 +348,9 @@ suite "local history in the IDE":
     let before = listVersions(h, "unit1").len
     check before > 0
     discard addVersion(h, "unitB", ".nim", "an earlier unitB\n")
+    require ide.openUnit("unit1").showSplitView()
     check ide.renameUnit("unit1", "unitB")
+    check ide.editorOf("unitB").splitView
     let vs = listVersions(h, "unitB")
     check vs.len == before
     for v in vs: check readFile(v.path) != "an earlier unitB\n"

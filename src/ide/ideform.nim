@@ -9,6 +9,8 @@
 ## * `ideui`: menus, toolbars, docking, the action wiring.
 
 import nimvcl
+when not defined(nimradNoAi): import ./[aibackend, acpjob, aipanel, apiprotocol]
+when defined(linux) and not defined(nimradNoAi): import ./aimcp
 import nimvcl/controls/inspector
 import std/[monotimes, os, sequtils, tables, strutils]
 import ./[project, builder, ideconfig, actions, palette, projecttree,
@@ -74,6 +76,11 @@ type
     before*, after*: string        # raw bytes on disk, LF text in editors
     edits*: seq[TextEditSpan]
     formText*: bool
+    when not defined(nimradNoAi):
+      liveDesign*, designCode*: bool
+      settled*: string       ## The form text once the designer has laid this change out.
+      fresh*: bool                 ## The change creates this file, and its undo deletes it.
+      madeDirs*: seq[string]       ## Folders made for it, outermost first.
     folderTarget*: bool            ## allow non-unit sources inside the project folder
   ChangeBatch* = ref object of RootObj
     project*: Project
@@ -83,6 +90,8 @@ type
     replacement*, diskOnly*: bool
     anchor*: CodeModel             ## native undo boundary for a disk-only selection
     anchorId*: int
+    when not defined(nimradNoAi):
+      moved*: proc(applied: bool)  ## After a whole apply or redo (true) or undo (false).
 
   SaveChoice* = enum scSave, scDiscard, scCancel
   TrustAnswer* = enum taLater, taBrowseOnly, taTrust, taTrustParent
@@ -140,6 +149,7 @@ type
     formatOnSave*: bool = false
     showNotices*: bool = true
     # privacy
+    when not defined(nimradNoAi): aiEnabled*: bool
     recordTerminalHistory*: bool = true
     recordClipboardHistory*: bool = true
     clipboardMaxBytes*: int = DefaultClipboardMaxBytes
@@ -264,6 +274,43 @@ type
     paths*: seq[string]
 
   IdeForm* = ref object of Form
+    when not defined(nimradNoAi):
+      ai*: AgentBackend
+      chat*: ChatPanel
+      pnlChat*: DockPanel
+      viewMenu*, chatItem*: MenuItem
+      chatJob*: AcpJob
+      googleJob*: AcpJob           ## The last one in Antigravity's folder, owned by its starter.
+      chatTimer*: Timer
+      chatId*: RequestId
+      aiTeam*: RootRef             ## The orchestrated job, owned by `aiteam`.
+      when defined(linux):
+        mcpClient*: LocalClient
+        mcpTimer*: Timer
+        mcpProject*: Project
+        mcpRoot*: string
+        mcpTrust*: seq[FolderTrust]
+        askMcp*: proc(details: string): bool
+      askAgentLaunch*, askVerification*: proc(details: string): bool
+      openLink*: proc(url: string): bool  ## Default: the system's browser.
+      askKey*: proc(origin: string, key: var string): bool
+      askSetup*: proc(service, key, budget: string): tuple[ok: bool, key, budget: string]
+        ## `key` explains the key field and is empty when none is needed.
+      aiLedger*: AiLedger          ## survives disabling, so a budget cannot be reset by it
+      verifyingBuild*: bool
+      cancelVerification*: proc()
+      openAiOptions*: proc()      ## Tools > Options at the AI page
+      verifyTask*: proc(tests: bool, valid: proc(): bool): bool
+      fixItem*, designItem*, codeItem*: MenuItem
+      # Set only while AI is enabled, so editing costs one nil check otherwise.
+      aiInline*: RootRef           ## Suggestions in the editor, owned by `aiinline`.
+      inlineKey*: proc(ed: UnitEditor, key: var Key, shift: ShiftState)
+      inlineEdit*, inlineCaret*: proc(ed: UnitEditor)
+      inlineLeave*: proc()        ## The code view is left or about to be freed.
+      reviewPicture*: proc(encoded, about: string): bool
+        ## Base64 of the picture that would be sent.
+      reviewDesignProposal*: proc(before, after, summary, codeDiff: string): string
+      aiCheckpoint*: ChangeBatch
     settings*: Settings
     trustUnknown*: bool        ## folders without an answer count as trusted (only in test builds)
     settingsFile*: string
@@ -386,6 +433,7 @@ type
     testQueue*: seq[RunSelector] ## files still to run, the next one first
     testCurrent*: RunSelector   ## the file being compiled or run
     testDiscovering*: bool      ## waiting for a scan, possibly with a queued Run
+    testAllowed*: proc(): bool  ## Optional grant checked before each queued launch.
     testActive*: bool           ## a test run is going (it ends with the last file)
     testCancelled*: bool
     testParser*: UnittestParser ## the output of the program being run
@@ -826,7 +874,7 @@ proc updateTabs*(ide: IdeForm) =
 
 proc updateStatus*(ide: IdeForm) =
   let ed = ide.activeEditor
-  if ed != nil and not (ed.isForm and ed.designerVisible):
+  if ed != nil and not (ed.isForm and ed.designerVisible and not ed.splitView):
     let p = ed.activeCode.caretPos
     if ide.lastCaretEd != ed or ide.lastCaretLine != p.line or ide.lastCaretCol != p.col:
       ide.lastCaretEd = ed

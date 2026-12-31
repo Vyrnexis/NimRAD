@@ -1,5 +1,135 @@
 # Changelog
 
+## Unreleased
+
+- **AI Chat** opens settings from Connect and keeps your draft. Code and design
+  commands can replace automatic context. A **+N** button shows attachments
+  that do not fit in the panel.
+- AI Chat processes fragmented replies faster, keeps parallel tool calls separate,
+  and retains the budget reservation when usage or cost is unavailable. Context
+  redaction now covers prefixed Nim strings and passwords containing an @ in URLs.
+- **Save As** keeps split view. Moving focus to a dock panel remembers which
+  pane you were using. **View Units** lists the folder entry point once.
+- Undo protects existing empty files and avoids overwriting a concurrent save.
+  Project renames clean up recovery copies in their original directory.
+- On Linux and macOS, pressing Enter as a terminal command finishes runs the
+  next command once the last output arrives, provided the input is unchanged.
+
+- **Optional AI integration.** Everything below about AI is off until you turn on
+  **Tools > Options > AI > Enable AI integration**, and `-d:nimradNoAi` builds without it.
+
+- Undo or redo in the form designer no longer crashes after **Replace in Files** changed
+  only files that were not open.
+
+- **View Form as Text** keeps its undo history when you return to it and the form has not
+  changed since. Before, opening it again always started a new history.
+
+- AI Chat attaches the open form and its unit, or the open file, by itself, so you can ask
+  for a change at once. The approval names what is sent.
+
+- The settings of AI Chat are on the **AI** page of **Tools > Options**. The spending limit is
+  remembered, and only shown for services that are billed by use. With a Claude plan, the chat
+  shows how much of the 5-hour and weekly limits is used.
+
+- AI Chat works with the keyboard alone, every control has a name for screen readers, and
+  requests end with NimRAD even when it crashes (on Linux, for direct API requests and Claude Code).
+
+- Choose **Plan** in AI Chat to decide first what to do. The AI asks what it must know, with
+  recommended answers, or questions you thoroughly with **Grill me**. Edit the plan, save it to
+  the project, then let the AI build it in Edit, one reviewed step at a time and with any model.
+  Go back to Plan at any point. A plan is saved with its conversation. If it needs an external
+  package or a change to nimvcl, NimRAD asks separately.
+
+- The AI can create Nim files, forms and Markdown files. You review them together, existing
+  files are never replaced, and one Undo removes them and their project entries.
+
+- Attach a mockup, sketch, screenshot or a picture of your form with **+ Context**. NimRAD
+  shows the exact picture first, removes its hidden details and sends it only to a model
+  that accepts pictures.
+
+- AI can suggest the next lines at the caret. Choose a small model with
+  `/route inline light`, then press `Ctrl+K`, `Ctrl+I`. `Tab` inserts the suggestion as one
+  undo step. Suggestions while typing are off until you approve them separately, with
+  limits on rate, size and spending. `Ctrl+K`, `Ctrl+K` in the code and `Ctrl+K` in the
+  designer list AI commands for the selection.
+
+- AI Chat can send each kind of work to the model you chose for it. With
+  `/route version-bump light`, a version bump goes straight to that profile. The
+  approval shows the route, model and billing source, and NimRAD never switches to
+  another one by itself.
+
+- **Orchestrated** lets your coordinator model split a larger request between your
+  other profiles within fixed limits. Inspect, pause, stop or reassign each agent,
+  then review all edits together. **Check…** builds and tests them in a separate
+  Git worktree first.
+
+- AI features take less space in optimised builds, and masking secrets in
+  attached text is faster.
+
+- **+ Context > Explore project** lets the AI search a trusted project, read its Nim
+  sources and NIF forms, and propose changes to them without attaching files. It works
+  with Antigravity, Claude Code plans and direct APIs. Each read is visible in chat,
+  every change is reviewed first, and the choice is remembered per project.
+
+- AI Chat has three modes. **Ask** answers and never changes anything. **Plan** works out the steps with you. **Edit** answers
+  questions and proposes code or form changes that you review. If a message in Ask wants a
+  change, **Do it in Edit** or **Plan it first** sends it again without retyping. Each mode
+  gives the AI its own instructions, and you can add yours in `ai/modes` beside the settings.
+  On Antigravity or a Claude Code plan, **Allow chat** skips repeat send
+  dialogs while the conversation, settings and shared context stay the same.
+
+- Save and load AI provider profiles, prices and budgets. Review project
+  instructions, skills and reusable Markdown commands before a single request.
+
+- AI Chat saves completed conversations per project. Search offline, resume,
+  fork, export or delete a chat and review a summary before sending it.
+  Save explicit notes as Markdown. `/private` skips NimRAD history and memory.
+  Claude Code and Antigravity still keep their own copies.
+
+- AI Chat can use your own signed-in Claude Code, billed to your Claude plan. It
+  remembers the conversation and works in all modes. It runs without tools,
+  so changes still come to you for review.
+
+- On Linux, AI Chat can use your Google account through your own Antigravity. You
+  sign in once in the browser. Antigravity runs in a sandbox that cannot see your
+  project, and it needs the `bubblewrap` package.
+
+- AI Chat has a new layout. It opens with three ways to connect (a model on this
+  computer, an API key, or Claude Code in a terminal) and then gives the space to
+  the conversation. The modes share one menu, **+ Context** offers
+  a list to pick from, and Undo, Build, Run tests and Retry appear after a change.
+  Approval dialogs are shorter, with
+  the rest under **Details**.
+
+- AI Chat can use a local model server such as Ollama or LM Studio, or call
+  OpenAI-compatible, Anthropic and Gemini services directly. Every request shows
+  its destination, billing source and highest estimated cost before you approve
+  it. Remote requests need a session budget, which starts at $0. Keys stay in
+  the system credential store or environment variables. Optional read tools let
+  the model look up more project context.
+
+- **Edit** can propose changes to an open form and its unit. Compare the current and
+  proposed forms side by side, in both themes and three sizes, then accept,
+  refine or reject. One Undo restores the unsaved form and code together.
+  **AI Design** in the designer's right-click menu has commands for the selected controls and a local
+  form review that lists findings in Messages.
+
+- **Edit** can propose edits to inspected Nim files. Review files and
+  hunks before applying. Undo a batch
+  without Git, draft a fix from Messages and approve builds and tests separately.
+
+- AI Chat can preview and attach project context, including unsaved code and
+  forms. Linux users can separately approve one local read-only MCP connection.
+  Sensitive paths and `.aiignore` exclusions apply to both.
+
+- Added **View > AI Chat** for opted-in users, with streaming Markdown, Ask
+  and Plan, model-specific reasoning choices and Stop. Offline ACP launches
+  require a trusted project, confirmation and a supported Linux sandbox.
+
+- Added the default-off **Enable AI integration** preference under **Tools >
+  Options > AI** and an offline request test harness. Compile with
+  `-d:nimradNoAi` to exclude the backend and its settings UI.
+
 ## 0.14.1 - 2026-12-27
 
 Requires nimvcl 0.11.4 or later in the 0.11 series. With it, printing on Windows stops

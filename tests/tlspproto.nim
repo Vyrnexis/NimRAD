@@ -119,6 +119,12 @@ suite "messages":
     check not j.hasKey("id")
 
 suite "uris":
+  when not defined(windows):
+    test "a literal backslash in a POSIX path is part of the file name":
+      let path = "/tmp/a\\b.nim"
+      check pathToUri(path) == "file:///tmp/a%5Cb.nim"
+      check uriToPath(pathToUri(path)) == path
+
   test "pathToUri":
     check pathToUri("/a/b c.nim") == "file:///a/b%20c.nim"
     check pathToUri("/home/x/my_file-1.~nim") == "file:///home/x/my_file-1.~nim"
@@ -399,6 +405,14 @@ suite "workspace edit":
     check not parseWorkspaceEdit(%*{"changes": {"file:///a.nim": [valid]}}).incomplete
     let we = parseWorkspaceEdit(%*{"changes": {"file:///a.nim": [valid, {}]}})
     check we.incomplete and we.files.len == 1 and we.files[0].edits.len == 1
+
+  test "out-of-range server coordinates cannot be used to edit a file":
+    let pos = %*{"line": high(int64), "character": 0}
+    let edit = %*{"range": {"start": pos, "end": pos}, "newText": "x"}
+    check parseWorkspaceEdit(%*{"changes": {"file:///a.nim": [edit]}}).incomplete
+    var file = ""
+    let ds = parseDiagnostics(%*{"diagnostics": [{"range": {"start": pos}}]}, file)
+    check ds[0].line == 0
 
   test "edit without end keeps a zero-width range":
     let we = parseWorkspaceEdit(%*{"changes": {"file:///a.nim": [

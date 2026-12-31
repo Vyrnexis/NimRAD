@@ -210,9 +210,9 @@ suite "idedialogs":
         let (cats, pc) = findOptionsParts(f)
         check cats != nil
         check pc != nil
-        check pc.pageCount == 6
+        check pc.pageCount == (when defined(nimradNoAi): 6 else: 7)
         check not pc.showTabs
-        check cats.items.count == 6
+        check cats.items.count == (when defined(nimradNoAi): 6 else: 7)
         check cats.itemIndex == OptionsPageToolchain
         check pc.activePageIndex == OptionsPageToolchain
 

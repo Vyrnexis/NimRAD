@@ -82,8 +82,9 @@ proc dropAdopted(ide: IdeForm, d: var RecoveryDoc) =
 
 proc dropCopies(ide: IdeForm, d: RecoveryDoc) =
   ## Deletes the copy the editor wrote and the copies restored into it.
-  let dir = ide.projectRecoveryDir
-  if dir.len == 0: return
+  # After Save Project As the project already has its new name. The session
+  # still owns the copies in its original directory.
+  let dir = ide.recovery.sessionDir
   if d.hasCopy and ide.recovery.session.len > 0:
     removeSessionCopy(dir, ide.recovery.session, d.unit, d.isFolder)
   if ide.recovery.session.len > 0:

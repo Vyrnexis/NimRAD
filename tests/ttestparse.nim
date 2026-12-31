@@ -75,6 +75,13 @@ suite "unittest output":
     check evs[1].name == "café (1s)" and evs[1].durationMs == -1
     check evs[2].name == "fast (0.01s)"
 
+  test "out-of-range timings remain part of the test name":
+    for value in ["1e100", "inf", "NaN"]:
+      var p = UnittestParser(durations: true)
+      let name = "sample (" & value & "s)"
+      let events = p.feed("[OK] " & name)
+      check events[0].name == name and events[0].durationMs == -1
+
   test "durations of unittest2":
     var p = UnittestParser(durations: true)
     var evs: seq[TestEvent]
@@ -83,6 +90,11 @@ suite "unittest output":
     check evs[1].name == "fast" and evs[1].durationMs == 10
     check evs[2].name == "slow" and evs[2].durationMs == 1500
     check evs[3].name == "odd (name) (x)" and evs[3].durationMs == -1
+
+  test "clipping output preserves complete UTF-8 characters":
+    let prefix = repeat("x", MaxLineChars - 1)
+    let (events, _) = parse("[Suite] S\n" & prefix & "😀\n  [OK] sample")
+    check events[1].output == @[prefix & "..."]
 
   test "ANSI colours and CR are ignored":
     let (evs, _) = parse("\e[36m[Suite] S\e[0m\r\n  \e[32m[OK]\e[0m a\r\n")

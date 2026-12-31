@@ -317,6 +317,14 @@ suite "unit editor":
     check r.ed.undo()
     check r.ed.find("Button1") != nil
 
+  test "paste does not fall back to a stale designer clip after plain text copy":
+    let r = rig("staleclip")
+    discard r.dropButton()
+    check r.ed.copySelection()
+    Application.clipboard = "plain text"
+    check not r.ed.paste()
+    check r.ed.find("Button2") == nil
+
   test "copy-paste clears event handlers on duplicate while cut-paste preserves them":
     let r = rig("copypasteev")
     let b1 = r.dropButton()

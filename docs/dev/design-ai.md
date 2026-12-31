@@ -1,6 +1,6 @@
 # Opt-in AI integration for NimRAD
 
-Design agreed for planning. No AI feature is shipped by this document.
+The design that the AI integration follows. The feature is optional and off by default.
 See the [delivery roadmap](roadmap-ai.md) for milestones and release checks.
 Q48 sets the development order. All eleven phases stay on a dedicated
 integration branch until the complete feature passes the
@@ -27,6 +27,10 @@ or external client can grant consent. Check the preference before loading AI
 configuration. Enabling alone sends nothing. Opening provider setup can discover
 installed executables locally. Launch or authenticate only on an explicit connect
 or request. External MCP access and automatic inline requests need separate opt-ins.
+
+The settings of AI Chat are on the AI page of Tools > Options. They are the chat's own controls,
+which move into the dialog while it is open, so no state exists twice. Connecting, signing in and
+storing a key act at once. OK keeps the limits and Cancel brings the old ones back.
 
 Turning AI off immediately blocks new work, revokes tool access, cancels requests
 and queued tasks, stops owned processes, discards late events and removes AI UI
@@ -79,9 +83,18 @@ For a missing component, try composition, a reusable project component, then a
 separate package. Changing nimvcl or proposing an upstream contribution requires
 explicit approval.
 
+Pictures are decoded, scaled and encoded again on a worker, so the bytes on show are the
+bytes that are sent and carry no metadata. Text in a picture is untrusted data. A model gets
+pictures only if its provider, or else the user, says that it accepts them.
+
 **Whole applications** start with a reviewable plan for forms, navigation,
 storage, dependencies, business logic, configuration, tests and documentation.
 Show the files and commands involved before implementing in verifiable steps.
+See [Plan and the way back to Edit](#plan-and-the-way-back-to-edit).
+
+**New files** use the same proposal, review, change set and undo as edits. An entry says
+that the file must not exist, and publishing refuses a name that was taken meanwhile. Files
+that depend on each other, with the project registration, are applied together or not at all.
 
 **Scope decision Q31.** Target Nim today and keep future Nimony support in view.
 The sole form format for AI is native NIF (`.nif`). Exclude foreign RAD imports,
@@ -98,23 +111,40 @@ questions, pausing, resuming and cancelling individual tasks or the whole run.
 Hide unsupported controls and explain unavailable actions. Bind Ctrl+K in the
 editor and designer only when enabled and available in the user's keymap.
 
-| Mode | Default interaction |
-|---|---|
-| Ask | Explain or answer using approved context, read-only |
-| Plan | Explore, ask questions and propose steps, read-only |
-| Agent | Propose changes, apply approved edits and verify |
-| Design | Work with selected controls, forms and handlers |
-| Review | Report findings and navigate to affected code or controls, read-only |
-| Debug | Inspect diagnostics and propose reproduction steps or fixes |
+Three modes say what may happen, not which part of NimRAD does it. They are listed in this
+order. NimRAD chooses the form or the code review from the proposal itself.
 
-Each mode can select its own profile. For example, use a fast model with
-minimal effort for inline completion, a balanced model for a form, and higher
-effort for a difficult review. Show the effective choice before sending and
-allow an override for a single request.
+| Mode | Hint in the list | What it does |
+|---|---|---|
+| Ask | Answers only. Changes nothing. | Explains, reviews and suggests, with code to copy if that helps |
+| Plan | Decide what to do. Changes nothing. | Reads the project, asks what it must know and writes a plan for Edit |
+| Edit (default) | Changes code or forms. You review everything. | Answers questions too, and proposes changes to Nim sources, forms and new files |
 
-**Read-only, review before applying (default) and
-automatic** determine how work proceeds within the user's grants. A mode or
-profile cannot widen a permission. Inline completion is separately enabled,
+These replace Ask, Plan, Edit, Design and Chat. Edit takes over Chat and Design. The **AI
+Design** commands of the designer stay and use Edit. The option to skip the review once goes
+away, so every change is reviewed without exception.
+
+**A change requested in Ask** is not made. The answer says briefly what would change, and the
+chat offers **Do it in Edit** and **Plan it first**. Either one switches the mode and sends the
+same message again with the same context, under the normal approval. The model can only ask for
+this offer. It cannot switch the mode, and asking gives it no access.
+
+Without a choice of the user, a message takes along what is open: the form in the
+designer with its unit, or the active file. The approval names it, the user can remove
+it, and exploration replaces it. A file that AI may not read is left out.
+
+Each mode has its own instructions, kept as `ask.md`, `plan.md` and `edit.md` in the source
+and built into the program. They say how to work, and Edit adds the reply format that NimRAD
+can review. A user can later add to them with files of the same names in `ai/modes` beside the
+settings. These are added to the built-in text, never put in its place, and the approval names
+them. Like all text, they grant nothing. NimRAD itself keeps Ask and Plan from changing files.
+A skill is separate: it adds knowledge for one task and works in any mode.
+
+The model and effort stay as the user picked them when the mode changes. Any mode works with
+any model. Inline completion has its own light model.
+
+**Read-only and review before applying** are the only two ways to work. Nothing is applied
+without a review. A mode or profile cannot widen a permission. Inline completion is separately enabled,
 cancellable and subordinate to normal editor completion. Discard stale results.
 
 Profiles combine instructions, preferred model and effort, permitted tools,
@@ -136,6 +166,45 @@ normal IDE policy.
 Memory has three scopes. Keep temporary decisions in the session. Save explicit
 user-approved facts in editable project or personal Markdown. Never promote a
 conversation to permanent instructions automatically.
+
+### Plan and the way back to Edit
+
+Plan decides what to do and Edit does it. Plan never proposes a change to a file.
+
+1. **Read first.** With **Explore project** on, the model reads what it needs, so that it does
+   not ask what the code already answers. Otherwise it has the attached files only.
+2. **Ask when it matters.** It asks only what would change the plan, up to five questions at a
+   time, each with a recommended answer. The user picks an answer, types one or chooses **Use
+   recommendations**. A small job may need no question. **Grill me** asks for a thorough
+   interview, one decision after another, until nothing important is open. The user can end it
+   at any time and gets a plan from the answers so far.
+3. **Show the plan** as a card with the goal, the decisions, the steps, the files of each step
+   and how to check the result. The user can edit it or ask for changes.
+4. **Start in Edit** switches the mode and shows the steps as a checklist above the message box.
+
+One model writes the plan. Several would cost more and leave plans to merge. Orchestration
+belongs to the work itself. A plan may later suggest a route for each step, which the user sees
+and can change.
+
+In Edit, each step is a normal request, limited to the files that the plan names for it, with
+its own approval, review and undo. It carries the plan, the current step and the current text of
+its files, not the planning conversation. That saves tokens and lets another provider do the
+work. NimRAD stops after every step, because the next one builds on what was accepted. An
+accepted step is ticked off. **Next step**, **Skip** and **Back to Plan** are buttons, and
+Undo makes its step open again.
+
+**Back to Plan** keeps the finished steps and plans only the rest. It sends the plan, what was
+done and what the user says went wrong.
+
+The questions and the plan are data that NimRAD checks. They grant nothing. An external package
+or a change to nimvcl still needs its own answer from the user. A plan works the same for a new
+application and for a change to an existing project, so `/app` and `/step` become shortcuts for
+Plan and for the next step.
+
+A plan is saved with its conversation, including the answers and finished steps, and can be
+continued after a restart. Files may have changed by then, so a step checks them again. A
+private conversation saves nothing. **Save to project** writes the plan as a new Markdown file
+after showing it. NimRAD never reads that file as permission.
 
 ## Provider boundary and IDE tools (Q2, Q5, Q7, Q17–18, Q44–46)
 
@@ -214,8 +283,31 @@ the starting commit and account for unsaved changes explicitly. Otherwise run
 writes sequentially. Review each diff, resolve conflicts and test the combined
 result before integration. Preserve unfinished work on cancellation.
 
+**Consent.** A routed single request has its own approval, naming the route, and
+starts a separate conversation. An orchestrated job is approved once as a whole.
+The dialog lists every seat (role, profile, model, effort, destination, billing
+source) and the limits on tasks, requests, retries, concurrency, time and money.
+The coordinator's plan can only name those seats and the attached files. With
+Explore project on, the dialog says that it can also choose other Nim files of the
+project, and each goes through the same checks as an attachment. Its output
+confers nothing else. Allow chat covers neither. A classifier can be allowed for
+the rest of the chat, because it gets only the message and its answer is only a
+route. A missing model, connection or price stops the request, or leaves that seat
+out of the job with a note in the dialog. Nothing falls back.
+
+**Edits by several agents** are staged in memory on one snapshot of the attached
+files, not in the working copy or in one worktree per agent. Tasks that share a
+file run in plan order, each on the previous result. The combined text goes
+through the normal review as one change with one checkpoint. A worktree is made
+only to build and test that combined text. It starts from HEAD plus the user's
+uncommitted files. NimRAD records what it wrote there, and deletes a worktree with
+any other change only after asking.
+
 Track session and project tokens, context remaining, estimated costs and
-subscription limits when available. Label estimates and unknowns. Enforce
+subscription limits when available. A spending limit in dollars is only for services billed by
+use. For a Claude plan, NimRAD asks Claude Code for the 5-hour and weekly usage after connecting
+and after each reply. Claude Code calls that request experimental, so a missing or unknown answer
+changes nothing else. Antigravity offers no supported way to read its quota. Label estimates and unknowns. Enforce
 configured budgets across descendants. When a hard cap cannot be verified,
 pause for a decision before incurring unknown charges.
 
@@ -232,6 +324,36 @@ context. Users can still draft a question without project context.
 | Modify code or forms | Review before applying |
 | Build or test | Ask initially for the scoped action |
 | Run arbitrary commands, install dependencies, access outside the project, delete files, commit or push | Ask explicitly for the operation and target |
+
+In Chat, Ask and Plan, allow the user to approve ordinary follow-ups within a
+single live subscription conversation. Bind approval to the trusted project,
+program, billing source, model, effort, mode, privacy and exact attachments.
+New chat ends that grant. Always preview transfers from local history, memory
+and instructions. Follow-up consent never grants permission to apply a change.
+When the user enables Explore project and approves chat-wide reads, each new
+question can request fresh project data within the same scope. Keep the native
+program's file and execution tools disabled. Resolve references through the
+IDE's read policy and show what was requested.
+
+**Explore project is remembered per project** by an empty file beside the user's
+settings, named after a hash of the project path. Only the user's own click writes
+it, so nothing inside a project can enable it. Switching it off removes it, and so
+does losing trust in the open project while AI is on. It never replaces the
+approval at the start of each chat, which names the reads and the changes.
+
+**Changes to files the AI found.** In Chat and Edit it may propose changes to any
+Nim file or form that it read during the same question. NimRAD records each read with
+the state of that file. At the reply it refuses a path that was not read or that has
+changed since, captures the rest like an attachment and always shows the review.
+
+**Inline suggestions have two approvals of their own**, one for asking by hand and one
+for sending while the user types. Both live in memory, belong to one project and cover
+exact terms: route, destination, billing source, model, effort, output limit, prices and
+budget. NimRAD compares the terms before every request. They never use the chat's approval,
+and an inline request leaves the chat's session and billing warning alone. The destination
+comes only from the user's `inline` route, which no chat message or job can select.
+Programs that use a plan are limited to asking by hand, because NimRAD cannot see or
+bound what they consume.
 
 Allow session, project and user grants. Show the effective scope and support
 revocation. Full access requires deliberate user selection. Project files and

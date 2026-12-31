@@ -721,6 +721,10 @@ type
     styleCheck*, checkOnSave*, formatOnSave*, notices*: CheckBox
     formatter*: ComboBox
     # privacy
+    when not defined(nimradNoAi):
+      aiEnabled*: CheckBox      ## on the AI page
+      aiNote: Label
+      aiHost*: Panel            ## where the settings of AI Chat are shown
     recordTerminal*, recordClipboard*: CheckBox
     clipLimit*: SpinEdit        ## KiB
     # recovery and local history
@@ -738,20 +742,21 @@ type
 
 const
   FormatterChoices = ["nimpretty", "nph", "none"]
-  OptionsCategories = [
+  OptionsCategories = @[
     "Editor",
     "Syntax Colors",
     "Code Insight & LSP",
     "Toolchain & Lint",
     "Privacy",
     "Recovery & History",
-  ]
+  ] & (when defined(nimradNoAi): newSeq[string]() else: @["AI"])
   OptionsPageEditor* = 0
   OptionsPageColors* = 1
   OptionsPageLsp* = 2
   OptionsPageToolchain* = 3
   OptionsPagePrivacy* = 4
   OptionsPageRecovery* = 5
+  OptionsPageAi* = 6            ## not in an AI-free build
 
 proc selectedToken*(d: OptionsDialog): TokenKind =
   let i = clamp(d.tokens.itemIndex, 0, EditableTokenKinds.high)
@@ -820,6 +825,7 @@ proc load*(d: OptionsDialog, o: EditorOptions) =
   d.formatter.itemIndex = max(FormatterChoices.find(normalizeFormatter(o.formatter)), 0)
   d.formatOnSave.checked = o.formatOnSave
   d.notices.checked = o.showNotices
+  when not defined(nimradNoAi): d.aiEnabled.checked = o.aiEnabled
   d.recordTerminal.checked = o.recordTerminalHistory
   d.recordClipboard.checked = o.recordClipboardHistory
   d.clipLimit.value = max(o.clipboardMaxBytes div 1024, 1)
@@ -862,6 +868,7 @@ proc collect*(d: OptionsDialog): EditorOptions =
   result.formatter = FormatterChoices[fi]
   result.formatOnSave = d.formatOnSave.checked
   result.showNotices = d.notices.checked
+  when not defined(nimradNoAi): result.aiEnabled = d.aiEnabled.checked
   result.recordTerminalHistory = d.recordTerminal.checked
   result.recordClipboardHistory = d.recordClipboard.checked
   result.clipboardMaxBytes = d.clipLimit.value * 1024
@@ -907,7 +914,8 @@ proc firstFieldOfPage(d: OptionsDialog, page: int): Control =
   of OptionsPageToolchain: d.nimPath
   of OptionsPagePrivacy: d.recordTerminal
   of OptionsPageRecovery: d.recovery
-  else: d.family
+  else:
+    when defined(nimradNoAi): d.family else: d.aiEnabled
 
 proc focusCurrentPage(d: OptionsDialog) =
   let target = d.firstFieldOfPage(d.pages.activePageIndex)
@@ -1144,6 +1152,9 @@ proc syncOptionsLayout(d: OptionsDialog) =
     d.clipLimit.setBounds(36'f32, y, pvSpinW, ctrlH)
     y += rowStep + 4'f32
   discard placeNote(l.pvNote, pad, y, innerW)
+  when not defined(nimradNoAi):
+    d.aiEnabled.height = checkH
+    d.aiNote.height = measureWrapH(d.aiNote, max(pcW - 2 * pad, 120'f32)) + 4'f32
 
   # ------------------------------------------------- Recovery & History
   y = pad
@@ -1187,8 +1198,10 @@ proc syncOptionsLayout(d: OptionsDialog) =
     y += placeNote(d.clearHistoryNote, pad, y, innerW) + gap
   discard placeNote(l.rhNote, pad, y, innerW)
 
-proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil): OptionsDialog =
-  ## Builds the Options dialog (six pages with a category list) with the values of `o`.
+proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil,
+                       aiSettings: Control = nil): OptionsDialog =
+  ## Builds the Options dialog (pages with a category list) with the values of `o`.
+  ## `aiSettings` moves to the AI page. The caller takes it back afterwards.
   let d = OptionsDialog()
   let l = OptionsLayout()
   d.layout = l
@@ -1366,6 +1379,33 @@ proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil): 
   rhNote.muted = true
   l.rhNote = rhNote
 
+  when not defined(nimradNoAi):
+    # -------------------------------------------------------------- AI
+    let ai = newPanel(newTabSheet(pc, "AI"))
+    ai.align = alClient
+    ai.borderStyle = pbNone
+    ai.padding = spacing(16, 16, 16, 0)
+    d.aiEnabled = newCheckBox(ai, "Enable AI integration", height = 28)
+    d.aiEnabled.align = alTop
+    d.aiEnabled.hint = "Adds View > AI Chat. Nothing is contacted or sent until you approve it."
+    d.aiNote = newLabel(ai, "", width = 540, height = 44)
+    d.aiNote.align = alTop
+    d.aiNote.wordWrap = true
+    d.aiNote.muted = true
+    d.aiHost = newPanel(ai)
+    d.aiHost.align = alClient
+    d.aiHost.borderStyle = pbNone
+    if aiSettings != nil: aiSettings.parent = d.aiHost
+    proc showAi() =
+      d.aiHost.visible = aiSettings != nil and d.aiEnabled.checked
+      d.aiNote.caption = if not d.aiEnabled.checked: "Off. Nothing about AI is shown, contacted or sent."
+        elif aiSettings == nil: "Choose OK, then connect an AI in View > AI Chat. Its settings will be on this page."
+        else: "Connections and keys apply at once. Limits apply when you choose OK."
+    d.aiEnabled.onChange = proc(s: Control) =
+      showAi()
+      d.syncOptionsLayout()
+    showAi()
+
   # ----------------------------------------------------------- buttons
   d.resetDefaults = newButton(f, "Reset &Defaults", 12, 476, 130, 32)
   let okBtn = newButton(f, "OK", 616, 476, 90, 32)
@@ -1462,11 +1502,12 @@ proc newOptionsDialog*(o: EditorOptions, onClearHistory: proc(): string = nil): 
   d
 
 proc askEditorOptionsDefault*(o: var EditorOptions, initialPage = 0,
-                              onClearHistory: proc(): string = nil): bool =
+                              onClearHistory: proc(): string = nil,
+                              aiSettings: Control = nil): bool =
   ## Tools > Options: Editor, Syntax Colors, Code Insight & LSP, Toolchain &
-  ## Lint, Privacy, Recovery & History. `onClearHistory` is what the Clear
+  ## Lint, Privacy, Recovery & History, AI. `onClearHistory` is what the Clear
   ## History button does (nil without a project).
-  let d = newOptionsDialog(o, onClearHistory)
+  let d = newOptionsDialog(o, onClearHistory, aiSettings)
   if initialPage in 0 ..< d.pages.pageCount:
     d.pages.activePageIndex = initialPage
   d.focusCurrentPage()
@@ -2541,7 +2582,7 @@ proc newBuildProfilesDialog*(project: Project, profiles: seq[BuildProfile],
   newLabel(f, "Compiler args:", rx, 202, 130).focusControl = d.compilerArgsEdit
   d.compilerArgsEdit.placeholder = "e.g. --opt:speed -d:myFlag"
 
-  let compHint = newLabel(f, "Structured flags passed directly to nim (no shell). Quote args with spaces.",
+  let compHint = newLabel(f, "Quote arguments containing spaces.",
                           fx, 228, fw)
   compHint.muted = true
 
@@ -2549,7 +2590,7 @@ proc newBuildProfilesDialog*(project: Project, profiles: seq[BuildProfile],
   newLabel(f, "Run args:", rx, 260, 130).focusControl = d.runArgsEdit
   d.runArgsEdit.placeholder = "e.g. --port 8080 \"data file.txt\""
 
-  let runHint = newLabel(f, "Structured program arguments passed directly without a shell.",
+  let runHint = newLabel(f, "Passed directly without a shell.",
                          fx, 286, fw)
   runHint.muted = true
 

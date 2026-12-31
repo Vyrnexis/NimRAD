@@ -79,6 +79,7 @@ proc nextTestFile(ide: IdeForm)
 
 proc finishTests(ide: IdeForm) =
   let cancelled = ide.testCancelled
+  ide.testAllowed = nil
   ide.testActive = false
   ide.testCancelled = false
   ide.testQueue.setLen 0
@@ -167,6 +168,9 @@ proc verifiedTestSource(ide: IdeForm, path: string): tuple[path, error: string] 
 proc nextTestFile(ide: IdeForm) =
   ## Starts the compile of the next file of the queue (all done: the end).
   while ide.testQueue.len > 0:
+    if ide.testAllowed != nil and not ide.testAllowed():
+      ide.testCancelled = true
+      break
     let sel = ide.testQueue[0]
     ide.testQueue.delete 0
     let fid = sel.fileId
@@ -192,6 +196,7 @@ proc nextTestFile(ide: IdeForm) =
       ide.syncTests()
     let onDone = proc(ok: bool, exe: string) =
       if ide.testCurrent.fileId != fid: return
+      if ide.testAllowed != nil and not ide.testAllowed(): ide.testCancelled = true
       let cancelled = wasCancelled() or ide.testCancelled
       let serr = startError()
       let ms = int((epochTime() - ide.testStageStart) * 1000)
@@ -232,7 +237,7 @@ proc nextTestFile(ide: IdeForm) =
     ide.testTree.finishRun(fid, -1, 0, false, (failures: @[], output: @[]), compiled = false)
   ide.finishTests()
 
-proc startTests*(ide: IdeForm, selectors: seq[RunSelector]): bool =
+proc startTests*(ide: IdeForm, selectors: seq[RunSelector], valid: proc(): bool = nil): bool =
   ## Runs the files (or the tests of them) in `selectors`, one after the other.
   ## False (and said) when nothing can start: no project, something running,
   ## nothing to run, or a save that failed.
@@ -249,7 +254,9 @@ proc startTests*(ide: IdeForm, selectors: seq[RunSelector]): bool =
     ide.say "Tests: nothing to run"
     return false
   if not ide.offerTrust("run the tests"): return false
+  if valid != nil and not valid(): return false
   if not ide.saveAll(): return false
+  ide.testAllowed = valid
   ide.testProfile = ide.project.activeBuildProfile
   ide.testQueue = sels
   ide.testActive = true
@@ -269,15 +276,16 @@ proc startTests*(ide: IdeForm, selectors: seq[RunSelector]): bool =
   ide.refreshActions()
   true
 
-proc runAllTests*(ide: IdeForm): bool {.discardable.} =
+proc runAllTests*(ide: IdeForm, valid: proc(): bool = nil): bool {.discardable.} =
   ## Queue a run of every test file. Returns whether discovery was accepted.
   result = ide.requestDiscovery(proc() =
+    if valid != nil and not valid(): return
     var sels: seq[RunSelector]
     for fid in ide.testTree.files: sels.add RunSelector(fileId: fid, whole: true)
     if sels.len == 0:
       ide.say "Tests: no test files in tests/ or test/"
     else:
-      discard ide.startTests(sels))
+      discard ide.startTests(sels, valid))
 
 proc runTestFile*(ide: IdeForm): bool {.discardable.} =
   ## Capture the target now so switching editors during discovery cannot change it.

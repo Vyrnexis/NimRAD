@@ -521,8 +521,10 @@ proc showPanel*(ide: IdeForm, p: DockPanel) =
 proc toggleMaximizeEditor*(ide: IdeForm) =
   ## Shift+Ctrl+F12: hides every docked panel (Focus Mode); again restores the
   ## exact prior docking layout (splits, proportions, and visibility).
-  let panels = [ide.pnlProject, ide.pnlPalette, ide.pnlInspector, ide.pnlTree,
+  var panels = @[ide.pnlProject, ide.pnlPalette, ide.pnlInspector, ide.pnlTree,
                 ide.pnlMessages, ide.pnlTodo, ide.pnlGitChanges, ide.pnlTerminal, ide.pnlClipboard, ide.pnlExplorer]
+  when not defined(nimradNoAi):
+    if ide.pnlChat != nil: panels.add(ide.pnlChat)
   if not ide.focusMode:
     ide.focusSavedLayout = ide.site.saveLayout()
     ide.focusSavedPanels.setLen(0)
@@ -662,6 +664,10 @@ proc resetLayout*(ide: IdeForm) =
   ide.focusSavedPanels.setLen(0)
   discard ide.site.loadLayoutEx(ide.defaultLayout)
   for p in ide.site.panels:
+    when not defined(nimradNoAi):
+      if p == ide.pnlChat:
+        p.hide()
+        continue
     if p.state == dpHidden and p notin [ide.pnlTodo, ide.pnlGitChanges, ide.pnlTerminal, ide.pnlClipboard, ide.pnlExplorer]: p.show()   # these stay closed until asked for
   ide.syncDesignerChrome()
 
@@ -919,6 +925,8 @@ proc bindActive*(ide: IdeForm) =
   let ed = ide.activeEditor
   if ide.bound != ed:
     dismissPopups()   # they belong to the editor left
+    when not defined(nimradNoAi):
+      if ide.inlineLeave != nil: ide.inlineLeave()
     if ide.onCancelAutoComplete != nil: ide.onCancelAutoComplete()
   if ide.bound != nil and ide.bound != ed:
     if ide.bound.hasDesigner: ide.bound.designer.cancelCreate()
@@ -1162,6 +1170,7 @@ proc refreshActions*(ide: IdeForm) =
   let ro = ed != nil and ed.isExternal       # a read-only file outside the project
   let writable = ed != nil and not ro
   let hasSel = designer and ed.designer.selection.len > 0
+  let canCopySel = designer and ed.canCopySelection()
   var hasCompSel = false
   if hasSel:
     for c in ed.designer.selection:
@@ -1185,8 +1194,8 @@ proc refreshActions*(ide: IdeForm) =
   a[aUndo].enabled = ide.diskStepReady(false) or (writable and (not designer or ed.designer.canUndo))
   a[aRedo].enabled = ide.diskStepReady(true) or (writable and (not designer or ed.designer.canRedo))
   a[aUndoBranches].enabled = writable and codeView
-  a[aCut].enabled = writable and (not designer or hasCompSel)
-  a[aCopy].enabled = ed != nil and (not designer or hasCompSel)
+  a[aCut].enabled = writable and (not designer or canCopySel)
+  a[aCopy].enabled = ed != nil and (not designer or canCopySel)
   a[aPaste].enabled = writable
   a[aDelete].enabled = writable and (not designer or hasCompSel)
   a[aSelectAll].enabled = ed != nil
@@ -1428,6 +1437,7 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
     ide.updateTabs()
     ide.updateStatus()
   ed.onDesignChanged = proc(e: UnitEditor) =
+    when not defined(nimradNoAi): ide.discardDesignRedo(e)
     ide.actionsDirty = true       # not the tree: it shows names and classes, see onStructureChanged
     ide.gitChangesDirty = true
     ide.updateTabs()
@@ -1439,6 +1449,8 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
     let nfm = if o.hasDesigner: o.designNfmText else: ""
     (true, nfm, o.code.text)
   ed.code.onCaretMove = proc(s: Control, line, col: int) =
+    when not defined(nimradNoAi):
+      if ide.inlineCaret != nil: ide.inlineCaret(ed)
     ide.updateStatus()
     # CodeEdit reports the change first, then the resulting caret move.
     if ed notin ide.pendingScans:
@@ -1460,6 +1472,11 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
     # CodeEdit handles these before menu shortcuts.
     let c = CodeEdit(s)
     if ssSuper in shift: return
+    when not defined(nimradNoAi):
+      # The text view of a form shares this handler and gets no suggestions.
+      if ide.inlineKey != nil and c == ed.code:
+        ide.inlineKey(ed, key, shift)
+        if key == Key(0): return
     let sc = shortcut(normalizeKey(key), shift)
     let undo = ide.acts[aUndo].hasShortcut(sc)
     let redo = ide.acts[aRedo].hasShortcut(sc) or
@@ -1513,6 +1530,8 @@ proc hookEditor(ide: IdeForm, ed: UnitEditor) =
     ide.pendingScans[ed] = getMonoTime()
     ed.code.clearDecorations(OccurrencesLayer)
     if ide.onCodeEdit != nil: ide.onCodeEdit(ed)
+    when not defined(nimradNoAi):
+      if ide.inlineEdit != nil: ide.inlineEdit(ed)
   ed.code.onGutterClick = proc(s: Control, line: int, area: GutterArea,
                                button: MouseButton, handled: var bool) =
     if area == gaMarkers and button == mbLeft and
@@ -2408,6 +2427,8 @@ proc closeEditor*(ide: IdeForm, ed: UnitEditor, promptSave = true): bool =
       ide.gitChangesDirty = true
   let i = ide.editors.find(ed)     # only now: tabs can open and close behind the questions
   if i < 0: return true
+  when not defined(nimradNoAi):
+    if ide.inlineLeave != nil: ide.inlineLeave()
   if ide.bound == ed:
     dismissPopups()
     if ed.hasDesigner: ed.designer.cancelCreate()

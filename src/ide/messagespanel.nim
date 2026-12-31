@@ -82,6 +82,8 @@ type
     filterKindCtrl*: SegmentedControl
     filterEdit*: Edit
     summaryLabel*: Label
+    when not defined(nimradNoAi):
+      onDesignJump*: proc(path, component: string)
     onJump*: proc(file: string, line, col: int)
     fixProvider*: proc(m: Message): seq[QuickFix]
     onQuickFix*: proc(msgIndex: int)
@@ -200,7 +202,8 @@ proc addLiveItems(p: MessagesPanel) =
 proc updateSummary*(p: MessagesPanel)
 proc updateDetails*(p: MessagesPanel)
 
-proc addRow(p: MessagesPanel, m: Message) =
+proc addRow*(p: MessagesPanel, m: Message) =
+  ## Add a structured diagnostic without passing it through the compiler parser.
   let r = Row(msg: p.msgs.len)
   p.msgs.add m
   p.fixes.add(if p.fixProvider != nil: p.fixProvider(m) else: @[])
@@ -460,6 +463,14 @@ proc fitColumns(p: MessagesPanel) =
   finally:
     p.fittingCols = false
 
+proc jumpMessage(p: MessagesPanel, m: Message) =
+  when not defined(nimradNoAi):
+    # Without the panel (AI turned off since), the row still opens its file.
+    if m.designComponent.len > 0 and p.onDesignJump != nil:
+      p.onDesignJump(m.file, m.designComponent)
+      return
+  p.onJump(m.file, m.line, m.col)
+
 proc newMessagesPanel*(parent: Container, images: ImageList): MessagesPanel =
   ## `images` is the IDE icon list (`makeIdeIcons`).
   result = MessagesPanel(cursor: -1, searchCursor: -1, fShowHints: true,
@@ -538,7 +549,7 @@ proc newMessagesPanel*(parent: Container, images: ImageList): MessagesPanel =
       p.jumpLive li
     elif k >= 0 and k < p.msgs.len and p.msgs[k].hasLocation and p.onJump != nil:
       p.cursor = k
-      p.onJump(p.msgs[k].file, p.msgs[k].line, p.msgs[k].col)
+      p.jumpMessage(p.msgs[k])
 
   # a right click selects the row under the mouse first, so the context menu
   # (Quick Fix) acts on that message; off the rows it clears the selection
@@ -869,8 +880,7 @@ proc jump*(p: MessagesPanel, msgIndex: int) =
   if msgIndex >= 0 and msgIndex < p.msgs.len and p.msgs[msgIndex].hasLocation and p.onJump != nil:
     p.select msgIndex
     p.cursor = msgIndex
-    let m = p.msgs[msgIndex]
-    p.onJump(m.file, m.line, m.col)
+    p.jumpMessage(p.msgs[msgIndex])
 
 proc nextJumpable*(p: MessagesPanel): int =
   ## The next message with a location (and a visible row) after `cursor`,

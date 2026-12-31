@@ -12,6 +12,34 @@ suite "settings":
     check s.theme == "light" and s.nimPath == "nim" and s.editorFontSize == DefaultFontSize
     check s.recentProjects.len == 0 and s.layout == "" and not s.showHints
 
+  test "AI opt-in belongs to the user and survives unrelated window saves":
+    let prefs = dir / "consent.json"
+    when defined(nimradNoAi):
+      static: doAssert not compiles(defaultSettings().aiEnabled)
+      writeFile(prefs, """{"aiEnabled": true}""")
+      var excluded = loadSettings(prefs)
+      check excluded.saveSettings(prefs)
+      check parseFile(prefs){"aiEnabled"}.getBool()
+    else:
+      check not loadSettings(prefs).aiEnabled
+      for data in ["{}", "{", """{"aiEnabled": "true"}""", """{"aiEnabled": 1}""",
+                   """{"layout":"ai", "sessions":[{"project":"demo","aiEnabled":true}]}"""]:
+        writeFile(prefs, data)
+        check not loadSettings(prefs).aiEnabled
+      var first = loadSettings(prefs)
+      var second = first
+      first.aiEnabled = true
+      check first.saveSettings(prefs)
+      check second.saveSettings(prefs)
+      second.refreshTrust(prefs)
+      check second.aiEnabled
+      first.aiEnabled = false
+      check first.saveSettings(prefs)
+      check second.saveSettings(prefs)
+      check not loadSettings(prefs).aiEnabled
+      second.refreshTrust(prefs)
+      check not second.aiEnabled
+
   test "save and load":
     var s = defaultSettings()
     s.theme = "dark"

@@ -6,6 +6,7 @@
 ## server, nimsuggest, Git and builds do not start.
 
 import std/[os, sequtils]
+when not defined(nimradNoAi): import ./aichat
 import ./[ideconfig, icons, ideform, ideeditors, lspcmds, nimsuggest, folderproject, fileio, project,
           messagespanel]
 
@@ -15,10 +16,12 @@ const NotTrustedNote* = "This folder is not trusted: the language server, Git an
 proc refreshTrust*(ide: IdeForm) =
   ## Takes over what other NimRAD windows were told, before a decision here.
   ide.settings.refreshTrust(ide.settingsFile)
+  when not defined(nimradNoAi): ide.syncChat()
 
 proc trustFolder*(ide: IdeForm, dir: string, trusted = true) =
   ide.refreshTrust()                           # else an answer equal to an old one is no change
   ide.settings.setTrust(dir, trusted)
+  when not defined(nimradNoAi): ide.syncChat()
   ide.saveSettings()
 
 proc trustableParent(dir: string): string =

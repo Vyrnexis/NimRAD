@@ -163,6 +163,14 @@ suite "openFolder and openWorkspace lifecycle":
     check convertPrompts == 0
     check ide.project.isFolder()
     check ide.project.mainFile == "main.nim"
+    var choices: seq[string] = @[]
+    ide.pickItem = proc(title: string, items: seq[string], selected: int): int =
+      choices = items
+      return -1
+    discard ide.viewUnits()
+    ide.pickItem = nil
+    check choices.len == ide.project.units.len
+    check "main.nim" in choices
     check snapshotDir(appDir) == before
     check ide.trySaveProject()
     check ide.trySaveProject(closing = true)

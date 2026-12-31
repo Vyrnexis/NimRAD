@@ -73,7 +73,10 @@ proc indentOf(s: string): int =
   while result < s.len and s[result] == ' ': inc result
 
 proc clip(s: string): string =
-  if s.len > MaxLineChars: s[0 ..< MaxLineChars] & "..." else: s
+  if s.len <= MaxLineChars: return s
+  var stop = MaxLineChars
+  while stop > 0 and s[stop] in '\x80'..'\xBF': dec stop
+  result = s[0 ..< stop] & "..."
 
 proc locate(line: string, file: var string, ln, col: var int, rest: var string,
             wantColon: bool): bool =
@@ -118,7 +121,8 @@ proc splitDuration(name: string, ms: var int): string =
     if open > 0:
       let body = name[open + 2 ..< name.len - 2]
       var secs = 0.0
-      if body.len > 0 and parseFloat(body, secs) == body.len and secs >= 0:
+      if body.len > 0 and parseFloat(body, secs) == body.len and
+          secs >= 0 and secs * 1000 + 0.5 < float(high(int)):
         ms = int(secs * 1000 + 0.5)
         result = name[0 ..< open]
 

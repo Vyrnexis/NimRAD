@@ -1922,6 +1922,32 @@ proc formUnits*(p: Project): seq[ProjectUnit] =
        not p.isFrame(u) and not p.isDataModule(u):
       result.add u
 
+when not defined(nimradNoAi):
+  proc newUnitText*(p: Project, unit: string): tuple[form, code, nif: string] =
+    ## The files of a new form unit, not written. Raises `ProjectError` like `newFormUnit`.
+    let (name, form) = p.unitAndForm(unit)
+    let vars = {"unit": name, "form": form, "formFile": name & NifExt}
+    result = (form, p.importModeOf expand(tmplUnit, vars), expand(tmplForm, vars))
+
+  proc textWithUnits*(p: Project, added: openArray[ProjectUnit]): string =
+    ## The project file with these units, checked like `addUnit`. Changes nothing.
+    let units = p.units
+    defer: p.units = units
+    for u in added: discard p.addUnit(u.name, u.nimPath, u.nfmPath, u.isForm, u.formType)
+    result = p.toJson.pretty & "\n"
+
+  func savedText*(p: Project): string = p.savedBytes
+
+  proc takeUnits*(p: Project, changed: openArray[ProjectUnit], text: string, present: bool) =
+    ## Follow a project file that a change set wrote. Other unsaved options stay unsaved.
+    let modified = p.projectModified()
+    for u in changed:
+      let i = p.findUnit(u.name)
+      if present and i < 0: p.units.add(u)
+      elif not present and i >= 0: p.units.delete(i)
+    p.savedBytes = text
+    p.savedModel = if modified: "" else: p.toJson.pretty & "\n"
+
 proc frameUnits*(p: Project): seq[ProjectUnit] =
   ## The reusable Frame units of the project (what Insert Frame offers).
   result = @[]

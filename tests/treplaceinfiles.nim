@@ -36,6 +36,14 @@ proc plan(r: FindResult): ReplacementPlan =
   result = prepareReplacements(sample, r, ReplaceSnapshot(), fsUnits)
   for f in result.review.files: f.refresh()  # the review builds proposed text on demand
 
+when not defined(nimradNoAi):
+  block:
+    var whole = plan(FindResult())
+    whole.addWhole(scratch, "", "existing")
+    whole.addWhole(root / "created.nim", "", "new", fresh = true)
+    let batch = whole.selectedBatch()
+    doAssert not batch.targets[0].fresh and batch.targets[1].fresh
+
 proc expectPreview(view: DiffView, firstLine: string) =
   ## The debounce timer queues a UI event. A busy runner can deliver it late.
   let deadline = getMonoTime() + initDuration(seconds = 60)
@@ -484,6 +492,31 @@ block folderAndFormText:
   doAssert readFile(extra) == "NewMarker\r\n"
   ide.editUndo()
   unchanged()
+
+block closedFilesOnlyFromFormText:
+  # The step is recorded in the form text's history, but changes only files on disk.
+  ide.changeHistory.setLen 0
+  let extra = dir / "extra.nim"
+  writeFile(extra, "OnlyHere\n")
+  doAssert ed.viewFormAsText()
+  ide.activeControl = ed.formText
+  ide.reviewChanges = proc(review: ChangeReview): bool = true
+  run(FindOptions(text: "OnlyHere", scope: fsFolder), "Elsewhere")
+  doAssert readFile(extra) == "Elsewhere\n" and ide.changeHistory[0].diskOnly
+  doAssert ed.viewFormAsForm() and ed.designerVisible() and not ed.designer.canUndo
+  ide.refreshActions()
+  discard ide.diskStepReady(false)
+  ide.editUndo()
+  doAssert ed.viewFormAsText()
+  ide.activeControl = ed.formText
+  ide.refreshActions()
+  ide.editUndo()
+  doAssert readFile(extra) == "OnlyHere\n"
+  doAssert ed.viewFormAsForm()
+  ide.refreshActions()
+  writeFile(extra, "TestMarker\r\n")
+  ide.changeHistory.setLen 0
+  ed.showCode()
 
 block severalMatchesOnOneLine:
   # Checked and unchecked matches interleave on a single line of an editor.

@@ -13,6 +13,8 @@ type
     review*: ChangeReview
     project: Project
     targets: seq[ChangeTarget]
+    when not defined(nimradNoAi):
+      moved*: proc(applied: bool)
 
 proc skipReadOnly*(snapshot: ReplaceSnapshot, path: string) =
   ## A file shown in an external or read-only editor is reported, never replaced.
@@ -148,8 +150,21 @@ proc prepareReplacements*(p: Project, r: FindResult, snapshot: ReplaceSnapshot,
   if outside > 0:
     result.review.notice.add " Skipped " & $outside & " files outside the project folder."
 
+when not defined(nimradNoAi):
+  proc addWhole*(plan: var ReplacementPlan, path, before, after: string, fresh = false) =
+    ## Only a fresh file is deleted on undo. Existing files can also start empty.
+    ## The review takes all dependent files or none.
+    for file in plan.review.files:
+      file.refresh()
+      file.rebuild = nil
+    plan.review.files.add(ReviewFile(path: relPosix(path, canonicalPath(plan.project.dir)),
+      current: decodeFileText(before), proposed: decodeFileText(after), changes: 1, onDisk: true))
+    plan.targets.add(ChangeTarget(path: path, before: before, after: after, folderTarget: true,
+      fresh: fresh))
+
 proc selectedBatch*(plan: ReplacementPlan): ChangeBatch =
   result = ChangeBatch(project: plan.project, replacement: true)
+  when not defined(nimradNoAi): result.moved = plan.moved
   for i, f in plan.review.files:
     f.refresh()
     if f.changes > 0:

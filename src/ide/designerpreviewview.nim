@@ -170,7 +170,8 @@ proc snapshot(c: Control): PreviewItem =
     result.wordWrap = result.label and Label(c).wordWrap
     result.textSize = c.measure(result.caption, c.font, if result.wordWrap: result.textArea.w else: 0)
 
-proc collectChecks(root: Container, issues: var seq[PreviewIssue]) =
+proc collectChecks*(root: Container, issues: var seq[PreviewIssue]) =
+  ## Append findings from a laid-out preview with an attached rendering context.
   var claimants: seq[PreviewItem]
   proc visit(parent: Container, issues: var seq[PreviewIssue]) =
     var siblings: seq[PreviewItem]

@@ -61,6 +61,21 @@ proc checkTarget(ide: IdeForm, t: ChangeTarget, expected: string, strict: bool) 
   ## rollback check that the recorded editor is still the one that holds it: a
   ## form text view that Undo made clean again is no longer offered, but Redo
   ## must still be able to restore the change it reverted.
+  when not defined(nimradNoAi):
+    if t.liveDesign:
+      if t.editor notin ide.editors or not t.editor.hasDesigner() or
+          t.editor.textPending() or t.buffer.readOnly or
+          t.editor.designNfmText().replace("\r\n", "\n") notin [expected, t.settled] or
+          t.buffer.model != t.model or t.buffer.text != expected or
+          (strict and t.model.version != t.version):
+        raise newException(IOError, "live design changed")
+      return
+    if t.fresh and expected.len == 0:
+      if fileExists(t.path) or dirExists(t.path) or symlinkExists(t.path):
+        raise newException(IOError, "the file already exists")
+      if canonicalPath(t.path) != t.path or not t.path.isInside(ide.project.dir):
+        raise newException(IOError, "not inside the project")
+      return
   if t.editor == nil or strict:
     if ide.projectEditor(t.path, t.folderTarget) != t.editor:
       raise newException(IOError, "editor opened or closed")
@@ -261,16 +276,38 @@ proc moveBuffer(t: ChangeTarget, action: BatchAction) =
   # Keep the real editor history, selections, markers and saved step.
   let c = t.buffer
   case action
-  of baApply: t.editBuffer()
+  of baApply:
+    when not defined(nimradNoAi):
+      if t.designCode:
+        if not t.editor.restoreBranchText(t.after):
+          raise newException(IOError, "Cannot update form unit")
+      else: t.editBuffer()
+    else: t.editBuffer()
   of baUndo:
     if not c.undo(): raise newException(IOError, "undo unavailable")
   of baRedo:
     if not c.redo(): raise newException(IOError, "redo unavailable")
-  if c.text != t.destination(action):
+  var failed = c.text != t.destination(action)
+  when not defined(nimradNoAi):
+    if t.liveDesign and not failed:
+      failed = not t.editor.publishDesign() or
+        t.editor.designNfmText().replace("\r\n", "\n") != c.text
+    if t.liveDesign and not failed:
+      # The designer aligns and sizes controls when it lays the form out. Do that now,
+      # so that the result is not taken for an edit of the user later.
+      let form = t.editor.designedForm()
+      if form != nil:
+        form.relayoutAll()
+        form.layout()
+      t.settled = t.editor.designNfmText().replace("\r\n", "\n")
+  if failed:
     if action == baUndo: discard c.redo()
     else:
       discard c.undo()
       if action == baApply: t.dropRedo()
+    when not defined(nimradNoAi):
+      if t.liveDesign and not t.editor.publishDesign():
+        raise newException(IOError, "could not restore the original design")
     raise newException(IOError, "editor history changed")
 
 proc atBoundary(t: ChangeTarget, redo: bool): bool =
@@ -279,10 +316,56 @@ proc atBoundary(t: ChangeTarget, redo: bool): bool =
 
 proc detachHistory*(ide: IdeForm, ed: UnitEditor, closing = false, formText = false)
 
+when not defined(nimradNoAi):
+  proc dropMadeDirs(t: ChangeTarget) =
+    ## Only folders that this change made, and only while they are empty.
+    while t.madeDirs.len > 0 and removeEmptyDir(t.madeDirs[^1]): t.madeDirs.setLen(t.madeDirs.len - 1)
+    t.madeDirs = @[]
+
+proc writeClosedFile(t: ChangeTarget, text, expected: string) =
+  when not defined(nimradNoAi):
+    if t.fresh and expected.len == 0:
+      # Never over a file that appeared meanwhile.
+      var dir = t.path.parentDir()
+      var missing: seq[string] = @[]
+      while not dirExists(dir):
+        missing.add(dir)
+        dir = dir.parentDir()
+      try:
+        for i in countdown(missing.high, 0):
+          # Again before each step, so a folder swapped for a link is not followed.
+          if canonicalPath(dir) != dir: raise newException(IOError, "a folder was replaced")
+          if not existsOrCreateDir(missing[i]): t.madeDirs.add(missing[i])
+          dir = missing[i]
+        if canonicalPath(t.path) != t.path or not writeFileAtomicNew(t.path, text):
+          raise newException(IOError, "the file already exists")
+      except CatchableError:
+        t.dropMadeDirs()
+        raise
+      return
+    if t.fresh and text.len == 0:
+      # Moved aside first. What is then checked is what is deleted, even if another
+      # program saves a new file under this name right now.
+      let aside = t.path & ".nimrad-undo"
+      if not fileHolds(t.path, expected): raise newException(IOError, "file changed on disk")
+      if not renameFileNew(t.path, aside):
+        raise newException(IOError, aside & " is in the way")
+      var problem = "file changed on disk"
+      if fileHolds(aside, expected):
+        if tryRemoveFile(aside): problem = ""
+        else: problem = "cannot delete the file"
+      if problem.len > 0:
+        if not renameFileNew(aside, t.path): problem.add(". It is now " & aside)
+        raise newException(IOError, problem)
+      t.dropMadeDirs()
+      return
+  writeFileAtomicIfUnchanged(t.path, text, expected)
+
 proc runBatch(ide: IdeForm, batch: ChangeBatch, action: BatchAction, failure: var string,
               writeClosed: ChangeWriter = nil): bool =
   ## Nothing is left half done: on failure every file is restored (or named in
   ## `failure`) and the step can be tried again.
+  result = false
   let prevStepping = ide.steppingHistory
   ide.steppingHistory = true
   var current: ChangeTarget
@@ -305,7 +388,7 @@ proc runBatch(ide: IdeForm, batch: ChangeBatch, action: BatchAction, failure: va
         current = t
         ide.checkTarget(t, t.source(action), true)
         if writeClosed == nil:
-          writeFileAtomicIfUnchanged(t.path, t.destination(action), t.source(action))
+          t.writeClosedFile(t.destination(action), t.source(action))
         else:
           try: writeClosed(t.path, t.destination(action))
           except CatchableError:
@@ -338,13 +421,16 @@ proc runBatch(ide: IdeForm, batch: ChangeBatch, action: BatchAction, failure: va
         try:
           ide.checkTarget(t, t.destination(action), false)
           if t.editor == nil:
-            writeFileAtomicIfUnchanged(t.path, t.source(action), t.destination(action))
+            t.writeClosedFile(t.source(action), t.destination(action))
           else:
             t.moveBuffer(if action == baUndo: baRedo else: baUndo)
             if action == baApply: t.dropRedo()
             t.version = t.model.version
         except CatchableError: lost.add extractFilename(t.path)
-      let applying = if batch.replacement: "Replace in Files not applied: " else: "Rename not applied: "
+      var applying = if batch.replacement: "Replace in Files not applied: " else: "Rename not applied: "
+      when not defined(nimradNoAi):
+        if batch.targets.len > 0 and batch.targets[^1].liveDesign:
+          applying = "Design not applied: "
       failure = [applying, "Cannot undo changes: ", "Cannot redo changes: "][action.ord]
       if current != nil: failure.add extractFilename(current.path) & ": "
       failure.add e.msg
@@ -352,6 +438,8 @@ proc runBatch(ide: IdeForm, batch: ChangeBatch, action: BatchAction, failure: va
       elif written.len > 0: failure.add "; the files already written were restored"
   finally:
     ide.steppingHistory = prevStepping
+  when not defined(nimradNoAi):
+    if result and batch.moved != nil: batch.moved(action != baUndo)
   if action == baApply:
     # Any open editor touched by `editBuffer` cleared its redo stack.
     for t in written:
@@ -411,6 +499,9 @@ proc applyBatch*(ide: IdeForm, batch: ChangeBatch, writeClosed: ChangeWriter = n
     ide.changeHistory.add batch
   elif batch.targets.len > 1 and hasEditor:
     ide.changeHistory.add batch
+  elif hasEditor:
+    when not defined(nimradNoAi):
+      if batch.targets[0].liveDesign: ide.changeHistory.add batch
   true
 
 type Place = enum
@@ -463,7 +554,14 @@ proc boundaryIn(ide: IdeForm, code: CodeEdit, redo: bool): tuple[batch: ChangeBa
       best = key
 
 proc boundary(ide: IdeForm, ed: UnitEditor, redo: bool): tuple[batch: ChangeBatch, lost: bool] =
-  ide.boundaryIn(if ed == nil: nil else: ed.activeCode, redo)
+  when not defined(nimradNoAi):
+    if ed != nil and ed.designerVisible() and ed.formText() != nil and
+        not (if redo: ed.designer.canRedo else: ed.designer.canUndo):
+      let step = ide.boundaryIn(ed.formText(), redo)
+      # A disk-only step can sit in this history without changing the form.
+      let target = if step.batch != nil: step.batch.participant(ed.formText()) else: nil
+      if target != nil and target.liveDesign: return step
+  result = ide.boundaryIn(if ed == nil: nil else: ed.activeCode, redo)
 
 proc blockedBy(ide: IdeForm, batch: ChangeBatch, redo: bool): tuple[at: ChangeTarget, step: ChangeBatch] =
   ## A shared step reached from one editor must be the next coordinated step in
@@ -478,7 +576,16 @@ func files(n: int): string = $n & (if n == 1: " file" else: " files")
 
 proc diskStepReady*(ide: IdeForm, redo: bool): bool =
   let batch = ide.boundary(ide.activeEditor, redo).batch
-  batch != nil and batch.diskOnly
+  result = batch != nil and batch.diskOnly
+  when not defined(nimradNoAi):
+    let ed = ide.activeEditor()
+    if batch != nil and ed != nil and ed.designerVisible() and
+        not (if redo: ed.designer.canRedo else: ed.designer.canUndo):
+      let target = batch.participant(ed.formText())
+      # A detached design no longer names this form. Report that it is lost
+      # instead of doing nothing.
+      if (target != nil and target.liveDesign) or
+          (batch.detached and batch.targets[^1].liveDesign): result = true
 
 proc nativeStep(ed: UnitEditor, redo: bool) =
   if ed == nil: return
@@ -530,6 +637,13 @@ proc stepHistory*(ide: IdeForm, ed: UnitEditor, redo: bool) =
   # Keep the step: a conflict can be resolved and the step tried again. Only
   # the user's explicit choice drops it.
   ide.say failure
+  when not defined(nimradNoAi):
+    # A hidden code editor is never a valid fallback for a designer Undo. In the
+    # code view, only a step that can never be repaired may be split, or it
+    # would block every older code step.
+    if batch.targets.len > 0 and batch.targets[^1].liveDesign and
+        (ed == nil or ed.designerVisible() or not (batch.detached or lost)):
+      return
   if ide.askForgetStep == nil:
     ide.showError failure
     return
@@ -571,6 +685,12 @@ proc detachHistory*(ide: IdeForm, ed: UnitEditor, closing = false, formText = fa
       if batch.anchor == c.model or (closing and ed.formText != nil and batch.anchor == ed.formText.model):
         if closing or batch.undone:
           ide.changeHistory.delete i
+          when not defined(nimradNoAi):
+            # The anchor only orders Ctrl+Z. Closing it must not erase a live
+            # disk-only task checkpoint, whose targets are all independent.
+            if closing and not batch.undone and ide.aiCheckpoint == batch:
+              batch.anchor = nil
+              continue
           ide.discardDiskStep batch
         elif lostUndo: batch.anchorId = 0
       continue
@@ -587,6 +707,18 @@ proc detachHistory*(ide: IdeForm, ed: UnitEditor, closing = false, formText = fa
       batch.detached = true
       clearBatchPayload(batch)
     if not retained: ide.changeHistory.delete i
+
+when not defined(nimradNoAi):
+  proc discardDesignRedo*(ide: IdeForm, ed: UnitEditor) =
+    ## Branching in the designer invalidates dependent code redo steps too.
+    if ide.steppingHistory or ed.formText() == nil: return
+    let batch = ide.boundaryIn(ed.formText(), true).batch
+    if batch == nil or batch.detached or batch.targets.len == 0 or
+        not batch.targets[^1].liveDesign: return
+    for t in batch.targets:
+      if t.atBoundary(true): t.dropRedo()
+    ide.detachHistory(ed, formText = true)
+    ide.detachHistory(ed)
 
 proc branchRestoreBlock*(ide: IdeForm, ed: UnitEditor, b: UndoBranch): string =
   ## Why the text of the undo branch `b` must not replace the code of `ed`, or ""
@@ -615,3 +747,26 @@ proc branchRestoreBlock*(ide: IdeForm, ed: UnitEditor, b: UndoBranch): string =
     if hit:
       return "A change to " & files(batch.targets.len) & " was made after this branch. " &
              "Undo it first, or compare the branch with the editor."
+
+when not defined(nimradNoAi):
+  proc undoCheckpoint*(ide: IdeForm, batch: ChangeBatch): string =
+    ## Never fall through to an unrelated native undo or offer to split the task.
+    result = "Checkpoint conflict. Undo later edits first or check closed files."
+    if batch == nil or batch.undone or batch.detached or batch.project != ide.project or
+        batch.targets.len == 0 or ide.steppingHistory or ide.historyDialogs > 0: return
+    if batch.diskOnly:
+      if batch notin ide.changeHistory and ide.aiCheckpoint != batch: return
+      for target in batch.targets:
+        if target.before == target.after: return
+    elif batch.targets.len > 1 and batch notin ide.changeHistory: return
+    if ide.blockedBy(batch, false).step != nil: return
+    var failure = ""
+    if not ide.runBatch(batch, baUndo, failure): return failure
+    batch.undone = true
+    if batch.diskOnly:
+      let index = ide.changeHistory.find(batch)
+      if index >= 0: ide.changeHistory.delete(index)
+      ide.discardDiskStep(batch)
+    for target in batch.targets:
+      if target.editor != nil: target.version = target.model.version
+    result = ""

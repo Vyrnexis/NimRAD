@@ -89,7 +89,9 @@ type
     running: bool
     histPos: int               ## index into `history`; `history.len` = a new line
     draft: string              ## what was typed before walking the history
-    when not defined(posix):
+    when defined(posix):
+      submitted: string          ## Enter pressed while the previous command drains.
+    else:
       id: int
       gen: int                   ## the current run; older messages are stale
       ctl: ptr JobCtl
@@ -113,6 +115,7 @@ when defined(posix):
 
   proc stop*(p: TerminalPanel) =
     if not p.running: return
+    p.submitted = ""
     p.output.stop()
     p.running = false
     p.appendLines ["[stopped]"]
@@ -122,6 +125,7 @@ when defined(posix):
   proc clear*(p: TerminalPanel) = p.output.clear()
 
   proc shutdown*(p: TerminalPanel) =
+    p.submitted = ""
     p.output.shutdown()
     p.running = false
     p.syncButtons()
@@ -405,6 +409,7 @@ proc setHistoryProject*(p: TerminalPanel, projectDir: string) =
   ## Switches to the history of `projectDir` ("" = no project) and loads it.
   ## Pending input in `cmdEdit` is isolated per project. Existing history
   ## storage is tightened to owner-only permissions when loaded.
+  when defined(posix): p.submitted = ""
   let prevKey = projectStorageKey(p.historyKey)
   let nextKey = projectStorageKey(projectDir)
   let switchedProject = prevKey != nextKey
@@ -711,14 +716,21 @@ proc newTerminalPanel*(parent: Container): TerminalPanel =
       p.running = false
       p.appendLines [if code == 0: "[done (0)]" else: "[exited " & $code & "]"]
       p.syncButtons()
-      if p.output.focused: p.focusInput()
+      let submitted = move(p.submitted)
+      if submitted.len > 0 and submitted == p.cmdEdit.text and not p.running:
+        discard p.submitInput()
+      if not p.running and p.output.focused: p.focusInput()
     p.output.onTypeAhead = proc(text: string) =
       # typed right after a command ended: the next command's text, at once
       p.cmdEdit.setFocus()
       p.cmdEdit.insertText(text)
     p.output.onTypeAheadKey = proc(k: var Key, shift: ShiftState) =
       p.cmdEdit.setFocus()
-      p.cmdEdit.doKeyDown(k, shift)
+      if p.running and k == keyEnter and shift == {}:
+        p.submitted = p.cmdEdit.text
+        k = Key(0)
+      else:
+        p.cmdEdit.doKeyDown(k, shift)
   else:
     p.output = newMemo(p.root)
     p.output.readOnly = true
