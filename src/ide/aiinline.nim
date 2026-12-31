@@ -530,6 +530,7 @@ proc bindInline*(ide: IdeForm, chat: ChatPanel, sync: proc(), readRoutes: proc(d
   ide.inlineCaret = proc(ed: UnitEditor) =
     if ed == a.ed and (a.ghost.len > 0 or a.waiting or a.backend.active()) and not a.inPlace(): ide.cancel(a)
   ide.inlineLeave = proc() =
+    a.typed = MonoTime()
     ide.cancel(a)
     a.ed = nil
   if ide.codeMenu != nil:
