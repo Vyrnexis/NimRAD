@@ -1378,6 +1378,7 @@ suite "Build and Syntax Check":
     check not ide.acts[aBuild].enabled
     check ide.waitIdle(180)
     check ide.lastBuildOk
+    check not ide.currentBuildOptions().force
     check ide.buildCount == n + 1                     # built although nothing changed
     check ide.run()
     check ide.waitIdle(120)

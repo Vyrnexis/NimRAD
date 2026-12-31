@@ -231,6 +231,7 @@ proc startBuild(ide: IdeForm, phase: BuildPhase, notes: seq[string] = @[],
       if valid != nil: ide.verifyingBuild = false
     if ide.project != built:               # another project is open now: this result is not its
       ide.buildPhase = bpIdle
+      ide.buildForce = false
       ide.setPart(spState, "Ready")
       ide.refreshActions()
     else:
@@ -419,6 +420,8 @@ proc checkDone(ide: IdeForm, ok: bool) =
 
 proc compileDone(ide: IdeForm, ok: bool, exe: string, allowImports: bool) =
   let phase = ide.buildPhase
+  let force = ide.buildForce
+  ide.buildForce = false
   ide.buildPhase = bpIdle
   let serr = startError()
   if phase == bpChecking:
@@ -470,7 +473,7 @@ proc compileDone(ide: IdeForm, ok: bool, exe: string, allowImports: bool) =
       if added.len > 0:
         # building again, with the imports it added (`startBuild` saves first)
         if ide.startBuild(if phase.forRun: bpRetryingForRun else: bpRetrying,
-                          added, ide.buildForce, profileId = ide.buildProfileId): return
+                          added, force, profileId = ide.buildProfileId): return
     ide.failedPhase = if phase.forRun: bpCompilingForRun else: bpCompiling
     ide.messages.addNote("Build failed: " & $ide.messages.errorCount & " errors, " &
                          $ide.messages.warningCount & " warnings (" & secs(dt) & ")", icError)
