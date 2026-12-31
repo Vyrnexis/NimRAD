@@ -12,7 +12,7 @@ when not defined(nimradNoAi) and defined(posix):
     Fake = """#!/bin/sh
 d=ROOT
 echo "$@" > $d/args; pwd > $d/cwd; echo $$ > $d/pid; echo run >> $d/runs
-read -r line; echo "$line" > $d/input
+read -r line; printf '%s\n' "$line" > $d/input
 echo '{"type":"control_response","response":{"subtype":"success","request_id":"nimrad","response":{"account":'"$(cat $d/account)"',"models":[{"value":"haiku","displayName":"Haiku 5.5","supportedEffortLevels":["low","high"]}]}}}'
 usage() {
   [ -f $d/silent ] && return
@@ -20,13 +20,13 @@ usage() {
 }
 read -r line || { echo closed >> $d/ends; exit 0; }
 case "$line" in *get_usage*) usage; read -r line; echo closed >> $d/ends; exit 0 ;; esac
-echo "$line" >> $d/input
+printf '%s\n' "$line" >> $d/input
 echo '{"type":"system","subtype":"init","session_id":"s-1","tools":[]}'
 if [ -f $d/read ]; then
   rm $d/read
   echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"NIMRAD_READ @files"}}}'
 else
-echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"'"$(cat $d/text)"'"}}}'
+printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"'"$(cat $d/text)"'"}}}'
 fi
 [ -f $d/hang ] && sleep 60
 cat $d/result
