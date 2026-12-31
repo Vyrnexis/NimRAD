@@ -7,7 +7,7 @@ when defined(nimradNoAi):
 
 import std/[json, strutils]
 from std/unicode import validateUtf8
-from ./apiprotocol import Picture
+from ./apiprotocol import Picture, reportedUsage
 
 const
   AcpProtocolVersion = 1
@@ -367,8 +367,9 @@ proc handleResponse(p: var AcpProtocol, msg: JsonNode): string =
     let stopReason = res.getString("stopReason")
     if stopReason.len == 0:
       return p.fail("ACP session/prompt missing stopReason")
-    p.input = max(res{"usage"}{"inputTokens"}.getInt(), 0)
-    p.output = max(res{"usage"}{"outputTokens"}.getInt(), 0)
+    let usage = reportedUsage(res{"usage", "inputTokens"}, res{"usage", "outputTokens"})
+    p.input = usage.input
+    p.output = usage.output
     p.done = true
     p.step = asDone
     if stopReason != "end_turn":

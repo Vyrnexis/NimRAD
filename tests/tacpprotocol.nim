@@ -218,6 +218,12 @@ when not defined(nimradNoAi):
     doAssert fsDenyMsg.hasKey("error")
     doAssert not p.done
 
+    var malformed = p
+    let oversized = $(%*{"jsonrpc": "2.0", "id": promptId, "result": {"stopReason": "end_turn",
+      "usage": {"inputTokens": high(int64), "outputTokens": 1}}})
+    discard malformed.receive(oversized, chunk)
+    doAssert malformed.input == 0 and malformed.output == 0
+
     # Finish turn and ignore late chunks.
     let doneLine = $(%*{"jsonrpc": "2.0", "id": promptId, "result": {"stopReason": "end_turn"}})
     doAssert p.receive(doneLine, chunk) == ""

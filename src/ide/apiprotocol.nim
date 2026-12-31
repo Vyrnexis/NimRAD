@@ -361,16 +361,21 @@ proc fail(s: var ApiStream, message: string) =
   if s.error.len == 0: s.error = message
   s.ended = true
 
-proc setUsage(s: var ApiStream, input, output: JsonNode,
-              moreOutput: JsonNode = nil, moreInput: JsonNode = nil,
-              cached: JsonNode = nil) =
-  ## Both totals are required. The rest are optional parts reported separately.
+func reportedUsage*(input, output: JsonNode, moreOutput: JsonNode = nil, moreInput: JsonNode = nil, cached: JsonNode = nil): ApiUsage =
+  ## Missing or malformed totals cannot settle a spending reservation.
+  result = ApiUsage()
   if input == nil or output == nil or input.kind != JInt or output.kind != JInt: return
   for node in [input, output, moreOutput, moreInput, cached]:
-    if node.getBiggestInt() notin 0'i64..1_000_000_000'i64: return
-  s.turn.usage = ApiUsage(measured: true,
-    input: input.getInt() + moreInput.getInt() + cached.getInt(),
-    output: output.getInt() + moreOutput.getInt())
+    if node != nil and node.kind != JNull and (node.kind != JInt or node.getBiggestInt() notin 0'i64..1_000_000_000'i64):
+      return
+  let total = input.getBiggestInt() + moreInput.getBiggestInt() + cached.getBiggestInt()
+  if total > high(int): return
+  result = ApiUsage(measured: true, input: int(total), output: output.getInt() + moreOutput.getInt())
+
+proc setUsage(s: var ApiStream, input, output: JsonNode,
+              moreOutput: JsonNode = nil, moreInput: JsonNode = nil, cached: JsonNode = nil) =
+  let usage = reportedUsage(input, output, moreOutput, moreInput, cached)
+  if usage.measured: s.turn.usage = usage
 
 proc openAiEvent(s: var ApiStream, node: JsonNode, chunk: var string) =
   let usage = node{"usage"}

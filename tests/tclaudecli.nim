@@ -40,6 +40,14 @@ when not defined(nimradNoAi):
   for bad in [AgentTask(model: "--bare"), AgentTask(effort: "a b"), AgentTask(session: "a\nb")]:
     doAssertRaises(ValueError): discard claudeArgs(bad)
 
+  let noCache = play(AgentTask(prompt: "hi", billing: Plan),
+    [hello(Account), Init, finish(Good.replace("30,", "null,"))])
+  doAssert noCache.stream.usage.measured and noCache.stream.usage.input == 12
+  for bad in ["-1", "9223372036854775807", "false"]:
+    let line = finish(Good.replace("30,", bad & ","))
+    let malformed = play(AgentTask(prompt: "hi", billing: Plan), [hello(Account), Init, line])
+    doAssert not malformed.stream.usage.measured
+
   # Connecting reads the account and models, and sends no prompt.
   var run = play(AgentTask(), [hello(Account)])
   doAssert run.stream.done and run.stream.error.len == 0 and run.written.len == 0

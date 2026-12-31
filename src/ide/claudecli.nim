@@ -188,11 +188,9 @@ proc receive*(s: var ClaudeStream, line: string, chunk: var string): string =
     let session = node{"session_id"}.getStr()
     if safeId(session): s.session = session
     let usage = node{"usage"}
-    let input = usage{"input_tokens"}.getInt() + usage{"cache_read_input_tokens"}.getInt() +
-      usage{"cache_creation_input_tokens"}.getInt()
-    let output = usage{"output_tokens"}.getInt()
-    if input >= 0 and output >= 0 and input + output > 0:
-      s.usage = ApiUsage(measured: true, input: input, output: output)
+    let counts = reportedUsage(usage{"input_tokens"}, usage{"output_tokens"}, nil,
+      usage{"cache_read_input_tokens"}, usage{"cache_creation_input_tokens"})
+    if counts.input > 0 or counts.output > 0: s.usage = counts
     s.cost = max(node{"total_cost_usd"}.getFloat(), 0)
     if node{"is_error"}.getBool() or node{"subtype"}.getStr() != "success":
       s.error = failureText(node)
