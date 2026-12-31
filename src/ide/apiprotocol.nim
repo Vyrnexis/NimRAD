@@ -68,6 +68,7 @@ type
     pending, event, stop, text: string
     hasEvent: bool
     blocks, opening: JsonNode  # Content so far, and Anthropic's first usage report.
+    callSlots: seq[int]        # Wire index to active call when a server reuses an index.
     partial: seq[string]       # Streamed tool input per Anthropic block.
 
 const
@@ -387,10 +388,19 @@ proc openAiEvent(s: var ApiStream, node: JsonNode, chunk: var string) =
     for item in delta{"tool_calls"}.getElems():
       let id = item{"id"}.getStr()
       # Some servers omit the index or repeat zero for parallel calls.
-      var i = item{"index"}.getInt(if id.len > 0: s.turn.calls.len else: s.turn.calls.len - 1)
-      if i in 0..<s.turn.calls.len and id.len > 0 and s.turn.calls[i].id.len > 0 and
-          s.turn.calls[i].id != id: i = s.turn.calls.len
-      if i notin 0..s.turn.calls.len or i >= MaxCalls:
+      let slot = item{"index"}.getInt(if id.len > 0: s.callSlots.len else: s.callSlots.high)
+      if slot notin 0..s.callSlots.len or slot >= MaxCalls:
+        s.fail("Malformed tool request")
+        return
+      if slot == s.callSlots.len: s.callSlots.add(s.turn.calls.len)
+      var i = s.callSlots[slot]
+      if id.len > 0:
+        if i < s.turn.calls.len and s.turn.calls[i].id notin ["", id]:
+          i = s.turn.calls.len
+        for j, call in s.turn.calls:
+          if call.id == id: i = j
+        s.callSlots[slot] = i
+      if i >= MaxCalls:
         s.fail("Malformed tool request")
         return
       if i == s.turn.calls.len: s.turn.calls.add(ApiCall())

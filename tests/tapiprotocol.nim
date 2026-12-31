@@ -75,6 +75,11 @@ when not defined(nimradNoAi):
       doAssert messages.len == 4 and messages[1]["tool_calls"].len == 2
       doAssert messages[2]["tool_call_id"].getStr() == "a" and messages[2]["content"].getStr() == "source"
       doAssert "Denied" in messages[3]["content"].getStr()
+    let reused = first.replace("\"a\"", "\"b\"")
+    let split = replay(akOpenAi, sse([first, part, rest, reused, part, rest, calls]), 3)
+    doAssert split.s.error.len == 0 and split.s.turn.calls.len == 2
+    doAssert split.s.turn.calls[1].id == "b"
+    doAssert split.s.turn.calls[1].args == split.s.turn.calls[0].args
     check(akOpenAi, sse([first, part, calls]), "", "Malformed tool")
     check(akOpenAi, sse([first, part, rest]), "", "ended before completion")
     check(akOpenAi, sse(["""{"choices":[{"index":0,"delta":{"tool_calls":[{"index":9,"id":"a"}]}}]}"""]),
