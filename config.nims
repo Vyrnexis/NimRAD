@@ -3,6 +3,9 @@
 import std/[os, strutils]
 
 switch("path", "src")
+let nimnavSrc = thisDir() / "packages" / "nimnav" / "src"
+if fileExists(nimnavSrc / "nimnav.nim"):
+  switch("path", nimnavSrc)
 switch("styleCheck", "usages")
 switch("experimental", "strictDefs")
 switch("experimental", "strictEffects")

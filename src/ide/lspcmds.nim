@@ -25,7 +25,7 @@
 
 import std/[os, tables, sets, monotimes, strutils, algorithm]
 import nimvcl
-import ./[lspclient, lspproto, ideconfig, messages, messagespanel, project, uniteditor, ideform,
+import ./[lspclient, lspproto, navengine, ideconfig, messages, messagespanel, project, uniteditor, ideform,
           codepicker, nimsource, fileio]
 export lspclient
 
@@ -368,21 +368,27 @@ proc lspHover*(ide: IdeForm, ed: UnitEditor, pos: CodePos, area: HoverArea) =
   let code = ed.code
   let diagText = diagTipsAt(ed, pos, area)
   if diagText.len > 0: showMultiLineTip(ide, code, pos, diagText)
-  if area != haText or not ed.isNimFile or not lspReady() or pos.line >= code.lineCount or
-      ide.fileRefused(lspFileOf(ed)): return
+  if area != haText or not ed.isNimFile or pos.line >= code.lineCount: return
   let line = code.lineAt(pos.line)
   if pos.col < 0 or pos.col >= line.len or not isIdentByte(line[pos.col]): return
   let file = lspFileOf(ed)
   if file.len == 0: return
+  if not lspReady() or ide.fileRefused(file):
+    let text = navHover(ide, ed, file, pos.line, pos.col)
+    if text.len > 0:
+      let all = if diagText.len > 0: diagText & "\n\n" & text else: text
+      showMultiLineTip(ide, code, pos, all)
+    return
   ide.lspSyncEditorNow(ed)
   lspRequestHover(file, pos.line, utf8ColToUtf16(line, pos.col),
     proc(text: string) =
       if ide.activeEditor != ed or not ed.codeShown: return
       if not code.isHovering() or code.hoverPos() != pos: return
-      let all = if diagText.len > 0 and text.len > 0: diagText & "\n\n" & text
-                elif text.len > 0: text
+      let resolved = if text.len > 0: text else: navHover(ide, ed, file, pos.line, pos.col)
+      let all = if diagText.len > 0 and resolved.len > 0: diagText & "\n\n" & resolved
+                elif resolved.len > 0: resolved
                 else: diagText
-      if all.len > 0 and (text.len > 0 or not hoverTipOpen()):
+      if all.len > 0 and (resolved.len > 0 or not hoverTipOpen()):
         showMultiLineTip(ide, code, pos, all))
 
 proc lspHoverEnd*(ide: IdeForm, ed: UnitEditor) =
