@@ -114,7 +114,7 @@ proc isDrivePath(p: string): bool =
 proc pathToUri*(path: string): string =
   ## `/a/b c.nim` -> `file:///a/b%20c.nim`, `C:\a\b.nim` -> `file:///C:/a/b.nim`.
   var p = path
-  if p.isDrivePath or '\\' in p:
+  if p.isDrivePath or p.startsWith("\\\\") or defined(windows):
     p = p.replace('\\', '/')
   if not p.startsWith("/"): p = "/" & p
   result = "file://"

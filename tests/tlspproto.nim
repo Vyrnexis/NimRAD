@@ -119,6 +119,12 @@ suite "messages":
     check not j.hasKey("id")
 
 suite "uris":
+  when not defined(windows):
+    test "a literal backslash in a POSIX path is part of the file name":
+      let path = "/tmp/a\\b.nim"
+      check pathToUri(path) == "file:///tmp/a%5Cb.nim"
+      check uriToPath(pathToUri(path)) == path
+
   test "pathToUri":
     check pathToUri("/a/b c.nim") == "file:///a/b%20c.nim"
     check pathToUri("/home/x/my_file-1.~nim") == "file:///home/x/my_file-1.~nim"
