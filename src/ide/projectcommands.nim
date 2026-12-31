@@ -1101,7 +1101,7 @@ proc chooseUnit(ide: IdeForm, title: string, formsOnly: bool, excludeFrames = fa
   ## Asks which unit to open from the list; "" when cancelled. The program
   ## file comes first in the Units list and is returned by its editor name.
   var names, labels: seq[string]
-  if not formsOnly:
+  if not formsOnly and not ide.project.isFolder():
     names.add ide.project.mainEditorName
     labels.add ide.project.name & " (program)"
   for u in ide.project.units:
