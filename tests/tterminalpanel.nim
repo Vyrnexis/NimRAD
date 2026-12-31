@@ -58,6 +58,24 @@ suite "Terminal panel":
     check term.cmdEdit.enabled
     check not term.stopBtn.enabled
 
+  when defined(posix):
+    test "Enter while draining submits only the unchanged command":
+      for edit in [false, true]:
+        require term.runCommand("true")
+        term.cmdEdit.text = "echo after_drain"
+        var k = keyEnter
+        term.output.onTypeAheadKey(k, {})
+        check k == Key(0)
+        if edit: term.cmdEdit.text = "changed"
+        check waitUntil(proc(): bool = not term.isRunning)
+        if edit:
+          check term.cmdEdit.text == "changed"
+          check term.history[^1] == "true"
+          term.cmdEdit.text = ""
+        else:
+          check term.cmdEdit.text == ""
+          check term.history[^1] == "echo after_drain"
+
   test "Run and Enter share submitInput and isolate pending input per project":
     let root = getTempDir() / ("nimrad_tp_c1_" & $getCurrentProcessId())
     let projA = root / "projA"
