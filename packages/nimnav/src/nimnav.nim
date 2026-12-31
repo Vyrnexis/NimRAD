@@ -6,10 +6,24 @@
 ## `hoverInfo`, `completeAt`, `signatureHelpAt`, `documentSymbols`) or access
 ## the lower-level `nimnav/index` and `nimnav/nimony` modules directly.
 
-import std/[os, strutils, sets, monotimes, times]
+import std/[strutils, sets, monotimes, times]
+when defined(windows): import ./nimnav/winos as os
+else: import std/os
 import ./nimnav/[index, nimony]
 
 export index, nimony
+
+func navPath(p: string): string {.inline.} =
+  when defined(windows):
+    result = p.replace('\\', '/')
+  else:
+    result = p
+
+func sameNavPath(a, b: string): bool {.inline.} =
+  when defined(windows):
+    result = cmpIgnoreCase(navPath(a), navPath(b)) == 0
+  else:
+    result = a == b
 
 type
   NavLocation* = object
@@ -173,10 +187,11 @@ proc configureForProject*(
 proc loadFile*(path: string, lines: seq[string]): NxFile =
   ## Load or parse `path` using the given `lines` when `nxBufferStamp` does not
   ## already supply it.
-  if path.len > 0 and nxBufferStamp != nil and nxBufferStamp(path).len > 0:
-    result = nxLoad(path)
+  let np = navPath(path)
+  if np.len > 0 and nxBufferStamp != nil and nxBufferStamp(np).len > 0:
+    result = nxLoad(np)
   else:
-    result = nxParse(lines, path)
+    result = nxParse(lines, np)
 
 proc wordRangeAt(lineText: string, col: int): tuple[a, b: int] =
   if lineText.len == 0:
@@ -210,7 +225,7 @@ proc gotoDefinition*(
   if f == nil:
     return
   for (p, l, c, info) in nxDefinition(f, lines, line, col):
-    let targetPath = if p == f.path: path else: p
+    let targetPath = if sameNavPath(p, f.path): path else: p
     if targetPath.len > 0:
       result.add NavLocation(path: targetPath, line: l, col: c, detail: info)
   if result.len == 0 and allowNimonyCli and gNimonyMode:
@@ -302,7 +317,7 @@ proc documentSymbols*(path: string, lines: seq[string]): seq[NxSym] =
 
 func nxSameDecl*(a, b: NxRef): bool =
   ## True when two symbol references point to the same declaration.
-  a.file.path == b.file.path and a.sym.line == b.sym.line and a.sym.name == b.sym.name
+  sameNavPath(a.file.path, b.file.path) and a.sym.line == b.sym.line and a.sym.name == b.sym.name
 
 proc findReferences*(
     path: string,
@@ -380,9 +395,18 @@ proc findReferences*(
     return
 
   let t0 = getMonoTime()
-  var files = projectFiles
-  if path.len > 0 and path notin files:
-    files.insert(path, 0)
+  let normPath = navPath(path)
+  var files = newSeqOfCap[string](projectFiles.len + 1)
+  for pf in projectFiles:
+    files.add navPath(pf)
+  if normPath.len > 0:
+    var hasSelf = false
+    for pf in files:
+      if sameNavPath(pf, normPath):
+        hasSelf = true
+        break
+    if not hasSelf:
+      files.insert(normPath, 0)
 
   for candPath in files:
     let elapsed = (getMonoTime() - t0).inMilliseconds
@@ -390,7 +414,8 @@ proc findReferences*(
       result.truncated = true
       break
     var candLines: seq[string] = @[]
-    if candPath == path:
+    let isSelf = sameNavPath(candPath, normPath)
+    if isSelf:
       candLines = lines
     elif nxBufferStamp != nil and nxBufferLines != nil and nxBufferStamp(candPath).len > 0:
       candLines = nxBufferLines(candPath)
@@ -408,7 +433,7 @@ proc findReferences*(
     if not hasWord:
       continue
 
-    let cf = if candPath == path: f else: loadFile(candPath, candLines)
+    let cf = if isSelf: f else: loadFile(candPath, candLines)
     if cf == nil:
       continue
     var st = NxLexState()
