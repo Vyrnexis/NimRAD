@@ -17,7 +17,7 @@ requires "nim >= 2.4.0"
 # version: nimvcl is pre-1.0, so a minor release may break the IDE (as 0.7 did
 # for every NimRAD before 0.9), and an uncapped range would make this release
 # unbuildable then.
-requires "nimvcl >= 0.11.4 & < 0.12.0"
+requires "nimvcl >= 0.11.5 & < 0.12.0"
 
 task test, "Run the test suite headless":
   exec "bash scripts/test.sh"
