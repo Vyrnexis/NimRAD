@@ -289,7 +289,7 @@ proc openCompletion(ide: IdeForm, ed: UnitEditor, auto: bool): bool =
   var pool = if start == pos: candidatePoolAt(ed.codeSymbols, pos.line, w, infos, others)
              else: candidatePoolAt(withoutRange(c, start, pos), pos.line, w, infos, others)
   let navFile = editorNimFile(ed)
-  if navFile.len > 0 and not (w.dotted and infos.len > 0):
+  if navFile.len > 0 and (not auto or w.dotted) and not (w.dotted and infos.len > 0):
     let navCands = navComplete(ide, ed, navFile, pos.line, pos.col)
     if navCands.len > 0:
       pool = mergeLspCandidates(pool, navCands)
