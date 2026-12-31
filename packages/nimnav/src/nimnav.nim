@@ -19,11 +19,38 @@ func navPath(p: string): string {.inline.} =
   else:
     result = p
 
-func sameNavPath(a, b: string): bool {.inline.} =
+func navPathKey(p: string): string {.inline.} =
   when defined(windows):
-    result = cmpIgnoreCase(navPath(a), navPath(b)) == 0
+    result = navPath(p).toLowerAscii
   else:
-    result = a == b
+    result = p
+
+func sameNavPath(a, b: string): bool {.inline.} =
+  result = navPathKey(a) == navPathKey(b)
+
+func lineContainsNormalized(ln, nw: string): bool =
+  ## Fast zero-alloc prefilter matching Nim 2's style-insensitive rule (`nxNorm2`):
+  ## first char exact, remaining chars ASCII case-insensitive ignoring `_`.
+  if nw.len == 0:
+    return true
+  let first = nw[0]
+  for i in 0 .. ln.high:
+    if ln[i] != first:
+      continue
+    var j = i + 1
+    var k = 1
+    while k < nw.len and j < ln.len:
+      let ch = ln[j]
+      if ch == '_':
+        inc j
+        continue
+      if toLowerAscii(ch) != nw[k]:
+        break
+      inc j
+      inc k
+    if k == nw.len:
+      return true
+  result = false
 
 type
   NavLocation* = object
@@ -119,19 +146,29 @@ proc configureToolchain*(
     projectRoot = ""
 ) =
   ## Explicitly configure the Nim or Nimony toolchain for `nimnav`.
+  let prevExact = nxExact
+  let prevDefines = nxDefines
   gNimonyMode = nimonyMode
   gProjectRoot = if projectRoot.len > 0: normalizedPath(projectRoot) else: ""
   nxExact = nimonyMode
+  nxDefines.clear()
+  nxInitDefines()
   if nimonyMode:
     for d in nimonyDefaultDefines():
       nxDefines.incl d
-  else:
-    nxDefines.excl "nimony"
-    nxDefines.excl "nim3"
   for d in defines:
-    if d.len > 0:
-      nxDefines.incl d
+    let trimmed = d.strip()
+    if trimmed.len > 0:
+      var name = trimmed
+      for sep in ['=', ':']:
+        let idx = name.find(sep)
+        if idx >= 0:
+          name = name[0 ..< idx].strip()
+      if name.len > 0:
+        nxDefines.incl name
   nxSetToolchain(libDir, searchPaths, lazyPaths)
+  if nxExact != prevExact or nxDefines != prevDefines:
+    nxForgetFiles()
 
 proc configureForProject*(
     projectDir: string,
@@ -367,11 +404,11 @@ proc findReferences*(
   var declSet = initHashSet[(string, int, int)]()
   if not includeDeclaration:
     for d in gotoDefinition(path, lines, line, a0):
-      declSet.incl (d.path, d.line, d.col)
+      declSet.incl (navPathKey(d.path), d.line, d.col)
 
   var seen = initHashSet[(string, int, int)]()
   template addHit(hp: string, hl, hc: int) =
-    let key = (hp, hl, hc)
+    let key = (navPathKey(hp), hl, hc)
     if key notin seen and key notin declSet:
       seen.incl key
       result.locations.add NavLocation(path: hp, line: hl, col: hc)
@@ -408,60 +445,65 @@ proc findReferences*(
     if not hasSelf:
       files.insert(normPath, 0)
 
-  for candPath in files:
-    let elapsed = (getMonoTime() - t0).inMilliseconds
-    if elapsed > hardLimitMs:
-      result.truncated = true
-      break
-    var candLines: seq[string] = @[]
-    let isSelf = sameNavPath(candPath, normPath)
-    if isSelf:
-      candLines = lines
-    elif nxBufferStamp != nil and nxBufferLines != nil and nxBufferStamp(candPath).len > 0:
-      candLines = nxBufferLines(candPath)
-    else:
-      try:
-        candLines = readFile(candPath).splitLines()
-      except CatchableError:
+  let limitMs = min(budgetMs, hardLimitMs)
+  block scanFiles:
+    for candPath in files:
+      let elapsed = (getMonoTime() - t0).inMilliseconds
+      if elapsed > limitMs:
+        result.truncated = true
+        break scanFiles
+      var candLines: seq[string] = @[]
+      let isSelf = sameNavPath(candPath, normPath)
+      if isSelf:
+        candLines = lines
+      elif nxBufferStamp != nil and nxBufferLines != nil and nxBufferStamp(candPath).len > 0:
+        candLines = nxBufferLines(candPath)
+      else:
+        try:
+          candLines = readFile(candPath).splitLines()
+        except CatchableError:
+          continue
+
+      var hasWord = false
+      for ln in candLines:
+        if nw.len > 0 and (if nxExact: w in ln else: lineContainsNormalized(ln, nw)):
+          hasWord = true
+          break
+      if not hasWord:
         continue
 
-    var hasWord = false
-    for ln in candLines:
-      if nw.len > 0 and (if nxExact: w in ln else: ln.toLowerAscii.contains(nw.toLowerAscii)):
-        hasWord = true
-        break
-    if not hasWord:
-      continue
-
-    let cf = if isSelf: f else: loadFile(candPath, candLines)
-    if cf == nil:
-      continue
-    var st = NxLexState()
-    for l in 0 .. candLines.high:
-      let sLine = candLines[l]
-      let ids = nxIdents(sLine, st)
-      for (c, e) in ids:
-        if nxNorm(sLine[c ..< e]) != nw:
-          continue
-        if (getMonoTime() - t0).inMilliseconds > budgetMs:
-          addHit(candPath, l, c)
-          continue
-        let k = nxSymAt(cf, l, c)
-        if k >= 0:
-          let r = NxRef(file: cf, idx: int32(k))
-          for t in targets:
-            if nxSameDecl(t, r):
-              addHit(candPath, l, c)
-              break
-        else:
-          let (rs, ls, mp) = nxTargets(cf, candLines, l, c)
-          if ls.len == 0 and mp.len == 0:
-            for r in rs:
-              var matched = false
-              for t in targets:
-                if nxSameDecl(t, r):
-                  addHit(candPath, l, c)
-                  matched = true
-                  break
-              if matched:
+      let cf = if isSelf: f else: loadFile(candPath, candLines)
+      if cf == nil:
+        continue
+      var st = NxLexState()
+      for l in 0 .. candLines.high:
+        if (getMonoTime() - t0).inMilliseconds > limitMs:
+          result.truncated = true
+          break scanFiles
+        let sLine = candLines[l]
+        let ids = nxIdents(sLine, st)
+        for (c, e) in ids:
+          if nxNorm(sLine[c ..< e]) != nw:
+            continue
+          if (getMonoTime() - t0).inMilliseconds > limitMs:
+            result.truncated = true
+            break scanFiles
+          let k = nxSymAt(cf, l, c)
+          if k >= 0:
+            let r = NxRef(file: cf, idx: int32(k))
+            for t in targets:
+              if nxSameDecl(t, r):
+                addHit(candPath, l, c)
                 break
+          else:
+            let (rs, ls, mp) = nxTargets(cf, candLines, l, c)
+            if ls.len == 0 and mp.len == 0:
+              for r in rs:
+                var matched = false
+                for t in targets:
+                  if nxSameDecl(t, r):
+                    addHit(candPath, l, c)
+                    matched = true
+                    break
+                if matched:
+                  break

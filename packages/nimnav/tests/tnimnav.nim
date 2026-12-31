@@ -1,4 +1,4 @@
-import std/[os, strutils, tables, unittest]
+import std/[os, sets, strutils, tables, unittest]
 import nimnav
 
 suite "nimnav standalone engine":
@@ -154,3 +154,84 @@ echo my_var
     check parsed[0].line == 11 and parsed[0].col == 4
     check parsed[1].path == "/abs/bar.nim"
     check parsed[1].line == 0 and parsed[1].col == 0
+
+  test "platform defines, project define switching, style-insensitive refs, and budget truncation":
+    let tmp = getTempDir() / ("nimnav_defs_" & $getCurrentProcessId())
+    removeDir(tmp)
+    createDir(tmp)
+    defer: removeDir(tmp)
+
+    let hostPlat =
+      when defined(linux): "linux"
+      elif defined(macosx): "macosx"
+      elif defined(windows): "windows"
+      else: "posix"
+
+    let platPath = tmp / "plat.nim"
+    let platSrc =
+      "when defined(" & hostPlat & "):\n" &
+      "  proc platFn*(a: int) = discard a\n" &
+      "else:\n" &
+      "  proc platFn*(a: string) = discard a\n" &
+      "when defined(featA):\n" &
+      "  proc featFn*(): int = 1\n" &
+      "else:\n" &
+      "  proc featFn*(): int = 2\n" &
+      "when defined(level):\n" &
+      "  proc levelFn*(): int = 10\n" &
+      "else:\n" &
+      "  proc levelFn*(): int = 20\n" &
+      "platFn(1)\n" &
+      "discard featFn()\n" &
+      "discard levelFn()\n"
+    writeFile(platPath, platSrc)
+    let platLines = platSrc.splitLines()
+
+    discard configureForProject(tmp, defines = @["featA", "level=2"])
+    # Host platform branch is selected
+    let pDefs = gotoDefinition(platPath, platLines, line = 12, col = 2)
+    require pDefs.len >= 1
+    check pDefs[0].line == 1
+    # Project defines `featA` and `level=2` are active (only the `when` branch is indexed)
+    check "featA" in nxDefines
+    check "level" in nxDefines
+    let fDefs1 = gotoDefinition(platPath, platLines, line = 13, col = 9)
+    require fDefs1.len == 1
+    check fDefs1[0].line == 5
+    let lDefs1 = gotoDefinition(platPath, platLines, line = 14, col = 9)
+    require lDefs1.len == 1
+    check lDefs1[0].line == 9
+
+    # Reconfiguring without `featA` does not leak old defines and invalidates cached files
+    discard configureForProject(tmp, defines = @[])
+    check "featA" notin nxDefines
+    check "level" notin nxDefines
+    let fDefs2 = gotoDefinition(platPath, platLines, line = 13, col = 9)
+    check fDefs2.len == 2
+
+    # Style-insensitive prefilter finds `run_counter` when searching for `runCounter`
+    let styleA = tmp / "style_a.nim"
+    let styleB = tmp / "style_b.nim"
+    let styleASrc = "proc runCounter*() = discard\nrunCounter()\n"
+    let styleBSrc = "import ./style_a\nrun_counter()\n"
+    writeFile(styleA, styleASrc)
+    writeFile(styleB, styleBSrc)
+    let styleRefs = findReferences(styleA, styleASrc.splitLines(), line = 0, col = 6, @[styleA, styleB])
+    check not styleRefs.truncated
+    check styleRefs.locations.len == 3
+    var refFiles: seq[string] = @[]
+    for r in styleRefs.locations:
+      refFiles.add r.path
+    check styleA in refFiles
+    check styleB in refFiles
+
+    # Expired budget stops cleanly and sets `truncated = true` instead of adding unrelated matches
+    let unA = tmp / "un_a.nim"
+    let unB = tmp / "un_b.nim"
+    let unASrc = "proc dupSym*() = discard\ndupSym()\n"
+    let unBSrc = "proc dupSym*() = discard\ndupSym()\n"
+    writeFile(unA, unASrc)
+    writeFile(unB, unBSrc)
+    let truncRefs = findReferences(unA, unASrc.splitLines(), line = 0, col = 6, @[unA, unB], budgetMs = -1)
+    check truncRefs.truncated
+    check truncRefs.locations.len == 0
