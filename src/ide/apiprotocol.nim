@@ -68,6 +68,7 @@ type
     pending, event, stop, text: string
     hasEvent: bool
     blocks, opening: JsonNode  # Content so far, and Anthropic's first usage report.
+    lastSlot: int              # Continuations can omit both index and ID.
     callSlots: seq[int]        # Wire index to active call when a server reuses an index.
     partial: seq[string]       # Streamed tool input per Anthropic block.
 
@@ -393,11 +394,22 @@ proc openAiEvent(s: var ApiStream, node: JsonNode, chunk: var string) =
     for item in delta{"tool_calls"}.getElems():
       let id = item{"id"}.getStr()
       # Some servers omit the index or repeat zero for parallel calls.
-      let slot = item{"index"}.getInt(if id.len > 0: s.callSlots.len else: s.callSlots.high)
+      var slot = -1
+      if item{"index"} != nil and item{"index"}.kind != JNull:
+        slot = item{"index"}.getInt(-1)
+      elif id.len > 0:
+        slot = s.callSlots.len
+        for j, active in s.callSlots:
+          if s.turn.calls[active].id == id:
+            slot = j
+            break
+      elif s.callSlots.len > 0:
+        slot = s.lastSlot
       if slot notin 0..s.callSlots.len or slot >= MaxCalls:
         s.fail("Malformed tool request")
         return
       if slot == s.callSlots.len: s.callSlots.add(s.turn.calls.len)
+      s.lastSlot = slot
       var i = s.callSlots[slot]
       if id.len > 0:
         if i < s.turn.calls.len and s.turn.calls[i].id notin ["", id]:

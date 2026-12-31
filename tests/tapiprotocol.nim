@@ -75,6 +75,13 @@ when not defined(nimradNoAi):
       doAssert messages.len == 4 and messages[1]["tool_calls"].len == 2
       doAssert messages[2]["tool_call_id"].getStr() == "a" and messages[2]["content"].getStr() == "source"
       doAssert "Denied" in messages[3]["content"].getStr()
+    check(akOpenAi, sse([first.replace("\"index\":0,\"id\"", "\"index\":null,\"id\""),
+      part, rest, calls]), "", "", calls = 1)
+    var repeated = @[first]
+    for i in 0..20:
+      repeated.add("""{"choices":[{"delta":{"tool_calls":[{"id":"a"}]}}]}""")
+    repeated.add([part, rest, calls])
+    check(akOpenAi, sse(repeated), "", "", calls = 1)
     let reused = first.replace("\"a\"", "\"b\"")
     let split = replay(akOpenAi, sse([first, part, rest, reused, part, rest, calls]), 3)
     doAssert split.s.error.len == 0 and split.s.turn.calls.len == 2
