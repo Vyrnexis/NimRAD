@@ -391,7 +391,8 @@ suite "linked frames in IDE":
     # R16 copy+paste maps body to logical root and preserves parent + sibling anchors
     baseEd.designer.select(@[b1, b2])
     check baseEd.copySelection()
-    check "(anchorRightControl Form1)" in Application.clipboard
+    check "(anchorRightControl nvclipboard)" in Application.clipboard
+    check "(anchorRightControl Form1)" notin Application.clipboard
     check "(anchorRightControl nil)" notin Application.clipboard
     check baseEd.paste()
     let pastedSel = baseEd.designer.selection
@@ -438,6 +439,17 @@ suite "linked frames in IDE":
     check "(anchorRightControl nil)" notin childNif3
     check childEd.reloadFromDisk(nim = false, nfm = true)
     check findChildByName(childEd.designedForm, "Button2").anchorRightControl == Control(childEd.designedForm)
+
+    # Cross-form paste into a differently named form keeps parent + sibling anchors
+    let otherEd = ide.newForm()
+    check otherEd != nil
+    baseEd.designer.select(@[b1, b2])
+    check baseEd.copySelection()
+    check otherEd.paste()
+    let otherSel = otherEd.designer.selection
+    check otherSel.len == 2
+    check otherSel[0].anchorRightControl == Control(otherEd.designedForm)
+    check otherSel[1].anchorLeftControl == otherSel[0]
 
     discard ide.closeProject()
     ide.free()

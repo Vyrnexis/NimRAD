@@ -1770,10 +1770,10 @@ proc copySelection*(e: UnitEditor): bool {.discardable.} =
   for c in sel:
     let n = objectToNfmNode(Obj(c), references = references)
     if n != nil:
-      if c.parent == Container(e.fBody) and e.fForm != nil and e.fForm.name.len > 0:
+      if c.parent == Container(e.fBody):
         for k in Anchor:
           if c.anchorSide(k).control == Control(e.fBody):
-            setOrReplaceProp(n, AnchorControlProps[k], nfmIdent(e.fForm.name))
+            setOrReplaceProp(n, AnchorControlProps[k], nfmIdent("nvclipboard"))
       root.children.add n
   if root.children.len != sel.len: return false
   let clip = writeNifForm(root)
