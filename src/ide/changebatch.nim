@@ -348,8 +348,8 @@ proc writeClosedFile(t: ChangeTarget, text, expected: string) =
       # program saves a new file under this name right now.
       let aside = t.path & ".nimrad-undo"
       if not fileHolds(t.path, expected): raise newException(IOError, "file changed on disk")
-      if fileExists(aside) or symlinkExists(aside): raise newException(IOError, aside & " is in the way")
-      moveFile(t.path, aside)   # A plain rename, so there is no moment with two names.
+      if not renameFileNew(t.path, aside):
+        raise newException(IOError, aside & " is in the way")
       var problem = "file changed on disk"
       if fileHolds(aside, expected):
         if tryRemoveFile(aside): problem = ""
