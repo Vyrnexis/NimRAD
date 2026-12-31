@@ -233,7 +233,11 @@ type
 
 proc intOf(n: JsonNode, key: string, default = 0): int =
   let v = n{key}
-  if v != nil and v.kind == JInt: v.getInt else: default
+  # Protocol integers are signed 32-bit. Positions are converted to
+  # one-based coordinates for display and must leave room for that offset.
+  if v != nil and v.kind == JInt and v.getBiggestInt() in 0 ..< high(int32):
+    return v.getInt()
+  result = default
 
 proc strOf(n: JsonNode, key: string): string =
   let v = n{key}

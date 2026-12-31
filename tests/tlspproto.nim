@@ -406,6 +406,14 @@ suite "workspace edit":
     let we = parseWorkspaceEdit(%*{"changes": {"file:///a.nim": [valid, {}]}})
     check we.incomplete and we.files.len == 1 and we.files[0].edits.len == 1
 
+  test "out-of-range server coordinates cannot be used to edit a file":
+    let pos = %*{"line": high(int64), "character": 0}
+    let edit = %*{"range": {"start": pos, "end": pos}, "newText": "x"}
+    check parseWorkspaceEdit(%*{"changes": {"file:///a.nim": [edit]}}).incomplete
+    var file = ""
+    let ds = parseDiagnostics(%*{"diagnostics": [{"range": {"start": pos}}]}, file)
+    check ds[0].line == 0
+
   test "edit without end keeps a zero-width range":
     let we = parseWorkspaceEdit(%*{"changes": {"file:///a.nim": [
       {"range": {"start": {"line": 4, "character": 2}, "end": {"line": 4}}, "newText": "i"}]}})
