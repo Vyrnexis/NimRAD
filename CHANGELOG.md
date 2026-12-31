@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.15.1 - 2026-12-31
+
+- **`nimnav` engine fixes.** Rebuild platform and project defines on every
+  toolchain reconfiguration (fixing `when defined(linux)`/`posix`/`windows`
+  branch resolution, `key=val` defines, and cross-project define leakage) and
+  invalidate cached files when defines or Nimony mode change. Stop
+  `findReferences` cleanly with `truncated = true` when the time budget expires
+  instead of returning unverified lexical matches, normalize Windows path keys
+  in declaration/dedup sets, and fix the style-insensitive prefilter so
+  underscored Nim spellings (e.g. `run_counter` for `runCounter`) are found.
+- **IDE navigation polish.** Use monotonic per-editor buffer IDs in `navengine`
+  buffer stamps and clear `nimnav`'s file cache on project reset so closing,
+  externally modifying, and reopening a file never serves stale symbols. Cache
+  open-editor lookups and project config keys to avoid repeated filesystem scans
+  on the UI thread, preserve case-sensitive completion labels in Nimony mode,
+  fall back to `nimnav` when LSP or `nimsuggest` returns no definition, and
+  label partial `nimnav` reference searches in Messages.
+- **AI secret redaction & portability.** Expand `redactContext` to cover
+  `*_TOKEN` / `*Token` and `*_PASS` / `*Pass` assignments (without masking
+  ordinary code like `nextToken = lexer.next`), single-component URL userinfo
+  tokens (`https://<token>@host/...`), and escaped JSON pairs inside Nim
+  strings. Prefer `PATHEXT` executables over extensionless scripts in
+  `findLaunchExe` on Windows.
+- **Documentation.** Document the built-in `nimnav` Nim & Nimony navigation
+  engine across `README.md`, `docs/user-guide.md`, and `NOTICE`.
+
 ## 0.15.0 - 2026-12-31
 
 - **Built-in Nim & Nimony navigation engine (`nimnav`).** Extracted `foxoman/ned`'s
