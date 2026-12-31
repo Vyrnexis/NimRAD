@@ -122,7 +122,7 @@ proc navDefinition*(ide: IdeForm, ed: UnitEditor, file: string, line, col: int):
   ensureNavEngine(ide)
   let lines = editorLines(ed)
   for loc in gotoDefinition(file, lines, line, col):
-    result.add NavHit(file: loc.path, line: loc.line, col: loc.col, detail: loc.detail)
+    result.add NavHit(file: normalizedPath(loc.path), line: loc.line, col: loc.col, detail: loc.detail)
 
 proc navReferences*(
     ide: IdeForm,
@@ -139,7 +139,7 @@ proc navReferences*(
   let lines = editorLines(ed)
   let res = findReferences(file, lines, line, col, projectFiles)
   for loc in res.locations:
-    result.add NavHit(file: loc.path, line: loc.line, col: loc.col, detail: loc.detail)
+    result.add NavHit(file: normalizedPath(loc.path), line: loc.line, col: loc.col, detail: loc.detail)
 
 proc navHover*(ide: IdeForm, ed: UnitEditor, file: string, line, col: int): string =
   ## Compute hover documentation/type info via `nimnav` at 0-based `(line, col)`.
