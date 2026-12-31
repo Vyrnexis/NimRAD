@@ -299,6 +299,13 @@ when defined(posix) and not defined(nimradNoAi):
       # The last "@" ends the user information, so a password may hold one.
       doAssert redactContext("https://admin:p@ss@db.local/app") ==
         "https://admin:[REDACTED]@db.local/app"
+      # Nim raw and prefixed literals are values too, not short identifiers.
+      for literal in ["r\"hunter2\"", "fmt\"hunter2\"", "r\"\"\"hunter2\"\"\""]:
+        for decl in ["let password = ", "const apiKey*: string = "]:
+          let masked = redactContext(decl & literal)
+          doAssert "hunter2" notin masked, masked
+          doAssert redactContext(masked) == masked, masked
+      doAssert redactContext("let password = r\"hun\"\"ter2\"") == "let password = r\"[REDACTED]\""
 
       let authH = "Authorization: Bearer abcdef1234567890"
       doAssert redactContext(authH) == "Authorization: Bearer [REDACTED]"

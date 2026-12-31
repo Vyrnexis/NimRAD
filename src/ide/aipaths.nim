@@ -730,6 +730,11 @@ func redactKeyValues(text: string): string =
           result.add(text[i..^1])
           break
     let rawKey = text[keyStart..<keyEnd]
+    # Nim raw and prefixed literals (r"…", fmt"…"): the value starts at the quote.
+    var quoteAt = p
+    while quoteAt < text.len and text[quoteAt] in IdentChars: inc quoteAt
+    let prefixed = quoteAt > p and quoteAt < text.len and text[quoteAt] == '"'
+    if prefixed: p = quoteAt
     let triple = repeat('"', 3)
     if startsAt(text, p, triple):
       let stop = text.find(triple, p + 3)
@@ -743,8 +748,10 @@ func redactKeyValues(text: string): string =
       var vEnd = p + 1
       var closed = false
       while vEnd < text.len and text[vEnd] notin {'\r', '\n'}:
-        if text[vEnd] == '\\' and vEnd + 1 < text.len:
+        if text[vEnd] == '\\' and vEnd + 1 < text.len and not prefixed:
           vEnd += 2
+        elif prefixed and text[vEnd] == q and vEnd + 1 < text.len and text[vEnd + 1] == q:
+          vEnd += 2  # A doubled quote stands for one in a raw literal.
         elif text[vEnd] == q:
           closed = true
           break
