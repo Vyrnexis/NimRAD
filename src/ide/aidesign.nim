@@ -161,8 +161,11 @@ proc designEditor(ide: IdeForm, path: string): UnitEditor =
     if ed.hasDesigner() and ed.project == ide.project and path in ed.watchedFiles():
       return ed
 
-proc draftDesign*(ide: IdeForm, chat: ChatPanel, instruction: string, path = "") =
-  ## A selected-component command only prepares an inspectable draft.
+proc draftDesign*(ide: IdeForm, chat: ChatPanel, instruction: string,
+                  path = ""): bool {.discardable.} =
+  ## A selected-component command only prepares an inspectable draft. False when
+  ## nothing was drafted or its context cannot be shown.
+  result = false
   ide.settings.refreshTrust(ide.settingsFile)
   if ide.chat != chat or not ide.canRead() or chat.isBusy(): return
   let ed = ide.designEditor(path)
@@ -180,6 +183,7 @@ proc draftDesign*(ide: IdeForm, chat: ChatPanel, instruction: string, path = "")
     chat.inspector.visible = true
     chat.composer.text = instruction
     chat.inspectBtn.click()
+    result = chat.inspected.len > 0
   except CatchableError as e:
     chat.refuse(e.msg)
 
@@ -276,9 +280,9 @@ proc addDesignCommands*(ide: IdeForm, chat: ChatPanel, menu: MenuItem) =
                 "Generate handlers", "Explain", "Custom instruction"]:
     discard menu.addItem(label & "…", command(label & " for the selected controls. "))
   discard menu.addItem("Review its picture…", proc(item: MenuItem) =
-    ide.draftDesign(chat, "Look at the picture of this form. If a second picture shows the intended " &
+    let drafted = ide.draftDesign(chat, "Look at the picture of this form. If a second picture shows the intended " &
       "design, compare them. List problems with layout, spacing, clipped text, contrast and missing controls. ")
-    if ide.chat == chat and chat.inspected.len > 0 and chat.onAttach != nil: chat.onAttach("picture form"))
+    if drafted and chat.onAttach != nil: chat.onAttach("picture form"))
 
 proc bindDesign*(ide: IdeForm, chat: ChatPanel) =
   ## Register only for the lifetime of the enabled panel.

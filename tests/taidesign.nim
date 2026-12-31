@@ -50,6 +50,19 @@ when defined(linux) and defined(amd64) and not defined(nimradNoAi):
     doAssert chat.selectedMode() == "Edit" and "saveButton" in chat.inspected
     let refs = chat.references.text
     doAssertRaises ValueError: discard ide.captureDesign("@file unrelated.nim")
+    var review: MenuItem = nil
+    for item in ide.designItem:
+      if item.caption.startsWith("Review its picture"): review = item
+    let attach = chat.onAttach
+    var pictured = 0
+    chat.onAttach = proc(what: string) = inc pictured
+    review.click()  # refused, the earlier draft is still there and inspected
+    doAssert pictured == 0 and chat.inspected.len > 0 and chat.composer.text == "Add email"
+    chat.composer.text = ""
+    chat.references.text = ""
+    review.click()
+    doAssert pictured == 1
+    chat.onAttach = attach
     chat.composer.text = ""
     chat.references.text = ""
     ide.followEditor(chat)
