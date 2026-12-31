@@ -230,7 +230,10 @@ suite "aihistory":
       var lock = lockStore(historyFilePath(base, proj, h1.id).parentDir())
       expect IOError: saveTurn(base, proj, h2, "locked", "write")
       expect IOError: deleteHistory(base, proj, h2)
+      expect IOError: savePlan(base, proj, h2.id, "locked")
       lock.release()
+      savePlan(base, proj, h2.id, "plan")
+      check loadPlan(base, proj, h2.id) == "plan"
 
       # Window 1 appends; window 2 stale append and stale delete must fail.
       saveTurn(base, proj, h1, "p1", "a1")

@@ -255,6 +255,9 @@ proc savePlan*(base, project, id, text: string) =
   ## One plan beside its transcript. A deleted transcript gets none.
   checkDirsNoSymlink(base, project)
   let path = historyPath(base, project, id)
+  if not dirExists(path.parentDir()): raise newException(IOError, "Missing chat")
+  var lock = lockStore(path.parentDir())
+  defer: lock.release()
   checkFile(path)
   if text.len > MaxFieldBytes: raise newException(ValueError, "The plan is too large")
   writePrivateFile(path.changeFileExt(PlanExt), text)
