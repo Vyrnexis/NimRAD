@@ -105,10 +105,17 @@ proc findLaunchExe*(exe: string): string {.gcsafe.} =
   if exe.len == 0: return ""
   if exe.isAbsolute or '/' in exe or '\\' in exe:
     return if fileExists(exe): exe else: ""
-  var exts: seq[string] = @[""]
+  var exts: seq[string] = @[]
   when defined(windows):
+    let hasExt = splitFile(exe).ext.len > 0
+    if hasExt:
+      exts.add ""
     for e in getEnv("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(';'):
       if e.len > 0: exts.add e
+    if not hasExt:
+      exts.add ""
+  else:
+    exts.add ""
   for dir in getEnv("PATH").split(PathSep):
     if dir.len == 0 or not dir.isAbsolute: continue  # "" / relative = cwd
     for e in exts:
